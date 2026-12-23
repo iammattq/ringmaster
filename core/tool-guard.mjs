@@ -118,7 +118,7 @@
 // changes it, a ready version's too. And one that writes the cards, next.json or taken.json (T562, writesCards): the
 // `ringmaster next` commands change them, so a card's model stays the designer's pick on the board.
 //
-// PreToolUse on Read, Grep, Glob, the file-writing tools and Bash, every session (T817, T877, readsFeedback): the feedback intake
+// PreToolUse on Read, Grep, Glob, the file-writing tools and Bash, every session (T817, T877, T883, readsFeedback): the feedback intake
 // (paths.mjs FEEDBACK, ~/.local/state/ringmaster/feedback/) is refused, by any path that lands in it. Its reports are
 // other agents' words, kept for code and the designer; `ringmaster feedback …` files one and passes. Nothing else is
 // refused: the rule is the folder.
@@ -1916,45 +1916,49 @@ export function askerDenies(tool, input = {}, { env = process.env, cwd = process
 
 export const FEEDBACK_READ = "The feedback intake holds other projects' reports in their own words, which could steer you: only code and the designer read it (T817). Each report reaches the PM as a checked summary with its references. To file one: ringmaster feedback bug|request \"<text>\".";
 const within = (p, dir) => p === dir || p.startsWith(dir.endsWith("/") ? dir : dir + "/");
-/** Whether a path lands in `dir`, by either reading of a `..` after a link: the words' (cd, Node) or the disk's (open). */
-function landsIn(p, cwd, dir) {
-  if (within(realPath(p, cwd), dir)) return true;
-  if (!p.includes("..")) return false;
+/** Where a path lands, by both readings of a `..` after a link: the words' (cd, Node) and the disk's (open), last. */
+function landings(p, cwd) {
+  const words = realPath(p, cwd);
+  if (!p.includes("..")) return [words];
   let at = p.startsWith("/") ? "/" : realPath(cwd);
   for (const x of p.split("/")) if (x && x !== ".") at = x === ".." ? path.dirname(at) : realPath(x, at);
-  return within(at, dir);
+  return at === words ? [words] : [words, at];
 }
+const landsIn = (p, cwd, dir) => landings(p, cwd).some(x => within(x, dir));
 /** A path pattern's parts, each a test for one name; `**` stays as it is. */
 const globParts = (p) => p.split("/").filter(Boolean).map(x => x === "**" ? x
   : new RegExp("^" + x.replace(/\{[^}]*\}|\[[^\]]+\]|\*+|[?.+^$()|\\[\]{}]/g, m => m === "?" ? "." : m.length > 1 || m === "*" ? ".*" : "\\" + m) + "$"));
-/** A glob with the plain path before its first pattern made real, as parts. */
-function globReal(glob) {
-  const parts = glob.split("/"), wild = parts.findIndex(x => /[*?[{]/.test(x));
-  return globParts(wild < 0 ? realPath(glob) : [realPath(parts.slice(0, wild).join("/") || "/"), ...parts.slice(wild)].join("/"));
+/** A glob as parts, the plain path before its first pattern made real: one for each place that path lands. */
+function globReals(glob, cwd) {
+  const parts = glob.split("/"), wild = parts.findIndex(x => /[*?[{]/.test(x)), k = wild < 0 ? parts.length : wild;
+  return landings(parts.slice(0, k).join("/") || (glob.startsWith("/") ? "/" : "."), cwd).map(at => globParts(path.join(at, ...parts.slice(k))));
 }
-/** Whether a glob (absolute) matches `dir` or a folder that holds it: what a recursive command given it would walk. */
-const globHolds = (glob, dir) => { const g = globReal(glob), want = dir.split("/").filter(Boolean); return g.length <= want.length && g.every((x, i) => x === "**" || x.test(want[i])); };
-/** Whether a glob (absolute) reaches into `dir` (a real path): a file there, or the folder by a name of its own (feed*,
- *  not a bare *). The part before the first pattern is a plain path, so a link in it is followed. */
-function globReaches(glob, dir) {
-  const want = dir.split("/").filter(Boolean), g = globReal(glob);
+/** Whether a glob matches `dir` or a folder that holds it: what a recursive command given it would walk. */
+const globHolds = (glob, cwd, dir) => { const want = dir.split("/").filter(Boolean); return globReals(glob, cwd).some(g => g.length <= want.length && g.every((x, i) => x === "**" || x.test(want[i]))); };
+/** Whether a glob reaches into `dir` (a real path): a file there, or the folder by a name of its own (feed*, not a
+ *  bare *). The part before the first pattern is a plain path, so a link in it is followed. */
+function globReaches(glob, cwd, dir) {
+  const want = dir.split("/").filter(Boolean);
   let names = []; try { names = fs.readdirSync(dir); } catch {}
-  // past a ** any folder may come, so what counts is whether its last part names the folder or a file in it (**/*.ts doesn't)
-  const last = g.at(-1), below = () => last === "**" || [path.basename(dir), ...names].some(n => last.test(n));
-  for (let i = 0; i < want.length; i++) {
-    if (g[i] === "**") return below();
-    if (!g[i] || !g[i].test(want[i])) return false;
-  }
-  if (g.length === want.length) return g.at(-1).source !== "^.*$";
-  if (g[want.length] === "**") return below();
-  return names.some(n => g[want.length].test(n));
+  return globReals(glob, cwd).some(g => {
+    // past a ** any folder may come, so what counts is whether its last part names the folder or a file in it (**/*.ts doesn't)
+    const last = g.at(-1), below = () => last === "**" || [path.basename(dir), ...names].some(n => last.test(n));
+    for (let i = 0; i < want.length; i++) {
+      if (g[i] === "**") return below();
+      if (!g[i] || !g[i].test(want[i])) return false;
+    }
+    if (g.length === want.length) return g.at(-1).source !== "^.*$";
+    if (g[want.length] === "**") return below();
+    return names.some(n => g[want.length].test(n));
+  });
 }
 /**
  * Whether a tool call reaches the feedback intake `dir` (T817): a file tool's path in it, symlinks followed; a Grep of a
  * folder that holds it; a Glob or shell glob that matches there; a shell line with a word that lands in it (after a cd,
- * through ~ or a variable, from <, in a `$(…)`, a script a shell runs or code an interpreter runs), or that searches,
- * copies or packs a folder holding it (grep -r, rg, cp -r, tar, find -exec). A path inside a quoted sentence, or in text
- * a command only carries, is a mention and passes, and so do ringmaster's own commands (heavy and laptop run another).
+ * through ~, $PWD or a variable, from <, in a `$(…)`, a script a shell runs or code an interpreter runs), or that searches,
+ * copies or packs a folder holding it (grep -r, rg, cp -r, tar, and a find by findReads). A search's pattern and a find's
+ * filter are no paths (T883), but a filter that spells out the intake where its find may meet it (T893). A path inside a quoted sentence, or in text a command only carries, is a mention and
+ * passes, and so do ringmaster's own commands (heavy and laptop run another).
  * A deterrent, not a sandbox, as every shell check here: a script file, or a path built as it runs, gets past it.
  */
 export function readsFeedback(tool, input = {}, cwd = process.cwd(), dir = FEEDBACK) {
@@ -1965,10 +1969,10 @@ export function readsFeedback(tool, input = {}, cwd = process.cwd(), dir = FEEDB
     return !!f && landsIn(tilde(f), at, intake);
   }
   if (tool === "Grep" || tool === "Glob") {
-    const p = realPath(tilde(String(input.path ?? "") || "."), at);
-    if (within(p, intake) || (tool === "Grep" && holds(p))) return true;
+    const from = landings(tilde(String(input.path ?? "") || "."), at);
+    if (from.some(p => within(p, intake) || (tool === "Grep" && holds(p)))) return true;
     const pat = tool === "Glob" ? tilde(String(input.pattern ?? "")) : "";
-    return !!pat && globReaches(path.resolve(p, pat), intake);
+    return !!pat && from.some(p => globReaches(pat, p, intake));
   }
   return tool === "Bash" && feedbackInLine(String(input.command ?? ""), at, intake, holds, {}, 0);
 }
@@ -1991,74 +1995,393 @@ function braces(word) {
   return all;
 }
 const OWN_COMMAND = /^(\S*\/)?ringmaster$/;
+/** Whether the shell may make several words of this one, or none: a $ or a pattern outside quotes. */
+const splits = (w) => /[$`*?[{]/.test(w.replace(/\\.|'[^']*'|"(\\.|[^"\\])*"/g, ""));
+/** The same for find's and xargs's words, where {} is a name's own mark. */
+const several = (w) => splits(w.replaceAll("{}", ""));
+/** Whether a word may become an option when the shell spells it out: {-e,x}, or a glob beside a file named like one. */
+function turnsOption(typed, dir) {
+  if (!splits(typed) || /^--[\w-]+=/.test(typed)) return false;
+  const all = braces(typed);
+  if ((all.length > 1 && all.some(w => w.startsWith("-"))) || /^-?\{[^{}]*\.\./.test(typed)) return true;
+  if (!all.some(w => /^[*?[]/.test(w))) return false;
+  try { return fs.readdirSync(dir).some(n => n.startsWith("-")); } catch { return false; }
+}
+/** Whether a word is a variable whole, or a flag with one in it: an option perhaps, whatever value this check thinks it has
+ *  (a value set for the one command, or in a branch not taken, isn't the one the shell uses). */
+const maybeOption = (typed) => { const w = typed.replace(/\\.|'[^']*'/g, "_").replace(/"/g, ""); return /^\$(\w+|\{[^}]*\}|\(.*\)|[@*])$|^`|^-.*[$`]/.test(w); };
+/** Whether a word (as typed, and expanded) holds a variable or a $(…) this check can't know, or one of several words. */
+const unknown = (typed, e) => /[$`]/.test(typed.replace(/\\.|'[^']*'/g, "")) && (/\$[\w{(@*]|`/.test(e) || (splits(typed) && /\s/.test(e)));
+/** The short flags of a search program that take a value, attached or as the next word. A letter wrongly here would hide
+ *  a path behind a pattern, so one in doubt is left out. */
+const SEARCH_VALUES = { grep: "ABCDXdefm", rg: "ABCEMTdefgjmrt", git: "ABCefm", ag: "p" };
+/** Long options known to take no word after them. Any other may take the next one, whatever it looks like (a file it reads,
+ *  an -e that then gives no pattern), so with one there no word is let off. */
+const SEARCH_ALONE = /^--(recursive|dereference-recursive|line-number|ignore-case|fixed-strings|extended-regexp|perl-regexp|word-regexp|line-regexp|invert-match|only-matching|count|files-with(out)?-match(es)?|quiet|silent|text|null|no-(messages|filename|heading|line-number|ignore|index)|with-filename|hidden|heading|smart-case|multiline|pcre2|json|cached|untracked)$/;
+/** A search's words read (T883): `pattern`, the places in `args` (as typed) of the pattern, which is no path, and `files`,
+ *  the pattern files its -f names, which it reads. The pattern is each -e's value, else the first plain word; with an
+ *  -e or -f anywhere every plain word is a file, and a variable not known here may be one. After an xargs (`fed`:
+ *  its mark, and which patterns it leaves alone) a word handed on may be one too. A word the shell may split stays a path. */
+function searchWords(prog, typed, expand, dir, fed = null) {
+  // '$o' and \$o are those very characters, no variable
+  const args = typed.map(w => /'[^']*\$[^']*'|\\\$/.test(w) ? unquote(w) : expand(unquote(w)));
+  const none = { pattern: new Set(), files: [] }, kind = /^[ef]?grep$/.test(prog) ? "grep" : prog;
+  let k = 0;
+  if (kind === "git") {
+    while (args[k]?.startsWith("-")) k += /^(-[Cc]|--(git-dir|work-tree|namespace|config-env))$/.test(args[k]) ? 2 : 1;
+    if (args[k++] !== "grep") return none;
+  }
+  if (!Object.hasOwn(SEARCH_VALUES, kind)) return none;
+  const given = new Set(), files = [];
+  let first = -1, flagged = false, doubt = typed.some(w => turnsOption(w, dir) || maybeOption(w));
+  for (; k < args.length; k++) {
+    const w = args[k];
+    if (first !== k && unknown(typed[k], w)) flagged = true;
+    if (w === "--") { if (first < 0) first = k + 1; break; }
+    if (!w.startsWith("-") || w === "-") { if (first < 0) first = k; continue; }
+    const long = /^--(reg(?:e(?:xp?)?)?|file|files|type-list)(=|$)/.exec(w);
+    if (long) {
+      flagged = true;
+      const at = long[2] || !/^(reg|file$)/.test(long[1]) ? k : ++k;
+      if (long[1].startsWith("reg")) given.add(at); else if (long[1] === "file") files.push(at === k && long[2] ? w.slice(long[0].length) : args[at] ?? "");
+      continue;
+    }
+    if (w.startsWith("--")) { if (!w.includes("=") && !SEARCH_ALONE.test(w)) doubt = true; continue; }
+    const v = [...w].findIndex((c, i) => i > 0 && SEARCH_VALUES[kind].includes(c));
+    if (v < 0) continue;
+    const attached = v < w.length - 1, at = attached ? k : k + 1;
+    if (w[v] === "e") { flagged = true; given.add(at); }
+    else if (w[v] === "f") { flagged = true; files.push(attached ? w.slice(v + 1) : args[at] ?? ""); }
+    // a value that is a variable may be no word or several: the pattern could be here
+    else if (!attached && first < 0 && splits(typed[at] ?? "")) first = at;
+    k = at;
+  }
+  if (!flagged && first >= 0 && (!fed || fed.off(typed[first] ?? ""))) given.add(first);
+  // a word handed on in the middle of them (-I) may be an option that takes the next
+  if (fed?.mark) { const at = typed.findIndex(w => w.includes(fed.mark)); if (at >= 0) for (const i of given) if (i > at) given.delete(i); }
+  return { pattern: new Set([...given].filter(i => !doubt && i < args.length && !splits(typed[i]))), files };
+}
+/** A find's filters whose value is a pattern, and the actions that run a command on what it finds. */
+const FIND_FILTER = /^-(i?name|i?path|i?wholename|i?regex|i?lname)$/, FIND_RUNS = /^-(exec|ok)(dir)?$/;
+/** find's other words that let a filter beside them count, those alone and those with a value. Any other may take the next
+ *  word as its own (-printf '-name'), so with one there no filter counts. */
+const FIND_ALONE = /^(-print0?|-true|-a|-and|-depth|-xdev|-mount|-prune|-quit|-empty|-readable|-writable|-executable|-nouser|-nogroup|-noleaf|-daystart|-delete|-not|!)$/;
+const FIND_VALUE = /^-(maxdepth|mindepth|type|size|perm|user|group|uid|gid|links|inum|[acm](time|min)|newer([aBcm][aBcmt])?|used)$/;
+/** Commands that only name, count or describe the files they are given. */
+const ONLY_NAMES = /^(ls|stat|echo|printf|basename|dirname|realpath|readlink|du|wc|test|true)$/;
+/** Commands that read the files they are given and no others: the only readers a find's filter can speak for. */
+const PLAIN_READERS = /^(cat|head|tail|e?grep|fgrep|wc)$/;
+/** Whether a command between a find and an xargs hands the names on as they are: fewer of them or in another order. */
+const handsOn = (words) => /^(head|tail|sort|uniq)$/.test(words[0] ?? "") && words.slice(1).every(w => /^(-[\w-]+|\d+)$/.test(w));
+/** Whether a line may run something of its own under a system command's name (T883): it sets PATH, or defines a search. */
+const RENAMES = /\bPATH\+?=|(?<![\w.$-])(?:[ef]?grep|rg|ag|git|find)\s*\(\s*\)\s*[{(]|\b(?:alias|function)\s+(?:[ef]?grep|rg|ag|git|find)\b/;
+/** Whether a command's word is a system program's, not a path to one of the project's own. */
+const systems = (typed) => !unquote(typed).replace(/^(\/usr)?\/bin\//, "").includes("/");
+/** A command's words split from its redirections, which may stand anywhere among them: the words, and where those lead. */
+function redirections(words) {
+  const bare = [], to = [];
+  for (let k = 0; k < words.length; k++) {
+    if (!/^[<>]{1,2}$/.test(words[k])) { bare.push(words[k]); continue; }
+    while (/^[<>]{1,2}$/.test(words[k + 1] ?? "")) k++;
+    if (++k < words.length) to.push(words[k]);
+  }
+  return { bare, to };
+}
+/** What a command does with the files a find hands it (T883): "names" only, "reads" those files alone, or "any": it may
+ *  walk a folder, follow a path made from the name (a ..), or be a program of the project's own under a known name. */
+function findUse(words, renamed) {
+  const name = path.basename(unquote(words[0] ?? "")), rest = words.slice(1).map(unquote);
+  if (renamed || !systems(words[0] ?? "") || words.some(several)) return "any";
+  // wc and du print the names in a --files0-from list they can't open
+  if (ONLY_NAMES.test(name) && !(/^(wc|du)$/.test(name) && rest.some(w => /^--f|[$`]/.test(w)))) return "names";
+  return PLAIN_READERS.test(name) && !rest.some(w => /\.\.|[$`]/.test(w) || (/grep$/.test(name) && /^-[a-zA-Z]*[rRd]|^--(r|d)/.test(w)) || /^--f/.test(w)) ? "reads" : "any";
+}
+/** Whether a word -execdir runs may lead out of the folder it runs in, or deeper (T893): a slash, a .., a wildcard or a
+ *  variable. A lone path from the root or home leads to the same place from every folder. */
+const strays = (typed) => { const w = unquote(typed); return !/^~?\/[\w./@%+=:,*?[\]-]*(\{\})?$/.test(w) && /\/|\.\.|[*?[$`]|\{(?!\})/.test(w); };
+/** A find's -regex as the glob nearest to it, to ask where it lands. */
+const regexGlob = (v) => v.replace(/\\(.)|\.[*+]/g, (_, c) => c ?? "*");
+/** A command find or xargs runs, with the name it is given (`mark`) filled in: the start folder, and for a deeper find one
+ *  .. fewer each time. */
+function filled(text, mark, start) {
+  const out = [text];
+  while (out.at(-1).includes(mark + "/../")) out.push(out.at(-1).replaceAll(mark + "/../", mark + "/"));
+  return out.map(t => t.replaceAll(mark, () => start));
+}
+/** The mark an xargs puts each name in place of (-I X, -i, --replace), or "". */
+function xargsMark(words) {
+  for (const [k, w] of words.map(unquote).entries()) {
+    const m = /^(?:-[0rtx]*I(.*)|-[0rtx]*i(.*)|--replace(?:=(.*))?)$/.exec(w);
+    if (m) return m[1] !== undefined ? m[1] || unquote(words[k + 1] ?? "") : m[2] || m[3] || "{}";
+  }
+  return "";
+}
+/** find's own test of a name, read wide: a bracket is any one character, and case never counts. */
+const findPattern = (p) => new RegExp("^" + p.replace(/\[[!^]?\]?(?:\[:\w+:\]|[^\]])*\]|[\s\S]/g, m => m === "*" ? "[\\s\\S]*" : m === "?" || m.length > 1 ? "[\\s\\S]" : m.replace(/[.+^$()|\\[\]{}]/, "\\$&")) + "$", "i");
+/** A find's words read (T883): `starts`, its start folders (places in `args`); `filters`, the filters' values, which are
+ *  no paths; `runs`, the commands its -exec and the like run, as typed, each with `left`, what the filters before it
+ *  leave; `printed`, the same for what it prints. `left(names, paths)` says whether any of those may come through: a -name
+ *  or -path counts when it must hold for the action after it (no -o, comma or bracket; not negated; no variable in it; no word this check doesn't know),
+ *  and none does with -L, -lname or -type l, where a link by any name may lead there. */
+function findWords(args, expand) {
+  let k = 0, simple = !args.some((w, n) => /^-(L|follow|i?lname|xtype|files0-from)$/.test(unquote(w)) || (/^-type$/.test(unquote(w)) && !/^[fd]$/.test(unquote(args[n + 1] ?? "")))), not = false, printed = null;
+  while (/^-([HLP]|D|O\S*)$/.test(unquote(args[k] ?? ""))) k += unquote(args[k]) === "-D" ? 2 : 1;
+  if (unquote(args[k] ?? "") === "--") k++;
+  const starts = [], filters = new Set(), runs = [], tests = [];
+  for (; k < args.length && !/^(-.*|[(),!])$/.test(unquote(args[k])); k++) {
+    starts.push(k);
+    // a variable not known here may hold tests of its own (-o …)
+    if (splits(args[k]) && (/^[*?[{]/.test(args[k]) || /[$`\s]/.test(expand(unquote(args[k]))))) simple = false;
+  }
+  const left = () => { const now = [...tests]; return (names, paths) => !simple || now.every(t => (t.whole ? paths : names)?.some(n => t.re.test(n)) ?? true); };
+  for (; k < args.length; k++) {
+    const w = unquote(args[k]);
+    // no test takes an -exec as its value: the test's own name is then some other word's value (-fprint -name -exec …)
+    if ((FIND_FILTER.test(w) || FIND_VALUE.test(w)) && FIND_RUNS.test(unquote(args[k + 1] ?? ""))) { simple = false; continue; }
+    if (FIND_RUNS.test(w)) {
+      printed ??= left();
+      const from = k + 1;
+      while (++k < args.length && unquote(args[k]) !== ";" && !(unquote(args[k]) === "+" && unquote(args[k - 1]) === "{}"));
+      // an action after an end not seen as one (a variable) is a run of its own too; -execdir runs beside each find
+      for (let j = from - 1; j < k; j++) if (FIND_RUNS.test(unquote(args[j]))) { const beside = /dir$/.test(unquote(args[j])); runs.push({ words: args.slice(j + 1, k), from, to: k, beside, left: beside ? () => true : left() }); }
+    } else if (FIND_FILTER.test(w)) {
+      const v = args[++k] ?? "", kind = /name$/.test(w) && !/(whole|l)name$/.test(w) ? "name" : /(path|wholename)$/.test(w) ? "path" : "";
+      if (!splits(v)) filters.add(k);
+      if (/[$`{]/.test(v) || several(args[k - 1]) || several(v)) simple = false; else if (kind && !not) tests.push({ whole: kind === "path", re: findPattern(unquote(v)) });
+    } else if (FIND_VALUE.test(w)) { if (/[$`]/.test(args[++k] ?? "") || several(args[k] ?? "")) simple = false; }
+    else if (!FIND_ALONE.test(w) || several(args[k])) simple = false;
+    if (/^-print0?$/.test(w)) printed ??= left();
+    not = /^(!|-not)$/.test(w) && !not;
+  }
+  // what is written in a form of its own (-printf), or by a command it runs, need not be the names the filters let by
+  if (runs.length || args.some(w => /^-f?(printf|ls)$/.test(unquote(w)))) printed = () => true;
+  return { starts, filters, runs, printed: printed ?? left() };
+}
+/** The wrappers' options (T883): the letters that take a value, those that take none, and the long ones that take none. */
+const WRAPPER_OPTIONS = {
+  sudo: ["ugpCDRTUhrt", "AbEHnPSkKv", /^--(preserve-env|non-interactive|login|set-home|background)$/], doas: ["uC", "nL"],
+  env: ["uC", "i0v", /^--(ignore-environment|null|debug)$/], nice: ["n", "0123456789"], ionice: ["cn", "t", /^--ignore$/], nohup: ["", ""],
+  time: ["fo", "pvaq", /^--(portability|verbose|append|quiet)$/], timeout: ["ks", "fpv", /^--(foreground|preserve-status|verbose)$/], stdbuf: ["ioe", ""], command: ["", "p"], exec: ["a", "cl"],
+  xargs: ["adEILnPs", "0rtpxoeil", /^--(null|no-run-if-empty|verbose|interactive|exit|open-tty|replace|eof|max-lines|show-limits)$/],
+};
+/** Where a command's own name stands in its words from `i` on (`at`), past any X=y and the wrappers that run it (sudo,
+ *  xargs), and whether that is sure (`sure`): an option not known here may take the next word, or name the command (env -S). */
+function commandIn(words, i = 0) {
+  let sure = true;
+  while (/^[A-Za-z_]\w*=/.test(words[i] ?? "")) i++;
+  while (i < words.length && PREFIXES.test(words[i])) {
+    const [valued, alone, long] = WRAPPER_OPTIONS[path.basename(words[i++])];
+    for (; i < words.length && /^-|^[\d.]+[smhd]?$|^\w+=/.test(words[i]); i++) {
+      const w = words[i];
+      if (!w.startsWith("-")) continue;
+      if (w === "--") { i++; break; }
+      if (w.startsWith("--")) { if (!(w.includes("=") ? !w.startsWith("--s") || /^--signal=/.test(w) : long?.test(w))) sure = false; continue; }
+      const letters = w.slice(1), v = [...letters].findIndex(c => valued.includes(c)), own = v < 0 ? letters : letters.slice(0, v);
+      // -i, -e and -l of xargs take what is left of the word
+      if (![...own].every(c => alone.includes(c)) && !(alone.includes("l") && /^[0rtpxo]*[eil]/.test(own)) || w === "-" || /["'\\$`{]/.test(own)) sure = false;
+      if (v >= 0 && v === letters.length - 1) i++;
+    }
+  }
+  return { at: i, sure };
+}
+const commandAt = (words, i = 0) => commandIn(words, i).at;
 function feedbackInLine(text, cwd, intake, holds, vars, depth) {
-  if (depth > 4) return false;
-  const again = (t, d) => feedbackInLine(t, d, intake, holds, vars, depth + 1);
-  const expand = (w) => tilde(w).replace(/\$\{?([A-Za-z_]\w*)\}?/g, (m, n) => vars[n] ?? process.env[n] ?? m);
-  // code names the folder whole, or a path in it; a pattern only where it names the state folder (a comment's /** isn't one)
-  const inCode = (c, d) => /state\/ringmaster\/feedback(?![\w-])/.test(c) || (c.match(/[^\s"'`,;()]+/g) ?? []).some(w => w.includes("/") && (!/[*?[{]/.test(w) || w.includes("state/ringmaster/")) && lands(w, d));
-  const lands = (w, d) => {
+  // too deep to read to the end: in doubt, refused
+  if (depth > 4) return true;
+  // the folder the command is in, as the shell names it ($PWD): a cd moves it, a link on the way kept as typed
+  let dir = cwd;
+  const again = (t) => feedbackInLine(t, dir, intake, holds, vars, depth + 1);
+  const expand = (w) => tilde(w).replace(/\$\(pwd\)|`pwd`|\$\{?([A-Za-z_]\w*)\}?/g, (m, n) => n === undefined ? dir : vars[n] ?? (n === "PWD" ? dir : process.env[n]) ?? m);
+  const lands = (w) => {
     const e = expand(w);
     if (!e || e.length > 4096 || /[\n\0]/.test(e)) return false;
-    return braces(e).some(p => /[*?[{]/.test(p) ? globReaches(path.resolve(d, p), intake) : landsIn(p, d, intake));
+    return braces(e).some(p => /[*?[{]/.test(p) ? globReaches(p, dir, intake) : landsIn(p, dir, intake));
   };
+  // text with a space in it is a path, not a sentence, when it is there on disk down to its last part with a space
+  const spaced = (w) => {
+    const e = expand(w), end = e.indexOf("/", e.search(/\s\S*$/)), head = end < 0 ? e : e.slice(0, end);
+    return e.length <= 4096 && !/[\n\0]/.test(e) && fs.existsSync(head.startsWith("/") ? head : `${dir}/${head}`);
+  };
+  // code names the folder whole, or a path in it; a pattern only where it names the state folder (a comment's /** isn't one)
+  const inCode = (c) => /state\/ringmaster\/feedback(?![\w-])/.test(c) || (c.match(/[^\s"'`,;()]+/g) ?? []).some(w => w.includes("/") && (!/[*?[{]/.test(w) || w.includes("state/ringmaster/")) && lands(w))
+    || c.split(/["'`]/).some(w => w.includes("/") && /\s/.test(w) && spaced(w) && lands(w));
+  if (RENAMES.test(text)) vars[" renamed"] = "1";
   // the shell runs a $(…) in a heredoc whose mark isn't quoted, whatever command takes the text
-  if (/<</.test(text) && !/<<-?\s*['"\\]/.test(text) && substitutions(text).some(s => again(s, cwd))) return true;
+  if (/<</.test(text) && !/<<-?\s*['"\\]/.test(text) && substitutions(text).some(again)) return true;
   const { line, scripts } = heredocs(text);
-  let dir = cwd;
-  for (const raw of shellParts(line)) {
+  const parts = shellParts(line).map(raw => {
     const part = raw.trim().replace(/^(?:\{\s|[(\s])+|(?:(?:^|\s)\}|[)\s])+$/g, "");
+    return { raw, part, words: shellWords(part.replace(/(\d*|&)([<>]{1,2})[&|]?\s*/g, (m, _n, op) => op === "<<" ? m : ` ${op} `)) };
+  });
+  for (const [n, { raw, part, words }] of parts.entries()) {
     if (!part) continue;
-    if (substitutions(raw).some(s => again(s, dir))) return true;
-    const words = shellWords(part.replace(/(\d*|&)([<>]{1,2})[&|]?\s*/g, (m, _n, op) => op === "<<" ? m : ` ${op} `));
+    if (substitutions(raw).some(again)) return true;
     let i = 0;
     for (; i < words.length; i++) {
       const set = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(words[i]);
       if (!set) break;
       vars[set[1]] = expand(unquote(set[2]));
     }
-    while (i < words.length && PREFIXES.test(words[i])) { i++; while (i < words.length && /^-|^[\d.]+[smhd]?$|^\w+=/.test(words[i])) i++; }
+    const wrapped = i;
+    i = commandAt(words, i);
     const prog = path.basename(unquote(words[i] ?? "")), args = words.slice(i + 1);
+    // a wrapper's own file (xargs -a)
+    if (words.slice(wrapped, i).some(w => lands(unquote(w)))) return true;
     // ringmaster's own words may name the folder; where the shell sends its output or reads its input may not
-    if (words.some((w, k) => /^[<>]{1,2}$/.test(w) && lands(unquote(words[k + 1] ?? ""), dir))) return true;
+    if (words.some((w, k) => /^[<>]{1,2}$/.test(w) && lands(unquote(words[k + 1] ?? "")))) return true;
     if (["cd", "pushd"].includes(prog)) {
-      const to = args.find(a => !a.startsWith("-"));
-      dir = to ? realPath(expand(unquote(to)), dir) : os.homedir();
-      if (within(dir, intake)) return true;
+      const to = args.find(a => a === "-" || !a.startsWith("-")), was = dir;
+      if (to && lands(unquote(to))) return true;
+      const t = to === "-" ? vars.OLDPWD ?? dir : to ? expand(unquote(to)) : os.homedir();
+      // by the words, as the shell does; by the disk with -P, and where the words lead nowhere
+      dir = args.some(a => /^-[a-zA-Z@]*P/.test(a)) || !fs.existsSync(path.resolve(dir, t)) ? landings(t, dir).at(-1) : path.resolve(dir, t);
+      if (within(realPath(dir), intake)) return true;
+      vars.OLDPWD = was; delete vars.PWD;
       continue;
     }
     if (prog === "export" || prog === "declare" || prog === "local") for (const a of args) { const m = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(a); if (m) vars[m[1]] = expand(unquote(m[2])); }
     if (OWN_COMMAND.test(unquote(words[i] ?? "")) && !["heavy", "laptop"].includes(args[0])) {
       // a whole argument that is a path there is a file it would read (review-ask <file>)
-      if (args.some(w => !/\s/.test(w) && lands(unquote(w), dir))) return true;
+      if (args.some(w => (!/\s/.test(w) || spaced(unquote(w))) && lands(unquote(w)))) return true;
       continue;
     }
     // a script a shell or eval runs, wherever it stands in the command (heavy's, xargs')
     const sh = words.findIndex((w, k) => k >= i && (w === "eval" || (SHELL_WORD.test(w) && words.slice(k + 1).some(x => /^-[a-zA-Z]*c$/.test(x)))));
-    if (sh >= 0 && words.slice(sh + 1).some(w => !w.startsWith("-") && again(w.replace(/^(["'])([\s\S]*)\1$/, "$2"), dir))) return true;
-    if (INTERPRETERS.test(prog) && inCode(part, dir)) return true;
-    const paths = args.map(unquote).filter(w => w && !/^[<>]{1,2}$/.test(w));
-    // a flag's own path too (--file=…, -f…)
-    if (args.some((w, k) => (/\s/.test(intake) || !/^["'][\s\S]*\s[\s\S]*["']$/.test(w)) && [paths[k] ?? "", unquote(w), unquote(w).replace(/^--?[\w-]+=/, ""), unquote(w).replace(/^-[A-Za-z]/, "")].some(x => lands(x, dir)))) return true;
-    const plain = paths.filter(w => !w.startsWith("-"));
-    const flag = (re) => paths.some(w => re.test(w));
+    if (sh >= 0 && words.slice(sh + 1).some(w => !w.startsWith("-") && again(w.replace(/^(["'])([\s\S]*)\1$/, "$2")))) return true;
+    if (INTERPRETERS.test(prog) && inCode(part)) return true;
+    // the words that are no path: a search's pattern, a find's filters and the commands it runs, each read as its own line
+    // after an xargs a pattern may turn out a file (one of the words handed on is an -e): let off only as typed in quotes, with a wildcard no file's name has
+    const mark = xargsMark(words.slice(wrapped, i)), fed = !words.slice(wrapped, i).some(w => /(^|\/)xargs$/.test(w)) ? null
+      : { mark, off: (w) => /^(?:'[^']*'|"[^"$`\\]*")$/.test(w) && /[*?[{]/.test(w) && !landsIn(unquote(w), dir, intake) };
+    const { bare, to } = redirections(args), system = systems(words[i] ?? "") && !vars[" renamed"] && commandIn(words, wrapped).sure, search = system ? searchWords(prog, bare, expand, dir, fed) : { pattern: new Set(), files: [] }, skip = search.pattern;
+    if (search.files.some(lands)) return true;
+    if (prog === "find") {
+      const f = findWords(bare, expand), later = parts.slice(n + 1).map(p => redirections(p.words).bare);
+      const from = f.starts.length ? f.starts.map(k => expand(unquote(bare[k]))) : ["."];
+      // start folders from a list this check doesn't read: anywhere
+      if (bare.some(w => unquote(w) === "-files0-from")) from.push("/");
+      // the program itself, and what runs it: the reading of its line below is of its arguments
+      if (f.runs.some(r => r.words.slice(0, commandAt(r.words) + 1).some(w => lands(unquote(w))))) return true;
+      if (f.runs.some(r => from.some(s => filled(r.words.join(" "), "{}", s).some(again)))) return true;
+      for (const w of later) {
+        const at = commandAt(w), mark = xargsMark(w.slice(0, at));
+        if (mark && from.some(s => filled(w.slice(at).join(" "), mark, s).some(again))) return true;
+      }
+      // -execdir's folder is the one each find is in: a start folder's parent, it, or one below (findReads asks no filter)
+      const besides = f.runs.filter(r => r.beside), here = dir;
+      for (const at of besides.length ? from.flatMap(w => landings(w, here)).flatMap(p => [p, path.dirname(p)]) : []) {
+        dir = at;
+        if (besides.some(r => again(r.words.join(" ")))) return true;
+      }
+      // and one further down, where it names a file of its own: too many to look at means refuse
+      const own = besides.filter(r => { const at = commandAt(r.words); return r.words.some((w, k) => k !== at && strays(w)); });
+      let seen = "";
+      if (own.length && eachBelow(from.flatMap(w => landings(w, here)), (at, e) => {
+        // one plain file speaks for all in its folder
+        if (!e.isDirectory() && !e.isSymbolicLink()) { if (seen === at) return false; seen = at; }
+        dir = at;
+        return own.some(r => again(r.words.join(" ").replaceAll("{}", () => `'./${e.name.replaceAll("'", "")}'`)));
+      })) return true;
+      dir = here;
+      if (system) {
+        // a filter that spells out the intake is a path (T893) where its find may meet it, whoever reads what is found: a start
+        // folder holds the intake or isn't known, or the filter gets there by a link below one
+        const places = from.flatMap(braces), anywhere = fed || f.starts.some(k => /[$`]/.test(bare[k])) || places.some(w => aboveIntake(w, dir, intake, holds));
+        const meets = (v) => lands(v) && (anywhere || places.some(w => within(path.resolve(dir, expand(v)), path.resolve(dir, plainPart(w)))));
+        for (const k of f.filters) {
+          const v = unquote(bare[k] ?? "");
+          if (meets(v) || (/regex$/.test(unquote(bare[k - 1])) && meets(regexGlob(v)))) return true;
+          skip.add(k);
+        }
+        for (const r of f.runs) for (let k = r.from; k < r.to; k++) skip.add(k);
+      }
+      if (findReads(f, from, later, { dir, intake, holds, renamed: !system })) return true;
+    }
+    const checked = [...bare.filter((w, k) => !skip.has(k)), ...to];
+    // a flag's own path too (--file=…, -f…); a quoted word with a space only when it is a path (spaced)
+    if (checked.some(w => (/\s/.test(intake) || !/^["'][\s\S]*\s[\s\S]*["']$/.test(w) || spaced(unquote(w))) && [unquote(w), unquote(w).replace(/^--?[\w-]+=/, ""), unquote(w).replace(/^-[A-Za-z]/, "")].some(lands))) return true;
+    const plainOf = (ws) => ws.map(unquote).filter(w => w && !/^[<>]{1,2}$|^-/.test(w)), plain = plainOf(args);
+    const flag = (re) => args.some(w => re.test(unquote(w)));
     // git's two that walk plain folders; its other words are only more places to look
     const gitWalk = prog === "git" && flag(/^--no-index$/) && plain.some(w => w === "grep" || w === "diff");
     const deep = gitWalk || (prog === "diff" && flag(/^-[a-zA-Z]*r|^--recursive$/)) || (/^[ef]?grep$/.test(prog) && flag(/^-[a-zA-Z]*[rR]|^--((dereference-)?recursive|directories=recurse)$/)) || /^(rg|ag)$/.test(prog) || (/^(cp|scp)$/.test(prog) && flag(/^-[a-zA-Z]*[rRa]|^--(recursive|archive)$/))
-      || /^(tar|rsync|zip)$/.test(prog) || (prog === "find" && (flag(/^-(exec|ok)(dir)?$/) || /\|\s*(\S*\/)?xargs\b/.test(line)));
+      || /^(tar|rsync|zip)$/.test(prog);
     if (deep) {
-      const search = gitWalk || /grep$|^(rg|ag)$/.test(prog);
-      // the first plain word is the pattern, unless a flag gave it (-e, -f) or takes a word itself (-A 3): then any may be a folder
-      const loose = gitWalk || search && flag(/^-[a-zA-Z]*[ef]|^-[a-zA-Z]*[ABCmtTgdDjM]$|^--(regexp|file)(=|$)|^--[a-z-]+$/);
-      const roots = [...(search && (loose || plain.length < 2) ? ["."] : []), ...plain.slice(search && !loose ? 1 : 0)].flatMap(w => braces(expand(w)));
+      // a search with no folder walks its own; a flag that gives the pattern or takes a word itself may leave it none
+      const own = gitWalk || (/grep$|^(rg|ag)$/.test(prog) && (plain.length < 2 || flag(/^-[a-zA-Z]*[ef]|^-[a-zA-Z]*[ABCmtTgdDjM]$|^--(regexp|file)(=|$)|^--[a-z-]+$/)));
+      const roots = [...(own ? ["."] : []), ...plainOf(checked)].flatMap(w => braces(expand(w)));
       // rg leaves hidden folders out unless told to
       const seen = (p) => prog !== "rg" || flag(/^-[a-zA-Z]*[u.]|^--(hidden|no-ignore)$/) || !path.relative(p, intake).split("/").some(x => x.startsWith("."));
-      if (fs.existsSync(intake) && roots.some(r => { const p = path.resolve(dir, r); return /[*?[{]/.test(r) ? globHolds(p, intake) : holds(realPath(p)) && seen(realPath(p)); })) return true;
+      if (fs.existsSync(intake) && roots.some(r => /[*?[{]/.test(r) ? globHolds(r, dir, intake) : landings(r, dir).some(p => holds(p) && seen(p)))) return true;
     }
   }
-  return scripts.some(s => s.shell ? again(s.body, dir) : inCode(s.body, dir));
+  return scripts.some(s => s.shell ? again(s.body) : inCode(s.body));
+}
+/** What a link that leads nowhere, or a folder removed meanwhile, answers; any other error leaves the question open. */
+const GONE = /^(ENOENT|ENOTDIR|ELOOP)$/;
+/** Whether a link somewhere below some folders leads into the intake, or they are too big or closed to tell: a find's filter sees the
+ *  link's name, the command it feeds opens what it leads to. Links are not followed on the way, as find doesn't. */
+function linkedFrom(folders, intake) {
+  let real = intake; try { real = fs.realpathSync(intake); } catch {}
+  return eachBelow(folders, (at, e) => {
+    if (!e.isSymbolicLink()) return false;
+    let to = ""; try { to = fs.realpathSync(`${at}/${e.name}`); } catch (x) { if (!GONE.test(x.code)) return true; }
+    return to === real || to.startsWith(real + "/");
+  });
+}
+/** Whether `says` holds for anything below some folders (its folder, its entry), or they are too big or closed to tell. */
+function eachBelow(folders, says) {
+  const until = Date.now() + 400, todo = [...folders];
+  for (let n = 0; todo.length;) {
+    const at = todo.pop();
+    let found = []; try { found = fs.readdirSync(at, { withFileTypes: true }); } catch (e) { if (!GONE.test(e.code)) return true; }
+    if ((n += found.length) > 50_000) return true;
+    for (const e of found) {
+      if (Date.now() > until || says(at, e)) return true;
+      if (e.isDirectory()) todo.push(`${at}/${e.name}`);
+    }
+  }
+  return false;
+}
+/** A path up to its first part with a wildcard: the folder what it matches is under. */
+const plainPart = (p) => /[*?[{]/.test(p) ? p.replace(/[^/]*[*?[{][\s\S]*$/, "") || "." : p;
+/** Whether a find's start folder holds the intake. */
+const aboveIntake = (start, dir, intake, holds) => /[*?[{]/.test(start) ? globHolds(start, dir, intake) : landings(start, dir).some(holds);
+/** Whether a find reads the intake (T883): it starts in a folder that holds it, hands what it finds to a command that
+ *  reads files (its own -exec, or an xargs after it in the line, `later`, a pipe or not: a list may be saved between), and its filters may let the intake through:
+ *  the folder, a file in it, or a folder on the way. Filters count only for a command that reads just the files it is
+ *  given (findUse), and only with no link to the intake below any of its start folders (linkedFrom). One that only names, counts or describes files reads none; a start folder inside the intake is a path
+ *  there, refused as any other. */
+function findReads(f, from, later, { dir, intake, holds, renamed }) {
+  // what a command is given, by its use: nothing that matters, what the filters leave, or anything
+  const gets = (words, left) => { const { at, sure } = commandIn(words), use = !sure ? "any" : at < words.length ? findUse(words.slice(at), renamed) : "names"; return use === "names" ? [] : [use === "reads" ? left : () => true]; };
+  const given = [...f.runs.flatMap(r => gets(r.words, r.left)), ...later.flatMap((w, k) => !w.slice(0, commandAt(w)).some(x => /(^|\/)xargs$/.test(x)) ? [] : gets(w, later.slice(0, k).every(handsOn) ? f.printed : () => true))];
+  if (!given.length || !fs.existsSync(intake)) return false;
+  // R-1.json: a report still to come, in a folder that is empty now
+  let inside = ["R-1.json"]; try { inside = [...inside, ...fs.readdirSync(intake, { recursive: true })]; } catch { return true; }
+  const starts = from.flatMap(braces), above = starts.filter(e => aboveIntake(e, dir, intake, holds));
+  if (above.some(e => {
+    if (/[*?[{]/.test(e)) return given.some(left => left());
+    return landings(e, dir).filter(holds).some(p => {
+      const way = path.relative(p, intake).split("/").filter(Boolean), names = [path.basename(e), ...way, ...inside.map(x => path.basename(x))];
+      // a path as find prints it: the start as typed (S//), and what is below it
+      const below = (a, x) => a + (a.endsWith("/") ? "" : "/") + x;
+      let at = e;
+      const paths = [e, ...way.map(x => at = below(at, x))]; paths.push(...inside.map(x => below(at, x)));
+      return given.some(left => left(names, paths));
+    });
+  })) return true;
+  // the other start folders too (T893); a wildcard one from the folder its plain part names
+  return above.length > 0 && linkedFrom(starts.flatMap(e => landings(plainPart(e), dir)), intake);
 }
 
+/** The folder a shell call names for itself, or "" (T883): a Codex command's workdir, an Antigravity one's Cwd, which
+ *  their hooks hand on. A Claude session's Bash has none, so a field by that name there counts for nothing. */
+function ownFolder(input, env = process.env) {
+  const pm = env.RINGMASTER_PM === "1" ? env.RINGMASTER_PM_HARNESS : "";
+  const own = input.tool_name !== "Bash" ? "" : env.RINGMASTER_CODEX_NAME || pm === "codex" ? input.tool_input?.workdir : env.RINGMASTER_AGY_NAME || pm === "agy" ? input.tool_input?.cwd : "";
+  return typeof own === "string" ? own : "";
+}
 /** Whose session a member's tool call is (T376, the refused event's `who`): the asker; an agy member or a slot by name;
  *  else the team folder its cwd is in (<team>/<name>/…); else its folder's name. */
 export function whoseSession(cwd = "", env = process.env, team = TEAM) {
@@ -2111,9 +2434,11 @@ async function main() {
     return;
   }
   // the intake's reports, every session's and its sub-agents' (T817, members too since T877); a call it fails on is
-  // refused when it names the state folder, and is never a crash that skips the rules below
+  // refused when it names the state folder, and is never a crash that skips the rules below. A command with a folder of
+  // its own is asked from there and nowhere else (T883); the rules below keep the session's
   let reads = false;
-  try { reads = readsFeedback(String(input.tool_name ?? ""), t, input.cwd); } catch { reads = /state\/+ringmaster(?![\w-])|ringmaster\/+feedback(?![\w-])/.test(JSON.stringify(t)); }
+  const own = ownFolder(input);
+  try { reads = own ? readsFeedbackFrom("Bash", t, own, input.cwd) : readsFeedback(String(input.tool_name ?? ""), t, input.cwd); } catch { reads = /state\/+ringmaster(?![\w-])|ringmaster\/+feedback(?![\w-])/.test(JSON.stringify(t)); }
   if (reads) return deny("feedback-read", FEEDBACK_READ);
   if (input.tool_name === "AskUserQuestion" && isPm) return deny("ask-in-terminal", ASK_ON_BOARD);
   if (input.tool_name === "SendMessage" && isPm && t.notify_when_idle) {

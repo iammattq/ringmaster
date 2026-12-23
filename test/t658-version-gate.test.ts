@@ -85,6 +85,7 @@ describe("a round of the landing queue with v1 untagged", () => {
   it("leaves the v2 card out of the batch; the v1 card and the unplanned card land; then, v1 tagged, the v2 card lands", async () => {
     const v1 = card(`v1-${n}`, "T1"), v2 = card(`v2-${n}`, "T2"), free = card(`free-${n}`, "T3");
     plan([{ version: "v1.0.0", items: ["T1"], status: "planned" }, { version: "v2.0.0", items: ["T2"], status: "planned" }]);
+    fs.writeFileSync(repo + "/.ringmaster/taken.json", JSON.stringify([{ id: "T3" }])); // unplanned, but a card the board knows (T884)
     queue([v2, v1, free]);
     const checked: string[] = [], said: string[] = [];
     let landed: string[] = [];

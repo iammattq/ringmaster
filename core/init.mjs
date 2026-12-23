@@ -58,6 +58,8 @@ if (!(m.projects ?? []).includes(project)) { m.projects = [...(m.projects ?? [])
 let hook = "";
 try { const pp = await import("./pre-push.mjs"), note = pp.installNote(pp.install(project)); hook = `  push check installed (git's pre-push hook${note ? `, ${note}` : ""})`; }
 catch (e) { hook = `  WARNING: the push check wasn't installed (${String(e.message).split("\n")[0]})`; }
+// a Knowledge rule's words change only by an approved question (T886): a pre-commit hook in the data folder's repo
+try { (await import("./rule-guard.mjs")).install(project); } catch (e) { hook += `\n  WARNING: the rule check wasn't installed (${String(e.message).split("\n")[0]})`; }
 console.log(made.length ? `ringmaster init: ${project}\n${made.map(f => `  added ${f}`).join("\n")}` : `ringmaster init: ${project} is set up already`);
 console.log(`  registered with ${MACHINE_FILE}`);
 console.log(hook);

@@ -35,6 +35,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { marked, memo } from "../memo.mjs";
+import { refStamp } from "../ref-stamp.mjs";
 import { taskIds } from "../stats.mjs";
 import { stateFor } from "../paths.mjs";
 import { openItems } from "../queue-lib.mjs";
@@ -43,7 +45,7 @@ import { REQUIRED } from "../publish.mjs";
 
 export const STAGES = ["queued", "briefed", "building", "review", "checks", "you", "landing", "merged"];
 const CODE = String.raw`[A-Z]{1,4}\d+[a-z]?`;
-const word = (code) => new RegExp(String.raw`(^|[^A-Za-z0-9])${code}(?![A-Za-z0-9])`);
+const word = memo(code => new RegExp(String.raw`(^|[^A-Za-z0-9])${code}(?![A-Za-z0-9])`));
 const notTask = (id) => /^(D|F|Q)\d+$/.test(id);
 
 /** Whether a decide or look item names `code` (For you): in its id or title, or its branch carries it
@@ -73,10 +75,10 @@ export function byCode(list) {
 }
 
 /** The task codes in a line's final parenthetical: "Fix: … pinned to levain's T80 (T70, D358)" → [T70]; none without one. */
-export function finalCodes(line) {
-  const m = /\(([^()]*)\)[\s.]*$/.exec(String(line ?? ""));
+export const finalCodes = memo(line => {
+  const m = /\(([^()]*)\)[\s.]*$/.exec(line);
   return m ? taskIds(m[1]) : [];
-}
+});
 
 /** Marks the taken cards `codes` names finished (`finished: {by, at}`, T114): `ringmaster merge` and `ringmaster done`
  *  write it, and progression reads it. A card is named by its id or its real code (cardCode, T581: one taken under a
@@ -106,13 +108,13 @@ export function briefCodes(file, text) {
 }
 
 /** The codes a line starts with: "T23 · T29: the dialog" → [T23, T29]; "T31 PM vitals" → [T31]. */
-export function leadingCodes(text) {
+const LEAD = new RegExp(String.raw`^(?:\s*(?:[·,+&/]|and)?\s*)(${CODE})(?![A-Za-z0-9])`);
+export const leadingCodes = memo(text => {
   const out = [];
-  const re = new RegExp(String.raw`^(?:\s*(?:[·,+&/]|and)?\s*)(${CODE})(?![A-Za-z0-9])`);
-  let rest = String(text ?? "");
-  for (let m = re.exec(rest); m; m = re.exec(rest)) { out.push(m[1]); rest = rest.slice(m[0].length); }
+  let rest = text;
+  for (let m = LEAD.exec(rest); m; m = LEAD.exec(rest)) { out.push(m[1]); rest = rest.slice(m[0].length); }
   return out;
-}
+});
 
 // One inbox can cover many successive cards. Only done creates a handoff.
 // A conflict temporarily suspends it. An ordinary send-back ends it, even
@@ -459,10 +461,11 @@ function reviewsIn(dir) {
   };
 }
 
-/** A branch's head commit in repo `root`, or null when it's gone. */
-const headIn = (root) => (branch) => {
-  try { return execFileSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch { return null; }
-};
+/** A branch's head commit in repo `root`, or null when it's gone. Git is asked again only once the branch moved (T880). */
+const headOf = marked(), aheadOf = marked();
+const headIn = (root) => (branch) => headOf(`${root} ${branch}`, refStamp(root, [branch]), () => {
+  try { return execFileSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined; } catch {}
+}) ?? null;
 
 /** The branches of repo `root`, read once however many cards ask, and each one's newest commit of its own not on the
  *  project's main branch, main or master ({ text, at }, merges left out; null for none, or no such branch) (T852). */
@@ -470,13 +473,13 @@ const branchesIn = (root) => { let all; return () => (all ??= readBranches(root)
 const readBranches = (root) => {
   try { return execFileSync("git", ["-C", root, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").filter(Boolean); } catch { return []; }
 };
-const aheadIn = (root) => { let main; return (branch) => {
+const aheadIn = (root) => { let main; return (branch) => aheadOf(`${root} ${branch}`, refStamp(root, [branch]), () => {
   main ??= ["main", "master"].find(headIn(root)) ?? "main";
   try {
     const l = execFileSync("git", ["-C", root, "log", "-1", "--no-merges", "--format=%cI%x09%s", `refs/heads/${main}..refs/heads/${branch}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     return l ? { text: l.slice(l.indexOf("\t") + 1), at: new Date(l.slice(0, l.indexOf("\t"))).toISOString() } : null;
-  } catch { return null; }
-}; };
+  } catch {}
+}) ?? null; };
 
 /** Progression for a project: `p` from projectPaths, its board, queue, next and taken as read, and git (gitFor); its
  *  PRs, recorded reviews and earlier members' branches from its state folder's prs.json (core/pr.mjs), reviewed.json

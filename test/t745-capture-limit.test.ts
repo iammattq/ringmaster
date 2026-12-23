@@ -36,13 +36,59 @@ describe("T745 picture limits", () => {
   }
   const advice = "keep the frames the brief or the send-back names and delete the rest, then publish; a higher limit is the designer's";
 
-  it.each([24, 8])("refuses 30 synced pictures with a limit of %i", (limit) => {
+  const times = () => JSON.parse(fs.readFileSync(h.paths().dir + "/state/heavy-times.jsonl", "utf8").trim().split("\n").at(-1)!);
+  const names = (from: number, to: number, folder = "frames") =>
+    Array.from({ length: to - from + 1 }, (_, i) => `${folder}/sub/${from + i}.PNG`).join(", ");
+
+  it.each([24, 8])("keeps 30 synced pictures over a limit of %i and exits 0, naming those past it (T774)", (limit) => {
     if (limit === 8) back();
-    const r = capture(30);
-    expect(fs.existsSync(h.paths().laptop + "/frames/sub/30.PNG")).toBe(true);
-    expect(r.code).toBe(1);
-    expect(r.err).toContain(`30 of ${limit} pictures: ${advice}`);
-    console.log(r.err.trim());
+    const result = h.paths().dir + "/result.json";
+    const r = capture(30, "frames", { HEAVY_RESULT: result });
+    for (let i = 1; i <= 30; i++) expect(fs.existsSync(h.paths().laptop + `/frames/sub/${i}.PNG`)).toBe(true);
+    expect(r.code).toBe(0);
+    const over = 30 - limit;
+    const line = r.err.split("\n").find(l => l.includes("over the limit"))!;
+    expect(line).toContain(`30 of ${limit} pictures: ${over} over the limit of ${limit}.`);
+    expect(line).toContain(`: ${names(limit + 1, 30)}. The capture passed: don't run it again`);
+    expect(r.out).toMatch(new RegExp(`\\(exit 0\\).*; 30 of ${limit} pictures, ${over} over the limit`));
+    expect(times()).toMatchObject({ code: 0, card: "T745", warning: `30 of ${limit} pictures, ${over} over the limit` });
+    expect(JSON.parse(fs.readFileSync(result, "utf8"))).toMatchObject({ ran: true, code: 0, filesReturned: true });
+    console.log(line);
+  });
+
+  it("keeps a failed capture's own exit code, with or without pictures over the limit (T774)", () => {
+    const run = (script: string) => h.heavy(["frames", "--kind", "capture", "--out", "frames", "bash", "-c", script], { HEAVY_BRANCH: branch });
+    const none = run("exit 1");
+    expect(none.code).toBe(1);
+    expect(none.err).not.toContain("over the limit");
+    expect(times().warning).toBeUndefined();
+    const some = run("mkdir -p frames && touch frames/{1..25}.png; exit 3");
+    expect(some.code).toBe(3);
+    expect(some.err).toContain("25 of 24 pictures");
+    expect(some.err).not.toContain("The capture passed");
+    expect(times()).toMatchObject({ code: 3, warning: "25 of 24 pictures, 1 over the limit" });
+  });
+
+  it("names the newest pictures past a round's limit, a frame taken again as such (T774)", () => {
+    expect(capture(23).err).not.toContain("over the limit");
+    const r = h.heavy(["frames", "--kind", "capture", "--out", "frames", "bash", "-c",
+      "echo new > frames/sub/1.PNG; echo new > frames/sub/30.PNG"], { HEAVY_BRANCH: branch });
+    expect(r.err).toContain("25 of 24 pictures");
+    expect(r.err).toContain(": frames/sub/30.PNG. The capture passed");
+    const again = h.heavy(["frames", "--kind", "capture", "--out", "frames", "bash", "-c",
+      "echo newer > frames/sub/2.PNG"], { HEAVY_BRANCH: branch });
+    expect(again.err).toMatch(/leave them out .*: frames\/sub\/30\.PNG\. Taken again, so counted again: frames\/sub\/2\.PNG\. The capture passed/);
+    expect(again.code).toBe(0);
+  });
+
+  it("never says to leave out a frame when a whole round is only taken again (T774)", () => {
+    capture(24);
+    const r = h.heavy(["frames", "--kind", "capture", "--out", "frames", "bash", "-c",
+      "for i in {1..24}; do echo new > frames/sub/$i.PNG; done"], { HEAVY_BRANCH: branch });
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("48 of 24 pictures");
+    expect(r.err).not.toContain("leave them out");
+    expect(r.err).toContain(`Taken again, so counted again: ${names(1, 24)}.`);
   });
 
   it("refuses a 30-picture publish before replacing a preview", () => {
@@ -103,7 +149,9 @@ describe("T745 picture limits", () => {
     const env = { HEAVY_BRANCH: "main" };
     const r = capture(25, "first", env);
     expect(r.out).toContain("no card found: default limit");
-    expect(r.code).toBe(1);
+    expect(r.err).toContain(`25 of 24 pictures: 1 over the limit of 24.`);
+    expect(r.err).toContain(`: ${names(25, 25, "first")}. The capture passed`);
+    expect(r.code).toBe(0);
     expect(capture(24, "next", env).code).toBe(0);
   });
 
@@ -209,7 +257,7 @@ describe("T745 picture limits", () => {
   });
 
   it("drops pruned pictures from the round even on a job with no new frames", () => {
-    expect(capture(25).code).toBe(1);
+    expect(capture(25).err).toContain("25 of 24 pictures");
     const folder = h.paths().laptop + "/frames/sub/";
     fs.unlinkSync(folder + "24.PNG");
     fs.unlinkSync(folder + "25.PNG");

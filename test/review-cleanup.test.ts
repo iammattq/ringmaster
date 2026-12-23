@@ -93,7 +93,8 @@ describe("(2) a rebase notice is checked again when delivered", () => {
     seenNothing(tree);
     const shown = hook(tree, { hook_event_name: "PostToolUse" });
     expect(shown.hookSpecificOutput.additionalContext).toContain("From the harness: main moved: T88");
-    // a second notice (main moved again), then the member rebases before seeing it
+    // a second notice (a new head that still conflicts, T775), then the member rebases before seeing it
+    commit(tree, "more.txt", "x", "T118 more");
     write(`${state}/member-notes/eng1.json`, { session: "s1", n: lines(data("inbox/eng1.jsonl")).length });
     commit(repo, "app.txt", "ONE!\ntwo\nthree\n", "T89");
     expect(mod("notices", "console.log(m.watchMain().length)")).toBe("1");

@@ -4,7 +4,7 @@ import { createContext, useContext } from 'react';
 import type { BoardState, Idea, IdeaOpen } from '../../../../core/types';
 import type { useBoardModel } from '../../model';
 
-export type ShapeView = 'idea' | 'project' | 'metrics';
+export type ShapeView = 'idea' | 'project' | 'market' | 'metrics';
 export interface ShapeValue {
   state: BoardState
   m: ReturnType<typeof useBoardModel>

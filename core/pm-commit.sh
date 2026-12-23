@@ -23,6 +23,9 @@ git read-tree "$base"
 git update-index --add -- "$@"
 tree=$(git write-tree)
 if [ "$tree" = "$(git rev-parse "$base^{tree}")" ]; then echo "nothing to commit"; rm -f "$GIT_INDEX_FILE"; exit 0; fi
+# T886: a rule's words in a Knowledge document change only by a question the designer approved; git's own hook never runs
+# here (no git commit), so the same check is asked of the tree
+RINGMASTER_PROJECT="$project" node "$here/rule-guard.mjs" tree "$base" "$tree" || { rm -f "$GIT_INDEX_FILE"; exit 1; }
 c=$(printf '%s\n%s' "$msg" "${trailer:+$'\n'$trailer$'\n'}" | git commit-tree "$tree" -p "$base")
 rm -f "$GIT_INDEX_FILE"; unset GIT_INDEX_FILE
 git push -q origin "$c:refs/heads/main"

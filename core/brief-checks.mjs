@@ -19,6 +19,11 @@
 //     "2px") that isn't in the designer's own words (a quote in Target:, or a `Designer:` line) is a bar nobody asked
 //     for: in another project's T251 one cost two review rounds and 36 minutes, and no change reached the designer's ears.
 //
+// And two warnings from `ringmaster new-task` only (T770), never refusals and not for an S card:
+//   - more than 5 numbered steps: split the card.
+//   - a port or removal whose brief doesn't say to run the touched tests after each step: another project's T652 tested
+//     only at the end and lost about 2 hours.
+//
 //   node core/brief-checks.mjs dryall <brief file>   prints the refusal and exits 1 when the brief lacks the dry run
 //   node core/brief-checks.mjs small <brief file>    prints the refusal and exits 1 when an S brief asks for a suite
 //   node core/brief-checks.mjs judged <brief file>   prints the warning and exits 1 when a judged brief sets a number
@@ -222,6 +227,66 @@ export function judgedProblem(text) {
   if (!extra.length) return null;
   const what = by === "ear" ? "every option plays" : "every option shows";
   return `it's judged by ${by} (its Judged: line) and its Done = sets ${extra.map(n => `"${n}"`).join(", ")}, a number the designer never gave (no quote in Target: or Designer: line has it). The designer is the instrument: Done = "the page is published, the PM opened it, and ${what}", or quote the designer's words that give the number.`;
+}
+
+/** The most steps a brief has before new-task suggests a split (T770). */
+export const MAX_STEPS = 5;
+
+/** The line a port or removal brief has with its Steps (T770); the template and playbook/pm/team.md quote it. */
+export const STEP_TEST_LINE = "After each step, run the touched tests and note the red count (failing files) beside the step before's.";
+
+const aboveSettled = (text) => String(text ?? "").split(/^(?:\*\*)?Settled:/m)[0];
+const STEPS_HEAD = /^(?:#+ *)?\**Steps\**(?:\s*[:(,\d—–-]|\s*$)/;
+
+/** A brief's section, from the line `head` matches to the next heading (a ### inside it is a part of it) or field. Only the brief's own fields end it: a
+ *  line like "After each step: …" doesn't. "" when it has none. */
+function section(text, head) {
+  const lines = aboveSettled(text).split("\n");
+  const i = lines.findIndex(l => head.test(l));
+  if (i < 0) return "";
+  const n = lines.slice(i + 1).findIndex(l => /^##?\s/.test(l) || STEPS_HEAD.test(l)
+    || /^(?:\*\*)?(?:Target|Base|Build|Captures|Touches|Not this|Not|Not in scope|Where|Done|Stop if|Report|Codex|Typecheck|Dry run|Judged|Designer|Watch|Concepts)\b[^\n]{0,3}[:=]/.test(l));
+  return lines.slice(i, n < 0 ? undefined : i + 1 + n).join("\n");
+}
+
+/** How many steps a brief has: the numbered lines of its Steps section (an indented one is a sub-step), or the "1. …;
+ *  2. …" run on the Steps line itself. "3–N." and "N+1." count as one step each. */
+export function stepsIn(text) {
+  const [head = "", ...rest] = section(text, STEPS_HEAD).split("\n");
+  let inline = 0;
+  for (let at = 0, m; (m = new RegExp(`\\s${inline + 1}[.)]\\s`).exec(head.slice(at))); at += m.index + m[0].length - 1) inline++;
+  return inline + rest.filter(l => /^\**(?:\d+|N)(?:[–-](?:\d+|N)|\+\d+)?[.)]\**\s/.test(l)).length;
+}
+
+/** The warning for a brief with more than MAX_STEPS steps (T770), naming the count. null if fine. */
+export function stepsProblem(text) {
+  const n = stepsIn(text);
+  return n > MAX_STEPS ? `it has ${n} steps, more than ${MAX_STEPS}: consider a split into two cards.` : null;
+}
+
+/** Whether a brief's job is a port, move, removal, deletion or replacement: its title or a
+ *  Target sentence, bullet or quote opens with the verb ("Remove the old …"), its title names the job ("Old board:
+ *  removal"), or its Target says what is ported or removed ("the tests are ported to …"). The words alone don't count:
+ *  "every move of main" and "cards move along their lanes" are ordinary briefs. */
+export function isPort(text) {
+  const title = /^# .*$/m.exec(aboveSettled(text))?.[0] ?? "";
+  if (/(?:^# (?:[\w-]+:\s*)?|:\s+|\b(?:and|then)\s+)(?:port|move|remove|delete|replace)s?\s+\w|\b(?:porting|removing|removal|deleting|deletion|replacing|replacement)\b/i.test(title)) return true;
+  const target = section(text, /^(?:\*\*)?Target:/).replace(/^\**Target:\**\s*/, "");
+  return /(?:^\s*(?:[-*]\s+|\d+[.)]\s+)?|[.!?]["”)]?\s+|["“])(?:please )?(?:port|move|remove|delete|replace)s?\s+\w/im.test(target)
+    || /(?<!\b(?:nothing|none|no \w+) )\b(?:is|are|be) (?:ported|removed|deleted|replaced)\b/i.test(target);
+}
+
+/** Whether a brief says to run tests after each step: one sentence with both, outside a <placeholder>. "Typecheck after
+ *  each step" and "commit after each step; tests at the end" don't. */
+export function testsEachStep(text) {
+  return aboveSettled(text).replace(/<[^<>]*>/g, "").split(/\n|;|[.!?]\s/).some(s => /\btest(?:s|ed)?\b/i.test(s)
+    && /\b(?:each|every|per)[ -]step\b|\b(?:after|at the end of) (?:each|every)\b|\beach (?:ends )?with\b/i.test(s));
+}
+
+/** The warning for a port or removal brief with no per-step test line (T770), naming the line to add. null if fine. */
+export function portProblem(text) {
+  if (!isPort(text) || testsEachStep(text)) return null;
+  return `it's a port or removal and doesn't say to test after each step. Add this line with its Steps:\n${STEP_TEST_LINE}\nand under Stop if: "the red count jumps after a step".`;
 }
 
 if (isMain(import.meta.url)) {

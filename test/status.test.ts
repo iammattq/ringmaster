@@ -131,13 +131,13 @@ describe("every reader of a row's tree takes both forms", () => {
       expect(board().people.find((p: { who: string }) => p.who === "eng1").tree).toBe("../proj-team/eng1");
     }, 60_000);
 
-    it(`the board's pulse reads the member's git and keys it by the row's own tree (${form})`, () => {
+    it(`the board's pulse reads the member's git and keys it by the row's own tree (${form})`, async () => {
       const t = worktree("eng1", "feature/e");
       const row = forms(t)[which][1];
       put(data("team-status.json"), { people: [{ who: "eng1", tree: row }] });
       const was = process.cwd();
       process.chdir(deep());
-      try { expect(pulse(projectPaths(repo)).trees[row]).toMatchObject({ branch: "feature/e" }); } finally { process.chdir(was); }
+      try { expect((await pulse(projectPaths(repo))).trees[row]).toMatchObject({ branch: "feature/e" }); } finally { process.chdir(was); }
     });
 
     it(`permission, notices and the pool's stale rows find the member's worktree (${form}; resolved against this process's project)`, () => {

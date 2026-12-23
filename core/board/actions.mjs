@@ -31,6 +31,7 @@ import { sendNote, stopMember, wakeNotes } from "../card-note.mjs";
 import { archiveStudy, noteOf, previewUrl, studyDecided, studyRound } from "../previews.mjs";
 import { readState, studiesOf } from "./state.mjs";
 import { cardCode } from "./progress.mjs";
+import { act as feedbackAct, actionIn, cardPress, isHeld, refused, reportOf } from "./feedback.mjs";
 import { cardCode as ledgerCardCode, featureOf, record } from "../ledger.mjs";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
@@ -515,15 +516,16 @@ export const endsPair = (text) => /^needs work(?::|$)/i.test(String(text ?? "").
 /**
  * Needs work on a paired look ends the pair (T325, the designer: "the decide shouldn't be asked"): the decide the look is
  * `for` comes off the queue with the look's answer, withdrawn (core/withdraw.mjs), not answered. `given` is the batch
- * being written; a decide answered in it, already answered, or gone is left alone. Returns null, or what to write: the
- * queue without the decide, the decide and its item, the look that ended it, and the why for the PM's log.
+ * being written; a decide answered in it, already answered, or gone is left alone, and so is a feedback report's (T821):
+ * only the designer's own answer takes that off. Returns null, or what to write: the queue without the decide, the decide
+ * and its item, the look that ended it, and the why for the PM's log.
  */
 export function pairEnd(q, answers, given) {
   for (const { id, text } of given) {
     if (!endsPair(text)) continue;
     const look = (q.look ?? []).find(l => l.id === id);
     const d = look?.for;
-    if (!d || given.some(x => x.id === d)) continue;
+    if (!d || given.some(x => x.id === d) || (q.decide ?? []).some(x => x.id === d && x.feedback)) continue;
     try {
       const r = withdraw(q, answers, d);
       if (r.kind === "decide") return { queue: r.queue, id: d, item: r.item, look: id, why: `the look ${id} needs work` };
@@ -740,10 +742,12 @@ export const cardRevs = (decides, cards) => Object.fromEntries((Array.isArray(de
 function saveAnswers(root, p, a, designer, reached) {
   const refuse = (error, reason) => ({ error, reason });
   const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
+  // a held report's item (T819) takes no answer: apply() turns its button into the action, one at a time
   switch (a?.kind) {
     case "answer": {
       const q = readJson(p.queue, {});
       if (!onQueue(q, a.id)) return refuse(`${a.id} isn't on the queue`, "item is no longer on the queue");
+      if (isHeld(root, q, a.id)) return refuse("Press one of the item's buttons", "a held report takes no answer");
       const words = String(a.text ?? "").trim();
       const long = tooLong("This answer", words, MAX.answer);
       if (long) return refuse(long, "answer too long");
@@ -751,14 +755,21 @@ function saveAnswers(root, p, a, designer, reached) {
       if (im.error) return refuse(im.error, "invalid answer images");
       const text = noImagesLine(words);
       if (!text && im.images.length) return refuse("Images go with an answer: say what you see, or pick one", "images without an answer");
+      const report = cardPress(root, p, q, a.id, text, { designer });
+      if (report?.error) return refuse(report.error, "the report can't be made a card");
+      // a report's card (T821) is made before the answer is saved: one that fails leaves the question open on the
+      // designer's list, to press again, never answered with no card
+      const card = report?.make();
       const answers = readJson(p.answers, {});
       if (text) answers[a.id] = text; else delete answers[a.id];
       writeJson(p.answers, answers);
       reached("answer saved");
       writeAnswerImages(p, answers, [[a.id, im.images]]);
       reached("images saved");
+      // the card's line rings first, so the PM reads the answer with the card there
+      const queued = card ? [{ kind: "next", text: card.text, id: card.id }] : [];
       // a member's permission prompt is answered by its own hook (core/permission.mjs), not the PM: no ring
-      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true, ...pressed(q, a.id, text, p, a.rev) } : {}) });
+      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, ...queued, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true, ...pressed(q, a.id, text, p, a.rev) } : {}) });
       return { q, given: [[a.id, text]] };
     }
     case "answers": {
@@ -770,6 +781,7 @@ function saveAnswers(root, p, a, designer, reached) {
       for (const x of raw) {
         const id = String(x?.id ?? ""), words = String(x?.text ?? "").trim();
         if (!onQueue(q, id)) return refuse(`${id} isn't on the queue`, "item is no longer on the queue");
+        if (isHeld(root, q, id)) return refuse("Answer a held report on its own", "a held report takes no answer");
         if (!words) return refuse(`an empty answer for ${id}`, "empty answer");
         const long = tooLong(`The answer for ${id}`, words, MAX.answer);
         if (long) return refuse(long, "answer too long");
@@ -778,6 +790,9 @@ function saveAnswers(root, p, a, designer, reached) {
         if (im.error) return refuse(im.error, "invalid answer images");
         const text = noImagesLine(words);
         if (!text) return refuse(`an empty answer for ${id}`, "empty answer");
+        // the words as they are saved, their Images line gone
+        const report = cardPress(root, p, q, id, text, { designer });
+        if (report) return refuse(report.error ?? `Answer ${id} on its own`, "a report's decide is answered alone");
         given.push({ id, text, images: im.images, rev: x?.rev });
       }
       if (new Set(given.map(x => x.id)).size < given.length) return refuse("an item answered twice", "an item answered twice");
@@ -845,12 +860,30 @@ function parkIdea(p, ids, a, option = false) {
   return "";
 }
 
+/** A feedback report's action. Send to Discovery's new idea (T821) is answered as any brainstorm the designer starts: by the
+ *  asker, else the PM. A parked idea takes no more reports: nobody would see them there. */
+const onReport = (root, p, a, designer) => feedbackAct(root, p, a, {
+  designer, open: (id) => ideaState(p, id)?.state === "active",
+  began: (q) => toAnswer(p, { kind: "question", id: q.id, text: q.text, brainstorm: true }, { id: q.id, thread: q.id, text: asks(q), images: [], brainstorm: true }),
+});
+
 /** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. `designer`: the action came
  *  from the board page in the designer's browser (T566: the server saw its live socket's key); only then does a task
  *  carry a model, and an answer's bell line say `designer: true` (T763: the security check's named reviewer needs it). */
 export function apply(root, a, { designer = false } = {}) {
   const p = projectPaths(root);
-  if (a?.kind === "answer" || a?.kind === "answers") return press(root, p, a, designer);
+  if (a?.kind === "answer" || a?.kind === "answers") {
+    // a held report's item (T819): its button is the action itself, never an answer left for the PM
+    const q = a.kind === "answer" ? readJson(p.queue, {}) : null;
+    if (a.kind === "answer" && isHeld(root, q, a.id)) {
+      const no = refused(root, designer);
+      if (no) return no;
+      const does = actionIn(a.text), id = reportOf(q, a.id);
+      if (!id) return "This item isn't its report's any more: look again";
+      return does ? onReport(root, p, { id, ...does }, designer) : "Press one of the item's buttons; only In my words takes a note";
+    }
+    return press(root, p, a, designer);
+  }
   const { ids } = numberAll(p); // every To do and Queued line has its id before one is named
   switch (a?.kind) {
     case "todo": {
@@ -1089,6 +1122,8 @@ export function apply(root, a, { designer = false } = {}) {
       }
       return "";
     }
+    // a feedback report's actions (T819, feedback.mjs): the designer's alone; no bell but a new idea's
+    case "feedback": return onReport(root, p, a, designer);
     // a Your work card was face up a second, or opened (T252): no bell, the PM isn't told
     case "viewed": return markViewed(p, a.ids);
     case "desktop-notify": {

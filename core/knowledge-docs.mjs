@@ -36,6 +36,15 @@
 //            One whose card landed before it could be written (not answered yet, or the write failed) is kept as
 //            `landed`, and any later merge writes it
 // The status is never in the file: a line's labels are still only the four below. landRules is the one writer here.
+//
+// A rule's words changed any other way are refused (T886): a branch's by `ringmaster merge` (branchRules), a commit's by
+// git's pre-commit hook in the data folder's repo and by `ringmaster commit` (core/rule-guard.mjs). Only a rule's words
+// count (its end date too), by its name: its From, Used, In and Study, a group's note, the intro and every other section
+// may change, and so may a new rule or document be added. A rule that is gone (renamed, or its document deleted) counts
+// as changed, else a rename would get round it; one moved whole into another document doesn't. What passes: wording the
+// designer approved, while its change is kept and, once written, from the state folder's rule-live.json
+// ({ "<doc>/<rule>": { digest, decision } }, the last wording landRules wrote and the committed words it is for), as the
+// document may be committed later.
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -127,7 +136,7 @@ function ruleOf(text, group) {
     problems.push(`has "${s}" in ${label}:, which isn't a decision's ID`);
     return null;
   }).filter(Boolean);
-  const ends = /^\*\*Ends (\d{4}-\d{2}-\d{2})\.?\*\*\s*/.exec(words.trim());
+  const ends = /^\*\*Ends\s+(\d{4}-\d{2}-\d{2})\.?\*\*\s*/.exec(words.trim());
   const rule = {
     name: m[1], group, text: words.trim().slice(ends?.[0].length ?? 0), ends: ends?.[1] ?? "", study: fields.Study ?? "",
     from: decisions("From"), used: decisions("Used"), in: "In" in fields ? commas(fields.In) : [],
@@ -140,8 +149,9 @@ function ruleOf(text, group) {
   return { rule, problems };
 }
 
-/** A document's text, split. `slug` names it when it has no title. Returns a KnowledgeDoc; never throws. */
-export function parseDoc(text, slug = "") {
+/** A document's text, split. `slug` names it when it has no title. Returns a KnowledgeDoc; never throws. `loose`: one that
+ *  doesn't fit still gives the rules that can be read in it (for a comparison, never to show). */
+export function parseDoc(text, slug = "", { loose = false } = {}) {
   const problems = [], at = (n, why) => problems.push(`line ${n} ${why}`);
   const lines = String(text ?? "").replace(/^\uFEFF/, "").replace(/\r/g, "").split("\n").map((t, i) => ({ n: i + 1, text: t }));
   for (const l of lines) if (l.text.includes("<!--")) at(l.n, "has an HTML comment, which would be read as text");
@@ -203,7 +213,7 @@ export function parseDoc(text, slug = "") {
     return m ? { path: m[1], text: m[2] } : { path: "", text: b.text };
   });
   const doc = { slug, subject: subject || slug, draft: head.slice(title + 1).some(l => /^[*_>\s]*draft\b/i.test(l.text)), intro, error: problems.join("; "), groups, rules, open, sources };
-  return doc.error ? { ...doc, groups: [], rules: [], open: [], sources: [] } : doc;
+  return doc.error && !loose ? { ...doc, groups: [], rules: [], open: [], sources: [] } : doc;
 }
 
 /** A plain file's text, checked and read through one open file, so a link put in its place meanwhile isn't followed.
@@ -257,6 +267,13 @@ const changesFile = (p) => path.join(p.data, "rule-changes.json");
  *  digest and its question's as they were asked, and what the landings mark on it (landRules). In the state folder, so an
  *  edit of rule-changes.json, which may be in the project's repo, is seen for one (stateOf) and marks nothing. */
 const askedFile = (p) => path.join(stateFor(p.name), "rule-asked.json");
+/** What an approval written there is for: these words of this rule becoming those, in this project. */
+const liveDigest = (p, ...parts) => digestOf(fs.realpathSync(p.project), ...parts);
+/** The wording landRules last wrote of each rule (T886), in the state folder too: { "<doc>/<rule>": { digest, decision } },
+ *  `digest` also of the words its repo's HEAD had then, so it approves nothing for another rule of that name later. Any
+ *  program can write that folder, so it approves nothing by itself: `decision` must be a question the designer approved
+ *  on the board (liveUnproven, T891). */
+const liveFile = (p) => path.join(stateFor(p.name), "rule-live.json");
 const digestOf = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 /** A change's digest: all that ask kept of it. */
 const askedDigest = ({ doc, id, wording, was, asked, codes, branch, head, supersedes }) => digestOf(doc, id, wording, was, asked, codes, branch, head, supersedes);
@@ -353,6 +370,30 @@ function unapproved(p, b) {
   return says(b.option) ? "" : `the designer pressed "${oneLine(b.option)}"`;
 }
 
+/** The designer's answer to question `id`, on the queue (`item`) or off it with ledger line `e`: { answer, press, unread, why }.
+ *  `why`: what keeps it from approving, "" when it does: the newest press since `since` must be a yes (unapproved), and
+ *  the queue or the ledger must have the same. `unread`: the board's answers can't be read whole. */
+function approval(p, id, { item, e, since = -Infinity }, { answers, pressed }) {
+  const answer = String((item ? answers?.[id] : e.answer) ?? "").trim();
+  let press = null, unread = "";
+  try { press = pressed().filter(b => b.id === id && b.at >= since).reduce((a, b) => (!a || b.at >= a.at ? b : a), null); }
+  catch (err) { unread = `the board's answers can't be read whole (${err.message})`; }
+  const why = unread || unapproved(p, press) || (item && answer !== press.text ? "the answer on the queue isn't the one last pressed on the board" : "")
+    || (!item && !says(answer) ? `the ledger has its answer as "${oneLine(answer).slice(0, 120)}"` : "");
+  return { answer, press, unread, why };
+}
+
+/** Why `decision`, the one rule-live.json names for words a merge wrote, doesn't stand behind them; "" when it does: a
+ *  question the designer approved on the board (approval), on the queue or in the ledger. One superseded since still
+ *  counts: its words were live by then, and what replaces it writes its own. As with a kept change, the board's records
+ *  don't hold the words themselves, so an entry written by hand that names a real approval of something else passes. */
+function liveUnproven(p, decision, at) {
+  const item = [].concat(at.queue?.decide ?? []).find(d => d?.id === decision);
+  const e = item ? null : at.ledger().filter(x => x.id === decision).pop();
+  if (!decision || (!item && (!e || e.look))) return "it is no question on the queue or in the ledger";
+  return approval(p, decision, { item, e }, at).why;
+}
+
 /** Where kept change `c`'s question stands: { state, answer, why, no, altered, unread }. "asked": on the queue with no
  *  approval; "decided": approved, on the queue (a merge waits there until it lands) or in the ledger; "": withdrawn,
  *  turned down, superseded or cleared on an answer that approves nothing. Approved is the newest answer on the board since
@@ -360,7 +401,8 @@ function unapproved(p, b) {
  *  gives `ringmaster answer` never are. As for the security review, a line written into the bell by hand isn't caught.
  *  `no`: a plain no. `altered`: the kept change isn't the one the question was asked with, so nothing approves it.
  *  `unread`: the board's answers can't be read whole, so a later no can't be ruled out: "asked" until they can. */
-function stateOf(p, c, { queue, answers, ledger, asked, pressed }) {
+function stateOf(p, c, at) {
+  const { queue, ledger, asked } = at;
   const over = { state: "", answer: "" };
   const item = [].concat(queue?.decide ?? []).find(d => d?.id === c.decision);
   const e = item ? null : ledger().filter(x => x.id === c.decision).pop();
@@ -370,25 +412,23 @@ function stateOf(p, c, { queue, answers, ledger, asked, pressed }) {
   // the id is on another question now
   if (!c.asked || (item && item.asked !== c.asked)) return over;
   if (item && asked[c.decision].question !== questionDigest(item)) return altered("the question on the queue isn't as it was asked");
-  const answer = String((item ? answers?.[c.decision] : e.answer) ?? "").trim();
-  if (item && !answer) return { state: "asked", answer };
-  const since = Date.parse(c.asked);
-  let press = null, unread = "";
-  try { press = pressed().filter(b => b.id === c.decision && b.at >= since).reduce((a, b) => (!a || b.at >= a.at ? b : a), null); }
-  catch (err) { unread = `the board's answers can't be read whole (${err.message})`; }
+  if (item && !String(at.answers?.[c.decision] ?? "").trim()) return { state: "asked", answer: "" };
+  const { answer, press, unread, why } = approval(p, c.decision, { item, e, since: Date.parse(c.asked) }, at);
   if (unread && (item || says(answer))) return { state: "asked", answer, unread: true, why: unread };
-  const why = unread || unapproved(p, press) || (item && answer !== press.text ? "the answer on the queue isn't the one last pressed on the board" : "")
-    || (!item && !says(answer) ? `the ledger has its answer as "${oneLine(answer).slice(0, 120)}"` : "");
   if (!why) return { state: "decided", answer: press.text };
   return { state: item ? "asked" : "", answer, why, no: press?.designer === true && !!press.option && !says(press.option) };
+}
+/** What a question's standing is read from; the ledger and the board's answers once each, when first asked for. */
+function records(p) {
+  let entries, bell;
+  return { pressed: () => (bell ??= presses(p)), asked: readJson(askedFile(p), null) ?? {}, queue: readJson(path.join(p.data, "decisions.json"), {}), answers: readJson(path.join(p.data, "decisions-answers.json"), {}),
+    ledger: () => (entries ??= readLedger(path.join(p.data, "decided.md")).flatMap(s => s.entries)) };
 }
 /** Each kept change with where it stands ({ ...Change, decision, state, answer }). */
 function standing(p) {
   const kept = readChanges(p);
   if (!kept.length) return [];
-  let entries, bell;
-  const at = { pressed: () => (bell ??= presses(p)), asked: readJson(askedFile(p), null) ?? {}, queue: readJson(path.join(p.data, "decisions.json"), {}), answers: readJson(path.join(p.data, "decisions-answers.json"), {}),
-    ledger: () => (entries ??= readLedger(path.join(p.data, "decided.md")).flatMap(s => s.entries)) };
+  const at = records(p);
   const all = kept.map(c => ({ ...c, ...stateOf(p, c, at) }));
   // one replaced by a decided change to the same rule is over, whether or not the ledger says so yet
   return all.map(c => (all.some(x => x.state === "decided" && replaces(x, c)) ? { ...c, state: "", altered: false } : c));
@@ -443,6 +483,131 @@ export function keepChange(p, item, change) {
     if (r.error) throw new Error(r.error);
   }
 }
+
+/**
+ * What changed in the rules between two sets of documents ({ <slug>: its text, or null when it isn't there }, the same
+ * slugs in both): { words: [{ doc, id, was, now }], broken: [{ doc, error }] }. `now` is "" for a rule that is gone.
+ * `broken`: a document that could be read and no longer can, so none of its rules would be shown.
+ */
+export function rulesChanged(before, after) {
+  const read = (docs) => Object.fromEntries(Object.entries(docs).map(([slug, text]) => {
+    const doc = text == null ? null : parseDoc(text, slug, { loose: true }), rules = new Map();
+    // a name given twice: all its words count, so a second one can't hide a change to the first
+    for (const r of doc?.rules ?? []) rules.set(r.name, [...(rules.get(r.name) ?? []), oneLine(wordsOf(r))]);
+    return [slug, { there: !!doc, error: doc?.error ?? "", rules: new Map([...rules].map(([k, v]) => [k, v.join(" / ")])) }];
+  }));
+  const a = read(before), b = read(after), words = [], broken = [];
+  const moved = (from, id, was) => Object.entries(b).some(([slug, d]) => slug !== from && SLUG.test(slug) && !d.error && d.rules.get(id) === was && !a[slug]?.rules.has(id));
+  for (const [doc, { there, error, rules }] of Object.entries(a)) {
+    if (there && !error && b[doc]?.there && b[doc].error) broken.push({ doc, error: b[doc].error });
+    for (const [id, was] of rules) {
+      const now = b[doc]?.rules.get(id) ?? "";
+      if (now !== was && !(now === "" && moved(doc, id, was))) words.push({ doc, id, was, now });
+    }
+  }
+  return { words, broken };
+}
+
+/** Why project `p`'s documents can't go from `before` to `after` (rulesChanged's): a line for each rule whose words change
+ *  with no approved question for exactly those words, naming the rule and the question it needs; [] when they can. */
+export function ruleRefusals(p, before, after) {
+  const { words, broken } = rulesChanged(before, after);
+  const out = broken.map(b => `the document ${b.doc} couldn't be read after this (${b.error}), so none of its rules would be shown: fix it`);
+  if (!words.length) return out;
+  const kept = standing(p).filter(c => c.state), live = readJson(liveFile(p), null) ?? {};
+  for (const { doc, id, was, now } of words) {
+    const mine = kept.filter(c => c.doc === doc && c.id === id);
+    const wrote = now && live[`${doc}/${id}`]?.digest === liveDigest(p, doc, id, was, now) ? live[`${doc}/${id}`] : null;
+    const unproven = wrote && liveUnproven(p, wrote.decision, records(p));
+    if (now && (mine.some(c => c.state === "decided" && c.wording === now) || unproven === "")) continue;
+    const open = mine.at(-1);
+    const why = !open ? `no answered question changes it${unproven ? ` (the approval of ${oneLine(wrote.decision) || "no question"} kept for it doesn't count: ${unproven})` : ""}`
+      : open.state === "decided" ? `${open.decision} approved other words: "${open.wording}"`
+      : open.wording !== now ? `${open.decision}, not approved yet, asks for other words: "${open.wording}"`
+      : `${open.decision} asks for it and isn't approved${open.why ? `: ${open.why}` : " yet"}`;
+    const ask = `"rule": ${JSON.stringify({ doc, id, wording: now || "<words that say it no longer holds>" })}`;
+    out.push(`the rule ${id} in ${doc} ${now ? `would read "${now}"` : "would be gone"} (it reads "${was}"), and ${why}. ${open
+      ? `Leave the document as it is: once the designer approves ${open.decision}, the merge of its card writes its words in`
+      : `Take the change out and ask the designer: ringmaster ask, a decide with ${ask}; the merge of its card then writes the words in${now ? "" : ". A rule keeps its name when its words change"}`}`);
+  }
+  return out;
+}
+
+/** The documents that differ between tree-ish `from` ("" for none) and `to` in the repo at `cwd`, whose
+ *  documents are in its folder `dir`: { before, after }, as ruleRefusals takes them. Only a plain file is a document, as
+ *  the board reads them (a link is none, whatever it points at). Throws when git can't say. */
+export function docsBetween(cwd, dir, from, to) {
+  const run = (...a) => execFileSync("git", ["-C", cwd, "--literal-pathspecs", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20 });
+  const base = from || run("hash-object", "-t", "tree", "/dev/null").trim();
+  const raw = run("diff-tree", "-r", "--raw", "--no-abbrev", "--no-renames", "-z", base, to, "--", dir);
+  const before = {}, after = {}, parts = raw.split("\0");
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const [modeA, modeB, a, b] = parts[i].slice(1).split(" "), rel = path.posix.relative(dir, parts[i + 1]);
+    if (!rel.endsWith(".md") || rel.includes("/")) continue;
+    const blob = (mode, sha) => (/^100/.test(mode) ? run("cat-file", "blob", sha) : null);
+    before[rel.slice(0, -3)] = blob(modeA, a);
+    after[rel.slice(0, -3)] = blob(modeB, b);
+  }
+  return { before, after };
+}
+
+/** What tree-ish `at` of the repo at `cwd` has at `file` and at each folder above it: { <path>: { mode, sha } }. `file` is a
+ *  folder too unless `plain`. Throws when git can't say, or when one that is there is something else: a link (what is
+ *  behind it can't be compared), or a file where a folder goes. */
+function entries(cwd, at, file, plain = false) {
+  const paths = file.split("/").map((_, i, all) => all.slice(0, i + 1).join("/"));
+  const raw = execFileSync("git", ["-C", cwd, "--literal-pathspecs", "ls-tree", "-z", at, "--", ...paths], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const found = Object.fromEntries(raw.split("\0").filter(Boolean).map(l => { const [, mode, sha, name] = /^(\d+) \S+ (\S+)\t([\s\S]*)$/.exec(l); return [name, { mode, sha }]; }));
+  const odd = paths.find(x => found[x] && !(plain && x === file ? /^100/ : /^040000$/).test(found[x].mode));
+  if (odd) throw new Error(`${odd} is ${found[odd].mode === "120000" ? "a link" : "something else"} where a plain ${plain && odd === file ? "file" : "folder"} goes, so the documents can't be compared`);
+  return found;
+}
+
+/**
+ * Why commit or tree `to` can't go onto `from` ("" for none) in project `p`'s own repo, for the rules it changes there
+ * (ruleRefusals's lines). `cwd` is a checkout of that repo. A document `from` lacks and `to` brings is compared with the
+ * file on disk when there is one git doesn't track (added by force), which a merge would write over.
+ *
+ * The data folder is the one each side's own .ringmaster/config.json names. When `to` names another, its documents are the
+ * ones `to` itself holds there, never what is on disk: a move brings every rule along unchanged, or is refused.
+ */
+export function treeRules(p, from, to, cwd = p.project) {
+  const CONFIG = ".ringmaster/config.json", base = path.resolve(p.project);
+  const dataAt = (at) => {
+    const e = at && entries(cwd, at, CONFIG, true)[CONFIG];
+    if (!e) return null;
+    const text = execFileSync("git", ["-C", cwd, "cat-file", "blob", e.sha], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    let c;
+    // a config that can't be read counts as an empty one, as core/paths.mjs reads it; one that comes in broken is refused
+    try { c = JSON.parse(text) ?? {}; } catch { if (at === to) throw new Error(`${CONFIG} isn't JSON after this`); c = {}; }
+    return path.resolve(base, c.dataDir || ".ringmaster");
+  };
+  const a = dataAt(from), was = a ?? p.data, now = dataAt(to) ?? (a ? path.resolve(base, ".ringmaster") : p.data);
+  /** Its documents folder in the repo, "" when it's outside. */
+  const inRepo = (data) => { const rel = path.relative(base, docsDir({ data })).split(path.sep).join("/"); return rel.startsWith("../") ? "" : rel; };
+  const [old, dir] = [was, now].map(inRepo);
+  if (old && from) entries(cwd, from, old);
+  if (dir) entries(cwd, to, dir);
+  const disk = docsDir({ data: was }), onDisk = (slug) => (fs.existsSync(path.join(disk, `${slug}.md`)) ? docText({ ...p, data: was }, slug) : null);
+  if (was === now) {
+    if (!dir) return [];
+    const { before, after } = docsBetween(cwd, dir, from, to);
+    for (const slug of Object.keys(before)) if (before[slug] === null && !git(cwd, "ls-files", "--", `${dir}/${slug}.md`)) before[slug] = onDisk(slug);
+    return ruleRefusals(p, before, after);
+  }
+  const before = old && from ? docsBetween(cwd, old, "", from).after : {}, after = dir ? docsBetween(cwd, dir, "", to).after : {};
+  // the documents in force, where git doesn't keep them in this repo: the folder `from` names, never the one `to` does
+  if (!Object.keys(before).length && !fs.existsSync(was)) throw new Error(`the data folder moves from ${path.relative(base, was)}, which isn't there to compare its rules with`);
+  for (const f of fs.existsSync(disk) ? fs.readdirSync(disk) : []) if (f.endsWith(".md")) before[f.slice(0, -3)] ??= onDisk(f.slice(0, -3));
+  for (const slug of new Set([...Object.keys(before), ...Object.keys(after)])) { before[slug] ??= null; after[slug] ??= null; }
+  return ruleRefusals(p, before, after);
+}
+
+/** treeRules for a branch's commit `sha`: what it changes since it left main. */
+export const branchRules = (p, sha) => {
+  const base = execFileSync("git", ["-C", p.project, "merge-base", "main", sha], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  return treeRules(p, base, sha);
+};
 
 /** What the PM is told when `c`'s question got an answer that doesn't approve it. */
 const notChanged = (c) => `rules: warning: ${c.id} in ${c.doc} isn't changed by ${c.decision}: ${c.why || "it has no answer from the board"}. ${c.unread
@@ -543,9 +708,13 @@ function landRule(p, c, { codes, at, date }) {
     fs.renameSync(tmp, file);
     if (rule && wordsOf(rule) !== c.was) out.push(`rules: warning: ${c.id} had changed since ${c.decision} was asked; it now has the wording the designer approved. It read: ${wordsOf(rule)}`);
   }
+  const head = top && git(top, "show", `HEAD:${rel}`), had = head && parseDoc(head, c.doc, { loose: true }).rules.find(r => r.name === c.id);
   let where;
   try { where = commitDoc(p, file, `Rule ${c.id} (${c.doc}): the wording of ${c.decision}`, { clean, at }); }
   catch (e) { throw Object.assign(e, clean && { wrote: hash(file) }); }
+  // the document may be committed later, by the PM: its kept change is gone by then, so this says the words are approved
+  const live = updateJson(liveFile(p), {}, (all) => ({ ...all, [`${c.doc}/${c.id}`]: { digest: liveDigest(p, c.doc, c.id, had ? oneLine(wordsOf(had)) : "", c.wording), decision: c.decision } }));
+  if (live.error) throw new Error(live.error);
   const over = [c.decision, ...readChanges(p).filter(x => replaces(c, x)).map(x => x.decision)];
   const drop = (f) => updateJson(f, {}, (all) => Object.fromEntries(Object.entries(all ?? {}).filter(([k]) => !over.includes(k))));
   const r = drop(changesFile(p));

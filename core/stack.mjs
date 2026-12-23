@@ -8,16 +8,52 @@ import { readJson } from "./queue-lib.mjs";
 import { stampOf } from "./merge-heads.mjs";
 import { recOption } from "./ledger.mjs";
 import { baseOf, inMain } from "./notices.mjs";
+import { branchCodes } from "./board/origins.mjs";
 import { sendBacks } from "./metrics-events.mjs";
 
-/** Whether the designer's answer approves the merge: it starts with "Merge" or "Yes", or with the option the decide's
- *  rec names (unless that option is itself a refusal: "Not yet", "Hold", "No"). */
-export function approves(answer, item) {
-  const words = s => String(s ?? "").toLowerCase().replace(/[^a-z0-9']+/g, " ").trim();
-  const a = words(answer);
-  const named = item.rec ? recOption(item.rec, item.options?.length ? item.options : ["Yes", "No"]) : null;
-  const ok = ["merge", "yes", ...(named && !/^(no|not|don't|hold|wait|later)\b/.test(words(named)) ? [words(named)] : [])].filter(Boolean);
-  return ok.some(o => a === o || a.startsWith(o + " "));
+const words = s => String(s ?? "").toLowerCase().replace(/’/g, "'").replace(/[^a-z0-9']+/g, " ").trim();
+const SAYS_MERGE = /^(merge|yes)(?= |$)/;
+/** Put off: the word after the approving ones, past a small one ("Merge it later", "Yes, but not yet"), says when, wait or
+ *  not ("Merge, don't wait" isn't). A list of words: "Merge it in two weeks" still reads as a merge. */
+const WHEN = "(?:later|after|once|when|tomorrow|next|not|don't(?! (?:wait|hold)(?= |$))|wait|hold|until)(?= |$)", SMALL = "(?:(?:it|this|that|but|merge|only|just|please) )*";
+const PUT_OFF = new RegExp(`^ ${SMALL}${WHEN}`);
+const AFTER_CARD = new RegExp(`^(?:merge|yes) ${SMALL}after [a-z]{1,4}\\d+[a-z]?(?= |$)(?!.* ${WHEN})`);
+
+/** The option `answer` presses when it is a button sent with a note, as the board sends it: the option, a colon, the note
+ *  ("Yes, merge: next time, add a test"). The note is dropped, so it puts nothing off. Any other answer comes back as is. */
+function withoutNote(answer, options) {
+  const a = String(answer ?? "").trim();
+  return options.map(o => String(o).trim()).find(o => o && a.toLowerCase().startsWith(o.toLowerCase() + ":")) ?? a;
+}
+
+/** Whether `answer` starts with `option` and isn't put off. */
+function picks(answer, option) {
+  const a = words(answer), o = words(option);
+  return !!o && (a === o || a.startsWith(o + " ")) && !PUT_OFF.test(a.slice(o.length));
+}
+
+/** Whether a Merge or Yes put off until a card lands ("Merge after T510, switched on") waits on the card `branch` is
+ *  stacked on: merge's guard holds the branch while that base is a branch not in main (stackOf). No other card or time is
+ *  checked there, so an answer that also names one (a card's code, or a word in WHEN) approves nothing; nor does one on a
+ *  branch with no recorded base, or another card's. */
+function waitsOnBase(answer, branch, root) {
+  const a = words(answer), codes = (a.match(/\b[a-z]{1,4}\d+[a-z]?\b/g) ?? []).map(c => c.toUpperCase());
+  if (!branch || !AFTER_CARD.test(a)) return false;
+  const base = branchCodes(baseOf(branch, root)).map(c => c.toUpperCase());
+  return codes.every(c => base.includes(c));
+}
+
+/** Whether the designer's answer approves the merge (T889, D-recapprove): it starts with "Merge" or "Yes" and isn't put
+ *  off ("Merge later", "Yes, after the release"), or only until the card its branch is stacked on lands. When none of the
+ *  decide's options starts with Merge or Yes, the option its rec names approves too, on the same terms ("Ship it later"
+ *  doesn't), unless that option is itself a refusal ("Not yet", "Hold", "No"). When one does, the rec adds nothing: it may
+ *  be to leave the work out. */
+export function approves(answer, item, root = PROJECT) {
+  const options = item.options ?? [], said = withoutNote(answer, [...options, "Merge", "Yes"]);
+  if (SAYS_MERGE.test(words(said))) return picks(said, "Merge") || picks(said, "Yes") || waitsOnBase(said, item.branch, root);
+  if (!item.rec || options.some(o => SAYS_MERGE.test(words(o)))) return false;
+  const named = recOption(item.rec, options.length ? options : ["Yes", "No"]);
+  return !/^(no|not|don't|hold|wait|later)\b/.test(words(named)) && picks(said, named);
 }
 
 /** Whether the designer's verdict on a look alone approves its merge (D-T84merge): a bare "Good" (notes with it are
@@ -31,15 +67,15 @@ const mergesOf = (base, q) => [...(q.decide ?? []), ...(q.look ?? []).filter(l =
 
 /**
  * The approved decide or look that merges `base` (T245): an item on the queue whose branch is `base` (its own, or a
- * paired look's), answered with an approval (a decide's Merge, Yes or rec option; a look alone's bare Good), as
+ * paired look's), answered with an approval (approves for a decide; a look alone's bare Good), as
  * { id, answer }; null for none. A decide comes before a look.
  */
-export function baseApproval(base, q = readJson(QUEUE, {}), given = readJson(ANSWERS, {})) {
+export function baseApproval(base, q = readJson(QUEUE, {}), given = readJson(ANSWERS, {}), root = PROJECT) {
   for (const item of mergesOf(base, q)) {
     const answer = String(given[item.id] ?? "").trim();
     if (!answer) continue;
     const isLook = (q.look ?? []).includes(item);
-    if (isLook ? lookApproves(answer) : approves(answer, item)) return { id: item.id, answer };
+    if (isLook ? lookApproves(answer) : approves(answer, item, root)) return { id: item.id, answer };
   }
   return null;
 }
@@ -56,7 +92,7 @@ export function stackOf(branch, { q = readJson(QUEUE, {}), given = readJson(ANSW
   if (!base) return null;
   if (spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `refs/heads/${base}`]).status !== 0) return { base, gone: true };
   if (inMain(base, "main", root)) return null;
-  const approval = baseApproval(base, q, given);
+  const approval = baseApproval(base, q, given, root);
   if (approval) return { base, approval };
   const stacked = `${branch} is stacked on ${base}, which isn't in main`;
   const items = mergesOf(base, q);

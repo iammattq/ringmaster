@@ -474,6 +474,8 @@ node "$here/commit-hook.mjs" install "$repo" || echo "ringmaster team: WARNING: 
 # Every push is checked for private data (T306, core/pre-push.mjs): a pre-push hook in the same config, beside any
 # pre-push hook of the project's own.
 node "$here/pre-push.mjs" install "$repo" || echo "ringmaster team: WARNING: the push check's hook wasn't installed; the tool guard still checks a session's pushes" >&2
+# A rule's words in a Knowledge document change only by an approved question (T886): a pre-commit hook in the data folder's repo.
+node "$here/rule-guard.mjs" install "$repo" || echo "ringmaster team: WARNING: the rule check's hook wasn't installed; ringmaster merge and ringmaster commit still check" >&2
 gv="$(git --version | grep -oE '[0-9]+\.[0-9]+' | head -1)"
 if [ "${gv%%.*}" -lt 2 ] || { [ "${gv%%.*}" -eq 2 ] && [ "${gv#*.}" -lt 54 ]; }; then
   echo "ringmaster team: WARNING: git $gv runs no hooks from config (2.54+): $member's commits won't keep its now current; keep it by hand (ringmaster status); pushes are checked only by the tool guard" >&2

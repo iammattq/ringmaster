@@ -33,6 +33,8 @@
 //   rule, REPLACE=1), its Claude's Bash-tool shells and everything under them are stopped, each logged (leftover-stop);
 //   not the Claude itself, nor Claude's own processes. The watchdog names a shell waiting over an hour under the
 //   member's card (longShells, flagShells).
+// - A member's own /tmp (T882, core/scratch.mjs): at done, at a close and at each sweep, whatever /tmp's use: its scratch
+//   folder goes once nothing runs in it and its card is merged or closed, and so do the loose /tmp files it made.
 // - /tmp: over TMP_CLEAN of the user's quota, stale scratch that is this project's goes: closed members' Claude
 //   folders, the project's SCRATCH folder (/tmp/ringmaster/<project>/), and the folders the config's `tmpScratch` names
 //   ({ "tmp": [regex…], "claude": [regex…] }: names in /tmp and in Claude Code's /tmp/claude-<uid>), untouched for
@@ -51,10 +53,11 @@
 //   ringmaster sessions remember <name> <session id> <branch> <task>   the member's conversation now (team.sh)
 //   ringmaster sessions resume <name> <branch> [<task>]   the conversation CONTINUE=1 resumes, or why there is none
 //   ringmaster close <name> [--force]                 close a member's window; a slot's: end its Claude, the window stays
-//   ringmaster sessions shells <name> [--why <why>] [--claude <pid>]   stop what the member's Claude started (its
+//   ringmaster sessions shells <name> [--why <why>] [--claude <pid>] [--done]   stop what the member's Claude started (its
 //                                                     Bash-tool shells and their children; the Claude above this
 //                                                     process unless --claude), only one the registry started in
-//                                                     that worktree: report.sh done runs it (T117)
+//                                                     that worktree: report.sh done runs it (T117); --done: its
+//                                                     scratch in /tmp too (T882)
 //   ringmaster sessions sweep [--dry]                 the idle rule and the /tmp clean-up, once
 //
 // For tests: SESSIONS_PROBE (a JSON file of name -> state, instead of looking at the live session), SESSIONS_SYSTEMCTL
@@ -70,6 +73,7 @@ import { busyFor, busyLabels } from "./busy.mjs";
 import { assignFile as slotAssignFile, pending, slotClaude, slotLoop, slotPid, slotUnit } from "./slots.mjs";
 import { handoffs } from "./board/progress.mjs";
 import { proc } from "./proc.mjs";
+import { boardNeeds, dropScratch, noteLoose, tidyScratch } from "./scratch.mjs"; // it imports this one too: used only when a function runs
 
 export const REGISTRY = STATE + "/sessions.json";
 const LOG = STATE + "/agents.jsonl";
@@ -531,6 +535,11 @@ export function close(name, { force = false, why = "closed by hand" } = {}) {
     log({ event: "session-close", name, unit: e.unit, tree: e.tree, why: force && b ? `${why}, forced while ${b}` : why });
     msgs.push(`closed ${name} (${e.unit})`);
   }
+  // T882: what it leaves in /tmp
+  const since = Math.min(...mine.map(e => e.started));
+  noteLoose(name, { since });
+  const s = dropScratch(name, { why, since });
+  if (s?.gone) msgs.push(`removed ${s.gone} (${Math.round(s.bytes / 1e6)} MB)`);
   return { ok: true, msg: msgs.join("; ") };
 }
 
@@ -614,7 +623,10 @@ export function sweep({ now = Date.now(), dry = false, sees = seesProcesses } = 
     if (s.claude) stopShells(e.name, s.claude, d.why);
     stop(e);
     log({ event: "session-close", name: e.name, unit: e.unit, tree: e.tree, why: d.why });
+    noteLoose(e.name, { since: e.started, now });
   }
+  // T882: the scratch folders and loose /tmp files whose card is merged or closed by now
+  try { tidyScratch({ now, dry }); } catch (e) { console.error("sessions: the scratch tidy-up failed:", e); }
   return out;
 }
 
@@ -724,7 +736,8 @@ export function tmpPlan(now = Date.now()) {
     if (f.startsWith(TEST_PREFIX)) { if (stale(p, TEST_STALE_H)) plan.push({ path: p, why: "test leftovers" }); continue; }
     if (pat.tmp.some(r => r.test(f)) && stale(p)) plan.push({ path: p, why: "tool scratch" });
   }
-  for (const f of ls(SCRATCH)) if (!used(`${SCRATCH}/${f}`) && stale(`${SCRATCH}/${f}`)) plan.push({ path: `${SCRATCH}/${f}`, why: "tool scratch" });
+  const needed = boardNeeds(); // T882: captures of a card in Review stay, however old
+  for (const f of ls(SCRATCH)) if (!used(`${SCRATCH}/${f}`) && stale(`${SCRATCH}/${f}`) && !needed(f)) plan.push({ path: `${SCRATCH}/${f}`, why: "tool scratch" });
   return plan;
 }
 
@@ -740,7 +753,7 @@ function sizes(d) {
 export function whose(p) {
   const name = path.basename(p), parent = path.dirname(p);
   const memberPrefix = tmpName(TEAM) + "-", pat = toolPatterns();
-  if (parent === SCRATCH) return { whose: `member ${name}'s scratch: emptied at a pool member's next task, else when untouched ${STALE_H} h`, ours: true };
+  if (parent === SCRATCH) return { whose: `member ${name}'s scratch: goes when its card is merged or closed, else when untouched ${STALE_H} h and not in Review`, ours: true };
   if (parent === `${TMP}/ringmaster`) return { whose: `the harness's scratch for project ${name}: that project's sweep clears it`, ours: false };
   if (name.startsWith(TEST_PREFIX)) return { whose: `tests: ringmaster's test runs, cleared when untouched ${TEST_STALE_H} h`, ours: true };
   if (parent === CLAUDE_TMP) {
@@ -874,6 +887,12 @@ if (isMain(import.meta.url)) {
     if (claude && !ours) console.log(`${name}'s Claude (pid ${claude}) isn't one the registry started: its shells are left alone`);
     const gone = ours ? stopShells(name, claude, why) : [];
     for (const g of gone) console.log(`stopped ${name}'s shell ${g.pid}${g.tree.length ? ` and ${g.tree.length} under it` : ""}: ${g.cmd.slice(0, 100)}`);
+    // T882: then its scratch in /tmp, unless its card still needs it; the sweep takes it when the card is merged or closed
+    if (ours && a.includes("--done")) {
+      noteLoose(name);
+      const s = dropScratch(name, { why, atDone: true });
+      if (s) console.log(s.gone ? `removed ${s.gone} (${Math.round(s.bytes / 1e6)} MB)` : `kept ${SCRATCH}/${name}: ${s.kept}; it goes when that ends`);
+    }
   } else if (cmd === "sweep") {
     const dry = a.includes("--dry");
     console.log(JSON.stringify({ sessions: sweep({ dry }), tmp: tmpClean({ dry }) }, null, 2));

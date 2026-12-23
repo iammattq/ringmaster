@@ -33,7 +33,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agyBin, lastCheckpoint, resolveAgyModel, runClaudeHook, runGuard, transcriptOf } from "./agy-member.mjs";
-import { DATA, HARNESS, MACHINE_FILE, PROJECT, STATE, TEAM } from "./paths.mjs";
+import { DATA, FEEDBACK, HARNESS, MACHINE_FILE, PROJECT, STATE, TEAM } from "./paths.mjs";
 import { pmFile } from "./pm-restart.mjs";
 import { isMain, readJson } from "./queue-lib.mjs";
 import { readsFeedback } from "./tool-guard.mjs";
@@ -242,11 +242,12 @@ export function pmHook(event, input = {}, env = process.env) {
       intake = looks.find(l => readsFeedback(l.tool_name, l.tool_input, at));
     } catch { return { decision: "deny", reason: "the feedback intake's check failed on this call" }; }
     if (mapped.allowDirect && !intake) return { decision: "allow" };
-    if (intake) Object.assign(mapped, intake);
+    // as the members' hooks hand it on: a Read of the intake, whatever folder the call named (T883)
+    if (intake) Object.assign(mapped, { tool_name: "Read", tool_input: { file_path: FEEDBACK } });
     const claudeIn = {
       hook_event_name: "PreToolUse",
       session_id: conv,
-      cwd: intake ? at : cwd,
+      cwd,
       transcript_path: transcript,
       tool_name: mapped.tool_name,
       tool_input: mapped.tool_input,

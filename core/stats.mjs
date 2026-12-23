@@ -49,6 +49,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { memo } from "./memo.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { lookVerdicts, readEvents, stampFor } from "./stamps.mjs";
 
@@ -70,7 +71,7 @@ export const IDLE_GAP_MS = 5 * 60_000;
 const ID = /\b([A-Z]{1,4}\d+[a-z]?)\b/g;
 const notTask = (id) => /^(D|F|Q)\d+$/.test(id);
 /** The task IDs a text names, in order. */
-export const taskIds = (text) => [...String(text).matchAll(ID)].map(m => m[1]).filter(id => !notTask(id));
+export const taskIds = memo(text => [...text.matchAll(ID)].map(m => m[1]).filter(id => !notTask(id)));
 /** The ID a member's line leads with ("HF1: four fixes", "LY4 review fixes …"), or null. */
 export const leadingId = (text) => { const m = /^\s*([A-Z]{1,4}\d+[a-z]?)\b/.exec(String(text)); return m && !notTask(m[1]) ? m[1] : null; };
 

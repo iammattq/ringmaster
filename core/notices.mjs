@@ -4,6 +4,9 @@
 // (T519). The notice says merge main into the branch, never rebase: the approved commits stay, only the conflict fix is
 // new, and the merge's guard (mainMergedIn) lets the go, the review and the look stand across it.
 //
+// Once means once per conflict (T775): the same branch at the same head, conflicting in the same files, is not told again
+// when main moves on. A new conflicted file or a new head that still conflicts is a new conflict.
+//
 // A notice is an inbox line {at, kind: "answer", back: true, notice: "rebase", text}: an `answer` with `back` is what
 // `ringmaster reply --back` writes, so the board reads the card as Building again (core/board/progress.mjs) and hides the
 // line from the card, as it does any answer. An idle member's mailbox (mailbox/, T101) puts an answer line in as its next prompt; for one started before it
@@ -22,7 +25,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BOARD, DATA, INBOX, NAME, PROJECT, STATE, TEAM, WATCH, treeAt } from "./paths.mjs";
+import { BOARD, DATA, INBOX, NAME, PROJECT, STATE, TASKS, TEAM, WATCH, treeAt } from "./paths.mjs";
 import { append } from "./metrics-events.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
@@ -221,9 +224,42 @@ export function dropStale(main = "main") {
   return files.flatMap(f => dropStaleFor(f.slice(0, -6), main));
 }
 
+/** What a member was told (T775): its branch, its head and the files that conflict. Main's head is no part of it. */
+const conflictKey = (m, files) => `${m.branch}:${m.head}:${JSON.stringify([...files].sort())}`;
+
+/** Whether `was`, `m`'s rebase-told.json entry, is for this conflict. One written before T775 is
+ *  "<main head>:<branch head>", and counts when the branch conflicted in the same files with that main. */
+function sameConflict(was, m, files) {
+  if (!was) return false;
+  const old = /^([0-9a-f]{40,64}):([0-9a-f]{40,64})$/.exec(was);
+  return old ? old[2] === m.head && conflictKey(m, conflictFiles(m.head, old[1])) === conflictKey(m, files) : was === conflictKey(m, files);
+}
+
+/** Whether the newest rebase notice in `m`'s inbox for its branch was dropped before the member saw it (voided, T121):
+ *  the member never heard of the conflict, so it is sent again, but it is still the one round. */
+function lastNoticeVoided(m) {
+  let lines;
+  try { lines = fs.readFileSync(`${INBOX}/${m.name}.jsonl`, "utf8").split("\n"); } catch { return false; }
+  for (const raw of lines.reverse()) {
+    let l;
+    try { l = JSON.parse(raw); } catch { continue; }
+    if (l?.notice === "rebase" && l.branch === m.branch) return l.kind === "voided";
+  }
+  return false;
+}
+
+/** Whether main's move from `from` to `to` changed only the board's own files: the data folder and the tasks folder
+ *  (T775). False when git can't say, when nothing changed, or when those folders are outside the repo. */
+function boardOnly(from, to) {
+  const dirs = [DATA, TASKS].map(d => path.relative(PROJECT, d)).filter(d => d && !d.startsWith("..") && !path.isAbsolute(d));
+  // --no-renames: a file moved into the board's folder must show the path it left too
+  const files = git(PROJECT, "diff", "--name-only", "--no-renames", "-z", from, to).split("\0").filter(Boolean);
+  return files.length > 0 && files.every(f => dirs.some(d => f.startsWith(d + "/")));
+}
+
 /**
  * After main moved to `main`'s head (`what` names the merge): each member branch that now conflicts gets one notice, once
- * per (main head, branch head). Returns [{ name, branch, files, idle, session, text }] for the members told this time.
+ * per conflict (conflictKey). Returns [{ name, branch, files, idle, session, text }] for the members told this time.
  * `skip`: a branch not to check (the one just merged).
  */
 export function rebaseNotices(what, { skip = "", main = "main" } = {}) {
@@ -231,21 +267,27 @@ export function rebaseNotices(what, { skip = "", main = "main" } = {}) {
   if (!mainHead) return [];
   dropStale(main);
   const told = readJson(TOLD(), {}), watch = readJson(WATCH, {}), out = [];
+  let changed = false;
   const then = `fix the conflict in those files only, rerun the touched tests, then report.sh rebased "<ID> merged main in, checks green" (your inbox only: no message to the PM, T85). Never rebase or force-push: your reviewed commits stay as they are, so the review, the look and the go stand (T519).`;
   for (const m of memberBranches()) {
     if (m.branch === skip || deferredWhy(m.branch, main, PROJECT)) continue;
     const files = conflictFiles(m.branch, main);
-    if (!files.length) continue;
+    if (!files.length) {
+      // over: the same files clashing again later is a new conflict
+      if (told[m.name]) { delete told[m.name]; changed = true; }
+      continue;
+    }
+    const same = sameConflict(told[m.name], m, files);
+    if (same && !lastNoticeVoided(m)) continue;
     const shown = files.slice(0, 6).join(", ") + (files.length > 6 ? ` and ${files.length - 6} more` : "");
-    const key = `${mainHead}:${m.head}`;
-    if (told[m.name] === key) continue;
     const text = `main moved: ${what}; your branch ${m.branch} conflicts in ${shown}; merge main into your branch (git merge main, no rebase), ${then}`;
     notify(m.name, text, "rebase", { branch: m.branch });
-    conflictRound(m);
-    told[m.name] = key;
+    if (!same) conflictRound(m);
+    told[m.name] = conflictKey(m, files);
+    changed = true;
     out.push({ ...m, files, idle: isIdle(m.name, watch), session: `${NAME}-${m.name}`, text });
   }
-  if (out.length) writeJson(TOLD(), told);
+  if (changed) writeJson(TOLD(), told);
   return out;
 }
 
@@ -253,8 +295,9 @@ export function rebaseNotices(what, { skip = "", main = "main" } = {}) {
  *  conflict on the metrics log, marked `notice` so it isn't taken for the PM's send-back (first pass, the review claim). */
 const conflictRound = (m) => append(DATA, { kind: "back", code: branchCodes(m.branch)[0] ?? null, member: m.name, branch: m.branch, why: "conflict", notice: "rebase" });
 
-/** The watchdog's part: when main has moved since its last tick (STATE/main-seen.json), the same notices. Each tick
- *  first drops unseen notices that no longer hold (T121), for the idle members' mailboxes. */
+/** The watchdog's part: when main has moved since its last tick (STATE/main-seen.json), the same notices, unless
+ *  the move changed only the board's files (T775). Each tick first drops unseen notices that no longer hold (T121), for
+ *  the idle members' mailboxes. */
 export function watchMain() {
   const head = git(PROJECT, "rev-parse", "main");
   if (!head) return [];
@@ -262,6 +305,6 @@ export function watchMain() {
   const seen = readJson(`${STATE}/main-seen.json`, {}).head;
   if (seen === head) return [];
   writeJson(`${STATE}/main-seen.json`, { head });
-  if (!seen) return [];
+  if (!seen || boardOnly(seen, head)) return [];
   return rebaseNotices(git(PROJECT, "log", "-1", "--format=%s", head).slice(0, 120));
 }

@@ -531,7 +531,7 @@ describe("/tmp clean-up", () => {
     const what: string = sweep("1000000,1000010").run.what;
     const [, ours, theirs] = what.match(/Ours, kept[^:]*: (.*)\. Not ours, the harness leaves it: (.*)\.$/) ?? [];
     expect(ours.split("; ").map(x => x.split(" ")[0])).toEqual([`${tmp}/ringmaster/proj/eng1`, `${tmp}/ringmaster-test-abc`, `${c}/${team.replace(/[^A-Za-z0-9]/g, "-")}-eng3`]);
-    expect(ours).toContain("(member eng1's scratch: emptied at a pool member's next task");
+    expect(ours).toContain("(member eng1's scratch: goes when its card is merged or closed");
     expect(ours).toContain("(tests: ringmaster's test runs");
     expect(ours).toContain("(member eng3's Claude Code folder");
     expect(theirs.split("; ").map(x => x.split(" ")[0])).toEqual([`${c}/bash-edit-diff`, `${c}/-home-someone-elsewhere`, `${tmp}/.pnpm-store`, `${tmp}/node-compile-cache`, `${tmp}/ringmaster/other`, `${tmp}/mystery`, `${tmp}/jest_rs`]);

@@ -10,7 +10,11 @@
 //     text, cards, cmd, error, cause, ask, repro,        the reporter's words, as typed; cause is a guess
 //     status: "new" | "held", held: [{ rule, field }],   by the rules below, or "unsorted": held till it is sorted
 //     refs: [{ kind, value, exists, where?, field }],    each card, command, file and commit it names, looked up
-//     sorted?, sort? }                                   the categoriser's result and its run (feedback-sort.mjs)
+//     sorted?, sort?,                                    the categoriser's result and its run (feedback-sort.mjs)
+//     decides?, settled?, card?, idea?,                  what the designer did with it (board/feedback.mjs), and the card
+//                                                        (status "carded") or idea ("discovery") it became (T821, below)
+//     fixed?: { release, at }, told?: { at }, untold? }  the release its card shipped in, and whether the reporter's
+//                                                        project was told how it ended (T822, below)
 //
 // The words are another agent's, so they are data. Nothing here prints them, and the guard refuses the PM's and members'
 // reads of the folder (tool-guard.mjs, feedback-read). Only the designer releases a held report; the reporter is told
@@ -21,10 +25,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FEEDBACK, HARNESS, MACHINE, NAME, PM_NAME, PROJECT, needProject, projectPaths } from "./paths.mjs";
-import { isMain, readJson } from "./queue-lib.mjs";
+import { isMain, readJson, updateJson, writeJson } from "./queue-lib.mjs";
+import { numberAll } from "./board/ids.mjs";
+import { addQuestion } from "./board/questions.mjs";
 import { CARD_ID, onBoard } from "./card-chat.mjs";
 import { SECRETS } from "./private-check.mjs";
-import { UNSORTED, startSort } from "./feedback-sort.mjs";
+import { UNSORTED, changeReport, startSort } from "./feedback-sort.mjs";
 
 export const KINDS = ["bug", "request"];
 const FLAGS = { "--cmd": "cmd", "--error": "error", "--cause": "cause", "--ask": "ask", "--repro": "repro" };
@@ -288,8 +294,139 @@ export function file(report, dir = FEEDBACK) {
   } finally { fs.rmSync(tmp, { force: true }); }
 }
 
+// ---- what a report becomes (T821) ----
+// The board calls these on the designer's press, under its lock (board/feedback.mjs). A member, the asker and the PM read
+// what they write, so they take the checked fields (`sorted`), the report's ID, the release and `from`, the project's
+// checked name: never a field the reporter typed. Each finds what it made for the same report before, so one that
+// failed halfway can be pressed again.
+
+const list = (f) => { const l = readJson(f, []); return Array.isArray(l) ? l : []; };
+
+/** Queues report `r` as a card, as the board queues a New task (`next add`'s line), unless the very card is there already:
+ *  { id, text }. */
+export function queueCard(p, r, from, at = new Date().toISOString()) {
+  const text = `${r.sorted.summary} (from ${from}, ${r.id})`, mine = (c) => c?.id && c.text === text;
+  const had = [...list(p.next), ...list(p.taken)].find(mine);
+  if (had) return { id: had.id, text };
+  // the board's guess at a category (T465): the PM can change it, and the doorbell still rings the card
+  const wrote = updateJson(p.next, [], l => [...(Array.isArray(l) ? l : []), { at, text, category: "harness", categoryBy: "board" }]);
+  if (wrote.error) throw new Error(wrote.error);
+  return { id: numberAll(p).next.find(mine).id, text };
+}
+
+const and = (l) => l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l.at(-1)}` : l.join("");
+/** An idea's text: the first report's summary, then the evidence in one line. */
+const ideaText = (summary, e) => `${summary}\n\nEvidence: ${e.count} report${e.count > 1 ? "s" : ""} (${and(e.reports)}) from ${and(e.projects)}, on ${e.releases.length ? and(e.releases) : "an unknown release"}.`;
+
+/** Makes report `r` an idea in Discovery, or adds it to the evidence of the open one with its key: { q, made }. `open`
+ *  says whether idea Q<n> still is. A report with no key (the designer's own words) always gets its own. */
+export function openIdea(p, r, from, { open = () => true, at } = {}) {
+  const { summary, clusterKey: key } = r.sorted, qs = list(p.questions), of = (q) => q?.evidence?.reports ?? [];
+  const had = qs.find(q => of(q).includes(r.id));
+  if (had) return { q: had, made: false };
+  const add = (l, x) => x && !l.includes(x) ? [...l, x] : l;
+  const same = key ? qs.findLast(q => q?.evidence?.key === key && open(q.id)) : null;
+  if (same) {
+    const e = same.evidence, reports = [...e.reports, r.id];
+    const evidence = { ...e, reports, count: reports.length, projects: add(e.projects, from), releases: add(e.releases, r.release) };
+    const q = { ...same, evidence, text: ideaText(e.summary, evidence) };
+    writeJson(p.questions, qs.map(x => x === same ? q : x));
+    return { q, made: false };
+  }
+  const evidence = { key, summary, reports: [r.id], count: 1, projects: [from], releases: add([], r.release) };
+  return { q: addQuestion(p, numberAll(p).ids, ideaText(summary, evidence), at, [], "", { brainstorm: true, evidence }), made: true };
+}
+
+// ---- the reporter told (T822) ----
+// `release tagged` stamps the reports whose card is in the tag; each `ringmaster sync` then tells the reporting project's
+// PM, once, that a fix is installed, or that the report was dropped or isn't a bug. The line is made of IDs, the release
+// and a time: no word of a report, and no reason.
+
+/** The inbox file the notices go in, <data>/inbox/feedback.jsonl: the harness's, no member's (checkin.mjs prints it). */
+export const NOTICES = "feedback";
+
+/** Every readable report in the intake, lowest number first: real files of ours in our own folder, each naming itself
+ *  (the board's readReport keeps the same rule). */
+function filed(dir) {
+  const ours = (f, kind) => { try { const s = fs.lstatSync(f); return s[kind]() && s.uid === process.getuid(); } catch { return false; } };
+  if (!ours(dir, "isDirectory")) return [];
+  return fs.readdirSync(dir).filter(f => /^R-\d+\.json$/.test(f) && ours(path.join(dir, f), "isFile")).map(f => [f.slice(0, -5), readJson(path.join(dir, f), null)])
+    .filter(([id, r]) => r?.id === id).map(([, r]) => r).sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)));
+}
+
+/** Stamps each report whose card is among `codes` (the cards in the tag, under every ID each has had) with the release: the first one that ships it,
+ *  so a later follow-up to the card changes nothing. For Ringmaster's own releases only: another project's cards can
+ *  have the same IDs. Returns the report IDs stamped. */
+export function stampFixed(release, codes, { dir = FEEDBACK, at = new Date().toISOString() } = {}) {
+  const shipped = new Set(codes), fits = (r) => r.status === "carded" && shipped.has(r.card) && !r.fixed;
+  return filed(dir).filter(fits).filter(({ id }) => changeReport(id, r => fits(r) ? { ...r, fixed: { release, at } } : null, dir)).map(r => r.id);
+}
+
+const two = (n) => String(n).padStart(2, "0");
+/** When the running copy was put in place: "14:05", with its date when that isn't today. */
+function installedAt(now, harness) {
+  let d = now; try { d = fs.lstatSync(`${harness}/current`).mtime; } catch {}
+  const day = d.toDateString() === now.toDateString() ? "" : `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} `;
+  return `${day}${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** Adds a report's notice to the inbox file `box`, unless that very one is there already. Never through a link,
+ *  the file's or its folder's. */
+function addNotice(box, line) {
+  const dir = path.dirname(box);
+  fs.mkdirSync(dir, { recursive: true });
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error("the inbox is a link");
+  const { O_RDWR, O_CREAT, O_APPEND, O_NOFOLLOW, O_NONBLOCK } = fs.constants, fd = fs.openSync(box, O_RDWR | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK, 0o644);
+  try {
+    const at = fs.fstatSync(fd);
+    if (!at.isFile() || at.nlink !== 1) throw new Error("the inbox file isn't a file of its own");
+    const had = fs.readFileSync(fd, "utf8").split("\n").some(l => { try { const was = JSON.parse(l); return was.kind === line.kind && was.text === line.text; } catch { return false; } });
+    if (!had) fs.writeSync(fd, JSON.stringify(line) + "\n");
+  } finally { fs.closeSync(fd); }
+}
+
+/** Tells the reporters: one line in the reporting project's inbox for each report that has ended and hasn't been told. A
+ *  fix counts once the installed commit holds its release's tag. A report keeps only its project's name, so it is told
+ *  when exactly one registered project has that name; else it says so once and is tried again at each sync. The line
+ *  names its report, and one already there isn't written twice, so a sync that died before marking the report is safe to
+ *  repeat. One that can't be written holds up no other, and is said in fixed words: an error can quote the report.
+ *  Returns { told: IDs, untold: lines to print }. */
+export function tellReporters({ dir = FEEDBACK, harness = HARNESS, source = sourceRepo(), roots = MACHINE.projects ?? [], now = new Date() } = {}) {
+  const told = [], untold = [], { commit } = installed(harness, source);
+  const tags = new Set(commit && source ? git(source, "tag", "--merged", commit, "--list", "v*").split("\n") : []);
+  // a project whose config can't be used is left out: it stops nobody else's notice
+  const known = roots.filter(r => fs.existsSync(path.join(r, ".ringmaster/config.json"))).flatMap(r => { try { return [projectPaths(r)]; } catch { return []; } });
+  const words = (r) => r.told ? "" : r.status === "dropped" ? `${r.id} closed: dropped, no fix planned`
+    : r.status === "not-a-bug" ? `${r.id} closed: not a bug`
+    : r.status === "carded" && tags.has(r.fixed?.release) ? `${r.id} fixed in ${r.fixed.release} (${r.card}), installed ${installedAt(now, harness)}` : "";
+  for (const { id, project } of filed(dir).filter(words)) try {
+    const to = known.filter(p => p.name === project), at = now.toISOString();
+    if (to.length !== 1) {
+      const why = to.length ? "more than one registered project has its project's name" : "no registered project has its project's name";
+      if (changeReport(id, r => r.untold === why ? null : { ...r, untold: why }, dir)) untold.push(`${id}: ${why}, so its reporter wasn't told`);
+      continue;
+    }
+    const box = path.join(to[0].inbox, `${NOTICES}.jsonl`);
+    const done = changeReport(id, r => {
+      const text = words(r);
+      if (!text) return null;
+      addNotice(box, { at, kind: "notice", report: id, text });
+      return { ...r, told: { at }, untold: undefined };
+    }, dir);
+    if (done) told.push(id);
+  } catch { untold.push(`${id}: the report or its project's inbox couldn't be written, so its reporter isn't told yet; the next sync tries again`); }
+  return { told, untold };
+}
+
 function main() {
   const argv = process.argv.slice(2);
+  // `ringmaster sync`'s own step, for every project: it needs none here
+  if (argv.length === 1 && argv[0] === "told") {
+    const { told, untold } = tellReporters();
+    if (told.length) console.log(`feedback: told the reporters of ${told.join(", ")}`);
+    for (const l of untold) console.error(`feedback: ${l}`);
+    return;
+  }
   if (!argv.length || argv.some(a => a === "--help" || a === "-h")) { console.log(USAGE); process.exit(argv.length ? 0 : 2); }
   needProject();
   const said = parse(argv);

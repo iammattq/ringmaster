@@ -638,6 +638,96 @@ describe("the version gate: a card planned after an untagged version waits for i
     expect(d.out).toContain("merge: feature/t50-dock merged into main at");
   });
 
+  // T884: one project's T870, its Good on a look whose branch has no card number
+  const LINK = "fix/extractor-link";
+  async function linked(id: string) {
+    at(repo, "checkout", "-qb", LINK, "main");
+    commit("link.txt", "link\n", "the link stops at buildings");
+    at(repo, "checkout", "-q", "main");
+    put(state + "/reviewed.json", { [LINK]: { head: head(LINK), at: new Date().toISOString() } });
+    await opened(LINK);
+    scan("pass");
+    put(data("decisions.json"), { decide: [], look: [{ id, title: "The link stops at buildings", what: "open it", kind: "feature", branch: LINK, verifiedAt: head(LINK).slice(0, 10) }], run: [] });
+    put(data("decisions-answers.json"), { [id]: "Good" });
+  }
+
+  it("a branch with no card number is held by its look's (T884): queued with its code, waiting for v0.1.0; landing off, refused", { timeout: 90_000 }, async () => {
+    plan();
+    await linked("L-T50");
+    const main = head("main");
+    const off = run("merge", [LINK, "L-T50"]);
+    expect(off.code).not.toBe(0);
+    expect(off.err).toContain(`guard: ${LINK} waits for v0.1.0 to be released`);
+    config({ landing: true });
+    const r = run("merge", [LINK, "L-T50"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain(`${LINK} joins the landing queue (1 waiting) and waits for v0.1.0 to be released`);
+    expect(r.out).not.toContain("no card number");
+    await runnerDone();
+    expect(head("main")).toBe(main);
+    expect(held()).toMatchObject([{ branch: LINK, codes: ["T50"], waiting: { on: "release", versions: ["v0.1.0"] } }]);
+  });
+
+  it("a merge decide with no card number is held by its paired look's (T884)", { timeout: 60_000 }, async () => {
+    plan();
+    await linked("L-T50");
+    const [look] = read(data("decisions.json")).look;
+    put(data("decisions.json"), { decide: [{ id: "D-linkfix", title: "Merge the link fix?", q: "Merge it?", options: ["Merge"], rec: "Merge", kind: "feature", branch: LINK, verifiedAt: look.verifiedAt }], look: [{ ...look, for: "D-linkfix" }], run: [] });
+    put(data("decisions-answers.json"), { "D-linkfix": "Merge", "L-T50": "Good" });
+    const off = run("merge", [LINK, "D-linkfix"]);
+    expect(off.code).not.toBe(0);
+    expect(off.err).toContain(`guard: ${LINK} waits for v0.1.0 to be released`);
+    // queued, its entry keeps the look's name for the later rounds
+    config({ landing: true });
+    const r = run("merge", [LINK, "D-linkfix"]);
+    expect(r.code, r.err).toBe(0);
+    await runnerDone();
+    expect(held()).toMatchObject([{ branch: LINK, codes: ["T50"], names: ["L-T50"], waiting: { on: "release", versions: ["v0.1.0"] } }]);
+  });
+
+  it("a merge with no card number at all says so, and still queues (T884)", { timeout: 60_000 }, async () => {
+    config({ landing: true });
+    plan();
+    await linked("L-link");
+    const r = run("merge", [LINK, "L-link"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain(`queue: warning: ${LINK} (L-link) has no card number`);
+    expect(r.out).toContain(`${LINK} joins the landing queue (1 waiting)`);
+    await runnerDone();
+  });
+
+  it("a number only in its look's id: the warning says to unplan it, the done line leaving it out (T884)", { timeout: 60_000 }, async () => {
+    config({ landing: true });
+    plan();
+    await linked("L-T77");
+    const r = run("merge", [LINK, "L-T77"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("run ringmaster release plan <that version> T77, then ringmaster release unplan <that version> T77 once it lands");
+    await runnerDone();
+  });
+
+  it("a look with no title: its done line carries the number its words give, so nothing is left to unplan (T884)", { timeout: 60_000 }, async () => {
+    plan();
+    await linked("L-link");
+    const q = read(data("decisions.json"));
+    put(data("decisions.json"), { ...q, look: q.look.map(({ title, ...l }: { title: string }) => ({ ...l, what: "T77: the link stops at buildings" })) });
+    const r = run("merge", [LINK, "L-link"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toMatch(/merge: warning: T77 \(L-link\) .*run ringmaster release plan <that version> T77$/m);
+    expect(r.out).toMatch(/^done: .*\(T77, L-link/m);
+  });
+
+  it("a look id with a letter keeps no bare number on the entry, and the card still waits for it (T884)", { timeout: 60_000 }, async () => {
+    config({ landing: true });
+    plan();
+    await linked("L-T50b");
+    const r = run("merge", [LINK, "L-T50b"]);
+    expect(r.code, r.err).toBe(0);
+    await runnerDone();
+    expect(held()).toMatchObject([{ branch: LINK, id: "L-T50b", waiting: { on: "release", versions: ["v0.1.0"] } }]);
+    expect(held()[0].codes).toBeUndefined();
+  });
+
   it("queued and waiting, the designer's ringmaster land --direct still lands it at once", { timeout: 60_000 }, async () => {
     config({ landing: true });
     plan();
@@ -647,6 +737,17 @@ describe("the version gate: a card planned after an untagged version waits for i
     expect(run("merge", [BRANCH, "L-T50"]).code).toBe(0);
     await runnerDone();
     expect(held()).toHaveLength(1);
+    // a card queued before it whose look gives the same code: T50 names neither, so nothing is merged (T884)
+    const [mine] = held(), main = head("main");
+    put(state + "/held-merges.json", [{ ...mine, branch: LINK, id: "D-T50-x", codes: undefined, args: [LINK, "D-T50-x"] }, mine]);
+    const two = run("merge", ["_direct", "T50", "--direct"]);
+    expect(two.code).not.toBe(0);
+    expect(two.err).toContain(`guard: T50 is 2 queued cards: T50 (D-T50-x) on ${LINK}; T50 (L-T50) on ${BRANCH}. Name its branch`);
+    // nor when the other's branch is itself called T50
+    put(state + "/held-merges.json", [{ ...mine, branch: "T50", id: "D-dock", codes: undefined, args: ["T50", "D-dock"] }, mine]);
+    expect(run("merge", ["_direct", "T50", "--direct"]).err).toContain("guard: T50 is 2 queued cards");
+    expect(head("main")).toBe(main);
+    put(state + "/held-merges.json", [mine]);
     const r = run("merge", ["_direct", "T50", "--direct"]);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain("merge: feature/t50-dock merged into main at");

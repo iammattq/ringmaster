@@ -33,6 +33,7 @@ export type LookConcept = { file: string; card: string; status: 'updated' | 'unc
 export type Run = { id: string; title?: string; what: string; commands: string[]; note?: string; links?: Link[]; auto?: string; /** The PM's context warning (W-pm-context, T47): its context in tokens when it was raised; the board shows the live reading when it has one. */ context?: number; /** false: an alarm the designer can't answer "Not now" (the PM's context card at red, T101) */ dismiss?: false; /** The Not now key in place of the title (a member's silence alarm, T101): a dismissal holds while this stays the same. */ snooze?: string; /** "warning": amber, a warning not an alarm (D334); else an alarm, red */ tone?: "warning";
   /** Answer buttons in place of Done: a member's permission prompt (auto "permission", core/permission.mjs, HF6) has Allow / Deny. */ options?: string[];
   /** The member a permission prompt is from. */ member?: string
+  /** The held report it is for (auto "feedback", T819): its options are the report's actions, done by the board, never an answer for the PM. */ feedback?: string
   /** Nothing follows the designer's Done (D-T85run): the doorbell clears it with `ringmaster answer` and the PM hears in its digest; unmarked, Done wakes the PM. */ routine?: true
   /** One shell command line run in the project folder when the designer answers Done (T434): exit 0 says the step happened; a failure or 30 s timeout rings the PM (a `run-verify-failed` bell line) and logs an incident. */ verify?: string
   /** Why the item's commands may name a session's scratch folder (T434): without it `ringmaster ask` refuses them. */ notCheckable?: string }
@@ -84,6 +85,8 @@ export type Question = { id: string; at: string; text: string; done?: string
   /** Make a study (T406): as `makeTask`, its reply queued as a research card that says it is a study (`study` set on both). */ makeStudy?: string; study?: string
   /** A brainstorm (T339, D-T339): a thread on its own list, kept until dismissed or archived; making an
    *  idea or a task from it never archives it. */ brainstorm?: boolean
+  /** A Discovery idea made from feedback reports (T821, core/feedback.mjs openIdea); its text says the same in words. */
+  evidence?: { key: string; summary: string; reports: string[]; count: number; projects: string[]; releases: string[] }
   /** The + window's Feature choice, resolved when the thread starts. */
   featurePick?: FeaturePick
   /** The ideas and tasks made from this answer of a brainstorm (T339; on the thread's question it answers, the first
@@ -620,8 +623,27 @@ export type DoneGroup = { version: string | null; status: 'planned' | 'shipped' 
 /** Display fields of the actual run on a card. */
 export type WorkerActivity = { who: string; agent: 'Codex'; model: string; effort: string; action: string; launchedAt?: number }
 
+export type FeedbackAct = 'release' | 'drop' | 'words' | 'card' | 'discovery' | 'not-a-bug'
+/** A feedback report as GET /api/feedback gives it (T819): checked fields only, none of the reporter's words. */
+export type FeedbackReport = {
+  id: string; kind: 'bug' | 'request'; at: string; project: string; release: string | null; commit: string | null
+  status: 'sorting' | 'held' | 'new' | 'dropped' | 'not-a-bug' | 'discovery'
+  /** Why it is held; `words` says the rule plainly. Only with x-board-key, as `failed` is. */ held?: { rule: string; field: string; words: string }[]
+  /** The categoriser's result, absent while held; `by` 'designer' when the summary is their own. */
+  sorted?: { kind: string; area: string; symptom?: string; command: string; clusterKey?: string; summary: string; ask?: string; causeGuess?: string; by?: 'designer' }
+  /** Which check the categoriser's reply failed, in fixed words. */ failed?: string
+  /** What it names that was found, and how many names weren't. */ evidence: { kind: 'card' | 'command' | 'file' | 'commit'; value: string; where?: string }[]; unchecked: number
+  /** The decide waiting on it. */ decide?: string
+  /** What the designer can do with it now. */ actions: FeedbackAct[]
+}
+export type FeedbackReply = { ok: true; reports: FeedbackReport[] }
+/** GET /api/feedback-quote (x-board-key): the reporter's own words by field. Show them as a quote, never as the board's text. */
+export type FeedbackQuote = { ok: true; id: string; quote: true; from: string; words: Partial<Record<'text' | 'cmd' | 'error' | 'cause' | 'ask' | 'repro', string>> }
+
 /** The whole board for one project. */
 export type BoardState = {
+  /** The feedback intake's counts (T819), on Ringmaster's own project only. */
+  feedback?: { held: number; new: number }
   workers?: Record<string, WorkerActivity>
   project: Project
   projects: Project[]
@@ -924,6 +946,9 @@ export type BoardAction =
   | { kind: 'release-hold'; version: string }
   /** Deploy on the newest released version (T170); `command`: the one its confirm showed, refused if the config's differs */
   | { kind: 'deploy-go'; version: string; command: string }
+  /** A feedback report's action (T819), with the page's key only: `text` is In my words' summary. A held report's item takes
+   *  the same by its buttons, as an `answer`. No bell */
+  | { kind: 'feedback'; id: string; act: FeedbackAct; text?: string }
   /** the worker count, 1–10: `pool` in <data>/settings.json (MP1); no bell */
   | { kind: 'pool'; size: number }
   /** the default worker harness (`pm` | `claude` | `agy`): `workerHarness` in <data>/settings.json (T414); no bell */

@@ -37,8 +37,11 @@ Done = <the check that says it's finished, in one or two lines the PM can verify
 1. <step>
 2. <step>
 
+<More than 5 steps: split the card. A port or removal (port, move, remove, delete, replace) keeps the next line; any other card drops it>
+After each step, run the touched tests and note the red count (failing files) beside the step before's.
+
 Report: `<tasks folder>/reports/<ID>.md`. For a Codex worker the harness writes and commits the report supplied in `codex-finish`. Other workers commit it in the repo that holds the tasks folder (ringmaster: `private/tasks/reports/<ID>.md`, on the private repo's main), the `.md` only; the `reports/<ID>/` media folder is git-ignored.
 
-Stop if: <when to stop and ask instead of going on, e.g. the target can't be met with this technique, or a step runs past 40 minutes>
+Stop if: <when to stop and ask instead of going on, e.g. the target can't be met with this technique, or a step runs past 40 minutes; for a port or removal: the red count jumps after a step>
 
 Settled: <the designer's decisions that bind this task; don't re-ask them>

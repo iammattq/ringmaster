@@ -12,7 +12,9 @@
 //      in the queue, as does a fix whose PR still points to another head. Failed PR checks: sent back to its member, the go standing. Any other refusal (the designer changed
 //      the answer, a new head with no new go) leaves the queue and rings the PM.
 //      A card planned in a version after one still untagged (T658, core/version-gate.mjs) isn't taken: it waits for that
-//      release, never rung as stuck, and `ringmaster release tagged` starts the runner again.
+//      release, never rung as stuck, and `ringmaster release tagged` starts the runner again. A card's code comes from
+//      its branch, else its decide or look, else its brief (cardCodes, T884); one with none the plan or the cards know
+//      can't be held so, and rings the PM once (warnUncoded).
 //   2. merge them onto main in a scratch ref (refs/landing/tip; `git merge-tree` and `git commit-tree`, never the
 //      checkout), in order. A conflict with main sends that card back to its member to merge main in (never rebase: the
 //      go stands only for a fix built on the head it approved, T517 6b); the others go on. One that conflicts only with a
@@ -53,21 +55,23 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONFIG, DATA, NEXT, PM_NAME, PROJECT, STATE, harnessEnv, needProject, projectPaths } from "./paths.mjs";
+import { CONFIG, DATA, NEXT, PM_NAME, PROJECT, STATE, TAKEN, harnessEnv, needProject, projectPaths } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { bellFile } from "./board/actions.mjs";
+import { byCode } from "./board/progress.mjs";
 import { pastRuns, runHeavy } from "./heavy.mjs";
 import { proc } from "./proc.mjs";
 import { failedFiles } from "./flaky.mjs";
 import { RERUNS, filesCmd, readPrs, rerunFiles, rerunResults } from "./pr.mjs";
 import { incident } from "./metrics-events.mjs";
-import { checkoutRefusal, NOT_MAIN, stoppedLine } from "./merge.mjs";
+import { checkoutRefusal, doneLine, isBumpBranch, NOT_MAIN, stoppedLine } from "./merge.mjs";
+import { names } from "./release.mjs";
 import { reviewOf } from "./reviewed.mjs";
 import { baseOf, conflictFiles, inMain } from "./notices.mjs";
 import { pausedLine, pauseLine } from "./landing-line.mjs";
-import { waitsFor, waitsWords } from "./version-gate.mjs";
-import { blockerWords, freeMembers, holdFacts, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
+import { gateFor, idCode, sureCode, waitsWords } from "./version-gate.mjs";
+import { assignedCodes, blockerWords, freeMembers, holdFacts, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -82,11 +86,13 @@ export function landingOn(config = CONFIG) {
 
 // ---- the queue ----
 
-/** The queue (T517; T156's held-merges.json, kept for core/pm-guard.mjs): [{ branch, id, args, answers, on, at, codes, sha?, back?, fixing? }],
+/** The queue (T517; T156's held-merges.json, kept for core/pm-guard.mjs): [{ branch, id, args, answers, on, at, codes, names?, sha?, back?, fixing?, uncoded? }],
  *  in approval order. `id`: the decide or look (null for an S card); `args`: its merge again, with --expect; `answers`:
  *  the answers it was approved on, which pm-guard counts as handled while they stand; `back`: { at, why, head } when it
  *  was sent back (a conflict or a failed test), until its fix is reviewed; then `fixing` (the same), so merge's
- *  guard still knows the go stands for a reviewed fix built on the approved head. */
+ *  guard still knows the go stands for a reviewed fix built on the approved head; `names`: what else the
+ *  plan may name it by, its paired look and any code of its branch or title that `codes` leaves out (T884); `uncoded`:
+ *  the PM was rung that it has no card number (T884). */
 export const HELD = () => `${STATE}/held-merges.json`;
 /** The mark that keeps a release from before T517 off the queue (T529). That release kept its red hold in this same file:
  *  a main suite it started (`suite.mjs _run`, still alive after the sync to a newer release) ran `ringmaster merge` on
@@ -102,19 +108,75 @@ export function fenceQueue() {
   if (!unmarked()) return;
   withHeld(() => { if (unmarked()) writeJson(HELD(), readHeld()); });
 }
-/** How a queued card is named: its branch's codes, else the branch, then its decide or look ("T153 (L-T153)"). */
-export const heldName = (h) => { const c = branchCodes(h.branch); return `${c.length ? c.join(", ") : h.branch}${h.id ? ` (${h.id})` : ""}`; };
-/** The card codes a queued card lands (for the board's line): its branch's, else its decide or look, else the branch. */
-export const codesOf = (h) => (h.codes?.length ? h.codes : branchCodes(h.branch).length ? branchCodes(h.branch) : [h.id ?? h.branch]);
+/** Every code the project knows: the release plan's items (one naming a look or decide, its card's too) and the cards
+ *  queued and taken, by their real codes. */
+function knownCodes(plan = readJson(`${DATA}/releases.json`, [])) {
+  const cards = [NEXT, TAKEN].flatMap(f => { const l = readJson(f, []); return byCode(Array.isArray(l) ? l : []).map(t => t.id); });
+  const items = (Array.isArray(plan) ? plan : []).flatMap(v => (Array.isArray(v?.items) ? v.items : []));
+  const known = new Set([...cards, ...items]);
+  for (const i of items) { const c = idCode(i, known); if (c) known.add(c); }
+  return known;
+}
+/** A queued or merging card's decide or look, then the other names its merge knew it by: its entry's `names`, and the
+ *  paired look its `answers` hold (an entry from before T884 has no `names`). */
+const idsOf = (h) => [...new Set([h.id, ...(h.names ?? []), ...Object.keys(h.answers ?? {})].filter(Boolean))];
+/** A queued or merging card's codes (T884, D-gatecode): those recorded on its entry; else the first of these to name a
+ *  card the project knows, or failing that the first to name any: `found` (its branch's codes; merge adds its title's),
+ *  its decide or look id's (sureCode), its paired look's, the brief its branch was launched on (tiers.mjs assignedCodes). [] with none. */
+export function cardCodes(h, found = branchCodes(h.branch)) {
+  if (h.codes?.length) return h.codes;
+  const known = knownCodes(), sources = [() => found, ...idsOf(h).map(id => () => [sureCode(id, known)].filter(Boolean)), () => assignedCodes(h.branch) ?? []];
+  let first = [];
+  for (const of of sources) {
+    const codes = of();
+    if (codes.some(c => known.has(c))) return codes;
+    if (!first.length) first = codes;
+  }
+  return first;
+}
+/** What the plan may name a queued or merging card by, in order (T884): its codes; its decide or look, then its
+ *  `names`, each as written ("D-linkfix"); then each by the card in it (idCode). Its brief's codes count only as cardCodes has them,
+ *  with no other: a review may have dropped one. */
+const planNames = (h, known) => [codesOf(h), ...idsOf(h).map(id => [id]), ...idsOf(h).map(id => [idCode(id, known)].filter(Boolean))];
+/** The versions a queued or merging card waits for (version-gate.mjs gateFor), by the first of its names an open version
+ *  holds: a branch's other code never hides its look's. Not the latest version of them all: a card in v1 that also
+ *  waited for v1's tag would keep v1 from ever being whole. */
+export function gateOf(h, plan = readJson(`${DATA}/releases.json`, [])) {
+  // every queued card's codes too, so an item stands for the same card whichever of them asks
+  const known = new Set([...knownCodes(plan), ...readHeld().flatMap(x => x.codes ?? []), ...codesOf(h)]);
+  return gateFor(plan, planNames(h, known), known);
+}
+/** Whether the done line a queued or merging card's merge will write ticks plan item `item` off (T884): its codes are its
+ *  branch's and title's (merge.mjs doneLine), never one read from its look's id or its brief; an S merge's are its own. */
+function ticks(h, item) {
+  const at = (h.args ?? []).indexOf("--done"), words = at < 0 ? undefined : h.args[at + 1];
+  return names(item, { text: h.id ? doneLine({ id: h.id, title: h.item?.title }, h.branch, null, words) : `(${(h.codes ?? branchCodes(h.branch)).join(", ")})` });
+}
+/** The warning for a card whose codes neither the release plan nor the card list knows (T884): the version gate can't
+ *  hold it for a release. "" when one is known, for a version bump (no card of its own), and for a code there is nothing
+ *  to check against (no plan and no cards). It says to plan the number it has, or with none its decide, look or branch;
+ *  and to unplan that once it lands when its done line won't tick it off (ticks), or its version would wait on it. */
+export function uncodedWords(h, plan) {
+  if (isBumpBranch(h.branch)) return "";
+  const known = knownCodes(plan), none = !cardCodes(h).length;
+  if (planNames(h, known).flat().some(c => known.has(c)) || (!none && !known.size)) return "";
+  const item = codesOf(h)[0], unplan = ticks(h, item) ? "" : `, then ringmaster release unplan <that version> ${item} once it lands, or that version keeps waiting on it`;
+  return `${heldName(h)} has no card number the release plan or the card list knows, so no planned version can hold it back: it lands as soon as its checks pass. If it belongs to a later version, run ringmaster release plan <that version> ${item}${unplan}`;
+}
+/** How a queued card is named: its codes (cardCodes), else the branch, then its decide or look ("T153 (L-T153)"). */
+export const heldName = (h) => { const c = cardCodes(h); return `${c.length ? c.join(", ") : h.branch}${h.id ? ` (${h.id})` : ""}`; };
+/** The card codes a queued card lands (cardCodes; for the board's line and the version gate), else its decide or look,
+ *  else the branch. */
+export const codesOf = (h) => { const c = cardCodes(h); return c.length ? c : [h.id ?? h.branch]; };
 /** Adds a card to the queue, after every card before it; the same branch again replaces its entry in place (its place
  *  and `at` kept, a send-back cleared). Returns the queue. */
-export function holdMerge({ branch, id = null, args, answers = {}, codes, item, sha }) {
+export function holdMerge({ branch, id = null, args, answers = {}, codes, names, item, sha }) {
   return withHeld(() => {
     const l = readHeld(), at = l.findIndex(h => h.branch === branch);
     // `q`: this go's own mark, so the runner's last look at the queue tells a card it never saw from one it did (T532)
-    const h = { branch, id, args, answers, ...(sha ? { sha } : {}), ...(codes?.length ? { codes } : {}), ...(item ? { item } : {}), on: ON, at: new Date().toISOString(), q: crypto.randomUUID().slice(0, 8) };
-    // a card queued again keeps its place, its `at` and what it waits on (T531)
-    if (at >= 0) l[at] = { ...h, at: l[at].at, ...(l[at].waiting ? { waiting: l[at].waiting } : {}) }; else l.push(h);
+    const h = { branch, id, args, answers, ...(sha ? { sha } : {}), ...(codes?.length ? { codes } : {}), ...(names?.length ? { names } : {}), ...(item ? { item } : {}), on: ON, at: new Date().toISOString(), q: crypto.randomUUID().slice(0, 8) };
+    // a card queued again keeps its place, its `at` and what it waits on (T531), and that it was rung as uncoded (T884)
+    if (at >= 0) l[at] = { ...h, at: l[at].at, ...(l[at].waiting ? { waiting: l[at].waiting } : {}), ...(l[at].uncoded ? { uncoded: true } : {}) }; else l.push(h);
     writeJson(HELD(), l);
     return l;
   });
@@ -819,6 +881,18 @@ function releaseGate(h, sha, waits) {
   return { versions, card };
 }
 
+/** Says, and rings the PM, once for each queued card whose codes nothing knows (T884, uncodedWords): the gate can't hold
+ *  it. Marked on its entry before the ring, as ringStuck does, and unmarked if the ring fails. */
+function warnUncoded(queued, plan, say) {
+  const due = queued.filter(h => !h.uncoded && uncodedWords(h, plan));
+  for (const h of due) patchHeld(h.branch, x => ({ ...x, uncoded: true }));
+  rings(due, (h) => {
+    const words = uncodedWords(h, plan);
+    say(`landing: warning: ${words}`);
+    ring(h.id ?? codesOf(h)[0], `${words}.`);
+  }, (h) => patchHeld(h.branch, ({ uncoded, ...x }) => x));
+}
+
 function releaseWait(h, { versions, card }, say) {
   if (!versions.length) return false;
   if (h.waiting?.on !== "release" || String(h.waiting.versions) !== String(versions) || (h.waiting.card ?? null) !== card) {
@@ -991,8 +1065,9 @@ async function roundOf(say, deps, ctx) {
   const ready = [], crashed = [];
   // the release plan, for the version gate (T658): read once a round
   const plan = deps.plan ?? readJson(`${DATA}/releases.json`, []);
-  const waits = new Map(queued.map(h => [h, waitsFor(plan, codesOf(h))]));
+  const waits = new Map(queued.map(h => [h, gateOf(h, plan)]));
   const gates = new Map(queued.map(h => [h, releaseGate(h, h.sha, waits)]));
+  warnUncoded(queued, plan, say);
   for (const h of basesFirst(queued)) {
     let head = null;
     const headNow = () => head ??= branchHead(h);

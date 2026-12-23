@@ -81,7 +81,7 @@ describe("choose", () => {
 describe("the PC's script", () => {
   it("uses the project's repo and slot, and installs by the lockfile there is, or the config's command", () => {
     const s = remoteScript({ cwdRel: "apps/x", cmd: ["pnpm", "test"], env: { HEAVY_MACHINE: "pc" }, out: null, slot: 1, r: "example-app" });
-    expect(s).toContain("git clone -q ~/example-app.git ~/example-app-1");
+    expect(s).toContain("git clone -q --shared ~/example-app.git ~/example-app-1");
     expect(s).toContain("git fetch -q ~/example-app.git run-1");
     expect(s).toContain("pnpm install --frozen-lockfile");
     expect(s).toContain("npm ci");
@@ -102,7 +102,7 @@ describe("the PC's script", () => {
     expect(lines.findIndex((l) => l.includes("git clone"))).toBeGreaterThan(lines.findIndex((l) => l.includes('> "$d/$slot.kind"')));
     // no fixed fd at all: bash's {var} allocation starts at 10
     expect(s).not.toMatch(/exec [0-9]+[<>]/);
-    expect(s).toContain("git clone -q ~/p.git ~/p-1");
+    expect(s).toContain("git clone -q --shared ~/p.git ~/p-1");
     expect(lines.slice(-runLines(["x"]).length)).toEqual(runLines(["x"]));
     expect(runLines(["x"])[0]).toBe('( for n in $locks ${hin:-}; do eval "exec $n>&-"; done; export RINGMASTER_HEAVY_TAG="$tag"; exec setsid x ) </dev/null & job=$!');
     expect(slotLockLines({ dir: "/srv/slots" })[0]).toBe('d=/srv/slots; mkdir -p "$d"');

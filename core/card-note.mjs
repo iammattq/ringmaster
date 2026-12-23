@@ -208,10 +208,10 @@ export function dropMergedNotes(p, id, where = "finished") {
  */
 export function memberState(p, id, deps = {}) {
   const held = heldNotes(p, id, deps).length;
-  const m = memberOf(p, id);
+  const read = deps.read ?? readJson, m = memberOf(p, id, read);
   if (!m) return { member: null, branch: null, state: "none", onCard: false, reviewing: false, price: null, held };
   const projects = deps.projects ?? CLAUDE_PROJECTS;
-  const reg = readJson(path.join(stateFor(p.name), "sessions.json"), {}) ?? {};
+  const reg = read(path.join(stateFor(p.name), "sessions.json"), {}) ?? {};
   const last = reg.last?.[m.name];
   const rec = last?.branch === m.branch ? last : reg.history?.[m.name]?.find(r => r.branch === m.branch);
   const onCard = last?.branch === m.branch && last.session === m.session;
@@ -243,11 +243,15 @@ export function withBuilders(p, chats, deps = {}) {
   const out = {};
   let sessions;
   const run = deps.running ?? ((pp, name, tree) => running(pp, name, tree, sessions ??= liveSessions()));
+  // each file read once for all the cards, not once a card (T880)
+  const files = new Map();
+  const read = (f, none = []) => { if (!files.has(f)) files.set(f, readJson(f, none)); return files.get(f); };
+  const cards = (f) => { const v = read(f); return Array.isArray(v) ? v : []; };
   for (const [id, c] of Object.entries(chats)) {
     try {
-      const where = placeOf(p, id)?.where;
-      if (where === "finished" || where === "closed") { out[id] = { ...c, member: memberOf(p, id)?.name ?? null, state: "none", onCard: false, price: null, held: 0 }; continue; }
-      const s = memberState(p, id, { ...deps, running: run });
+      const where = placeOf(p, id, cards)?.where;
+      if (where === "finished" || where === "closed") { out[id] = { ...c, member: memberOf(p, id, read)?.name ?? null, state: "none", onCard: false, price: null, held: 0 }; continue; }
+      const s = memberState(p, id, { ...deps, running: run, read });
       out[id] = { ...c, member: s.member, state: s.state, onCard: s.onCard, price: s.price, held: s.held, ...(s.reviewing ? { reviewing: true } : {}) };
     } catch { out[id] = c; }
   }

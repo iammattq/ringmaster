@@ -19,6 +19,7 @@ import type { Project } from '../../../core/types';
 import { pickProject } from '../api';
 import { Logo } from './faces';
 import { StatusIcon } from './status';
+import { VIEW_NAMES } from './pageTitle';
 import { RowMarks } from './Switcher';
 import { Wordmark } from './Wordmark';
 import { versionTap } from '../phone/Debug';
@@ -106,6 +107,8 @@ type MenuProps = {
   themeButton: ReactNode;
   /** Board (T653): the phone goes back to the last of Features and Project and closes the menu */
   onBoard: () => void;
+  /** opens In-market (T820); absent on a board with no feedback, and then so is its row */
+  onMarket?: () => void;
   /** Metrics (T182): the phone shows the Metrics view and closes the menu */
   onMetrics: () => void;
   /** T237: the registered projects and the board's own, for the Projects row and its sub menu */
@@ -147,7 +150,7 @@ export function MenuTop({ onClose }: { onClose: () => void }) {
  *  above the pills, which Metrics doesn't show), Metrics, Usage (the bar's ring), Notifications (the bar's bell), Theme, Version. The projects: a way back, then every
  *  project as the bar's switcher lists them (its working ring, its marks, the current one checked). Each row 44 px or
  *  more. Version is the small type a card's meta uses, its value muted. */
-export function MenuRows({ release, themeButton, onBoard, onMetrics, projects, current, usage, bell, view, onView, onPick, variants }: MenuProps & {
+export function MenuRows({ release, themeButton, onBoard, onMarket, onMetrics, projects, current, usage, bell, view, onView, onPick, variants }: MenuProps & {
   /** which list shows (T237): the menu or the projects */
   view: MenuView; onView: (view: MenuView) => void;
   /** a project tapped in the projects list */
@@ -183,6 +186,7 @@ export function MenuRows({ release, themeButton, onBoard, onMetrics, projects, c
     </>
   );
   const name = <span className="min-w-0 truncate text-[var(--color-text-muted)]">{current}</span>;
+  const k = onMarket ? 1 : 0; // In-market's row (T820) moves the rows under it a step on
   return (
     <>
       {top}{divider}
@@ -192,13 +196,14 @@ export function MenuRows({ release, themeButton, onBoard, onMetrics, projects, c
           </Button>
         : <Div {...v(1)} key="projects" data-menu-row="projects" className={'type-body ' + row}><span className="shrink-0">Project</span>{name}</Div>}
       <Button {...v(2)} key="board" data-menu-row="board" type="button" onClick={onBoard} className={'type-body text-left ' + row}><span>Board</span></Button>
-      <Button {...v(3)} key="metrics" data-menu-row="metrics" type="button" onClick={onMetrics} className={'type-body text-left ' + row}><span>Metrics</span></Button>
+      {onMarket && <Button {...v(3)} key="market" data-menu-row="market" type="button" onClick={onMarket} className={'type-body text-left ' + row}><span>{VIEW_NAMES.market}</span></Button>}
+      <Button {...v(3 + k)} key="metrics" data-menu-row="metrics" type="button" onClick={onMetrics} className={'type-body text-left ' + row}><span>Metrics</span></Button>
       {/* the bar's ring and bell (T237), on the right as Theme's toggle; with no usage records the row isn't shown (board.css) */}
-      <Div {...v(4)} key="usage" data-menu-row="usage" className={row}><span className="type-body">Usage</span>{usage}</Div>
-      <Div {...v(5)} key="notify" data-menu-row="notify" className={row}><span className="type-body">Notifications</span>{bell}</Div>
-      <Div {...v(6)} key="theme" data-menu-row="theme" className={row}><span className="type-body">Theme</span>{themeButton}</Div>
+      <Div {...v(4 + k)} key="usage" data-menu-row="usage" className={row}><span className="type-body">Usage</span>{usage}</Div>
+      <Div {...v(5 + k)} key="notify" data-menu-row="notify" className={row}><span className="type-body">Notifications</span>{bell}</Div>
+      <Div {...v(6 + k)} key="theme" data-menu-row="theme" className={row}><span className="type-body">Theme</span>{themeButton}</Div>
       {/* T227: five taps within 3 s turn the debug readout on or off (phone/Debug.tsx), for the Home Screen app */}
-      <Div {...v(7)} key="version" data-menu-row="version" onClick={versionTap} className={row}>
+      <Div {...v(7 + k)} key="version" data-menu-row="version" onClick={versionTap} className={row}>
         <span className="type-caption">Version</span>
         <span className="type-caption tabular-nums text-[var(--color-text-muted)]">{release ?? 'No release yet'}</span>
       </Div>

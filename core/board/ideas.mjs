@@ -29,6 +29,7 @@
 // the Q in its title) or one of its cards: an open one marks the idea as needing the designer, `itemIdea` maps it to the
 // idea (the idea chip on Your work's items), and its event stays on the idea once the item is cleared from the queue,
 // read from the decisions decided.md keeps (`completed.decisions`).
+import { memo } from "../memo.mjs";
 import { keptOf } from "./idea-extras.mjs";
 import { byCode, finalCodes, namesCode } from "./progress.mjs";
 import { landingWaitWords } from "./holder.mjs";
@@ -44,6 +45,7 @@ export const DONE_SHOWN = 50;
 // parkRefusal: its own module (park-rule.mjs), so the page's apply.mjs reads it without this file's node imports
 export { parkRefusal } from "./park-rule.mjs";
 
+const idWord = memo(code => new RegExp(String.raw`^[A-Z]+-${code}(?![0-9])[a-z0-9]*$`));
 const first = (text) => String(text ?? "").split("\n")[0].trim();
 const cut = (text, n) => { const t = first(text).replace(/\s+/g, " "); return t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t; };
 const dollars = (n) => "$" + (Number.isInteger(n) ? String(n) : (Math.round(n * 100) / 100).toFixed(2));
@@ -102,7 +104,7 @@ export function ideasOf(f, now = Date.now()) {
   const label = (code) => { const t = cut(textOf(code), CARD_TITLE); return t ? `${code} · ${t}` : code; };
   const decided = f.completed?.decisions ?? [];
   /** Whether an item's id is one of `code`'s, by decided.md's rule: D-T503chat, L-T498, D-Q715colour. */
-  const idOf = (itemId, code) => new RegExp(String.raw`^[A-Z]+-${code}(?![0-9])[a-z0-9]*$`).test(String(itemId ?? ""));
+  const idOf = (itemId, code) => idWord(code).test(String(itemId ?? ""));
   /** Whether a look or decide names a card (as its status line reads it) or an idea's Q (by its id too). */
   const names = (it, code) => namesCode(it, code) || (/^Q\d+$/.test(code) && idOf(it?.id, code));
   const reviewLine = (code) => {

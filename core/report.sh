@@ -50,7 +50,7 @@ node -e 'const [f,kind,text,hash,branch]=process.argv.slice(1); const l={at:new 
 queued=""; [ "$kind" = done ] && queued="$(node -e 'let l=[]; try { l=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")) } catch {} const w=(Array.isArray(l)?l:[]).filter(x=>!x.hold); if (w.length) process.stdout.write(` · ${w.length} card${w.length===1?"":"s"} queued: ${w.map(x=>x.id ?? JSON.stringify(x.text)).join(", ")}`)' "$data/next.json")"
 # done: what the member's Claude started (its Bash-tool shells, but the one running this) is stopped and logged (T117);
 # never fails the report
-[ "$kind" = done ] && { RINGMASTER_PROJECT="$project" node "$here/sessions.mjs" shells "$name" --why "reported done" 2>&1 || true; }
+[ "$kind" = done ] && { RINGMASTER_PROJECT="$project" node "$here/sessions.mjs" shells "$name" --why "reported done" --done 2>&1 || true; }
 # done: the task's time, tokens and cost, once, into <data>/stats/<ID>.json (core/stats.mjs). Never fails the report,
 # but a failure is printed on one line, never swallowed (T177: it stopped silently for a day and a half)
 if [ "$kind" = done ]; then
