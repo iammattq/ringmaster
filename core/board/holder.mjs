@@ -41,7 +41,6 @@ const NB = " ";
 const FALLBACK = ["you", "question", "blocked"];
 /** The kind of a wait's item (waitsOf's `item`, "Decide:D-T5"; a decide with its look reads as the look): decide, run or look. */
 const itemKind = (wait) => { const k = String(wait.item ?? "").split(":")[0].toLowerCase(); return ["decide", "run", "look"].includes(k) ? k : "look"; };
-const tag = (who) => String(who ?? "").split(" ")[0];
 const shorten = (t, n = REASON_MAX) => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s; };
 const ms = (at) => { const t = Date.parse(at ?? ""); return Number.isFinite(t) ? t : null; };
 const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -78,7 +77,7 @@ export function usualChecksMin(prs) {
  * One card's holder, or null for a card with none (queued, merged).
  * @param {string} code
  * @param {{
- *   stage?: { stage: string, who?: string, since?: string, checks?: { state: string } } | null,
+ *   stage?: { stage: string, who?: string, outside?: true, since?: string, checks?: { state: string } } | null,
  *   fact?: { doneAt?: string, at?: string, item?: { kind: string, at?: string } } | null,
  *   started?: string,
  *   wait?: { kind: string, text?: string, at?: string, to?: string } | null,
@@ -98,7 +97,8 @@ export function usualChecksMin(prs) {
 export function holderOf(code, { stage = null, fact = null, started, wait = null, w = null, line = null, landing = null, held = [], pr = null, usualChecks = null, fallback = false } = {}) {
   const s = stage?.stage;
   if (!s || s === "queued" || s === "briefed" || s === "merged") return null;
-  const who = stage.who ? tag(stage.who) : null;
+  // progression's `who` is the bare name already; a session outside the pool's is several words (T852)
+  const who = stage.who ?? null;
   const out = (kind, holder, lead, at, more = {}) => ({ kind, who: holder, lead, ...(at ? { at } : {}), ...more });
   // its member's wait holds only the card it's building, never its In review ones (T574); a member building nothing
   // shows a question, a prompt or a block on the one card holdersFor gave it (T559), never a hold
@@ -136,6 +136,8 @@ export function holderOf(code, { stage = null, fact = null, started, wait = null
   }
   // the PM's, from the member's done
   const doneAt = fact?.doneAt ?? (line?.kind === "done" ? line.at : undefined);
+  // built outside the pool, it's reviewed already: its session's, with no clock on the PM (T852)
+  if (s === "review" && stage.outside) return out("member", who, `With ${who}`, doneAt);
   if (s === "review") return out("pm", "PM", "PM reviewing", doneAt ?? started, { late: PM_LATE });
   if (s === "checks") {
     const c = stage.checks?.state ?? "running";
@@ -158,11 +160,11 @@ export function holdersFor({ progress = {}, waiting = {}, watch = null, inbox = 
   // a member with no Building card: its wait goes to one card, its latest taken in review or checks (T559);
   // a card waiting on the designer's look carries it only when the member has no other, as its own line would hide the wait
   const stages = Object.entries(progress.stages ?? {});
-  const building = new Set(stages.filter(([, st]) => st?.stage === "building" && st.who).map(([, st]) => tag(st.who)));
+  const building = new Set(stages.filter(([, st]) => st?.stage === "building" && st.who).map(([, st]) => st.who));
   const carrier = {};
   const rank = (c, st) => [st.stage === "you" ? 0 : 1, ms(started.get(c)) ?? -Infinity];
   for (const [code, st] of stages) {
-    const who = st?.who ? tag(st.who) : null;
+    const who = st?.who ?? null;
     if (!who || building.has(who) || !["review", "checks", "you"].includes(st.stage)) continue;
     const [k, t] = rank(code, st), cur = carrier[who];
     if (!cur || k > cur.k || (k === cur.k && t > cur.t)) carrier[who] = { code, k, t };
@@ -170,7 +172,7 @@ export function holdersFor({ progress = {}, waiting = {}, watch = null, inbox = 
   for (const who of Object.keys(carrier)) carrier[who] = carrier[who].code;
   const out = {};
   for (const [code, stage] of Object.entries(progress.stages ?? {})) {
-    const who = stage?.who ? tag(stage.who) : null;
+    const who = stage?.who ?? null;
     const pr = Object.values(prs ?? {}).find(r => r?.state === "open" && (r.codes ?? []).includes(code)) ?? null;
     const h = holderOf(code, {
       stage, fact: progress.facts?.[code], started: started.get(code), wait: who ? waiting?.[who] ?? null : null,

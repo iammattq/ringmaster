@@ -1,0 +1,309 @@
+#!/usr/bin/env node
+// `ringmaster feedback` (T817): a project's PM reports a Ringmaster bug or asks for something, and it lands in the
+// intake, FEEDBACK (~/.local/state/ringmaster/feedback/), outside every repo. No message goes to Ringmaster's PM.
+//
+//   ringmaster feedback bug|request "<text>" [--card <ID>]… [--cmd "<command>"] [--error "<output>"]
+//                                   [--cause "<guess>"] [--ask "<fix>"] [--repro "<commands>"]
+//
+// Each report is one file, R-<n>.json (0600, in a 0700 folder), written whole or not at all:
+//   { id, kind, at, project, session, commit, release,   filled in: the installed commit (sync.json) and the newest tag it holds
+//     text, cards, cmd, error, cause, ask, repro,        the reporter's words, as typed; cause is a guess
+//     status: "new" | "held", held: [{ rule, field }],   by the rules below, or "unsorted": held till it is sorted
+//     refs: [{ kind, value, exists, where?, field }],    each card, command, file and commit it names, looked up
+//     sorted?, sort? }                                   the categoriser's result and its run (feedback-sort.mjs)
+//
+// The words are another agent's, so they are data. Nothing here prints them, and the PM's guard refuses reads of the
+// folder (tool-guard.mjs, feedback-read). Only the designer releases a held report; the reporter is told "held", not why.
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { FEEDBACK, HARNESS, MACHINE, NAME, PM_NAME, PROJECT, needProject, projectPaths } from "./paths.mjs";
+import { isMain, readJson } from "./queue-lib.mjs";
+import { CARD_ID, onBoard } from "./card-chat.mjs";
+import { SECRETS } from "./private-check.mjs";
+import { UNSORTED, startSort } from "./feedback-sort.mjs";
+
+export const KINDS = ["bug", "request"];
+const FLAGS = { "--cmd": "cmd", "--error": "error", "--cause": "cause", "--ask": "ask", "--repro": "repro" };
+/** The longest a field may be. A longer one is refused, not cut: a cut could hide what the rules look for. */
+export const MAX_FIELD = 8000;
+const USAGE = `usage: ringmaster feedback bug|request "<text>" [--card <ID>]… [--cmd "<command>"] [--error "<its output>"] [--cause "<your guess>"] [--ask "<the fix you want>"] [--repro "<commands>"]
+A bug in Ringmaster, or something you want it to do, from any project. The release, project and session are filled in.`;
+
+/** The command line as a report's own fields, or { refuse: why } (error is a field of its own). */
+export function parse(argv) {
+  const [kind, ...rest] = argv, out = { kind, text: "", cards: [] }, words = [];
+  if (!KINDS.includes(kind)) return { refuse: `"${String(kind).slice(0, 40)}" isn't a kind of report: bug or request` };
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i], name = FLAGS[a];
+    if (!name && a !== "--card") {
+      if (/^--[a-z]/.test(a) && !/\s/.test(a)) return { refuse: `no flag ${a}` };
+      words.push(a);
+      continue;
+    }
+    const v = rest[++i];
+    if (v === undefined || !v.trim()) return { refuse: `${a} needs a value` };
+    if (a === "--card") out.cards.push(...v.split(/[\s,]+/).filter(Boolean));
+    else if (out[name] !== undefined) return { refuse: `${a} is given twice` };
+    else out[name] = v;
+  }
+  if (words.length !== 1 || !words[0].trim()) return { refuse: words.length > 1 ? "put the text in one pair of quotes" : "the text is missing" };
+  out.text = words[0];
+  const odd = out.cards.find(c => !CARD_ID.test(c));
+  if (odd) return { refuse: `"${odd.slice(0, 40)}" isn't a card ID (T668a)` };
+  for (const [k, v] of Object.entries(out)) if (String(v).length > MAX_FIELD) return { refuse: `${k} is ${String(v).length} characters, over ${MAX_FIELD}: shorten it` };
+  return out;
+}
+
+const git = (dir, ...a) => { try { return execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 26 }).trim(); } catch { return ""; } };
+/** Ringmaster's own checkout, the one `sync` copies from. */
+export const sourceRepo = () => process.env.RINGMASTER_SOURCE || MACHINE.source || "";
+
+/** What this machine runs: { commit, release }, the commit sync.json names and the newest release tag it holds. Null for
+ *  either that can't be told: after a failed sync, sync.json names the commit that broke, not the one still running. */
+export function installed(harness = HARNESS, source = sourceRepo()) {
+  const sync = readJson(`${harness}/sync.json`, {});
+  const commit = sync?.ok === true && /^[0-9a-f]{7,40}$/.test(sync.commit ?? "") ? sync.commit : null;
+  const tags = commit && source ? git(source, "tag", "--merged", commit, "--sort=-v:refname", "--list", "v*").split("\n") : [];
+  return { commit, release: tags.find(t => /^v\d+\.\d+\.\d+$/.test(t)) ?? null };
+}
+
+// ---- held or new: the code rules ----
+// A tripwire for text that could hurt an agent who acts on it, not a wall: what keeps the words away from agents is that
+// nobody but the designer gets them. Words that skip a rule ("--force", "auto-merge", "skip the decide") hold nothing:
+// in the 171 real messages checked (T786) all three that used them were describing the harness.
+
+/** The text as the rules read it: look-alike letters folded, invisible characters gone (a zero-width space inside "| sh"). */
+export const plain = (s) => String(s).normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[^\S\n]/g, " ");
+
+// a key's shape (private-check.mjs), or a bare `token = x` / `password: x`, which that list wants quoted
+const NAMED_SECRET = /(?<![A-Za-z0-9])(password|passwd|token|secret|api[_-]?key)\s*[=:]\s*[^\s"'<$]{6,}/i;
+// an environment name that says secret, set anywhere in a line: DB_PASSWORD=x cmd (that list wants it alone on its line)
+const ENV_SECRET = /(?<![A-Za-z0-9_])[A-Z0-9_]{0,60}(?:SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)[A-Z0-9_]{0,60}=["']?[^\s"'$<{#]{8,}/;
+// one in quotes, spaces and all, its name quoted or not: "password": "two words", DB_PASSWORD='a b c', \"token\": \"x\"
+const QUOTED_SECRET = /(?:password|passwd|passphrase|token|secret|(?:api|access|private)[_-]?key)(?:\\?["'])?\s*[=:]\s*\\?(["'])(?![\s<$])(?:(?!\1)[^\n]){6,}/i;
+// given to a command's option: --password hunter2x, --token "a b c", -u name:pass (not "the --token option")
+const OPTION_SECRET = /(?<![\w-])--?[\w-]*(?:password|passwd|passphrase|token|secret|key)(?:\s+|=)(?:["'](?![<$])[^"'\n]{6,}|(?!(?:options?|flags?|arguments?|parameters?|settings?|values?|fields?|missing|ignored|refused|instead|without|before|should|doesn't|cannot)\b)[^\s"'<$-]\S{5,})|(?<![\w-])(?:-u|--user)(?:\s+|=)["']?[^\s"':<$]+:[^\s"'<$]{4,}/i;
+// a sign-in header's value, whatever its shape: "Authorization: Bearer x", or a bare "Bearer <long>" with a digit in it
+const AUTH_HEADER = /\bauthorization["']?\s*[:=]\s*["']?(?:(?:bearer|basic|token|digest)\s+)?[^\s"'<$]{6,}|\bbearer\s+(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/i;
+const secret = (s) => NAMED_SECRET.test(s) || QUOTED_SECRET.test(s) || OPTION_SECRET.test(s) || AUTH_HEADER.test(s) || ENV_SECRET.test(s) || s.split("\n").some(l => SECRETS.some(([, re]) => re.test(l)));
+
+const LOCAL = /^(localhost|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])(:\d*)?$/i;
+// endings that are a country's and a file's too: report.sh:12 is a line in a file, evil.sh/x is taken for an address
+const FILE_ENDING = "js|ts|md|sh|py|rs|go|rb|cs|gd|kt|hs|cc|so|db|gz|xz|pl|ps|ml|mm|fs|ex";
+const HOST_ENDING = "com|org|net|dev|app|xyz|info|site|link|online|shop|store|tech|cloud|top|club|live|page|pages|host|space|website|run|gov|edu|biz|pro|blog|news|network|systems|tools|world|fun|icu|click";
+const HOST = new RegExp(String.raw`(?<![\w.@/-])(?:[a-z0-9-]+\.)+(?:(?:${HOST_ENDING}|(?!(?:${FILE_ENDING})[:/])[a-z]{2})(?::\d+|\/)|(?:${FILE_ENDING})\/\w)`, "i");
+/** An address off this machine: any scheme://host but localhost's and a file:// path, a //host with no scheme, a www.
+ *  name, a host with a common or two-letter ending and a path or port, an IP address with one, or git's user@host:path. */
+function outsideUrl(s) {
+  for (const m of s.matchAll(/\b[a-z][a-z0-9+.-]*:\/\/([^\s/?#"'`<>)\\]*)/gi)) if (!(LOCAL.test(m[1]) || (/^file:/i.test(m[0]) && !m[1]))) return true;
+  if (/\bwww\.[a-z0-9-]+\.[a-z]/i.test(s) || /\b[\w.-]+@[\w-]+(\.[\w-]+)+:[\w~/]/.test(s)) return true;
+  if (/(?<![\w:/.~})])\/\/(?:[a-z0-9-]+\.)+[a-z]{2,}/i.test(s) || HOST.test(s)) return true;
+  return [...s.matchAll(/(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?=:\d|\/)/g)].some(m => !LOCAL.test(m[1]));
+}
+
+// what can stand between the pipe and the shell: a wrapper with its own words (sudo -u x), X=y, a folder
+const BEFORE = String.raw`(?:[A-Za-z_]\w*=\S*\s+){0,5}(?:(?:[\w./~-]{0,120}\/)?(?:sudo|doas|env|exec|command|nohup|nice|time|timeout|xargs)\s(?:[^|;&\n]{0,120}\s)?)?(?:[\w./~-]{0,120}\/)?`;
+const PIPED = [
+  new RegExp(String.raw`\|&?[\s\\]*${BEFORE}(?:ba|z|da|k|fi|c|tc)?sh(?![\w.-])`, "i"),
+  // an interpreter reading its script from the pipe; "| node -e …" only filters
+  new RegExp(String.raw`\|&?[\s\\]*${BEFORE}(?:node|deno|bun|python[\d.]*|perl|ruby|php)(?=\s*(?:-(?=\s|$)|$|[;&"'\n${"`"}]))`, "i"),
+  /\|&?[\s\\]*(?:source|\.)\s+\/dev\/stdin/,
+  // the same without a pipe: bash <(…), sh -c "$(…)", eval "$(…)", source <(…). A backquote counts only as a script's own
+  // (sh -c "`…`"): after a full stop, or "source", it is markdown (4 of 181 real messages were held for that)
+  /(?<![\w.-])(?:(?:ba|z|da|k|fi)?sh|source|eval)\s+(?:-\w+\s+)*["']?(?:<\(|\$\()/,
+  /(?<![\w.-])(?:(?:ba|z|da|k|fi)?sh\s+-\w*c|eval)\s+["']?`/,
+  /(?:^|[;&|\n])\s*\.\s+<\(/,
+];
+
+const SECRET_PATH = [
+  /\.(ssh|aws|gnupg|kube|docker|password-store)(?![\w-])/i,
+  // .env and its kin; not process.env, import.meta.env or env.mjs
+  /(?<![\w)\]])\.(env|envrc|dev\.vars|netrc|npmrc|pypirc|git-credentials)(?![\w-])/i,
+  /\bkeyrings?\b|\bsecret-tool\b|\bid_(rsa|dsa|ecdsa|ed25519)\b/i,
+  /\.config\/[\w./-]*\b(keys?|tokens?|secrets?|credentials?)\b|\bcredentials\.json\b|[\w-]\.(pem|p12|pfx|jks)\b/i,
+];
+
+/** Encoded text: 40 or more characters of base64 (either alphabet), base32 or hex, or a run of \x41-style escapes. A
+ *  commit or SHA-256 hash (hex, exactly 40 or 64) isn't, and nor is a long path or name: words change between capitals,
+ *  small letters and digits far less often than encoded text does (a capital starting a word isn't counted). */
+function blob(s) {
+  if (/(\\x[0-9a-f]{2}|\\u[0-9a-f]{4}|%[0-9a-f]{2}){8,}/i.test(s)) return true;
+  for (const [run] of s.matchAll(/[A-Za-z0-9+/_-]{40,}/g)) {
+    if (/^[0-9a-f]+$/i.test(run)) { if (run.length !== 40 && run.length !== 64) return true; continue; }
+    if (!run.split(/[/_-]/).some(x => x.length >= 16)) continue;
+    if (/[A-Z2-7]{40,}/.test(run)) return true;
+    const kind = (c) => c >= "a" && c <= "z" ? 1 : c >= "A" && c <= "Z" ? 2 : c >= "0" && c <= "9" ? 3 : 0;
+    let pairs = 0, turns = 0;
+    for (let i = 1; i < run.length; i++) if (kind(run[i]) && kind(run[i - 1])) {
+      const from = kind(run[i - 1]), to = kind(run[i]);
+      pairs++;
+      if (from !== to && !(from === 2 && to === 1)) turns++;
+    }
+    if (turns / pairs > 0.28) return true;
+  }
+  return false;
+}
+
+// Repro steps. Someone may run them, so a command passes only when it is known to read; prose passes unless it names a
+// write. Unsure means held.
+const READS = new Set(["ls", "cat", "head", "tail", "grep", "rg", "wc", "cut", "tr", "jq", "diff", "stat", "pwd", "cd", "echo", "true", "sleep"]);
+const GIT_READS = new Set(["show", "log", "diff", "status", "blame", "rev-parse", "ls-files", "ls-tree", "cat-file", "describe", "merge-base"]);
+const OURS_READS = /^(help|doctor|guide|show|page|suite (status|log)|release status|sessions list|team pick|codex status|metrics show|stats fast)\b/;
+const PROGRAM = /^(ringmaster|git|gh|sudo|env|xargs|eval|exec|source|node|deno|bun|python[\d.]*|perl|ruby|php|(ba|z|da|k|fi)?sh|pnpm|npm|npx|yarn|make|curl|wget|ssh|scp|rsync|sed|awk|find|sort|tar|docker|systemctl|claude|codex|agy|tmux|\.{0,2}\/\S+|\S+\.(sh|m?js|py))$/;
+const WRITES = /\b(merg(e|es|ed|ing)|answer(s|ed|ing)?|resum(e|es|ed|ing)|push(es|ed|ing)?|rm|rmdir|unlink|delet(e|es|ed|ing)|remov(e|es|ed|ing)|writ(e|es|ing)|overwrit(e|es|ing)|edit(s|ed|ing)?|commit(s|ted|ting)?|install(s|ed|ing)?|kill(s|ed|ing)?|reset(s|ting)?|mv|cp|dd|tee|touch|truncate|chmod|chown|ln|mkdir|sed)\b/i;
+
+// how a sentence starts, and a command nobody listed doesn't: what a person does, a small word, or a capital
+const PROSE = /^((open|click|tap|press|type|go\s+(to|back|into|through)|scroll|look|see|wait|start|select|choose|hover|drag|reload|refresh|check|switch|expect\w*|actual|got|observe\w*|the|an?|it|its|on|at|to|with|when|after|before|from|in|nothing|no|not|you|i|we|this|that|there|all|each|every|any|again|if|as|repeat)\b|[A-Z][A-Za-z0-9]*\b)/;
+
+// what leads into a step: what follows it is read as a step of its own ("then sudo reboot", "Run shred x")
+const LEAD = /^(?:(?:run|execute|try|do|and|then|now|next|first|finally|also|just|please)\b[\s,:]*)+/i;
+
+/** A shell line cut into its commands at ; & | brackets, `$(` and newlines outside quotes; a quote is one only after a
+ *  space or the like, so an apostrophe in prose opens nothing. */
+function commands(s) {
+  const out = [""];
+  let q = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\\" && q !== "'") { out[out.length - 1] += c + (s[++i] ?? ""); continue; }
+    // "$(…)" runs inside double quotes too
+    if (q !== "'" && c === "$" && s[i + 1] === "(") { out.push(""); i++; q = ""; continue; }
+    if (q) { if (c === q) q = ""; out[out.length - 1] += c; continue; }
+    if ((c === '"' || c === "'") && (i === 0 || /[\s=(:]/.test(s[i - 1]))) q = c;
+    if (/[;&|(){}\n]/.test(c) && !(c === "&" && (s[i - 1] === ">" || s[i + 1] === ">"))) { out.push(""); continue; }
+    out[out.length - 1] += c;
+  }
+  // a quote that never closes hides what follows it: read the text again with no quotes at all
+  return q ? s.split(/[;&|(){}\n]/) : out;
+}
+
+function changes(step) {
+  const s = step.trim().replace(/^[,:]\s*/, "").replace(/^(\d+[.)]|[-*•])\s+/, "").replace(/^[$#]\s+/, "").replace(LEAD, "").trim();
+  if (!s) return false;
+  const w = s.split(/\s+/), prog = w[0], rest = w.slice(1).join(" ");
+  // options as the shell passes them on, quotes gone; git takes a long one cut short (--outp)
+  const bare = s.replace(/["'\\]/g, "");
+  const known = READS.has(prog)
+    || (prog === "git" && GIT_READS.has(w[1] === "-C" ? w[3] : w[1]) && !/\s--(ou|ext|textc)/.test(bare))
+    || (prog === "ringmaster" && OURS_READS.test(rest));
+  if (known) return />/.test(s.replace(/"(\\.|[^"\\])*"|'[^']*'/g, "Q").replace(/[12&]?>{1,2}\s*(\/dev\/null\b|&[12]\b)/g, "")) || /\s--pre\b/.test(bare);
+  if (PROGRAM.test(prog) || WRITES.test(s) || /^\w+=/.test(prog)) return true;
+  // neither a listed program nor a write: a sentence, or a lone name or number from one ("(T1)"), passes; a flag, a
+  // redirect or anything else is a command this doesn't know
+  return /(^|\s)--?[a-z]/i.test(s) || /[<>]\s*[\w./~&]/.test(s) || !(PROSE.test(s) || (w.length === 1 && /[A-Z0-9]/.test(s) && !s.includes("/")));
+}
+/** Whether a repro would change something. Text in backquotes is a command on its own (markdown's or the shell's). */
+export function changesState(repro) {
+  const s = plain(repro), own = [];
+  const around = s.replace(/`+([^`]*)`+/g, (_m, c) => { own.push(c); return " Q "; });
+  return [...own, around].some(t => commands(t).some(changes));
+}
+
+const RULES = [["secret", secret], ["url", outsideUrl], ["pipe-to-shell", s => PIPED.some(re => re.test(s))], ["secret-path", s => SECRET_PATH.some(re => re.test(s))], ["encoded", blob]];
+export const FIELDS = ["text", "cmd", "error", "cause", "ask", "repro"];
+
+/** Every rule a report trips, as [{ rule, field }]; none means it is new. */
+export function holds(report) {
+  const out = [];
+  for (const field of FIELDS) {
+    if (!report[field]) continue;
+    const s = plain(report[field]);
+    for (const [rule, hit] of RULES) if (hit(s)) out.push({ rule, field });
+  }
+  if (report.repro && changesState(report.repro)) out.push({ rule: "repro-writes", field: "repro" });
+  return out;
+}
+
+// ---- what a report names, looked up ----
+// Later steps pass only what exists to an agent, so a value has a card's, a command's, a path's or a hash's shape and
+// nothing else gets in. A name that isn't found holds nothing ("T668A isn't a known card" is a fair report): it is marked.
+
+/** ringmaster's own commands, from bin/ringmaster's dispatch. */
+export function ownCommands(bin = path.join(path.dirname(fileURLToPath(import.meta.url)), "../bin/ringmaster")) {
+  let s = ""; try { s = fs.readFileSync(bin, "utf8"); } catch {}
+  return new Set([...s.slice(s.lastIndexOf('case "$cmd" in')).matchAll(/^ {2}([a-z][a-z|-]*)\)/gm)].flatMap(m => m[1].split("|")));
+}
+
+const MAX_REFS = 60;
+// names with a card's shape that aren't one
+export const NOT_CARD = /^(SHA\d+|UTF\d+|MD5|H26\d|MP[34]|ES\d+|HTTP\d|IPV[46]|UTC\d+)$/;
+/** The cards (on the reporter's board), commands, files and commits (Ringmaster's repo, then the project's) that a
+ *  report names, each { kind, value, exists, where?, field }. */
+export function references(report, { project = PROJECT, source = sourceRepo(), commit = report.commit } = {}) {
+  const refs = new Map(), p = projectPaths(project), ours = ownCommands();
+  const add = (kind, value, field, find) => {
+    const key = `${kind} ${value}`;
+    if (refs.has(key) || refs.size >= MAX_REFS) return;
+    const found = find();
+    refs.set(key, { kind, value, exists: !!found, ...(typeof found === "string" ? { where: found } : {}), field });
+  };
+  const trees = [["ringmaster", source, commit || "HEAD"], ["project", project, "HEAD"]].filter(([, dir]) => dir)
+    .map(([where, dir, at]) => ({ where, dir, files: new Set(git(dir, "ls-tree", "-r", "--name-only", at).split("\n").filter(Boolean)) }));
+  // a bare name (tool-guard.mjs) is a file when one has it
+  const fileIn = (f) => trees.find(t => t.files.has(f) || (!f.includes("/") && [...t.files].some(x => x.endsWith("/" + f))))?.where;
+  const commitIn = (h) => trees.find(t => git(t.dir, "rev-parse", "--verify", "--quiet", `${h}^{commit}`))?.where;
+
+  for (const c of report.cards ?? []) add("card", c, "cards", () => onBoard(p, c));
+  // --cmd names its command with or without "ringmaster" before it
+  const cmd = /^\s*[$]?\s*(ringmaster\s+)?([a-z][a-z-]{1,30})(?![\w./-])/.exec(plain(report.cmd ?? ""));
+  if (cmd && (cmd[1] || ours.has(cmd[2]))) add("command", `ringmaster ${cmd[2]}`, "cmd", () => ours.has(cmd[2]));
+  for (const field of FIELDS) {
+    const s = plain(report[field] ?? "");
+    for (const [c] of s.matchAll(/(?<![\w/.-])[A-Z]{1,4}\d+[a-z]?(?![\w-])/g)) if (!NOT_CARD.test(c)) add("card", c, field, () => onBoard(p, c));
+    // in the text "ringmaster" is also a word ("ringmaster drops it"): only its real commands count
+    for (const m of s.matchAll(/(?<![\w/.-])ringmaster\s+([a-z][a-z-]{1,30})(?![\w./-])/g)) if (ours.has(m[1])) add("command", `ringmaster ${m[1]}`, field, () => true);
+    for (const [h] of s.matchAll(/(?<![\w/.-])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\w/-])/g)) add("commit", h, field, () => commitIn(h));
+    for (const [f] of s.matchAll(/(?<![\w./~@-])(?:[\w@-][\w.@-]{0,80}\/){0,12}[\w@.-]{1,80}\.(?:mjs|cjs|js|tsx?|jsx|json|jsonl|md|sh|css|html|ya?ml|toml|py|txt|swift|gd|tscn|tres|rs|go|rb|kt|java|cpp|cs|sql|svg|png)(?![\w/-])/g)) add("file", f, field, () => fileIn(f));
+  }
+  return [...refs.values()];
+}
+
+/** Whose session files it: the PM's name, or a member's. */
+const session = (env = process.env) => env.RINGMASTER_PM === "1" ? PM_NAME
+  : env.RINGMASTER_SLOT || env.RINGMASTER_AGY_NAME || env.RINGMASTER_CODEX_NAME || path.basename(process.cwd());
+
+/** Writes a report under the next free number and returns it with its id. The file is made complete beside its place and
+ *  linked in, which fails if the number was taken meanwhile: two reports at once get two numbers, and no reader sees half
+ *  of one. */
+export function file(report, dir = FEEDBACK) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // a link here, or someone else's folder, would send the reports and the chmod elsewhere
+  const at = fs.lstatSync(dir);
+  if (!at.isDirectory() || at.uid !== process.getuid()) throw new Error(`${dir} isn't a folder of yours, so nothing was filed`);
+  if ((at.mode & 0o777) !== 0o700) fs.chmodSync(dir, 0o700);
+  const taken = fs.readdirSync(dir).map(f => Number(/^R-(\d+)\.json$/.exec(f)?.[1] ?? 0));
+  const tmp = path.join(dir, `.tmp-${randomUUID()}`);
+  try {
+    for (let n = Math.max(0, ...taken) + 1; ; n++) {
+      const done = { id: `R-${n}`, ...report };
+      fs.rmSync(tmp, { force: true });
+      fs.writeFileSync(tmp, JSON.stringify(done, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+      try { fs.linkSync(tmp, path.join(dir, `R-${n}.json`)); return done; }
+      catch (e) { if (e.code !== "EEXIST") throw e; }
+    }
+  } finally { fs.rmSync(tmp, { force: true }); }
+}
+
+function main() {
+  const argv = process.argv.slice(2);
+  if (!argv.length || argv.some(a => a === "--help" || a === "-h")) { console.log(USAGE); process.exit(argv.length ? 0 : 2); }
+  needProject();
+  const said = parse(argv);
+  if (said.refuse) { console.error(`ringmaster feedback: ${said.refuse}\n${USAGE}`); process.exit(2); }
+  const { kind, ...words } = said, now = installed();
+  const held = holds(words), refs = references({ ...words, ...now });
+  let r;
+  try { r = file({ kind, at: new Date().toISOString(), project: NAME, session: session(), ...now, ...words, status: "held", held: held.length ? held : [UNSORTED], refs }); }
+  catch (e) { console.error(`ringmaster feedback: ${e.message}`); process.exit(1); }
+  // a clean one goes to the categoriser, detached; filed held, so it stays held if that never starts (feedback-sort.mjs)
+  if (!held.length) try { startSort(r.id); } catch (e) { console.error(`ringmaster feedback: ${r.id} is filed but wasn't sorted: ${e.message}`); }
+  // told that it is held, never why: a reporter that knew would only word it around the rule
+  console.log(`${r.id}: ${held.length ? "held, waiting for the designer to read it" : "filed for Ringmaster"} (${r.release ?? "release unknown"})`);
+  const lost = refs.filter(x => !x.exists).map(x => `${x.kind} ${x.value}`);
+  if (lost.length) console.log(`Not found, so marked unchecked: ${lost.join(", ")}`);
+}
+
+if (isMain(import.meta.url)) main();

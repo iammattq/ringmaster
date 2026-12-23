@@ -11,4 +11,4 @@
 // TEST_WORKERS (T357): a whole number is the run's maxWorkers (`ringmaster heavy` sets it for a PC suite: the PC's
 // threads over its suite cap); unset or not a number, vitest's default. vitest 5 has no minWorkers to keep below it.
 const workers = Math.floor(Number(process.env.TEST_WORKERS));
-export default { test: { include: ["test/**/*.test.ts"], fsModuleCache: false, testTimeout: 20_000, env: { MACHINE_MEMBER_WINDOWS: "windows", RINGMASTER_ASKER: "off", HEAVY_LOADAVG: "/nonexistent/ringmaster-test-loadavg", RINGMASTER_AGY_BRAIN: "/nonexistent/ringmaster-test-agy-brain" }, ...(workers >= 1 ? { maxWorkers: workers } : {}) } };
+export default { test: { include: ["test/**/*.test.ts"], fsModuleCache: false, testTimeout: 20_000, env: { MACHINE_MEMBER_WINDOWS: "windows", RINGMASTER_ASKER: "off", RINGMASTER_SORTER: "off", HEAVY_LOADAVG: "/nonexistent/ringmaster-test-loadavg", RINGMASTER_AGY_BRAIN: "/nonexistent/ringmaster-test-agy-brain" }, ...(workers >= 1 ? { maxWorkers: workers } : {}) } };

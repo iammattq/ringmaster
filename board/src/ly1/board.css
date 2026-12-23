@@ -959,4 +959,16 @@ button.fy-more-opt:active, button.fy-more-pick:active { transform: scale(.98); }
    status line takes two, breaking between words, so one still too long ends on a whole word and its ellipsis (T564);
    the whole line is its tooltip (PmLog's title) */
 .rmb .pm-panel-body .pm-head { flex-wrap: wrap; row-gap: 0; }
+/* the worker settings' row under it (T856, PoolRow): the label at the left, the count and harness at the right, a hairline
+   below; the phone's row is a finger tall, its fields open under it */
+.rmb .pm-workers-wrap { box-shadow: 0 1px 0 var(--color-border-subtle); }
+.rmb .pm-workers { display: flex; align-items: center; gap: 0.375rem; width: calc(100% + 1rem); margin: 0 -0.5rem; padding: 0 0.5rem; min-height: 2rem; border-radius: 0.375rem; color: var(--color-text-muted);
+  text-align: left; cursor: pointer; outline: none; transition: background-color var(--rm-quick) var(--rm-ease-out); }
+@media (hover: hover) { .rmb .pm-workers:hover { background-color: var(--rm-hover); } }
+.rmb .pm-workers:focus-visible { box-shadow: 0 0 0 2px var(--color-border-focus); }
+.rmb .pm-workers-now { margin-left: auto; color: var(--color-text-default); font-variant-numeric: tabular-nums; }
+.rmb .pm-workers > svg { flex: none; transition: rotate var(--rm-quick) var(--rm-ease-out); }
+.rmb .pm-workers[aria-expanded='true'] > svg { rotate: 180deg; }
+.rmb .pm-panel-body[data-pm-panel='sheet'] .pm-workers { min-height: 2.75rem; }
+.rmb .pm-workers-fields { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.25rem 0 0.75rem; }
 .rmb .pm-panel-body .pm-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }

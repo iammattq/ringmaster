@@ -78,7 +78,10 @@
 //                 "updated: …" line; folded into the merge commit (amended), so one commit carries code, concept and line.
 //                 A landing (--landed, T517) never amends the commit the queue tested: the lines go in a commit of their own.
 //                 One that can't be written (no report line, private, a private name in the words) is named, never a Stop
-//   3. answer     ringmaster answer <D###> (and the look paired with it), with the designer's words
+//   3. answer     ringmaster answer <D###> (and the look paired with it), with the designer's words; the branch's other
+//                 answered decides and looks are cleared with it (T773: an earlier round's), each named with its answer. One
+//                 with no answer, or changed during the merge, stays on the board, named. An S merge has no
+//                 approving item but clears the others too
 //   4. done       the decide's title in plain words (or --done's words, when the title reads badly as what landed), as a
 //                 done line ending "(<codes>, <D###>, <member>)"; the taken cards it names get `finished: {by: "merge", at}` (T114)
 //                 A release/* branch (a version bump, T129) writes no done line and finishes no card: "done: none for a version bump"
@@ -108,7 +111,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONFIG, DATA, LEDGER, MACHINE, PROJECT, STATE, TAKEN, memberMarked, needProject, projectPaths, treeAt } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
-import { ChangedDuringMerge, mergeAnswers, clearMerged } from "./answer.mjs";
+import { ChangedDuringMerge, clearMerged, leftOnBranch, mergeAnswers } from "./answer.mjs";
 import { headOf, stampOf } from "./merge-heads.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { finalCodes, leadingCodes } from "./board/progress.mjs";
@@ -404,10 +407,10 @@ export function merge(argv, say = console.log, carriedHead = null) {
   catch (e) { throw new Stop(`guard: ${e.message}. Nothing was merged`); }
   // the designer's answer: on the queue, answered, still what --expect says, and approving
   const answered = () => {
-    const { q, given, snapshot } = mergeAnswers(id);
+    const { q, given, snapshot, others, waiting } = mergeAnswers(id, branch);
     // a look alone is its own merge approval (D-T84merge, T85): "Good" on it merges its branch
     const item = (q.decide ?? []).find(d => d.id === id) ?? (q.look ?? []).find(l => l.id === id && !l.for);
-    if (!item && (mode === "check" || mode === "landed")) return { ...goneItem(q, given), snapshot };
+    if (!item && (mode === "check" || mode === "landed")) return { ...goneItem(q, given), snapshot, others, waiting };
     if (!item) throw new Stop(`guard: ${id} isn't a decide (or a look without "for") on the queue`);
     const isLook = !(q.decide ?? []).includes(item);
     if (!String(given[id] ?? "").trim()) throw new Stop(`guard: the designer hasn't answered ${id} on the board`);
@@ -416,7 +419,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
     const pair = isLook ? undefined : (q.look ?? []).find(l => l.for === id);
     if (lookExpect !== undefined && pair) changed(pair.id, lookExpect);
     if (!(isLook ? lookApproves(given[id]) : approves(given[id], item))) throw new Stop(`guard: the designer's answer to ${id} doesn't approve the merge: "${String(given[id]).trim()}"`);
-    return { q, given, item, snapshot, pair: lookExpect !== undefined && !pair && !isLook ? goneLook() : pair };
+    return { q, given, item, snapshot, others, waiting, pair: lookExpect !== undefined && !pair && !isLook ? goneLook() : pair };
   };
   // a queued card's own decide (or look alone) gone from the queue before it lands (T684, D-queueclear: `ringmaster answer`
   // cleared it, before answer refused a queued card's items): as goneLook, it lands on the answer its landing entry
@@ -531,7 +534,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
   if (!id && CONCEPT_BRANCH.test(branch)) return concept(branch, { say, flagKind, memberArg, words });
   if (!id && NOTES_BRANCH.test(branch)) return releaseNotes(branch, { say, flagKind, memberArg, words });
   if (!id) return small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, carried, carriedHead, settle });
-  const { q, given, item, pair, snapshot } = answered();
+  const { q, given, item, pair, snapshot, others, waiting } = answered();
   // a gone item (goneItem) is read as a decide: a look paired to it, if still queued, is answered with it
   const isLook = !item.gone && !(q.decide ?? []).includes(item);
   // a gone item's head is only the one its clear logged (T624): never a queued look's, which may be a newer re-post
@@ -620,14 +623,9 @@ export function merge(argv, say = console.log, carriedHead = null) {
   const look = isLook ? undefined : (q.look ?? []).find(l => l.for === id);
   const lookCleared = look && String(given[look.id] ?? "").trim();
   const clears = [lookCleared && look.id, !item.gone && id].filter(Boolean);
-  try { if (clears.length) clearMerged(id, snapshot, clears); }
-  catch (e) {
-    const recovery = e instanceof ChangedDuringMerge
-      ? ` Review the newer answer and images on ${id}. Do not merge again. ${carried ? "This was a carried landing. Check its queue entry before recovery." : `If the same item still approves, the landing runner can retry --landed ${merged} with the current expected answers.`}`
-      : "";
-    throw new Stop(`answer: ${e.message} (the merge stands at ${merged}).${recovery}`);
-  }
+  const extras = clearAnswers({ id, snapshot, clears, others, merged });
   say(item.gone ? `answer: ${lookCleared ? `${look.id} recorded and cleared; ` : ""}${id} was recorded and cleared already (before the landing)` : `answer: ${lookCleared ? `${look.id} and ` : ""}${id} recorded and cleared`);
+  sayOthers(branch, { ...extras, waiting, given }, say);
 
   // 4. done and 5. now, in one write of the board
   const board = readBoardFile();
@@ -651,6 +649,26 @@ export function merge(argv, say = console.log, carriedHead = null) {
   say(member ? `now: ${member}'s now cleared` : "now: no member's worktree is on this branch (name one with --member)");
 
   return after({ branch, member, board, merged, id, say });
+}
+
+/** Step 3's clear: the approving pair (none for an S merge) and the branch's other answered items (T773). Returns which of
+ *  those others it cleared and which it left (clearMerged). */
+function clearAnswers({ id, snapshot, clears, others, merged }) {
+  if (!clears.length && !others.length) return { cleared: [], left: [] };
+  try { return clearMerged(id, snapshot, clears, others); }
+  catch (e) {
+    const recovery = e instanceof ChangedDuringMerge
+      ? ` Review the newer answer and images on ${e.id}. Its code has landed, so don't merge it again: the PM finishes this step and the ones after it`
+      : "";
+    throw new Stop(`answer: ${e.message} (the merge stands at ${merged}).${recovery}`);
+  }
+}
+/** What became of the branch's other items (T773): those cleared, with their answers, and those left on the board. */
+function sayOthers(branch, { cleared, left, waiting, given }, say) {
+  if (cleared.length) say(`answer: also cleared, answered on ${branch}: ${cleared.map(x => `${x} ("${String(given[x]).replace(/\s+/g, " ").trim().slice(0, 60)}")`).join(", ")}`);
+  const why = new Map(left.map(x => [x.id, x.why]));
+  const on = leftOnBranch(branch, [...waiting, ...why.keys()]);
+  if (on.length) say(`answer: still on the board for ${branch}, not cleared: ${on.map(x => `${x.id} (${why.get(x.id) ?? (x.answer ? "answered during the merge" : "no answer")})`).join(", ")}`);
 }
 
 /** An S card's merge (T104): no decide or look; the PM's recorded review at the head and the real diff stand for them. */
@@ -712,6 +730,7 @@ function small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, 
   });
   const title = fixes.length === 1 ? fixes[0].plain : `small fixes: ${fixes.map(f => f.plain).join("; ")}`;
   const msg = `Merge ${branch.split("/").pop()}: ${title} (${codes.join(", ")})\n\n${CONFIG.commitTrailer ?? TRAILER}`;
+  const { given, snapshot, others, waiting } = mergeAnswers(null, branch);
   const settled = settle(sha, msg, codes, `${branch} (S) reviewed at ${review.head.slice(0, 10)}`);
   if (settled) return settled;
   let merged;
@@ -720,7 +739,9 @@ function small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, 
   for (const l of mergeChanges(projectPaths(PROJECT), codes, mode === "landed" ? { at: landedAt } : {})) say(l);
   dropHeld(branch);
   if (pr) for (const l of landed(branch, `Merged on the PM's review (D-T104, an S fix reviewed at ${review.head.slice(0, 10)}); ${mode === "landed" ? "landed on main through the landing queue, the whole suite passing," : "merged into main"} at ${merged}`)) say(l);
+  const extras = clearAnswers({ id: null, snapshot, clears: [], others, merged });
   say(`answer: none (an S merge on the PM's review at ${review.head})`);
+  sayOthers(branch, { ...extras, waiting, given }, say);
 
   const board = readBoardFile();
   const member = memberArg ?? memberBranches(board).find(m => m.branch === branch)?.name;

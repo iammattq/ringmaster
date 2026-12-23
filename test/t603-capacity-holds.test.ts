@@ -287,7 +287,7 @@ describe("refreshHolds' capacity pass, in process (T603)", () => {
   it("queueState tells the three states apart", () => {
     expect(queueState(undefined)).toBe("free");
     expect(queueState({ reason: "no free member", pool: true, auto: { why: "pool" } })).toBe("startable");
-    expect(queueState({ reason: "after T1, two harness cards being built", auto: { after: "T1", why: "H" } })).toBe("startable");
+    expect(queueState({ reason: "after T1, four harness cards being built", auto: { after: "T1", why: "H" } })).toBe("startable");
     expect(queueState({ reason: "after T1, same core/x.mjs", auto: { after: "T1", why: "touches" } })).toBe("blocked");
     expect(queueState({ reason: "waits for D-T1", after: [] })).toBe("blocked");
     expect(isCapacityHold({ reason: "x", pool: true })).toBe(true);

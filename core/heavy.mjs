@@ -54,6 +54,9 @@
 //   command starts on the PC, so a wait for a slot or an install there never uses it up. At the limit the PC side stops
 //   the command's whole group, frees its slot and exits LIMIT (124); heavy says so, exits 124 too, and the job's card
 //   stays, marked "limit", so the board says it was stopped at its limit, not that it failed. Laptop jobs have none.
+// - A suite or repeat job on the PC that prints nothing for 5 minutes is stopped there the same way (T769, silentLimit;
+//   machine config pcJobLimit.silentMin, 0 for never; `--limit none` drops it too): exit LIMIT, a "limit" card marked
+//   `silent`, and the test files still running by the runner's output (testProgress). It counts from the command's start.
 // - Each job finds HEAVY_MACHINE (pc|laptop) in its environment; a bench with --out leaves <out>/machine.json.
 // - Each run's time goes in <state>/heavy-times.jsonl; the last line of output gives the other machine's last time.
 //   A line (T376): {at, machine, kind, label, cmd, secs, code, card, branch, commit, dirty, tree, waitSecs, quietSecs,
@@ -78,6 +81,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { CONFIG, MACHINE, NAME, STATE, TASKS, WATCH, memberMarked, suiteOnce } from "./paths.mjs";
 import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
@@ -537,6 +541,17 @@ export async function acquire(machines, slotsOf, label, bench, { once = false, c
  * it exits; a card whose pid is gone is ignored and dropped by jobs().
  */
 const jobsDir = () => path.join(lockDir(), "heavy-jobs");
+/** Adds to this job's card without moving its `since` (T769: when the command started and last printed, for the
+ *  watchdog), swapped in whole so a reader never finds half a card. Nothing when the card is gone. */
+export function markJob(fields, pid = process.pid) {
+  const f = path.join(jobsDir(), `${pid}.json`), card = readJson(f, null);
+  if (!card) return;
+  const tmp = `${f}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ ...card, ...fields }) + "\n", { flag: "wx" });
+    fs.renameSync(tmp, f);
+  } catch (e) { rm(tmp); throw e; }
+}
 export function noteJob(fields, pid = process.pid) {
   const f = path.join(jobsDir(), `${pid}.json`);
   fs.mkdirSync(jobsDir(), { recursive: true });
@@ -1078,7 +1093,7 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
   lines.push(...loadWaitLines(locks.kind));
   lines.push("export " + Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" "));
   if (shareThreads) lines.push(`div=\${active_suites:-${shareThreads}}; if [ "$div" -gt ${shareThreads} ]; then div=${shareThreads}; fi; if [ "$div" -le 1 ]; then w=$(( ($(nproc) * 3) / 4 )); else w=$(( $(nproc) / div )); fi; export TEST_WORKERS=$(( w > 0 ? w : 1 ))`);
-  lines.push(`echo ${q(JOB_START_MARK)} >&2`);
+  lines.push(`echo ${q(JOB_START_MARK + (token ? ` ${token}` : ""))} >&2`); // the token: an install can't print it (quietWatch)
   lines.push(...runLines(cmd, limit, token));
   return lines.join("\n");
 }
@@ -1179,31 +1194,83 @@ function stopRunning(sig) {
 
 /** Runs a program with the terminal's output, resolving with its exit code (Ctrl-C reaches the job too). `onMarks`
  *  (T376, T493): [text, fn] pairs; stderr is piped and passed on unchanged, and each fn is called once, at the first
- *  stderr line holding its text. */
-function run(bin, args, { onMarks, onEnd, ...opts } = {}) {
+ *  stderr line holding its text. `onOut(text, stream)` (T769) gets everything the child prints on its piped streams, and
+ *  `onChild` the child itself. */
+function run(bin, args, { onMarks, onEnd, onOut, onChild, ...opts } = {}) {
   return new Promise((resolve) => {
     lastEnd = null;
     if (stopped) return resolve(stopped);
     const c = spawn(bin, args, { stdio: "inherit", ...opts });
     running = c;
+    onChild?.(c);
+    // whole characters only: a chunk can end inside one (T769)
+    const heard = (s, from) => { const d = new StringDecoder("utf8"); s.on("data", (b) => onOut(d.write(b), from)); };
+    if (c.stdout) for (const [from, to] of [[c.stdout, process.stdout], [c.stderr, process.stderr]]) {
+      if (!from) continue;
+      // a reader that has gone (`| head`) doesn't end the job, or change its exit
+      if (!to.listenerCount("error")) to.on("error", () => {});
+      // a pipe is made blocking for good by any child given it (spawnSync's "inherit": the push, ssh), and a write to it
+      // would then hold up this whole process, its stop signals too, until a slow reader reads
+      to._handle?.setBlocking?.(false);
+      // one that reads slower than the job prints holds the job back, as ssh's own output would, not this process's memory
+      const on = () => from.resume();
+      to.on("drain", on); to.on("close", on);
+      c.once("close", () => { to.off("drain", on); to.off("close", on); });
+      from.on("data", (b) => {
+        if (to.destroyed) return;
+        to.write(b);
+        if (to.writableLength > RELAY_MAX) from.pause();
+      });
+    }
+    if (onOut) { if (c.stdout) heard(c.stdout, "out"); if (c.stderr) heard(c.stderr, "err"); }
     if (onMarks && c.stderr) {
       const watch = markWatcher(onMarks, JOB_START_MARK);
-      c.stderr.on("data", (b) => { process.stderr.write(b); watch(b.toString("utf8")); });
+      c.stderr.on("data", (b) => { if (!c.stdout) process.stderr.write(b); watch(b.toString("utf8")); });
     }
     if (onEnd && c.stderr) c.stderr.on("data", (b) => onEnd(b.toString("utf8")));
     c.on("error", (e) => { if (running === c) running = null; lastEnd = { error: e.message }; console.error(`ringmaster heavy: ${bin}: ${e.message}`); resolve(127); });
-    // settled once its piped stderr has ended too (T590): `exit` can come before the last of it is read, and the PC
+    // settled once its piped output has ended too (T590): `exit` can come before the last of it is read, and the PC
     // side's end line is in that last of it. A stream something else still holds open is waited for STDERR_GRACE_MS
     const done = (code, sig) => { if (running === c) running = null; lastEnd = { code, sig }; resolve(code ?? (sig ? 128 + (os.constants.signals[sig] ?? 0) : 1)); };
     c.on("exit", (code, sig) => {
-      if (!c.stderr || c.stderr.readableEnded || c.stderr.destroyed) return done(code, sig);
-      const t = setTimeout(() => done(code, sig), STDERR_GRACE_MS);
-      const end = () => { clearTimeout(t); done(code, sig); };
-      c.stderr.once("end", end); c.stderr.once("close", end);
+      const open = [c.stderr, c.stdout].filter((s) => s && !s.readableEnded && !s.destroyed);
+      if (!open.length) return done(code, sig);
+      // output held back for a slow reader (above) is waited for as long as it is being read
+      const reading = readerMoves();
+      let t;
+      const wait = () => { t = setTimeout(() => (heldUp(c) && reading() ? wait() : done(code, sig)), STDERR_GRACE_MS); };
+      wait();
+      for (const s of open) {
+        const end = () => { if (!open.includes(s)) return; open.splice(open.indexOf(s), 1); if (!open.length) { clearTimeout(t); done(code, sig); } };
+        s.once("end", end); s.once("close", end);
+      }
     });
   });
 }
-/** How long run() waits past a child's exit for its piped stderr to end (T590). */
+/** Whether a child's output is held back for a slow reader (run). */
+const heldUp = (c) => [c.stdout, c.stderr].some((s) => s?.isPaused());
+/** Resolves once what this process has printed has reached its reader (T769): a pipe's writes are queued when the reader
+ *  is slow, and process.exit drops the queue, which is the end of a job's output passed on by run(). A reader that takes
+ *  nothing is left behind (readerMoves). */
+async function flushed() {
+  const reading = readerMoves();
+  while (queued() && reading()) await new Promise((r) => setTimeout(r, 50));
+}
+const queued = () => [process.stdout, process.stderr].reduce((n, s) => n + (s.destroyed ? 0 : s.writableLength), 0);
+/** Says, each time it's called, whether the reader of this process's output still takes some: false once it has taken
+ *  nothing for READER_STUCK_MS, or for 2 s once heavy is told to stop. */
+function readerMoves() {
+  let was = queued(), at = mono();
+  return () => {
+    const now = queued();
+    if (now !== was) { was = now; at = mono(); }
+    return mono() - at < (stopped ? 2000 : Number(process.env.HEAVY_READER_MS) || READER_STUCK_MS);
+  };
+}
+/** How much of a job's output waits here for a slow reader before the job is held back, and how long a reader may take
+ *  nothing after the job ends. */
+const RELAY_MAX = 1 << 20, READER_STUCK_MS = 30_000;
+/** How long run() waits past a child's exit for its piped output to end (T590). */
 const STDERR_GRACE_MS = 2000;
 
 /** A feed for a stream's text in chunks (T493): calls each [text, fn] pair's fn once, at the first whole line holding
@@ -1329,12 +1396,19 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   const dispatch = process.env.HEAVY_LATER && process.env.HEAVY_RESULT && o.kind === "bench"
     ? process.env.HEAVY_RESULT + ".dispatch" : null;
   if (dispatch) writeJson(dispatch, { token, pc: host() });
-  let code = await run(sshBin(), [...SSH_OPTS, ...link, "-E", sshLog, host(), "bash -c " + q(script)], { stdio: ["pipe", "inherit", "pipe"], onMarks: [
+  // a test job that has gone quiet (T769): its output is read as it passes, and its ssh's stdin ended when nothing has
+  // come for `silent`, so the PC's watcher stops the job as it does when the laptop goes (guardLines)
+  const silent = silentLimit(o.kind, o.limit);
+  const tests = silent ? testProgress(o.cmd) : null;
+  const quiet = quietWatch({ silent, limit, token });
+  let code = await run(sshBin(), [...SSH_OPTS, ...link, "-E", sshLog, host(), "bash -c " + q(script)], { stdio: ["pipe", silent ? "pipe" : "inherit", "pipe"],
+    onChild: quiet.child, onOut: (t, from) => { if (quiet.output(t, from)) tests?.read(t, from); }, onMarks: [
     [PC_SLOT_MARK, () => { pcSlotAt = Date.now(); taken = true; }],
     [QUIET_WAIT_MARK, () => { pcQuietAt = Date.now(); }],
     ...QUIET_END_MARKS.map((m) => [m, () => { pcQuietEnd ??= Date.now(); }]),
     [BENCH_BUSY_MARK, () => { benchBusy = true; }],
   ], onEnd: (t) => { errTail = (errTail + t).slice(-8192); const rc = pcEnded(errTail, token); if (rc !== null) { endRc = rc; endSig = pcSignal(errTail, token); } } });
+  quiet.end();
   let said = "";
   try { said = fs.readFileSync(sshLog, "utf8"); } catch {}
   rm(sshLog);
@@ -1366,6 +1440,16 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
     await bringBack(true);
     return LIMIT;
   }
+  // stopped for its silence (T769), whatever its end line says: the job can write one itself
+  if (quiet.stopped) {
+    const words = `stopped after ${silent.words} with no output`;
+    console.error(`ringmaster heavy: ${words}, ${quiet.unread ? "held back because nothing reads its output here" : "so it is likely stuck"}. ${quiet.killed ? "The PC side didn't confirm the stop; the next job there frees its slot." : "The PC side is stopped and its slot free."} ${LIMIT_HINT} See why it went quiet; a slow test that isn't stuck should print as it goes (not into a file or \`| tail\`), or run with --limit none. Exit ${LIMIT}.`);
+    for (const l of tests.lines(() => repoTests(snap.commit))) console.error(`ringmaster heavy: ${l}`);
+    endCard?.("limit", words, { silent: true });
+    notRun(`heavy stopped it after ${silent.words} with no output`, true);
+    await bringBack(true);
+    return LIMIT;
+  }
   // ran to its end only on the PC side's end line with the exit ssh brought back (T530); anything else (a step before
   // the command failed, the script was killed, the link broke in a way ssh didn't name) didn't
   // a signal that ended it there (T590) is a run that didn't run to its end, as on the laptop; its own `exit 143` ran
@@ -1385,9 +1469,116 @@ export function pastRuns() {
 export const fmt = (s) => s >= 60 ? `${Math.floor(s / 60)}m${String(Math.round(s % 60)).padStart(2, "0")}s` : `${s.toFixed(1)}s`;
 
 /** The PC job limit's settings (T360; machine config `pcJobLimit` overrides each): `times` its longest recent run, at
- *  least `floorMin`, `defaultMin` with no runs to go by. */
-export const JOB_LIMIT = { times: 3, floorMin: 20, defaultMin: 60 };
+ *  least `floorMin`, `defaultMin` with no runs to go by; `silentMin` (T769): how long a test job may print nothing. */
+export const JOB_LIMIT = { times: 3, floorMin: 20, defaultMin: 60, silentMin: 5 };
 const minWords = (secs) => (secs < 60 ? `${Math.round(secs)} s` : `${Math.round(secs / 60)} min`);
+/** How long a PC job of `kind` may print nothing (T769): { secs, words }, or null for any length. Only suite and repeat
+ *  jobs have it: a capture, bench or build is often quiet for long. `limit` is --limit's value: "none" drops this too. */
+export function silentLimit(kind, limit = null, cfg = { ...JOB_LIMIT, ...(MACHINE.pcJobLimit ?? {}) }) {
+  const secs = Number(cfg.silentMin) * 60;
+  return ["suite", "repeat"].includes(kind) && limit !== "none" && secs > 0 ? { secs, words: minWords(secs) } : null;
+}
+/** How often a running job's last output goes on its card, and how long a stopped one has before its ssh is killed. */
+const OUT_NOTE_MS = 15_000, SILENT_KILL_MS = 20_000;
+/** Watches a PC job's output for silence (T769), from JOB_START_MARK with this run's token on. `output(text, from)` says
+ *  whether the text came after the start; `stopped` and `killed` say what was done, `unread` that the job was held back
+ *  by a reader that had stopped taking its output. The job's card gets `startedAt`, its limits, and `outAt` (its last
+ *  output, of a job with a silence limit). The end line doesn't end the watch: the job can write one itself
+ *  (JOB_END_MARK), and only ssh's exit ends it. */
+function quietWatch({ silent, limit, token }) {
+  let child = null, head = "", last = null, noted = 0, tick = null, kill = null;
+  const reading = readerMoves(), startLine = `${JOB_START_MARK} ${token}\n`;
+  const note = (fields) => { noted = mono(); try { markJob(fields); } catch {} };
+  // the card moves with the clock, so the watchdog counts the same silence
+  const heard = () => { last = mono(); if (silent && last - noted >= OUT_NOTE_MS) note({ outAt: localIso(new Date()) }); };
+  const check = () => {
+    // held back for a slow reader (run): its silence isn't the job's, for as long as the reader still takes some
+    const heldBack = heldUp(child);
+    if (heldBack && reading()) return heard();
+    if (w.stopped || mono() - last < silent.secs * 1000) return;
+    // output that came while this process was held up is read before the verdict
+    setImmediate(() => {
+      if (w.stopped || stopped || running !== child || mono() - last < silent.secs * 1000) return;
+      w.stopped = true; w.unread = heldBack;
+      try { child.stdin.end(); } catch {}
+      kill = setTimeout(() => { if (running === child) { w.killed = true; try { child.kill("SIGKILL"); } catch {} } }, SILENT_KILL_MS);
+    });
+  };
+  const w = {
+    stopped: false, killed: false, unread: false,
+    child: (c) => { child = c; },
+    output(text, from) {
+      if (last === null) {
+        if (from !== "err") return false;
+        const started = (head += text).includes(startLine);
+        head = head.slice(-MARK_LINE_MAX); // after the look: the job's first output can come with the mark
+        if (!started) return false;
+        const at = localIso(new Date());
+        note({ startedAt: at, ...(limit ? { limitSecs: limit.secs } : {}), ...(silent ? { outAt: at, silentSecs: silent.secs } : {}) });
+        if (silent) tick = setInterval(check, Math.min(5000, silent.secs * 250));
+      }
+      heard();
+      return true;
+    },
+    end() { clearInterval(tick); clearTimeout(kill); },
+  };
+  return w;
+}
+
+const RUN_FILE = String.raw`[^\s"'|;&()<>=*]+\.(?:test|spec)\.[cm]?[jt]sx?`;
+/** The test files at `commit` under the folder heavy was run in, the runner's own root. */
+const repoTests = (commit) => gitOut(process.cwd(), "ls-tree", "-r", "--name-only", commit).split("\n").filter((f) => new RegExp(`^${RUN_FILE}$`).test(f));
+/** At most this many files are named as still running; and kept while reading, each name at most 500 characters. */
+const RUNNING_MAX = 8, FILES_KEPT = 5000;
+/**
+ * Which test files a run hasn't finished, from the runner's output (T769). Vitest names a file when it finishes
+ * (" ✓ test/x.test.ts (3 tests) 9ms"), and before that only when a test in it logs ("stdout | test/x.test.ts > …") or,
+ * with its verbose reporter, as each test ends; it never says that a file has started. So: the files that logged and
+ * haven't finished, else the files `cmd` names that haven't finished, else (nothing named) what is left of the repo's
+ * (`all()`), when that is few. The verbose reporter never says that a file has finished either, so a file with a test
+ * ended may be done: those come latest first, and said to be so. A " RUN " line starts over: a repeat job runs the same files again.
+ * `read(text, stream)` takes the output; `lines(all)` gives heavy's lines.
+ */
+export function testProgress(cmd) {
+  const norm = (f) => f.replace(/^\.\//, "");
+  const named = [...new Set((cmd.join(" ").match(new RegExp(RUN_FILE, "g")) ?? []).map(norm))];
+  const mark = new RegExp(`^\\s*([✓✗×❯↓]|stdout \\||stderr \\|)\\s+(?:\\|[^|]+\\|\\s+)?(${RUN_FILE})(?:\\s+(\\(\\d+ tests?\\b)|\\s|$)`);
+  const part = { out: "", err: "" };
+  let done = new Set(), logged = new Set(), ticked = new Set(), last = null;
+  return {
+    read(text, from = "out") {
+      const ls = (part[from] + text).split("\n");
+      part[from] = ls.pop().slice(-MARK_LINE_MAX);
+      for (const raw of ls) {
+        const l = raw.replace(/\x1b\[[0-9;]*m/g, "");
+        if (/^\s*RUN\s+v\d/.test(l)) { done = new Set(); logged = new Set(); ticked = new Set(); last = null; continue; }
+        const m = mark.exec(l);
+        if (!m || m[2].length > 500) continue;
+        last = norm(m[2]);
+        const to = m[3] ? done : /^std/.test(m[1]) ? logged : ticked;
+        to.delete(last); to.add(last); // the latest last
+        if (to.size > FILES_KEPT) to.delete(to.values().next().value);
+      }
+    },
+    lines(all = () => []) {
+      const left = (fs) => fs.filter((f) => ![...done].some((d) => d === f || d.endsWith("/" + f) || f.endsWith("/" + d)));
+      const list = (fs) => fs.slice(0, RUNNING_MAX).join(", ") + (fs.length > RUNNING_MAX ? ` and ${fs.length - RUNNING_MAX} more` : "");
+      const n = `${done.size} file${done.size === 1 ? "" : "s"} finished`;
+      const rest = left(named);
+      if (ticked.size) {
+        const quiet = left([...new Set([...logged, ...named])]).filter((f) => !ticked.has(f));
+        return [...(quiet.length ? [`no test ended yet in: ${list(quiet)}`] : []), `a test ended in, latest first (the verbose reporter doesn't say when a file is done): ${list([...ticked].reverse())}`];
+      }
+      const begun = left([...logged]).reverse();
+      if (begun.length) return [`started and not finished: ${list(begun)} (${n})`, ...(rest.some((f) => !begun.includes(f)) ? [`named and not finished: ${list(rest.filter((f) => !begun.includes(f)))}`] : [])];
+      if (rest.length) return [`${rest.length === 1 ? "still running" : "not finished (running or still to start)"}: ${list(rest)} (${n})`];
+      if (named.length) return [`every test file the command names had finished (${n})`];
+      const others = done.size ? left(all()) : [];
+      if (others.length && others.length <= RUNNING_MAX) return [`not finished, of the repo's test files (the run may leave some out): ${list(others)} (${n})`];
+      return [`the output doesn't name the file still running: ${n}${last ? `, the last ${last}` : ""}. Name the files in the command to see which one it is`];
+    },
+  };
+}
 /**
  * A PC job's time limit (T360), from its project's past runs (pastRuns: oldest first): `times` the longest of the last
  * 5 PC runs with its label and kind, else with its command and kind, at least `floorMin`; `defaultMin` with none of its
@@ -1753,7 +1944,7 @@ async function main() {
   let lost = false;
   try { clearLost(top || process.cwd()); const card = noteJob({ tree: top || process.cwd(), label: o.label, kind: o.kind, machine: machines[0], state: "waiting", ...(branch ? { branch } : {}), ...(head ? { head } : {}), ...(later ? { later } : {}) }); process.on("exit", () => { if (!lost) rm(card); }); } catch {}
   // a card kept after the job ends (endedCard): "lost" (T284) or "limit" (T360), its words under that key
-  const endCard = (state, words) => { try { noteJob({ state, [state]: words }); lost = true; } catch {} };
+  const endCard = (state, words, more = {}) => { try { noteJob({ state, [state]: words, ...more }); lost = true; } catch {} };
   try { const w = benchWarning(pastRuns(), { kind: o.kind, card: branch ? branchCodes(branch)[0] ?? null : null }); if (w) console.error(w); } catch {}
   const asked = Date.now();
   const checkNight = later && process.send && process.env.HEAVY_LATER_CLOSES
@@ -1778,6 +1969,8 @@ async function main() {
     // its limit on the PC (T360), from this project's past runs, said once so a member knows before it bites
     limit = got.machine === "pc" ? limitFor(pastRuns(), { label: o.label, kind: o.kind, cmd: o.cmd.join(" ") }, o.limit) : null;
     if (got.machine === "pc") console.error(limit ? `ringmaster heavy: limit ${limit.words} (--limit <min> or --limit none to change it)` : "ringmaster heavy: no limit (--limit none)");
+    const hush = got.machine === "pc" ? silentLimit(o.kind, o.limit) : null;
+    if (hush) console.error(`ringmaster heavy: stopped too if it prints nothing for ${hush.words}, so let its output through (no \`| tail\`, no log file)`);
     if (!handlers) { for (const sig of Object.keys(STOP_CODES)) process.on(sig, () => stopRunning(sig)); handlers = true; }
     c.machine = got.machine;
     try { noteJob({ machine: got.machine, state: "running" }); } catch {}
@@ -1817,6 +2010,7 @@ async function main() {
   console.log(recordTime(entry) + summary);
   // a later bench's waiter reads the run from here (T516, core/bench-later.mjs)
   resultEntry = { ...entry, asked: new Date(asked).toISOString() };
+  await flushed();
   process.exit(code);
 }
 

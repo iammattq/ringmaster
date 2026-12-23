@@ -273,9 +273,11 @@ export type CardMember = { a: Agent; onWatch?: () => void };
  * an exception needs (waiting on you, blocked, its lead words in the status colour), else T510's status line.
  */
 export const StartedFace = ({ t, state, chip = null, member, version }: { t: { id: string; text: string }; state?: Pick<BoardState, 'next' | 'progress'>; chip?: ReactNode; member?: CardMember; version?: string }) => {
-  const a = member?.a;
+  const a = member?.a, s = state?.progress?.stages?.[t.id];
+  // a session outside the pool builds it (T852): under way, though no member's ring can turn for it
+  const outside = !a && s?.outside && s.stage === 'building' ? s.who : undefined;
   return (
-    <KanbanFace status={a ? agentStatus(a) : 'queued'} word={a ? `${a.who}: ${agentWord(a)}` : 'Started'} number={t.id} chip={chip} version={version} title={t.text}
+    <KanbanFace status={a ? agentStatus(a) : outside ? 'idle' : 'queued'} word={a ? `${a.who}: ${agentWord(a)}` : outside ? `${outside}: Building` : 'Started'} number={t.id} chip={chip} version={version} title={t.text}
       after={a && member?.onWatch && <WatchButton who={a.who} onWatch={member.onWatch} icon />}>
       {!state ? null : a ? <MemberLine a={a} code={t.id} state={state} /> : <StatusLine code={t.id} state={state} />}
     </KanbanFace>

@@ -3,7 +3,8 @@
 // words; then the item leaves decisions.json and its answer leaves decisions-answers.json (all in the data folder).
 //
 // Merge approvals stay pending until merge.mjs confirms the landing and
-// calls clearMerged with the answers it checked.
+// calls clearMerged with the answers it checked. The landing also clears the branch's other answered decides and looks
+// (T773: an earlier round's "One more round" or Needs work), which this script refuses while they read as approvals.
 //   ringmaster answer <id> ["<answer>"] [--feature "<feature>"] [--expect "<answer on the board>"]
 //   ringmaster answer --hold <id> "<why>"   park the designer's answer while the PM waits on a check of its own (T286)
 //
@@ -22,8 +23,9 @@
 // these words on the board (their bell.jsonl answer line, T605; now when there's none), cleared when this ran (for a
 // merge, its landing on main); asked is the item's `asked` (stamped by
 // `ringmaster ask` and `looks add`; null on an item from before T179 or added elsewhere), merge whether it carries a branch
-// (a decide also when its paired look does, or it carries a done line's kind), tag how the answer stood to the rec (as
-// decided.md records it), approved by merge.mjs's own rule (a run item has none). A review send-back's decide and its
+// (a decide also when its paired look does, or it carries a done line's kind; false for an approving answer the landing
+// cleared beside the one that merged it, T773: it wasn't the merge's go, core/metrics.mjs approvalToMainMin), tag how the
+// answer stood to the rec (as decided.md records it), approved by merge.mjs's own rule (a run item has none). A review send-back's decide and its
 // look (`sendBack: true`, T485) log merge false and sendBack true.
 // A look answered with anything but a bare "Good" (T195: "Needs work: <notes>", "Good: <notes>") goes in the ledger too,
 // under the look's feature (else --feature, else "General"), so new-task's Settled, the PM's session start, ask and
@@ -89,33 +91,76 @@ function manual(args) {
 
 // Snapshot the specific items, including an unanswered pair, before the merge.
 // Check both again in one critical section before writing either ledger line.
-export function mergeAnswers(id) {
+// others: the branch's other answered decides and looks (T773), in the snapshot too; waiting: those with no answer, the
+// approving decide's look included. id is null for an S merge.
+export function mergeAnswers(id, branch) {
   return withAnswerLock(QUEUE, () => {
     const q = readJson(QUEUE, {}), given = readJson(ANSWERS, {});
-    return { q, given, snapshot: snapshot(id, q, given) };
+    const pair = id && q.look?.find(l => l.for === id)?.id;
+    const about = onBranch(branch, q, given, pair ? [pair] : []).filter(x => x.id !== id);
+    const others = about.filter(x => x.answer && x.id !== pair).map(x => x.id);
+    const waiting = about.filter(x => !x.answer).map(x => x.id);
+    return { q, given, others, waiting, snapshot: snapshot(id, q, given, others) };
   });
 }
 
-function snapshot(id, q, given) {
-  const images = readJson(ANSWER_IMAGES, {});
-  const row = item => item && [item, given[item.id], images[item.id]];
-  return JSON.stringify([
-    row(q.decide?.find(d => d.id === id)),
-    row(q.look?.find(l => l.id === id)),
-    row(q.look?.find(l => l.for === id)),
-  ]);
+// The branch an item is about: its own, or that of the decide or look it is paired with.
+const branchOf = (x, q) => x.branch || (x.for ? q.decide?.find(d => d.id === x.for) : q.look?.find(l => l.for === x.id))?.branch;
+
+// The decides and looks about a branch, looks first, as a pair is cleared.
+// known: ids on it whose pair (and with it their branch) may have been cleared.
+function onBranch(branch, q, given, known = []) {
+  return [...(q.look ?? []), ...(q.decide ?? [])]
+    .filter(x => (branch && branchOf(x, q) === branch) || known.includes(x.id))
+    .map(x => ({ id: x.id, answer: String(given[x.id] ?? "").trim() }));
 }
 
-export class ChangedDuringMerge extends Error {}
+// One { id, row } per item, so a change can name the item it was on. The branch is in it: a pair can lose or change it.
+function snapshot(id, q, given, others) {
+  const images = readJson(ANSWER_IMAGES, {});
+  const row = (item, name) => ({ id: item?.id ?? name, row: JSON.stringify(item ? [item, given[item.id], images[item.id], branchOf(item, q)] : null) });
+  return [
+    row(q.decide?.find(d => d.id === id), id),
+    row(q.look?.find(l => l.id === id), id),
+    row(q.look?.find(l => l.for === id), id),
+    ...others.map(o => row([...(q.decide ?? []), ...(q.look ?? [])].find(x => x.id === o), o)),
+  ];
+}
+
+export class ChangedDuringMerge extends Error {
+  constructor(id) { super(`${id}: the item, answer or images changed during the merge. Nothing was cleared`); this.id = id; }
+}
 
 // Called only after merge.mjs has merged or verified the landing. No CLI bypass.
-export function clearMerged(id, before, ids) {
-  withAnswerLock(QUEUE, () => {
-    if (snapshot(id, readJson(QUEUE, {}), readJson(ANSWERS, {})) !== before)
-      throw new ChangedDuringMerge(`${id}: the item, answer or images changed during the merge. Nothing was cleared`);
+// The others go first, so the approving pair's ledger lines and recorded head (merge-heads.mjs keep) are the newest. Only a
+// change to the approving pair stops it: the code is on main and nothing runs this step again. Another item never does: one
+// that changed, or that is another queued card's approval, stays on the board; one that left it meanwhile
+// (`ringmaster answer` cleared it) is skipped.
+// Returns the others it cleared, and those it left: { id, why }.
+export function clearMerged(id, before, ids, others = []) {
+  return withAnswerLock(QUEUE, () => {
+    const q = readJson(QUEUE, {}), cleared = [], left = [];
+    // the approving pair's rows come first, told by place: another item may have become the pair's look meanwhile
+    const now = snapshot(id, q, readJson(ANSWERS, {}), others), pairs = now.length - others.length;
+    const differs = now.filter((x, i) => x.row !== before[i].row);
+    const stop = now.slice(0, pairs).find(x => differs.includes(x));
+    if (stop) throw new ChangedDuringMerge(stop.id);
+    const changed = differs.map(x => x.id);
+    for (const o of others) {
+      const item = [...(q.decide ?? []), ...(q.look ?? [])].find(x => x.id === o);
+      if (!item) continue;
+      const held = heldFor(item);
+      if (changed.includes(o)) left.push({ id: o, why: "changed during the merge" });
+      else if (held) left.push({ id: o, why: `${codesOf(held).join(", ")}'s approval in the landing queue` });
+      else { clear(o, { landed: true, other: true }); cleared.push(o); }
+    }
     for (const x of ids) clear(x, { landed: true });
+    return { cleared, left };
   });
 }
+
+// What a landed branch still has on the board (T773): { id, answer }, answer "" for none.
+export const leftOnBranch = (branch, waiting) => withAnswerLock(QUEUE, () => onBranch(branch, readJson(QUEUE, {}), readJson(ANSWERS, {}), waiting));
 
 // Pure so a read-only project snapshot can use the same refusal logic.
 // held is the existing landing guard, checked before any new refusal.
@@ -133,7 +178,12 @@ export function approvalRefusal({ held, landed, kind, item, pair, forDecide, giv
   if (approving(answer) || approving(board)) return "approval";
 }
 
-function clear(id, { typed, expected, featureArg, landed = false, say = () => {} }) {
+// The queued card an item is the approval of: its decide, its look alone, or the look paired to its decide.
+function heldFor(item) {
+  return readHeld().find(h => h.id === item.id || Object.hasOwn(h.answers ?? {}, item.id) || (item.for && h.id === item.for));
+}
+
+function clear(id, { typed, expected, featureArg, landed = false, other = false, say = () => {} }) {
   const q = readJson(QUEUE, null), given = readJson(ANSWERS, {});
   if (!q) throw new Error(`can't read ${QUEUE}`);
   const kind = ["decide", "look", "run"].find(k => (q[k] ?? []).some(x => x.id === id));
@@ -142,7 +192,7 @@ function clear(id, { typed, expected, featureArg, landed = false, say = () => {}
   // a card in the landing queue (T684, D-queueclear): its decide, its look alone, or the look paired to its decide is the
   // approval the landing re-reads; the landing clears it when the card lands (ringmaster merge's own clear runs after the
   // card leaves held-merges.json). Cleared now, the card would lose the answer it waits on.
-  const held = readHeld().find(h => h.id === id || Object.hasOwn(h.answers ?? {}, id) || (item.for && h.id === item.for));
+  const held = heldFor(item);
   const answer = (typed ?? given[id] ?? "").trim();
   // a merge decide's paired look carries the branch (and `ringmaster merge` answers the look first, so the decide's `kind`,
   // which only a merge decide carries, stands in for it then)
@@ -216,11 +266,12 @@ function clear(id, { typed, expected, featureArg, landed = false, say = () => {}
     const now = new Date().toISOString();
     // the board's bell line for these words (the data folder's bell, or the state folder's for an unregistered project);
     // none (an answer the PM typed, a line past the tail read) falls back to now
+    const approved = kind === "look" ? lookApproves(answer) : approves(answer, item);
     const answered = givenAt([`${DATA}/bell.jsonl`, `${STATE}/bell.jsonl`], id, boardWords, item.asked ?? null) ?? now;
     return {
     kind: "answered", id, code: codeOf(item) ?? (pair ? codeOf(pair) : forDecide ? codeOf(forDecide) : null), asked: item.asked ?? null, answered, cleared: now,
-    merge, ...(item.branch || pair?.branch || forDecide?.branch ? { branch: item.branch || pair?.branch || forDecide?.branch } : {}), ...(stamp?.head ? { head: stamp.head } : {}), ...(sendBack ? { sendBack: true } : {}), rec: item.rec ? recText(item.rec) : null, tag: bucket,
-    ...(kind === "run" ? {} : { approved: kind === "look" ? lookApproves(answer) : approves(answer, item) }),
+    merge: merge && !(other && approved), ...(item.branch || pair?.branch || forDecide?.branch ? { branch: item.branch || pair?.branch || forDecide?.branch } : {}), ...(stamp?.head ? { head: stamp.head } : {}), ...(sendBack ? { sendBack: true } : {}), rec: item.rec ? recText(item.rec) : null, tag: bucket,
+    ...(kind === "run" ? {} : { approved }),
     };
   });
   say(kind === "decide" || noted ? `${id} recorded in ${rel(LEDGER)} and cleared` : `${id} cleared`);

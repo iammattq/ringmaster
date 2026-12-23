@@ -6,7 +6,7 @@
 
 Start approved cards as slots allow. Hold conflicting cards with an explanation the board can show. Automatic holds use the brief's Touches, the running branch's diff, and queued touches. Holds you write are yours to lift. For a dependency write its brief when you hold it: `ringmaster next hold <id> "<reason>" --after <id>` (the reason is required; only `--after harness` stands without one). A hold names the card whose code it needs; "step 3 of 5" isn't a dependency (T515). At the blocker's done, not its merge, lift the hold and use `team … --base <branch>` to start stacked; a stacked card merges main in only on a conflict, never rebases (T519). While a pool member is idle, the stop guard refuses (`idle-beside-held`) a held card with no `--after` and a `--merged` hold whose blockers are done; a hold whose reason names a version or a decide (a release, the designer's answer) stands. The harness sends conflict notices (merge main in) after merges. A nudged card gets the next available start or an explanation on the board.
 
-H covers core/, doorbell/, bin/, playbook/, .claude/, systemd/, .ringmaster/, package.json files, and the vitest/vite/jest config. test/ alone is product. Two H cards can run concurrently with disjoint Touches. Missing Touches counts as an overlap. Use `next hold <id> --after harness` to follow the harness line as the active cards change.
+H covers core/, doorbell/, bin/, playbook/, .claude/, systemd/, .ringmaster/, package.json files, and the vitest/vite/jest config. test/ alone is product. Four H cards can run concurrently with disjoint Touches. Missing Touches counts as an overlap. Use `next hold <id> --after harness` to follow the harness line as the active cards change.
 
 ## Brief
 

@@ -120,7 +120,7 @@ describe("(A) ringmaster answer refuses a queued card's items", () => {
     `], { env: env({ RINGMASTER_MERGE_NO_SYNC: "1" }), cwd: repo, encoding: "utf8" });
     expect(raced.status).toBe(1);
     expect(raced.stderr).toContain("changed during the merge");
-    expect(raced.stderr).toContain(`retry --landed ${at}`);
+    expect(raced.stderr).toContain("don't merge it again: the PM finishes this step");
     expect(read(state + "/held-merges.json")).toEqual([]);
     expect(run("merge.mjs", original).err).toContain("is now");
     const retry = [BRANCH, id, "--feature", "--expect", current, "--landed", at];

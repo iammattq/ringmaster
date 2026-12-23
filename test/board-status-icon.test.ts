@@ -27,6 +27,13 @@ describe("Queued's glyph is the list icon (D-T109cards: A)", () => {
     expect(started).toContain('aria-label="Started"');
     expect(svg(renderToStaticMarkup(createElement(TheirFace, { who: "eng1", text: "x" })))).toContain("lucide-list-ordered");
   });
+  it("a card built outside the pool has the ring, still, and its builder's name (T852)", () => {
+    const state = { next: [], progress: { stages: { T7: { stage: "building", who: "night session", outside: true } }, started: [], members: {}, facts: {} } };
+    const s = svg(renderToStaticMarkup(createElement(StartedFace, { t: { id: "T7", text: "x", at }, state: state as never })));
+    expect(s).toContain("rm-ring");
+    expect(s).toContain('data-status="idle"');
+    expect(s).toContain('aria-label="night session: Building"');
+  });
   it("a Queued item's dialog head shows it, decorative, beside its word", () => {
     const h = renderToStaticMarkup(createElement(StatusLabel, { status: "queued" }));
     expect(svg(h)).toContain("lucide-list-ordered");

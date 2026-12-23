@@ -43,7 +43,7 @@ import { TrackOpenContext, type TrackOpen } from './shape/Track';
 import { isCutVersion } from '../release-lists';
 import { EMPTY as KANBAN_EMPTY, KanbanPartsContext, type KanbanParts } from './shape/Kanban';
 import { ConnectionNotices, useOffline } from './Offline';
-import { PoolSettings } from './PoolSettings';
+import { PoolRow, PoolSettings } from './PoolSettings';
 import { NotifyBell, type NoticeCard } from './NotifyBell';
 import { noticesFor } from '../notices';
 import { fits, IdeaActions, Thumbs, TodoFields } from './TodoDialog';
@@ -571,11 +571,12 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // the worker count (MP1) and default worker harness (T414): ends the In progress head, on the phone too (T109)
   const savePool = (size: number) => void board.act({ kind: 'pool', size }, s => ({ ...s, pool: size }));
   const saveWorkerHarness = (harness: WorkerHarness) => void board.act({ kind: 'worker-harness', harness }, s => ({ ...s, workerHarness: harness }));
-  const poolButton = (
-    <PoolSettings pool={state.pool ?? 4} onSave={savePool}
-      workerHarness={state.workerHarness ?? 'pm'} onSaveHarness={saveWorkerHarness}
-      harnesses={state.harnesses} pmHarness={pm?.harness ?? state.pmConfig?.harness ?? 'claude'} />
-  );
+  const poolProps = {
+    pool: state.pool ?? 4, onSave: savePool,
+    workerHarness: state.workerHarness ?? 'pm', onSaveHarness: saveWorkerHarness,
+    harnesses: state.harnesses, pmHarness: pm?.harness ?? state.pmConfig?.harness ?? 'claude',
+  };
+  const poolButton = <PoolSettings {...poolProps} />;
   const answerOpen = m.allQuestions.find(q => q.id === openAnswer) ?? null;
   const shownAnswer = m.allQuestions.find(q => q.id === shownAnswerId) ?? null;
   // an Ask answer closed (T406 step 3): read, so it leaves Your work and folds to a line in Ask, on every screen (the
@@ -663,11 +664,12 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       : t.kind === 'release' ? isCutVersion(t.id, m.cut) : true),
   };
   // the PM's strip (T137): In progress's, and the PM panel's from the Flow map's stop (T808): the same props, the same controls
-  // (the panel's shows the log's newest 20, In progress's its newest 5)
+  // (the panel's shows the log's newest 20, In progress's its newest 5, and the worker settings' row, T856: In progress has its button)
   const pmStripOf = (all: boolean) => (
     <PmStrip all={all} log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses}
       onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onSwitchHarness={board.switchPmHarness}
-      onWatch={state.hidden?.includes(PM_WATCH) ? () => setWatching(PM_WATCH) : undefined} />
+      onWatch={state.hidden?.includes(PM_WATCH) ? () => setWatching(PM_WATCH) : undefined}
+      workers={all ? <PoolRow {...poolProps} narrow={narrow} /> : undefined} />
   );
   const pmStrip = pmStripOf(false);
   const pmStop: FlowPm = { vitals: pm, open: pmOpen, onToggle: () => setPmOpen(o => !o), onClose: () => setPmOpen(false), stop: pmStopRef };

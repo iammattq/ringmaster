@@ -133,6 +133,11 @@ describe("approved cards in the landing queue", () => {
 });
 
 describe("each source gives its line", () => {
+  it("a card built outside the pool: its session, and its branch's newest commit; then its recorded review (T852)", () => {
+    const over = { people: [], inbox: {}, briefs: { T5: "# T5\n\nTarget: feature/alpha.\nBuilt by the designer's night session.\n" }, heads: () => "h1", ahead: () => ({ text: "Second part", at: ago(9) }) };
+    expect(lineOf(facts(over))).toEqual({ kind: "building", phase: "finished", text: "night session · Second part · 9 min ago", at: ago(9) });
+    expect(lineOf(facts({ ...over, reviewed: { "feature/alpha": { head: "h1", at: ago(4) } } }))).toEqual({ kind: "review", phase: "finished", text: "night session · reviewed · 4 min ago", at: ago(4) });
+  });
   it("held: the queue's hold reason and how long it's held", () => {
     const f = facts({ next: [{ id: "T5", text: "x", at: ago(90), hold: { reason: "after T4's merge", at: ago(12) } }], taken: [], people: [] });
     expect(lineOf(f)).toEqual({ kind: "held", phase: "started", text: "Waiting: after T4's merge · 12 min", at: ago(12) });

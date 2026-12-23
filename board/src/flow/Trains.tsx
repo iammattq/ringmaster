@@ -4,7 +4,7 @@ import { useMap } from './Arrange';
 import { bend, branch, chipSpots, lane, layout, maxLanes, nameWidth, rounded, timeWidth, type Point, type Which } from './layout';
 import { chipsOf, elapsed, overdue, placeAt, type Card, type stations } from './model';
 import { CardsContext, Peek } from './Peek';
-import { asides, waitArc, waitPath, waitRoute } from './waits';
+import { asides, waitPath, waitRoute } from './waits';
 
 export const clamp = (x: number) => Math.min(1, Math.max(0, x));
 export const smooth = (x: number) => clamp(x) ** 2 * (3 - 2 * clamp(x));
@@ -48,8 +48,9 @@ function Face({ card, at }: { card: Card; at?: number }) {
   </>;
 }
 
-/** Its time takes the overdue tone (T834); a failed card's counts from its stop, and its lane and chip are red already (T836). */
-const late = (card: Card) => !card.failed && !!card.ride && overdue(card.ride, Date.now());
+/** Its time takes the overdue tone (T834); a failed card's counts from its stop, and its lane and chip are red already (T836); one an outside
+ *  session has is never late (T852). */
+const late = (card: Card) => !card.failed && !card.outside && !!card.ride && overdue(card.ride, Date.now());
 /** T823: a card's time beside its chip, from about 2.4 times the full map (flow.css), if `room` holds it. `x`: its near end. Its own
  *  part, not the chip's: unseen, it must not widen where the chip takes a hover or centres its preview. */
 function Time({ card, room, x, before, onClick }: { card: Card; room: number; x: number; before?: boolean; onClick?: (e: MouseEvent) => void }) {
@@ -399,21 +400,21 @@ export function Transfers({ stops, phone, still, reduced }: { stops: Stops; phon
   </g>;
 }
 
-/** T847: a thin dashed line from each held card to every card it waits on that hasn't landed, along the subway line
- *  (waits.ts), each card waited on with its own distance from it. Under the cards and the stations, cut where it would cross a station's name or caption, and never a click's. Its ends are read from the drawn
+/** T847: a thin dashed line from each held card to every card it waits on that has left Queued (T879) and hasn't landed,
+ *  along the subway line (waits.ts), each card waited on with its own distance from it. Under the cards and the stations, cut where it would cross a station's name or caption, and never a click's. Its ends are read from the drawn
  *  chips, so it goes where they go; a card with no chip on the map (Queued's on the full map, one past its station's
- *  chips) is at its station. Between two queued cards there's a line only while their chips show. */
+ *  chips) is at its station. */
 export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: boolean; visible: boolean }) {
   const which = useMap(phone), layer = useRef<SVGGElement>(null), mask = useId(), { width, height } = layout(which), all = places(stops, which);
   const lines = [...all.values()].flatMap(from => (from.card.waitsOn ?? []).flatMap(id => {
     const to = all.get(id);
-    return to && to !== from && to.station <= 4 ? [{ key: from.card.id + ' ' + id, from, to }] : [];
+    return to && to.station >= 1 && to.station <= 4 ? [{ key: from.card.id + ' ' + id, from, to }] : [];
   }));
   const spots = [...all.values()].flatMap(p => p.station || !p.spot ? [] : [p.spot]);
   const counts = stops.map(({ cards }, i) => { const n = chipsOf(cards, i).length; return i === 1 ? n : Math.min(n, maxLanes(phone)); });
   // the line that goes farthest is the farthest out, and to lanes side by side each in their order: none crosses another
   const right = ({ station, index }: Place) => { const { a, b, upright } = layout(which).fans[station]!; return index * (b > a !== upright ? 1 : -1); };
-  const blockers = [...new Set(lines.flatMap(l => l.to.station ? [l.to] : []))].sort((p, q) => p.station - q.station || right(p) - right(q));
+  const blockers = [...new Set(lines.map(l => l.to))].sort((p, q) => p.station - q.station || right(p) - right(q));
   const apart = asides(which, blockers.length), ways = new Map(blockers.map((p, k) => [p, { aside: apart[k], route: waitRoute(which, p.station, p.index, counts, apart[k]) }]));
   useLayoutEffect(() => {
     if (!visible || !lines.length) return;
@@ -447,13 +448,9 @@ export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: bool
       let moved = false;
       const set = (path: SVGPathElement, d: string) => { if (path.getAttribute('d') !== d) { path.setAttribute('d', d); moved = true; } };
       lines.forEach(({ from, to }, k) => {
-        paths[k].style.opacity = to.station ? '' : String(items); // a queued blocker's line stays when it starts
-        if (to.station) {
-          const at = (place: Place) => end(place, place.onLine ? 1 : items, screen);
-          const { route, aside } = ways.get(to)!;
-          return set(paths[k], waitPath(which, route, aside, at(from), at(to), items, from.spot, spots));
-        }
-        set(paths[k], items && from.spot && to.spot ? waitArc(which, from.spot, to.spot) : '');
+        const at = (place: Place) => end(place, place.onLine ? 1 : items, screen);
+        const { route, aside } = ways.get(to)!;
+        set(paths[k], waitPath(which, route, aside, at(from), at(to), items, from.spot, spots));
       });
       set(gaps, cuts(screen));
       if (moved) frame = requestAnimationFrame(draw);

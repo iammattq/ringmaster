@@ -9,7 +9,7 @@
 // pinned under them as its own kind, CI queue, outside the 5 and with no age (its words carry the minutes): LandingLine,
 // its own component so the new shape's In review can show it (T540).
 import { ProgressBar, RelativeTime } from '@levain/ui-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Dot, Eye, GitMerge, Hourglass, ListOrdered, Play, Reply, Tag, Undo2, type LucideIcon } from 'lucide-react';
 import type { BoardState, Harnesses, PmConfig, PmLogKind, PmLogLine, PmVitals } from '../../../core/types';
 import type { OnSwitchPm } from './PmHarnessPicker';
@@ -38,15 +38,18 @@ export function pmLines(log: PmLogLine[] | undefined, now?: string, since?: stri
   return now ? [{ at: since ?? '', text: now, kind: 'other' }] : [];
 }
 
-export function PmStrip({ log, all, now, since, landing, pm, pmConfig, harnesses, onOpen, onRestart, onForce, onWatch, onSwitchHarness }: {
+export function PmStrip({ log, all, workers, now, since, landing, pm, pmConfig, harnesses, onOpen, onRestart, onForce, onWatch, onSwitchHarness }: {
   /** the log's newest 20 rather than its newest 5 (the PM's panel, T808: it has the room; T840) */
   all?: boolean;
+  /** the worker settings' row, between the head and the lines (the PM's panel, T856) */
+  workers?: ReactNode;
   log?: PmLogLine[]; now?: string; since?: string; landing?: string; pm: PmVitals | null; pmConfig?: PmConfig; harnesses?: Harnesses; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onWatch?: () => void; onSwitchHarness?: OnSwitchPm
 }) {
   const lines = pmLines(log, now, since, all ? 20 : 5);
   return (
     <section className="pm-log" aria-label="PM statuses" data-pm-log>
       <PmHead pm={pm} pmConfig={pmConfig} harnesses={harnesses} onOpen={onOpen} onRestart={onRestart} onForce={onForce} onWatch={onWatch} onSwitchHarness={onSwitchHarness} />
+      {workers}
       {lines.length > 0 && (
         <ol className="pm-lines">
           {lines.map(l => {

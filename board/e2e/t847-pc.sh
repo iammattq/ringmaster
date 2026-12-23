@@ -1,6 +1,6 @@
 #!/bin/sh
 # T847: this branch's dependency lines checked in the browser and their frames, and the same frames on its base's build for the before ones.
-#   ringmaster heavy t847-e2e --kind capture --on pc --out <dir> sh board/e2e/t847-pc.sh <base commit>
+#   ringmaster heavy t847-e2e --kind capture --on pc --out <dir> sh board/e2e/t847-pc.sh <base commit> [frames]
 # `t847` instead of the commit: the checks alone, with only the pictures named after it (map-dark-1440,queued-dark-1440), if any.
 set -eu
 tmp=$(mktemp -d)
@@ -18,6 +18,6 @@ build "$tmp/base" base & base=$!
 build . build
 wait $base
 cd board
-FIXTURE_DIST="$tmp/base/board/dist" node e2e/t847.mjs --before & before=$!
-node e2e/t847.mjs
+FIXTURE_DIST="$tmp/base/board/dist" node e2e/t847.mjs --before ${2:+"--frames=$2"} & before=$!
+node e2e/t847.mjs ${2:+"--frames=$2"}
 wait $before

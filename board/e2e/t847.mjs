@@ -1,9 +1,10 @@
 // T847: on the Flow map a card held on another is red with a thin dashed line to it, at every zoom and as the cards move.
+// T879: only once that card has left Queued: T820, held on T819, has a line when T819 starts and none before.
 // Run from board/ after pnpm build, on the PC (t847-pc.sh). `--before` (FIXTURE_DIST: the base's build) only takes the
 // before frames, with the same board, clock, sizes, themes and steps; `--frames=` takes only the ones it names
 // (map-dark-1440), or none. Frames, each -{before,after}:
 //   map-{dark,light}-{1440,390}    the full map
-//   queued-{dark,light}-1440       zoomed in on Queued
+//   queued-{dark,light}-{1440,390} zoomed in on Queued
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -30,7 +31,7 @@ s.next = [
   queued('T851', 'Sample card ready to start'),
 ];
 const ORDER = ['T819', 'T820', 'T846', 'T850', 'T765', 'T851']; // Queued's chips: held on a card first
-const LINES = ['T819 T817', 'T820 T819', 'T846 T831', 'T846 T834'], RED = ['T819', 'T820', 'T846', 'T850'];
+const LINES = ['T819 T817', 'T846 T831', 'T846 T834'], RED = ['T819', 'T820', 'T846', 'T850'];
 
 const file = `${out}/t847-${tag}.json`;
 fs.writeFileSync(file, JSON.stringify(s));
@@ -38,7 +39,7 @@ const executablePath = [process.env.CHROMIUM, '/usr/bin/chromium', '/usr/bin/chr
 const browser = await chromium.launch({ executablePath });
 
 /** As painted: each line's ends against the chips it joins (px), the chips' and the ring's colours, the line's own look, and
- *  where a line shows on a station's name or caption. `arc`: between two queued cards, from edge to edge; how high it rises. */
+ *  where a line shows on a station's name or caption. */
 const drawn = p => p.evaluate(() => {
   const map = document.querySelector('.flow-map > svg'), paint = (e, of) => getComputedStyle(e)[of];
   const middle = e => { const b = e.getBoundingClientRect(); return [(b.left + b.right) / 2, (b.top + b.bottom) / 2]; };
@@ -51,13 +52,6 @@ const drawn = p => p.evaluate(() => {
     const [from, to] = path.dataset.waits.split(' '), edged = items && map.querySelector(`[data-station="0"] [data-chip="${from}"] > rect`), m = path.getScreenCTM(), size = path.getTotalLength();
     const own = { key: path.dataset.waits, stroke: paint(path, 'stroke'), width: paint(path, 'strokeWidth'), dash: paint(path, 'strokeDasharray'),
       fixed: paint(path, 'vectorEffect'), events: paint(path, 'pointerEvents'), seen: +paint(path, 'opacity') };
-    const queued = [from, to].map(id => map.querySelector(`[data-station="0"] [data-chip="${id}"] > rect`));
-    if (queued.every(Boolean)) {
-      if (!size) return { ...own, arc: true, off: 0, size: 0, rise: 0 };
-      const boxes = queued.map(e => e.getBoundingClientRect()), ends = [0, size].map(at => path.getPointAtLength(at).matrixTransform(m));
-      return { ...own, arc: true, size: size * m.a, rise: (boxes[0].top - path.getBoundingClientRect().top) / m.a,
-        off: Math.max(...ends.map((q, i) => Math.hypot(q.x - (boxes[i].left + boxes[i].right) / 2, q.y - boxes[i].top))) };
-    }
     // drawn from the card waited on; zoomed in, its second piece is from the held card's own chip
     const second = path.getAttribute('d').split('M')[2]?.trim().split(/[ ,]/).map(Number);
     const off = [[second ? new DOMPoint(...second.slice(0, 2)) : path.getPointAtLength(size), from], [path.getPointAtLength(0), to]].map(([at, id]) => { const q = at.matrixTransform(m); let [x, y] = spot(id);
@@ -100,7 +94,6 @@ const drawn = p => p.evaluate(() => {
   const stray = {}, under = new Set();
   for (const path of map.querySelectorAll('[data-waits]')) {
     const m = path.getScreenCTM(), size = path.getTotalLength(), [, to] = path.dataset.waits.split(' ');
-    if (map.querySelector(`[data-station="0"] [data-chip="${to}"]`)) continue;
     let far = 0;
     for (let at = 0; at <= size; at += 3) {
       const q = path.getPointAtLength(at), { x, y } = q.matrixTransform(m);
@@ -140,9 +133,9 @@ async function run(width, mode, places) {
     if (places) {
       const d = await drawn(p), review = await p.locator('[data-station="2"] .ring').evaluate(e => +e.getAttribute('y') + +e.getAttribute('height') / 2);
       assert.equal(review, 664, `${where}: Review is at ${review}`);
-      assert.deepEqual(Object.keys(d.stray), LINES.filter(l => l !== 'T820 T819'), `${where}: the lines`);
+      assert.deepEqual(Object.keys(d.stray), LINES, `${where}: the lines`);
       for (const [line, far] of Object.entries(d.stray)) assert.ok(far <= 24, `${where}: ${line} is ${far} units off the subway line`);
-      for (const l of d.lines) if (!l.arc) assert.ok(l.off < 2 && l.size > 20, `${where}: ${l.key} ends ${l.off.toFixed(1)} px from its card`);
+      for (const l of d.lines) assert.ok(l.off < 2 && l.size > 20, `${where}: ${l.key} ends ${l.off.toFixed(1)} px from its card`);
       console.log(where, d.lines.map(l => `${l.key} ${Math.round(l.size)}px`).join(', '), '· off the line', JSON.stringify(d.stray));
       return await p.close();
     }
@@ -150,7 +143,7 @@ async function run(width, mode, places) {
 
     const check = async (zoom, gone) => {
       const d = await drawn(p);
-      assert.deepEqual(d.lines.map(l => l.key), LINES.filter(l => !l.startsWith(gone + ' ')), `${where} ${zoom}: the lines`);
+      assert.deepEqual(d.lines.map(l => l.key), gone ? ['T820 T819', ...LINES.filter(l => l !== 'T819 T817')] : LINES, `${where} ${zoom}: the lines`);
       assert.deepEqual(d.order, ORDER.filter(id => id !== gone), `${where} ${zoom}: Queued's chips`);
       assert.match(d.masked, /url/);
       assert.ok(d.covers, `${where} ${zoom}: the mask leaves a part of the map out`);
@@ -160,12 +153,7 @@ async function run(width, mode, places) {
       for (const [line, far] of Object.entries(d.stray)) assert.ok(far <= (phone ? 32 : 24), `${where} ${zoom}: ${line} is ${far} units off the subway line`);
       assert.deepEqual(d.behind, [], `${where} ${zoom}: a line runs behind a chip`);
       for (const l of d.lines) {
-        assert.equal(!!l.arc, !gone && l.key === 'T820 T819', `${where} ${zoom}: ${l.key}`);
-        if (!l.arc) assert.ok(l.seen === 1 && l.size > 20, `${where} ${zoom}: ${l.key} doesn't show`);
-        else {
-          assert.equal(l.size > 0, d.items > 0, `${where} ${zoom}: the arc`);
-          if (d.items) assert.ok(l.seen === 1 && l.rise > 3 && l.rise < 8, `${where} ${zoom}: the arc rises ${l.rise}`);
-        }
+        assert.ok(l.seen === 1 && l.size > 20, `${where} ${zoom}: ${l.key} doesn't show`);
         assert.ok(l.off < 2, `${where} ${zoom}: ${l.key} ends ${l.off.toFixed(1)} px from its card`);
         assert.deepEqual([l.stroke, l.width, l.fixed, l.events], [d.stop, '1.5px', 'non-scaling-stroke', 'none'], `${where} ${zoom}: ${l.key}`);
         assert.notEqual(l.dash, 'none');
@@ -182,7 +170,11 @@ async function run(width, mode, places) {
     await look(p, 0, 2.9);
     await p.waitForTimeout(500);
     if (!before) await check('zoomed');
-    if (!phone) await shot('queued');
+    if (phone) { // its chips are beside the ring, off the screen
+      await centre(p, p.locator('.flow-map [data-chip="T820"] > rect'));
+      await p.waitForTimeout(500);
+    }
+    await shot('queued');
 
     if (!before) {
       const chip = p.locator('.flow-map [data-chip="T819"] > rect'), peek = p.locator('[role="tooltip"][data-flow-peek="T819"]');
@@ -220,7 +212,7 @@ async function run(width, mode, places) {
       assert.ok(Math.max(...offs) < 12, `${where}: the line was ${Math.max(...offs).toFixed(1)} px behind its card`);
       await p.waitForTimeout(500);
       await check('after T817 moved');
-      // T819 starts: T820's arc becomes a line to Building, on the full map too, and T819 waits on nothing
+      // T819 starts: T820 has a line to Building now, and T819 waits on nothing
       await fetch(url + '/__fixture/stage', { method: 'POST', body: JSON.stringify({ id: 'T819', start: true, stage: { stage: 'building', who: 'eng5' } }) });
       await p.locator('.flow-map .train [data-chip="T819"]').waitFor({ state: 'attached' });
       await p.waitForTimeout(6000);
