@@ -41,12 +41,14 @@ describe("the board's skill (T377)", () => {
   });
 
   it("names the board's views, columns and the add menu's items as the board does", () => {
-    // T541: the new shape's columns (Kanban.tsx) and Features view's panes (ideaColumns.tsx; T617: Idea became Features; T838: Knowledge and Ideas)
+    // T541: the new shape's columns (Kanban.tsx) and Features view's panes (ideaColumns.tsx; T866: the list and the chat, with This idea opened from the chat's head)
     const kanban = fs.readFileSync(`${ROOT}/board/src/ly1/shape/Kanban.tsx`, "utf8");
     for (const c of ["Queued", "In progress", "In review", "Done"]) { expect(kanban).toContain(`title: '${c}'`); expect(text).toContain(`**${c}**`); }
     const panes = fs.readFileSync(`${ROOT}/board/src/ly1/shape/ideaColumns.tsx`, "utf8");
-    expect(panes).toContain("export const IDEAS = VIEW_NAMES.idea, CHAT = 'Chat', TRACK = 'Where it is';");
-    for (const c of ["Chat", "Where it is"]) expect(text).toContain(`**${c}**`);
+    expect(panes).toContain("export const CHAT = 'Chat';");
+    expect(fs.readFileSync(`${ROOT}/board/src/ly1/shape/Track.tsx`, "utf8")).toContain("ABOUT = 'This idea'");
+    expect(text).not.toContain("Where it is");
+    for (const c of ["Chat", "This idea"]) expect(text).toContain(`**${c}**`);
     // the header's tabs (pageTitle.ts VIEW_NAMES); no Work board or Releases tab
     const tabs = fs.readFileSync(`${ROOT}/board/src/ly1/pageTitle.ts`, "utf8");
     for (const t of ["Knowledge and Ideas", "Build and Deploy", "Metrics"]) { expect(tabs).toContain(`'${t}'`); expect(text).toContain(`**${t}**`); }

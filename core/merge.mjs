@@ -70,6 +70,10 @@
 //                 Every merge in a project with a public copy (publicRepo, D-T505scope), PR or not: the commit being
 //                 merged brings no private project's name onto main (T505,
 //                 core/pr.mjs namesAt: the release's name check, as pr open runs it), each named as file:line
+//                 The merge changes no rule's words in a Knowledge document but to words the designer approved in a
+//                 question (T886, core/knowledge-docs.mjs treeRules), each rule named. What main would hold after it
+//                 counts, not the branch's own change alone: two edits that are each fine can make other words together.
+//                 landBatch asks it of each merge in the batch it lands, and gitMerge of the commit it made
 //   2. merge      git merge --no-ff, its message the decide's title and id and the commit trailer; a conflict is aborted.
 //                 With a PR (T321): the approval commented on it (the designer's answer, or the PM's review for an S
 //                 merge), then main pushed to the dev repo, which marks the PR merged (a failure is said, never a Stop)
@@ -128,15 +132,15 @@ import { gate, landed, namesAt, readPrs } from "./pr.mjs";
 import { branchTier, briefOf, commentOnlyAt, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { checkSecurityReview } from "./security-review.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
-import { chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld, readLanding } from "./suite.mjs";
+import { cardCodes, chain, codesOf, dropHeld, fingerprint, gateOf, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld, readLanding, uncodedWords } from "./suite.mjs";
 import { AREAS, AREA_WORDS, WATCH_DAYS, append, areaWrong, readEvents, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
 import { CONCEPT_BRANCH, conceptDiff, markNotesSaved, markSaved, NOTES_BRANCH, notesAt, notesDiff, readSaves, saveAt, titleOf } from "./knowledge.mjs";
 import { mergeChanges } from "./concepts.mjs";
-import { landRules } from "./knowledge-docs.mjs";
+import { branchRules, landRules, treeRules } from "./knowledge-docs.mjs";
 import { bell } from "./board/actions.mjs";
 import { readLedger } from "./ledger.mjs";
 import { closeAsks } from "./pool.mjs";
-import { waitsFor, waitsWords } from "./version-gate.mjs";
+import { waitsWords } from "./version-gate.mjs";
 /** The Knowledge documents' step (T865), said. A queue landing's output goes to a log or nowhere, so there the lines the PM
  *  acts on (a file to commit, a warning not given before, an answer's notes) go on the bell too. */
 function sayRules(landing, say) {
@@ -169,6 +173,19 @@ function securityGuard(branch, sha, mode) {
   if (mode === "landed") return;
   try { checkSecurityReview(branch, sha); }
   catch (e) { throw new Stop(`guard: ${e.message}`); }
+}
+/** A branch that changes the words of a Knowledge document's rule merges only with the designer's approval of those words
+ *  (T886, core/knowledge-docs.mjs treeRules); every such rule is named. A check that can't run refuses. What is compared is
+ *  main and the merge of the two; one that conflicts won't merge, so there the branch's own change is what is said. */
+function rulesGuard(branch, sha, mode) {
+  if (mode === "landed") return;
+  let why;
+  try {
+    const p = projectPaths(PROJECT), { tip, conflicts } = chain("main", [{ sha, msg: branch }]);
+    why = conflicts.length ? branchRules(p, sha) : treeRules(p, "main", tip);
+  }
+  catch (e) { throw new Stop(`guard: the rules ${branch} changes couldn't be checked (${String(e.stderr || e.message).trim().split("\n")[0]})`); }
+  if (why.length) throw new Stop(`guard: ${branch}: ${why.join("\n  ")}`);
 }
 /** The starts of the refusals `_ff` (landBatch) gives for the main checkout's own state, which the PM can clear (T582):
  *  cleanCheckout's guard lines and the checkout not on main. core/suite.mjs's notLanded rings them with the checkout's
@@ -237,11 +254,22 @@ function cleanCheckout(ref) {
 /**
  * `git merge --no-ff -m <msg> <ref>` in the main checkout; on failure, throws the merge step's Stop. A conflict is
  * aborted only when this merge started one (MERGE_HEAD now exists; the guard refused one already in progress): a failure
- * before git started (local changes in the way) touched nothing, and its abort would be another merge's (T215).
+ * before git started (local changes in the way) touched nothing, and its abort would be another merge's (T215). The commit
+ * made is checked for the rules it changes (T886), as main can move after the guard; a refused one is taken back, main
+ * moved only from that very commit. Nothing is checked or taken back when git made none (main held the branch already).
  */
 function gitMerge(msg, ref) {
-  const r = spawnSync("git", ["-C", PROJECT, "merge", "--no-ff", "-m", msg, ref], { encoding: "utf8" });
-  if (r.status === 0) return;
+  // in git's own English, so "Already up to date" (no merge made) can be read
+  const r = spawnSync("git", ["-C", PROJECT, "merge", "--no-ff", "-m", msg, ref], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
+  if (r.status === 0) {
+    const [made, first, second] = git("rev-list", "--parents", "-1", "HEAD").split(" ");
+    if (/^Already up[ -]to[ -]date/m.test(r.stdout) || second !== git("rev-parse", `${ref}^{commit}`)) return;
+    let why;
+    try { why = treeRules(projectPaths(PROJECT), first, made); } catch (e) { why = [`the rules it changes couldn't be checked (${String(e.stderr || e.message).trim().split("\n")[0]})`]; }
+    if (!why.length) return;
+    const back = [["update-ref", "refs/heads/main", first, made], ["read-tree", "-m", "-u", made, first]].every(a => spawnSync("git", ["-C", PROJECT, ...a]).status === 0);
+    throw new Stop(`merge: main moved since the guard, and ${why.join("\n  ")}\n  ${back ? "The merge was taken back: main is as it was" : `The merge couldn't be taken back whole: look at the main checkout (it was ${made.slice(0, 10)}, on ${first.slice(0, 10)})`}`);
+  }
   const conflicted = tryGit("diff", "--name-only", "--diff-filter=U").split("\n").filter(Boolean);
   const started = !!tryGit("rev-parse", "-q", "--verify", "MERGE_HEAD");
   if (started) spawnSync("git", ["-C", PROJECT, "merge", "--abort"]);
@@ -320,10 +348,11 @@ export const isBumpBranch = (branch) => /^release\//.test(String(branch ?? ""));
 /** `words` as a `kind` line (withKind), its words capitalized after any prefix ("Fix: Columns snap"). */
 const kindCap = (words, kind) => withKind(words, kind).replace(/^((?:Fix|Breaking): )?(.)/, (_, p, c) => (p ?? "") + c.toUpperCase());
 
-/** The done line for a merge: the plain title (as a `kind` line, T163), then "(codes, D###, member)". */
+/** The done line for a merge: the plain title (as a `kind` line, T163), then "(codes, D###, member)". A look with no
+ *  title gives its codes by its `what`, as the merge's own subject does (T884). */
 export function doneLine(item, branch, member, words, kind, existing = null) {
-  const title = String(item.title ?? item.q ?? "");
-  const codes = [...new Set([...branchCodes(branch), ...leadingCodes(title), ...finalCodes(title)])];
+  const title = String(item.title ?? item.q ?? ""), named = String(item.title ?? item.q ?? item.what ?? "").replace(/\s+/g, " ").trim();
+  const codes = [...new Set([...branchCodes(branch), ...leadingCodes(named), ...finalCodes(named)])];
   const missing = existing ? codes.filter(c => !existing.has(c)) : codes;
   if (codes.length && !missing.length) return null;
   const plain = plainTitle(words ?? title) || branch;
@@ -497,7 +526,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
     return { branch, id: id ?? null, args, answers: id ? { [id]: String(ok.given[id]).trim(), ...(look ? { [ok.pair.id]: look } : {}) } : {}, ...(keep ? { item: keep } : {}) };
   };
   // the end of the guard, by mode: the queue's check prints what would land; the go queues the card; else on to git merge
-  const settle = (sha, msg, codes, words) => {
+  const settle = (sha, msg, codes, words, pairId) => {
     if (mode === "check") { console.log(JSON.stringify({ sha, msg })); return { sha, msg }; }
     // a landing finishes only the commit the guard approves, merged onto main: <sha> on main, its second parent that commit
     if (mode === "landed") {
@@ -517,10 +546,17 @@ export function merge(argv, say = console.log, carriedHead = null) {
     // the version gate (T658, D-versiongate2): planned in a version after one still untagged, it waits for that release.
     // Queued, it waits in the queue and lands by itself after `ringmaster release tagged`; with landing off there's no
     // queue to wait in, so it's refused. The designer's --direct lands it as ever
-    const gated = mode === "check" || mode === "landed" || direct ? [] : waitsFor(readJson(`${DATA}/releases.json`, []), codes?.length ? codes : branchCodes(branch));
+    // its codes (T884): the branch's and title's, else its decide's or look's, else its brief's, kept on its entry; an S
+    // merge's are the ones its review kept
+    const look = [pairId].filter(Boolean), own = !id && codes?.length ? codes : cardCodes({ branch, id: id ?? null, names: look }, codes?.length ? codes : undefined);
+    const card = { branch, id: id ?? null, codes: own, names: [...look, ...(codes ?? []).filter(c => !own.includes(c))] };
+    const gated = mode === "check" || mode === "landed" || direct ? [] : gateOf(card);
+    if (mode !== "queue" && mode !== "direct") return null;
+    const ok = id ? answered() : null, entry = heldArgs(ok), uncoded = uncodedWords({ ...card, item: entry.item, args: entry.args });
+    if (uncoded) say(`${mode === "queue" ? "queue" : "merge"}: warning: ${uncoded}`);
     if (gated.length && mode === "direct") throw new Stop(`guard: ${branch} ${waitsWords(gated)}: merge again after ringmaster release tagged ${gated.at(-1)}. Nothing was merged`);
     if (mode !== "queue") return null;
-    const ok = id ? answered() : null, entry = heldArgs(ok), l = holdMerge({ ...entry, codes, sha });
+    const l = holdMerge({ ...entry, codes: own, names: card.names, sha });
     const started = kickLanding();
     if (gated.length) say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting) and ${waitsWords(gated)}: it lands by itself once ringmaster release tagged ${gated.at(-1)} has run, with no new answer. Nothing was merged now`);
     else say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting): it lands on main with the cards beside it once the whole suite passes on them together${started ? "" : readLanding().paused ? ` (landing is paused: ${readLanding().paused.why}; it lands after ringmaster suite resume)` : " (the queue's runner is going)"}. Nothing was merged now`);
@@ -611,6 +647,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
     if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
   }
   securityGuard(branch, full, mode);
+  rulesGuard(branch, full, mode);
   const ignored = mode === "direct" ? cleanCheckout(full) : "";
   // the done line's kind (T163), and its words agreeing with it, before anything is merged
   const kind = isBumpBranch(branch) ? undefined : kindFor(flagKind, item, pair);
@@ -633,7 +670,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
   const title = String(item.title ?? item.q ?? item.what ?? "").replace(/\s+/g, " ").trim();
   const codes = [...new Set([...branchCodes(branch), ...leadingCodes(title), ...finalCodes(title)])];
   const msg = `Merge ${branch.split("/").pop()}: ${plainTitle(title) || title.replace(/[\s?]+$/, "")} (${codes.concat(id).join(", ")})\n\n${CONFIG.commitTrailer ?? TRAILER}`;
-  const settled = settle(full, msg, codes.filter(c => c !== id), `${id} answered "${String(given[id]).trim().slice(0, 60)}"`);
+  const settled = settle(full, msg, codes.filter(c => c !== id), `${id} answered "${String(given[id]).trim().slice(0, 60)}"`, pair?.id);
   if (settled) return settled;
   let merged;
   if (mode === "landed") { merged = git("rev-parse", "--short=10", landedAt); say(`merge: ${branch} landed on main at ${merged}, tested with the cards beside it (the landing queue)`); }
@@ -725,6 +762,7 @@ function small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, 
     if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
   }
   securityGuard(branch, sha, mode);
+  rulesGuard(branch, sha, mode);
   const ignored = mode === "direct" ? cleanCheckout(sha) : "";
   // T163: an S merge has no decide or look to carry the kind, so the flag gives it (one kind for every fix in a batch)
   if (!flagKind) throw new Stop(`guard: an S merge needs its done line's kind: give --fix, --feature or --breaking (one for every fix in the branch). ${NO_KIND}`);
@@ -980,6 +1018,13 @@ export function landBatch(fp, branches, say = console.log) {
   const { tip, merged, conflicts } = chain(git("rev-parse", "main"), ready);
   if (conflicts.length) throw new Again(`land: main moved, and ${conflicts.map(c => c.card.branch).join(", ")} now conflict${conflicts.length === 1 ? "s" : ""} with it: the batch runs again`);
   if (fingerprint(tip) !== fp) throw new Again(`land: main moved to other code since the run (not only board files): the batch runs again on it`);
+  // each merge as it stands on the ones before it: --check saw each card on main alone (T886)
+  const p = projectPaths(PROJECT);
+  for (const m of merged) {
+    let why;
+    try { why = treeRules(p, `${m.commit}^1`, m.commit); } catch (e) { why = [`the rules it changes couldn't be checked (${String(e.stderr || e.message).trim().split("\n")[0]})`]; }
+    if (why.length) throw new Stop(`land: ${m.card.branch}, merged after the others in its batch: ${why.join("\n  ")}\n  Nothing landed`);
+  }
   const ignored = cleanCheckout(tip);
   const r = spawnSync("git", ["-C", PROJECT, "merge", "--ff-only", "-q", tip], { encoding: "utf8" });
   if (r.status !== 0) throw new Stop(`land: git merge --ff-only failed: ${gitSaid(r)}; nothing landed`);
@@ -1015,7 +1060,10 @@ const heldNameOf = (h) => `${codesOf(h).join(", ")}${h.id ? ` (${h.id})` : ""}`;
 export function landDirect(argv, say = console.log) {
   const [code, ...rest] = argv;
   if (!code || rest.length !== 1 || rest[0] !== "--direct") throw new Stop("usage: ringmaster land <ID> --direct   (the designer's: a queued card merges now, without the whole suite)");
-  const h = readHeld().find(x => x.branch === code || x.id === code || codesOf(x).includes(code));
+  // a name two queued cards share names neither (T884): it skips the suite and the gate
+  const found = readHeld().filter(x => x.branch === code || x.id === code || codesOf(x).includes(code));
+  if (found.length > 1) throw new Stop(`guard: ${code} is ${found.length} queued cards: ${found.map(x => `${heldNameOf(x)} on ${x.branch}`).join("; ")}. Name its branch: ringmaster land <branch> --direct. Nothing was merged`);
+  const h = found[0];
   if (!h) throw new Stop(`guard: ${code} isn't in the landing queue (ringmaster suite status lists it). ${NO_KIND}`);
   return merge([...h.args, "--direct"], say);
 }

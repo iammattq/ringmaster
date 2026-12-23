@@ -1,5 +1,5 @@
-// T406 step 4 (D-T406count): a head with hideCount draws no number; its phone pill keeps it. The new shape's Ideas pane
-// and Where it is use it (Shape.tsx, ideaColumns.tsx). (T541: the old left column's head, drawn whole, went with it.)
+// T406 step 4 (D-T406count): a head with hideCount draws no number; its phone pill keeps it. The Ideas list uses it
+// (Shape.tsx, ideaColumns.tsx). (T541: the old left column's head, drawn whole, went with it.)
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";

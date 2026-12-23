@@ -176,7 +176,7 @@ export function ImageField({ images, onImages, onBusy, holds, recordings = false
           aria-label={recordings ? 'Choose images or videos' : 'Choose images'}
           onChange={e => { const files = [...(e.target.files ?? [])]; e.target.value = ''; void attach(files); }} />
       </div>
-      {note && <p role="alert" className="type-caption text-[var(--color-error)]">{note}</p>}
+      {note && <p role="alert" className="type-caption text-[var(--color-error-fg)]">{note}</p>}
     </div>
   );
 }

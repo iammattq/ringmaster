@@ -10,11 +10,12 @@ export const containmentPaths = [
   "core/pm-codex.mjs", "core/paths.mjs", "core/heavy.mjs", "core/laptop.mjs",
   // Designer-only actions, file access and private-data checks.
   "core/board/actions.mjs", "core/board/server.mjs", "core/pre-push.mjs", "core/private-check.mjs",
-  "core/feedback.mjs", "core/feedback-sort.mjs", "playbook/SORTER.md",
+  "core/feedback.mjs", "core/feedback-sort.mjs", "core/board/feedback.mjs", "playbook/SORTER.md",
   // Review and merge refusals. The queue calls merge --check to enforce them.
   "core/tiers.mjs", "core/review-gate.mjs", "core/reviewed.mjs", "core/security-review.mjs",
   "core/containment-paths.mjs", "core/merge.mjs", "core/merge-heads.mjs", "core/stack.mjs",
-  "core/pr.mjs", "core/version-gate.mjs",
+  "core/pr.mjs", "core/version-gate.mjs", "core/rule-guard.mjs",
+  "core/knowledge-docs.mjs", "core/pm-commit.sh",
   "core/suite.mjs", "core/ledger.mjs", "core/answer.mjs", "core/ask.mjs",
 ];
 

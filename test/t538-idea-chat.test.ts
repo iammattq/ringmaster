@@ -4,11 +4,11 @@
 // Park's one button and its required reason, read-only Parked and Done ideas, the follow-from-the-bottom rule, Start a
 // job's rows, and the + window's tabs under the switch. The scroll, the phone's pinned composer and the pictures run in
 // a real browser: board/e2e/shape-capture.mjs, on the PC.
-import { act, createElement } from "../board/node_modules/react";
+import { act, createElement, useState } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { draftKey } from "../core/board/reload.mjs";
-import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
+import { ShapeContext, type ShapeValue, type Started } from "../board/src/ly1/shape/context";
 import { ANSWERER, answererOf, chatLines, draftId, IdeaChat, landingTop, madeBy, paneMessages, restLine } from "../board/src/ly1/shape/IdeaChat";
 import { parkButton, parkFailure, parkRefusal, REASON_MAX } from "../board/src/ly1/shape/ParkDialog";
 import { atNewest, follows, waitingFor, type Message } from "../board/src/ly1/QuestionThread";
@@ -30,9 +30,14 @@ const said = (l: Message[]) => l.map(m => (m.from === "event" ? `event: ${m.text
 
 const calls: unknown[][] = [];
 const m = new Proxy({}, { get: (_, name) => (...a: unknown[]) => { calls.push([name, ...a]); return Promise.resolve(true); } });
-const value = (state: Any, id?: string, over: Partial<ShapeValue> = {}) => ({ state, m, idea: id ? ideaOf(state, id) : undefined, fresh: false, newIdea: () => {}, view: "idea", setView: () => {},
+const value = (state: Any, id?: string, over: Partial<ShapeValue> = {}) => ({ state, m, idea: id ? ideaOf(state, id) : undefined, fresh: false, newIdea: () => {}, newAsked: 0, about: false, setAbout: () => {}, view: "idea", setView: () => {},
   pickIdea: () => {}, open: (t: unknown) => calls.push(["open", t]), ...over }) as unknown as ShapeValue;
-const draw = (v: ShapeValue) => act(async () => root.render(createElement(ShapeContext.Provider, { value: v }, createElement(IdeaChat))));
+/** Shape's part (T866): it holds a new idea's first message until the board has the idea */
+const Host = ({ v }: { v: ShapeValue }) => {
+  const [started, setStarted] = useState<Started | null>(null);
+  return createElement(ShapeContext.Provider, { value: { ...v, started, setStarted } }, createElement(IdeaChat));
+};
+const draw = (v: ShapeValue) => act(async () => root.render(createElement(Host, { v })));
 // the phone's composer is a portal on the body: look in the whole page
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
 const box = () => $("[data-chat-composer] textarea") as HTMLTextAreaElement | null;
@@ -231,7 +236,7 @@ describe("New, and no idea picked", () => {
   it("no idea picked says so, with no box", async () => {
     await draw(value(chat));
     expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe("none");
-    expect($("[data-chat-empty]")!.textContent).toBe("No feature picked. Pick one from Knowledge and Ideas, or press New.");
+    expect($("[data-chat-empty]")!.textContent).toBe("This feature isn’t on the board. Pick another from the list, or press New.");
     expect(box()).toBeNull();
   });
 });

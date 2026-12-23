@@ -235,6 +235,47 @@ describe("two cards that conflict with each other, not with main (T532 step 1)",
   });
 });
 
+describe("two cards that are each fine and together change a Knowledge rule's words (T886)", () => {
+  it("neither lands, the PM is rung with the rule, and the first lands once the second is out", { timeout: 180_000 }, async () => {
+    const rel = ".ringmaster/knowledge/documents/lamps.md";
+    const doc = (l3: string, first = "", last = "and dries.") => `# Lamps\n\nAbout lamps.\n\n## Rules\n\n### Light\n\n${first}A wick\nis cut\n${l3}\nand trimmed\n${last}\n\n- **lamp-first** · A lamp lights first. From: D12.\n\n## Open\n\nNone\n\n## Sources\n\n- docs/lamps.md: current.\n`;
+    // the document is in the project's repo; the rest of the data folder isn't
+    commit(".gitignore", ".ringmaster/*\n!.ringmaster/knowledge/\n", "The documents are kept here");
+    commit(rel, doc("at dusk"), "A document");
+    at(repo, "push", "-q", "dev", "main");
+    const a = await card("T50", { [rel]: doc("at dusk", "- **wick-first** · ", "and dries. From: D12.") });
+    const b = await card("T51", { [rel]: doc("at dawn") });
+    await queue(a, b);
+    const before = head("main");
+    landNow();
+    expect(head("main")).toBe(before);
+    expect(rounds().at(-1)).toMatchObject({ outcome: "tested green but not landed", why: expect.stringContaining("feature/t51-x, merged after the others in its batch: the rule wick-first in lamps would read") });
+    expect(bell().filter(x => x.text.includes("the rule wick-first in lamps would read"))).toHaveLength(1);
+    put(state + "/held-merges.json", held().filter((h: { branch: string }) => h.branch !== b.branch));
+    landNow();
+    expect(accounted(a)).toEqual({ T50: "landed" });
+    const r = run("merge", [b.branch, b.look]);
+    expect(r.err).toContain('guard: feature/t51-x: the rule wick-first in lamps would read "A wick is cut at dawn and trimmed and dries."');
+  });
+
+  it("a batch git can't check is a stop that names the card, and nothing lands (T891)", { timeout: 180_000 }, async () => {
+    const a = await card("T50", { "a.txt": "a" }), b = await card("T51", { "b.txt": "b" });
+    await queue(a, b);
+    const before = head("main"), real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    // git fails on what the batch's check alone asks: the tree a merge goes onto (<merge>^1), for the second card
+    put(dir + "/bin/git", `#!/bin/sh\ncase "$*" in *ls-tree*"^1 "*) for x; do case "$x" in *"^1") on="$x";; esac; done; [ -e "${dir}/one" ] || echo "$on" > "${dir}/one"; if [ "$(cat "${dir}/one")" != "$on" ]; then echo "fatal: unable to read tree" >&2; exit 128; fi;; esac\nexec ${real} "$@"\n`);
+    fs.chmodSync(dir + "/bin/git", 0o755);
+    const r = run("suite", ["_land"], { PATH: `${dir}/bin:${process.env.PATH}` });
+    expect(r.code, r.err).toBe(0);
+    expect(head("main")).toBe(before);
+    expect(rounds().at(-1)).toMatchObject({ outcome: "tested green but not landed", why: expect.stringContaining("feature/t51-x, merged after the others in its batch: the rules it changes couldn't be checked (fatal: unable to read tree)") });
+    expect(rounds().at(-1).why).not.toContain("    at ");
+    fs.rmSync(dir + "/bin/git");
+    landNow();
+    expect(accounted(a, b)).toEqual({ T50: "landed", T51: "landed" });
+  });
+});
+
 describe("a conflict fix keeps its go (T720)", () => {
   const scan = (c: Card, bucket: string) => {
     const n = read(state + "/prs.json")[c.branch].number;

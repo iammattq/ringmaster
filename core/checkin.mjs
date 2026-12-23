@@ -29,6 +29,9 @@
 // A park past PARK_LONG_MIN (60) minutes (T628, status.mjs longParks; `parks`): its line, "alarm: eng1 parked 73m: <why>: …",
 // rings once per park (keyed by its parkSince). An undated park starts at first sight. Skip cards waiting for landing or the
 // designer (an open decide, look or run naming its now's or branch's code).
+// A running PC job, a card with no PR yet or a member's uncommitted pile well past its own history (T767,
+// core/flow-watch.mjs) rings once, and again each time it doubles; what rang is kept in the snapshot's alerts.flow. Quiet
+// for a parked member, and for a card waiting on the designer, queued to land or with no member on it.
 // A member idle IDLE_FINISHED_MIN minutes after its card landed or closed (T561, `idleWatch`), slot registry or not, gets
 // one run item asking the designer to close it (never twice per member and card; it never closes one itself).
 // `node core/checkin.mjs idle [--dry]` lists who it flags now.
@@ -47,7 +50,9 @@ import { ANSWERS, BOARD, CONFIG, DATA, INBOX, NEXT, PROJECT, projectPaths, QUEUE
 import { branchCodes } from "./board/origins.mjs";
 import { leadingCodes } from "./board/progress.mjs";
 import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
-import { blockerDone, finishedCodes, isCapacityHold, outsideReason } from "./tiers.mjs";
+import { blockerDone, finishedCodes, isCapacityHold, outsideReason, runningCards } from "./tiers.mjs";
+import { flowWatch } from "./flow-watch.mjs";
+import { dirtyCount } from "./pool.mjs";
 import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks, publicResult } from "./publish.mjs";
 import { heldVersion, releaseItem } from "./board/release-item.mjs";
 import { releasesFor } from "./release.mjs";
@@ -197,7 +202,17 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
     seen.idle = previous.idle;
   }
   if ((sample.blind || stale) && previous.pc) seen.pc = previous.pc;
-  alerts.push(...alarms);
+  // a job, card or worktree well past its own history (T767)
+  // a card rings only while a member works on it: one done and waiting, its member moved on, has had its own ring
+  const on = id => Object.keys(people).find(who => who !== "PM" && leadingCodes(people[who]).includes(id));
+  const quiet = id => { const who = on(id); return !who || parked.includes(who) || landing.has(id) || designer.some(it => names(it, id)); };
+  const flow = flowWatch({
+    now, jobs: stale || sample.blind ? null : sample.pcJobs ?? [], jobsAt: sample.at, runs: times.map(parse).filter(Boolean), events: readEvents(DATA),
+    cards: Object.fromEntries(runningCards(Array.isArray(taken) ? taken : [], finished).map(t => [t.id, quiet(t.id)])),
+    trees: Object.entries(heads).filter(([who]) => who !== "PM").map(([who, h]) => ({ who, ...h, dirty: dirtyCount(h.tree), merging: !!git(h.tree, "rev-parse", "-q", "--verify", "MERGE_HEAD"), quiet: !people[who] || parked.includes(who) })),
+  }, previous.flow);
+  if (Object.keys(flow.seen).length) seen.flow = flow.seen;
+  alerts.push(...alarms, ...flow.lines);
   return { alerts: seen, at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
 }
 
@@ -455,6 +470,20 @@ const WAKES = new Set(["done", "question", "blocked", "rebased"]);
 const parse = l => { try { return JSON.parse(l); } catch { return null; } };
 const jobKey = j => `${j.label}\t${j.at}`;
 
+/** The inbox file of feedback.mjs's notices (its NOTICES; not imported: the Stop guard loads this file). */
+export const NOTICES = "feedback";
+const isNotice = l => l?.kind === "notice";
+/** What a notice can say, whole (feedback.mjs tellReporters). A project's inbox is open to its own agents, so any other
+ *  words there aren't the harness's and are left out. */
+const NOTICE = /^R-\d+ (closed: (dropped, no fix planned|not a bug)|fixed in v\d+(\.\d+)* \([A-Z]+\d+[a-z]?\), installed (\d{4}-\d\d-\d\d )?\d\d:\d\d)$/;
+/** The new notices to this project about its own feedback reports (T822): "harness: R-3 fixed in v0.57.0 (T900), …". The
+ *  harness's lines, not a member's: every one is shown, once, and none wakes the PM. */
+function noticeLines(a, b) {
+  const box = b.inbox[NOTICES], was = a.inbox?.[NOTICES]?.n ?? 0;
+  const n = !box ? 0 : box.n < was ? box.n : box.n - was;
+  return n > 0 ? box.tail.slice(-n).map(parse).filter(l => isNotice(l) && NOTICE.test(l.text)).map(l => `harness: ${cut(l.text)}`) : [];
+}
+
 /** The changes from `a` to `b`, one line each (empty when nothing changed). */
 /** `stamps`, when given, gets each inbox line's time (ms) by its printed line. */
 export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()) {
@@ -469,13 +498,16 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
       else out.push(`${who}: head moved to ${h.head.slice(0, 10)} (rewritten history)`);
     }
   }
+  out.push(...noticeLines(a, b));
   for (const [who, box] of Object.entries(b.inbox)) {
     // a file that shrank (cleared or started afresh) counts from its start
     const was = a.inbox?.[who]?.n ?? 0, n = box.n < was ? box.n : box.n - was;
     if (n <= 0) continue;
     // every new line that wakes the PM (a done, a question, a blocker, a rebase, T85), however many progress lines
     // follow it; of the rest, the last 3
-    const batch = box.tail.slice(-Math.min(n, box.tail.length)).map(parse).filter(Boolean);
+    const lines = box.tail.slice(-Math.min(n, box.tail.length)).map(parse).filter(Boolean);
+    // the notices are said above; the file's other lines are those of a member who has its name
+    const batch = who === NOTICES ? lines.filter(l => !isNotice(l)) : lines;
     // The PM may have closed an ask before this check-in saw it.
     const closed = batch.findLastIndex(l => l.kind === "ack" || (l.kind === "answer" && l.end));
     const ask = l => l.kind === "blocked" || l.kind === "question";
@@ -487,7 +519,7 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
       out.push(line);
       stamps.set(line, Date.parse(l.at));
     }
-    const more = n - fresh.filter(l => WAKES.has(l.kind)).length - shown.size;
+    const more = n - (lines.length - batch.length) - fresh.filter(l => WAKES.has(l.kind)).length - shown.size;
     if (more > 0) out.push(`${who}: ${more} more inbox line${more === 1 ? "" : "s"}`);
   }
   for (const [who, now] of Object.entries(b.people)) {
@@ -660,7 +692,13 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
   if (CONFIG.macCheck !== false) watch = [...settleMac(macRuns(undefined, STATE, now), { now }), ...watch];
   // a worse result (T374) is kept already, so its line is new once: it comes first, untimed, so it rings
   if (!a) watch.push(...publicLines({ publishing: previous }, b));
-  if (!a) { writeJson(FILE(), b); return ring ? (watch.length ? [newLine(watch), ...watch] : []) : [...watch, `first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`]; }
+  if (!a) {
+    // a notice (T822) that waited for the first check-in is shown by it, or, when it prints nothing, by the next that does
+    const quiet = ring && !watch.length, told = noticeLines({}, b);
+    if (quiet) delete b.inbox[NOTICES];
+    writeJson(FILE(), b);
+    return quiet ? [] : ring ? [newLine(watch), ...watch, ...told] : [...watch, ...told, `first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`];
+  }
   const stamps = new Map();
   const out = [...watch, ...delta({ ...a, publishing: previous }, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []) }, stamps)];
   const turn = readJson(`${STATE}/pm-turn.json`, {});

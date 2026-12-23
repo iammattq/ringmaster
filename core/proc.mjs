@@ -58,6 +58,7 @@ export function linuxBackend(root = "/proc") {
     list: () => ls(root).filter((p) => /^\d+$/.test(p)).map(stat).filter(Boolean).map(proc),
     cwd: (pid) => { try { return fs.readlinkSync(`${root}/${pid}/cwd`); } catch { return ""; } },
     cwds() { const m = new Map(); for (const p of ls(root)) if (/^\d+$/.test(p)) { const c = this.cwd(p); if (c) m.set(Number(p), c); } return m; },
+    opens: () => ls(root).filter((p) => /^\d+$/.test(p)).flatMap((p) => ls(`${root}/${p}/fd`).map((f) => { try { return fs.readlinkSync(`${root}/${p}/fd/${f}`); } catch { return ""; } })).filter((f) => f[0] === "/"),
     ageS(pid) {
       const s = stat(pid);
       if (!s) return 0;
@@ -106,7 +107,8 @@ export function parseLsof(out) {
   }
   return m;
 }
-const realRun = (cmd, args) => spawnSync(cmd, args, { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, maxBuffer: 64 << 20 }).stdout ?? "";
+// a list cut short (maxBuffer) is no list
+const realRun = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, maxBuffer: 64 << 20 }); return r.error ? "" : r.stdout ?? ""; };
 /** The ps/lsof backend; `run(cmd, args)` returns a command's stdout (recorded output in tests). */
 export function darwinBackend(run = realRun) {
   const PS = "pid=,ppid=,stat=,lstart=,args=";
@@ -126,6 +128,7 @@ export function darwinBackend(run = realRun) {
     },
     cwd: (pid) => (/^\d+$/.test(String(pid)) ? parseLsof(run("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"])).get(Number(pid)) ?? "" : ""),
     cwds: () => parseLsof(run("lsof", ["-w", "-a", "-d", "cwd", "-Fpn"])),
+    opens: () => run("lsof", ["-w", "-Fn"]).split("\n").filter((l) => l.startsWith("n/")).map((l) => l.slice(1)),
     ageS(pid) { const p = one(pid); return p ? Math.max(0, Date.now() / 1000 - Number(p.start)) : 0; },
     startMs: (start) => (start && /^\d+$/.test(start) ? Number(start) * 1000 : null),
   };
@@ -145,6 +148,8 @@ export function procApi(b, sessions = CLAUDE_SESSIONS) {
     cwd: (pid) => (pid ? b.cwd(pid) : ""),
     /** pid -> working directory for every process this user can see. */
     cwds: () => b.cwds(),
+    /** Every file and folder a process this user can see has open (T882). */
+    opens: () => b.opens(),
     /** Seconds since a process started (0 when there is none). */
     ageS: (pid) => b.ageS(pid),
     /** A process's start time (the backend's form: compare it only with what this module gave), or null. */

@@ -23,7 +23,7 @@ const of = (id: string, s = fixture) => s.ideas.find((i: { id: string }) => i.id
 const glyphs = (i: never) => STAGES.map(s => stageGlyph(i, s));
 
 const picked: string[] = [], opened: unknown[] = [];
-const value = (idea: unknown, state: unknown = fixture) => ({ state, m: {}, idea, view: "idea", setView: () => {}, pickIdea: (id: string) => picked.push(id), open: (t: unknown) => opened.push(t) }) as unknown as ShapeValue;
+const value = (idea: unknown, state: unknown = fixture) => ({ state, m: {}, idea, view: "idea", setView: () => {}, setAbout: () => {}, pickIdea: (id: string) => picked.push(id), open: (t: unknown) => opened.push(t) }) as unknown as ShapeValue;
 const draw = (el: unknown, v: ShapeValue) => act(async () => root.render(createElement(ShapeContext.Provider, { value: v }, el as never)));
 
 describe("a stage's ring is what is true of its own items", () => {
@@ -113,7 +113,7 @@ describe("the track", () => {
     await draw(createElement(Track), value(of("Q805", states), states));
     expect(host.querySelector('[data-stage="Cards"] [data-track-item]')?.getAttribute("title")).toMatch(/^T620 · Light that has travelled .{100,} · queued$/);
     await draw(createElement(Track), value(undefined));
-    expect(host.textContent).toBe("Pick a feature to see where it is.");
+    expect(host.textContent).toBe("");
   });
 });
 

@@ -64,9 +64,97 @@ describe("the rebase notice's conflict round", () => {
     expect(told[0][1]).toMatch(/^main moved: T88 merged; your branch feature\/t118-a conflicts in app\.txt; merge main into your branch \(git merge main, no rebase\), fix the conflict in those files only, rerun the touched tests/);
     expect(told[0][1]).toContain("Never rebase or force-push");
     expect(events()).toEqual([expect.objectContaining({ kind: "back", code: "T118", member: "eng1", branch: "feature/t118-a", why: "conflict", notice: "rebase" })]);
-    // told once per (main head, branch head): no second notice, no second event
+    // told once per conflict (T775): no second notice, no second event
     notices(`m.rebaseNotices("T88 merged")`);
     expect(events()).toHaveLength(1);
+  });
+});
+
+describe("one notice and one round per conflict (T775)", () => {
+  const BRANCH = "feature/t118-a";
+  const send = (what = "main moved") => Number(notices(`console.log(m.rebaseNotices(${JSON.stringify(what)}).length)`));
+  const watch = () => Number(notices("console.log(m.watchMain().length)"));
+  const inbox = () => { try { return fs.readFileSync(data("inbox/eng1.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l)); } catch { return []; } };
+  const counts = () => [inbox().filter(l => l.notice === "rebase").length, events().filter(e => e.kind === "back" && e.why === "conflict").length];
+  /** eng1 conflicting with main in app.txt, not told yet. */
+  function clash() {
+    commit(repo, "b.txt", "b\n", "a second file");
+    const tree = member("eng1", BRANCH);
+    commit(tree, "app.txt", "uno\ntwo\nthree\n", "T118");
+    commit(tree, "b.txt", "bee\n", "T118 b");
+    commit(repo, "app.txt", "ONE\ntwo\nthree\n", "T88");
+    return tree;
+  }
+
+  it("main moving on with the same head and files sends nothing and logs no round", () => {
+    clash();
+    expect(send()).toBe(1);
+    commit(repo, "extra.txt", "x", "T89");
+    expect(send()).toBe(0);
+    commit(repo, "app.txt", "ONE!\ntwo\nthree\n", "T90: the same file again");
+    expect(send()).toBe(0);
+    expect(counts()).toEqual([1, 1]);
+  });
+
+  it("a new conflicted file, then a new head that still conflicts, each sends and logs once", () => {
+    const tree = clash();
+    expect(send()).toBe(1);
+    commit(repo, "b.txt", "BE\n", "T89");
+    expect(send()).toBe(1);
+    expect(inbox().at(-1).text).toContain("conflicts in app.txt, b.txt;");
+    expect(send()).toBe(0);
+    commit(tree, "own.txt", "x", "T118 more");
+    expect(send()).toBe(1);
+    expect(send()).toBe(0);
+    expect(counts()).toEqual([3, 3]);
+  });
+
+  it("a told entry written before T775 still counts for the same files, and not for a new one", () => {
+    const tree = clash();
+    write(state + "/rebase-told.json", { eng1: `${gitIn(repo, "rev-parse", "main")}:${gitIn(tree, "rev-parse", "HEAD")}` });
+    commit(repo, "extra.txt", "x", "T89");
+    expect(send()).toBe(0);
+    expect(counts()).toEqual([0, 0]);
+    commit(repo, "b.txt", "BE\n", "T90");
+    expect(send()).toBe(1);
+    expect(counts()).toEqual([1, 1]);
+  });
+
+  it("a notice dropped before it was seen, or a conflict that went away, is told again when it conflicts again", () => {
+    const tree = clash();
+    expect(send()).toBe(1);
+    // it waits in the landing queue: the unseen notice is voided; then it leaves the queue, still conflicting
+    write(state + "/held-merges.json", [{ branch: BRANCH, args: [BRANCH], on: "landing" }]);
+    expect(notices("console.log(m.dropStale().length)")).toBe("1");
+    write(state + "/held-merges.json", []);
+    expect(send()).toBe(1);
+    expect(send()).toBe(0);
+    expect(counts()).toEqual([2, 1]); // sent again, still the one round
+    // seen, so nothing is voided; main takes its change back, then makes it again
+    write(state + "/member-notes/eng1.json", { session: "s1", n: inbox().length });
+    commit(repo, "app.txt", "one\ntwo\nthree\n", "T88 taken back");
+    expect(send()).toBe(0);
+    commit(repo, "app.txt", "ONE\ntwo\nthree\n", "T88 again");
+    expect(send()).toBe(1);
+    expect(counts()).toEqual([3, 2]);
+    expect(gitIn(tree, "status", "--porcelain")).toBe("");
+  });
+
+  it("a main move that changes only the board's files sends nothing; one that moves a file out of the code does", () => {
+    const tree = clash();
+    const track = (file: string, body: string) => { write(data(file), body); gitIn(repo, "add", "-f", ".ringmaster/" + file); gitIn(repo, "commit", "-qm", "board: " + file); };
+    expect(watch()).toBe(0); // the first look only notes main
+    track("todo.json", "[]");
+    track("tasks/T1.md", "a brief\n");
+    expect(notices(`console.log(m.conflictFiles("${BRANCH}").join())`)).toBe("app.txt");
+    expect(watch()).toBe(0);
+    expect(counts()).toEqual([0, 0]);
+    // a rename into the board's folder names a code file too
+    gitIn(repo, "mv", "-f", "b.txt", ".ringmaster/tasks/b.txt");
+    gitIn(repo, "commit", "-qm", "b moves");
+    expect(watch()).toBe(1);
+    expect(counts()).toEqual([1, 1]);
+    expect(gitIn(tree, "status", "--porcelain")).toBe("");
   });
 });
 

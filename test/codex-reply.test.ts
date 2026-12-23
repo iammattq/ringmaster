@@ -177,7 +177,7 @@ it("keeps a PC wait busy and delivers once on the next turn of that assignment",
   liveSlot();
   write(data("team-status.json"), { people: [{ who: "eng2", tree }] });
   write(state + "/codex/eng2.json", { conversation: session, run: process.pid + "-1", event: "Stop" });
-  const live = card("pulse(p).sessions.eng2");
+  const live = card("(await pulse(p)).sessions.eng2");
   expect(live.status).toBe("busy");
   expect(live).not.toHaveProperty("tokens");
   expect(card("sendNote(p,id,'while waiting')")).toBe("");

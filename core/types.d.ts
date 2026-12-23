@@ -33,6 +33,7 @@ export type LookConcept = { file: string; card: string; status: 'updated' | 'unc
 export type Run = { id: string; title?: string; what: string; commands: string[]; note?: string; links?: Link[]; auto?: string; /** The PM's context warning (W-pm-context, T47): its context in tokens when it was raised; the board shows the live reading when it has one. */ context?: number; /** false: an alarm the designer can't answer "Not now" (the PM's context card at red, T101) */ dismiss?: false; /** The Not now key in place of the title (a member's silence alarm, T101): a dismissal holds while this stays the same. */ snooze?: string; /** "warning": amber, a warning not an alarm (D334); else an alarm, red */ tone?: "warning";
   /** Answer buttons in place of Done: a member's permission prompt (auto "permission", core/permission.mjs, HF6) has Allow / Deny. */ options?: string[];
   /** The member a permission prompt is from. */ member?: string
+  /** The held report it is for (auto "feedback", T819): its options are the report's actions, done by the board, never an answer for the PM. */ feedback?: string
   /** Nothing follows the designer's Done (D-T85run): the doorbell clears it with `ringmaster answer` and the PM hears in its digest; unmarked, Done wakes the PM. */ routine?: true
   /** One shell command line run in the project folder when the designer answers Done (T434): exit 0 says the step happened; a failure or 30 s timeout rings the PM (a `run-verify-failed` bell line) and logs an incident. */ verify?: string
   /** Why the item's commands may name a session's scratch folder (T434): without it `ringmaster ask` refuses them. */ notCheckable?: string }
@@ -54,6 +55,7 @@ export type Todo = { at: string; text: string; /** Its category for the metrics 
    *  the cards it waits for (`--after`, T116), shown above the reason with each one's state; `auto`: a hold the harness
    *  wrote itself (T104), after one running card. */ hold?: { reason: string; at: string; after?: string[]; auto?: { after: string; why: string } }
   /** The board question (Q#) this idea, or queued task (T251), was made from (T69): its answer is in question-answers.json. */ question?: string
+  /** The loose study (study:<name>) this queued card was made for (T867, `next add --idea`). */ idea?: string
   /** The agent a New task card asks for (T407, T414, T645): 'agy' = Gemini, 'codex' = Codex, 'claude' = Claude; omitted = project/PM default.
    *  `ringmaster next take` copies it to taken.json, where `ringmaster team` reads it; Unqueue drops it (To do doesn't show one). */ agent?: WorkerAgent
   agentBy?: "designer"
@@ -84,6 +86,8 @@ export type Question = { id: string; at: string; text: string; done?: string
   /** Make a study (T406): as `makeTask`, its reply queued as a research card that says it is a study (`study` set on both). */ makeStudy?: string; study?: string
   /** A brainstorm (T339, D-T339): a thread on its own list, kept until dismissed or archived; making an
    *  idea or a task from it never archives it. */ brainstorm?: boolean
+  /** A Discovery idea made from feedback reports (T821, core/feedback.mjs openIdea); its text says the same in words. */
+  evidence?: { key: string; summary: string; reports: string[]; count: number; projects: string[]; releases: string[] }
   /** The + window's Feature choice, resolved when the thread starts. */
   featurePick?: FeaturePick
   /** The ideas and tasks made from this answer of a brainstorm (T339; on the thread's question it answers, the first
@@ -198,7 +202,7 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   | { kind: 'concept'; id: string; question: string; project: string; slug: string; where: 'public' | 'private'; text: string }
   /** an idea parked, dropped or picked up (T535): `text` says it whole, with its reason and the queued cards that left
    *  Queued or went back (each of those rings its own `cancel` or `next` line too) */
-  | { kind: 'idea'; id: string; how: 'later' | 'no' | 'pickup'; text: string; cards?: string[] }
+  | { kind: 'idea'; id: string; how: 'later' | 'no' | 'pickup' | 'proceed' | 'change'; text: string; cards?: string[] }
 )
 
 /** One line of a member's inbox (core/report.sh). `hash` comes with `done`. `answer` is the PM's reply (core/reply.mjs):
@@ -567,7 +571,7 @@ export type Study = {
 
 // ---- Ideas (T506 step two, T535; core/board/ideas.mjs): read from the Brainstorms, notes and studies where they lie ----
 
-/** A stage of an idea's track ("Where it is"): groups, not a progress rail. A stage with nothing on it is absent. */
+/** A stage of an idea's track ("This idea"): groups, not a progress rail. A stage with nothing on it is absent. */
 export type IdeaStage = 'Talk' | 'Review' | 'Concept' | 'Cards' | 'Build' | 'In review' | 'Done'
 /** What a track item, an event or a chip opens: a Fable review (its id, "Q712-R1"), a concept draft (its turn's id), a
  *  card (its code), a look or decide (its queue id), a release (its version). */
@@ -583,6 +587,12 @@ export type IdeaEvent = { at: string; text: string; open?: IdeaOpen; you?: true 
  *  page's address, or its saved concept's file. `release`: the newest release its cards shipped in. `cards`: its cards'
  *  codes, oldest first. `messages`: the designer's and the model's turns in its chat. */
 export type KeptLine = { id: string; at: string; on: string; by: 'you' | 'answer'; text: string; note?: string }
+/** A verdict on an idea's prototype (T867). */
+export type Verdict = 'proceed' | 'refine' | 'park' | 'drop'
+/** An idea's prototype (T867): the study its newest open study look links, else the one its last verdict was on. `look`:
+ *  the open look a verdict clears, absent with none open. `verdict`: the last one, with its words; `asks` "why" while a
+ *  Park or Drop has none; `locked` why it can't be changed any more. */
+export type Prototype = { study: string; title: string; url: string; look?: string; verdict?: { how: Verdict; at: string; words?: string; asks?: 'why'; locked?: string } }
 export type Idea = {
   id: string; title: string; state: 'active' | 'parked' | 'done'; at: string; from: 'brainstorm' | 'question' | 'todo' | 'study'
   badge?: string; you?: true; reason?: string; doc?: string; release?: string; dropped?: true
@@ -595,6 +605,7 @@ export type Idea = {
   summary?: { at: string; upTo: string; text: string; decisions: { on: string; quote: string; what: string }[]; topics: { on: string; title: string }[] }
   /** The chat's lines the designer kept (T864), oldest first: `on` the turn (Q#), `by` whose words. Absent with none. */
   kept?: KeptLine[]
+  prototype?: Prototype
   /** Done because its cards are (T632): its Brainstorm is still open, so its chat keeps the composer, and a response
    *  (or a new card) brings it back to Active. */
   cardsDone?: true
@@ -620,8 +631,27 @@ export type DoneGroup = { version: string | null; status: 'planned' | 'shipped' 
 /** Display fields of the actual run on a card. */
 export type WorkerActivity = { who: string; agent: 'Codex'; model: string; effort: string; action: string; launchedAt?: number }
 
+export type FeedbackAct = 'release' | 'drop' | 'words' | 'card' | 'discovery' | 'not-a-bug'
+/** A feedback report as GET /api/feedback gives it (T819): checked fields only, none of the reporter's words. */
+export type FeedbackReport = {
+  id: string; kind: 'bug' | 'request'; at: string; project: string; release: string | null; commit: string | null
+  status: 'sorting' | 'held' | 'new' | 'dropped' | 'not-a-bug' | 'discovery'
+  /** Why it is held; `words` says the rule plainly. Only with x-board-key, as `failed` is. */ held?: { rule: string; field: string; words: string }[]
+  /** The categoriser's result, absent while held; `by` 'designer' when the summary is their own. */
+  sorted?: { kind: string; area: string; symptom?: string; command: string; clusterKey?: string; summary: string; ask?: string; causeGuess?: string; by?: 'designer' }
+  /** Which check the categoriser's reply failed, in fixed words. */ failed?: string
+  /** What it names that was found, and how many names weren't. */ evidence: { kind: 'card' | 'command' | 'file' | 'commit'; value: string; where?: string }[]; unchecked: number
+  /** The decide waiting on it. */ decide?: string
+  /** What the designer can do with it now. */ actions: FeedbackAct[]
+}
+export type FeedbackReply = { ok: true; reports: FeedbackReport[] }
+/** GET /api/feedback-quote (x-board-key): the reporter's own words by field. Show them as a quote, never as the board's text. */
+export type FeedbackQuote = { ok: true; id: string; quote: true; from: string; words: Partial<Record<'text' | 'cmd' | 'error' | 'cause' | 'ask' | 'repro', string>> }
+
 /** The whole board for one project. */
 export type BoardState = {
+  /** The feedback intake's counts (T819), on Ringmaster's own project only. */
+  feedback?: { held: number; new: number }
   workers?: Record<string, WorkerActivity>
   project: Project
   projects: Project[]
@@ -924,6 +954,9 @@ export type BoardAction =
   | { kind: 'release-hold'; version: string }
   /** Deploy on the newest released version (T170); `command`: the one its confirm showed, refused if the config's differs */
   | { kind: 'deploy-go'; version: string; command: string }
+  /** A feedback report's action (T819), with the page's key only: `text` is In my words' summary. A held report's item takes
+   *  the same by its buttons, as an `answer`. No bell */
+  | { kind: 'feedback'; id: string; act: FeedbackAct; text?: string }
   /** the worker count, 1–10: `pool` in <data>/settings.json (MP1); no bell */
   | { kind: 'pool'; size: number }
   /** the default worker harness (`pm` | `claude` | `agy`): `workerHarness` in <data>/settings.json (T414); no bell */
@@ -970,6 +1003,13 @@ export type BoardAction =
   /** An answer's "Park: …", "Drop: …" or "Decided: …" option pressed (T858): `on` the answered question in idea `id`'s
    *  chat, `option` its whole text; its words are the reason or the conclusion. Once: a second press is refused. */
   | { kind: 'idea-option'; id: string; on: string; option: string }
+  /** The verdict on idea `id`'s prototype (T867), in one press: recorded once and its open look `look` cleared. `text`:
+   *  Refine's words (required), Proceed's notes, or Park or Drop's why, which is otherwise asked after (`idea-why`, one
+   *  line). `idea-change` takes the latest verdict back and puts its look up again, until the PM has started on it. All
+   *  three need the board page's key. */
+  | { kind: 'idea-verdict'; id: string; look: string; verdict: Verdict; text?: string; images?: string[] }
+  | { kind: 'idea-why'; id: string; text: string }
+  | { kind: 'idea-change'; id: string }
   /** Keep a line of idea `id`'s chat (T864): `text` its words as they stand in turn `on` (the message or its answer), with
    *  a note or none; and take kept line `line` off again. */
   | { kind: 'idea-keep'; id: string; on: string; text: string; note?: string; by?: 'you' | 'answer' }

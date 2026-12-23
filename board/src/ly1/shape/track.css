@@ -1,15 +1,15 @@
-/* Where it is (T539; shape/Track.tsx): the idea's seven stages. The prototype's grey box → the board: its rail dots
+/* "This idea" (T539; shape/Track.tsx): the panel that opens from the chat's head (T866), and the idea's seven stages in it. The prototype's grey box → the board: its rail dots
    are the status rings (.ic.st), its items the folded Ask line's row (.ask-row), its tan "needs you" the board's amber
    as text and glyph (D-amber), never a fill. */
 .rmb .track { display: flex; flex-direction: column; padding: var(--spacing-2xs) var(--spacing-2xs) 0; }
-.rmb .track-none { margin: 0; padding: var(--spacing-xs) var(--spacing-2xs); font-size: 0.75rem; color: var(--color-text-muted); }
 
-/* the head's note (the column's head, at its right): the idea's badge, muted; amber when it waits on the designer.
-   A Parked idea's reason can be long (T858): two lines at most, its whole words its tooltip. levain's head wraps its
-   action in a box that won't shrink, so that box gives way here and the pane's title keeps its width */
-[data-shape] [data-column-head]:has(.track-note) h2 { flex: none; }
-[data-shape] [data-column-head] > :has(> .track-note) { min-width: 0; }
-.rmb .track-note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; min-width: 0; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; text-align: right; font-size: var(--rm-2xs); font-weight: 400; color: var(--color-text-muted); }
+/* levain's SidePanel, a pane of the board's here: a gap from the chat, the pane's surface and corners, no line between */
+.rmb .rm-this-idea { width: clamp(240px, 24vw, 320px); margin-left: var(--spacing-sm); border-left: 0; border-radius: calc(var(--radius-lg) + 0.25rem); background: var(--color-border-subtle); }
+html.dark .rmb .rm-this-idea { background: var(--color-surface-section); }
+
+/* the note over the stages: the idea's badge, muted; amber when it waits on the designer. A Parked idea's reason can be
+   long (T858): three lines at most, its whole words its tooltip */
+.rmb .track-note { display: -webkit-box; flex: none; -webkit-line-clamp: 3; -webkit-box-orient: vertical; min-width: 0; overflow: hidden; padding-inline: var(--spacing-2xs); overflow-wrap: anywhere; line-height: 1.35; font-size: var(--rm-xs); color: var(--color-text-muted); }
 .rmb .track-note.you { color: var(--rm-amber); }
 
 /* a stage: a 22 px gutter with its ring, then its name and its items; 44 px at least, 14 px under its last item */

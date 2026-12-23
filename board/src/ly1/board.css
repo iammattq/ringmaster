@@ -610,14 +610,14 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 /* the layer: a single dialog's, or a stack's (T54: levain's StatusCardDialogStack, the look and its decide). Not
    levain's Drawer (T151): it runs the screen's full height itself, so neither its layer nor its panel takes these
    insets or this max-height (they held it 32 px short at 402 x 874); nor the phone menu (T206), a panel under the header,
-   as tall as its rows */
-.rmb > .fixed:not([data-sheet-overlay], [data-drawer-overlay], [data-menu-overlay]):is(:has(> [role='dialog']), [data-dialog-stack]) {
+   as tall as its rows; nor levain's SidePanel below 1024 px (T866: This idea), full height as the Drawer is */
+.rmb > .fixed:not([data-sheet-overlay], [data-drawer-overlay], [data-menu-overlay], [data-side-panel-overlay]):is(:has(> [role='dialog']), [data-dialog-stack]) {
   --rm-dialog-top: calc(var(--rm-top, env(safe-area-inset-top, 0px)) + var(--spacing-sm));
   --rm-dialog-bottom: calc(var(--rm-bottom, env(safe-area-inset-bottom, 0px)) + var(--spacing-sm));
   padding-top: var(--rm-dialog-top); padding-bottom: var(--rm-dialog-bottom);
 }
 @media (min-width: 48rem) {
-  .rmb > .fixed:not([data-sheet-overlay], [data-drawer-overlay], [data-menu-overlay]):is(:has(> [role='dialog']), [data-dialog-stack]) {
+  .rmb > .fixed:not([data-sheet-overlay], [data-drawer-overlay], [data-menu-overlay], [data-side-panel-overlay]):is(:has(> [role='dialog']), [data-dialog-stack]) {
     --rm-dialog-top: calc(var(--rm-top, env(safe-area-inset-top, 0px)) + var(--spacing-lg));
     --rm-dialog-bottom: calc(var(--rm-bottom, env(safe-area-inset-bottom, 0px)) + var(--spacing-lg));
   }
@@ -630,13 +630,13 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 @media (min-width: 96rem) { .rmb { --rm-look-width: var(--container-page, 80rem); } }
 /* the panel: a single dialog, or each of a stack's (the one behind shows 10 px below the front: the pile's PILE.y, held
    back for the board's stacks of two). Its body column is the div that isn't the stack's surface. */
-.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet]) {
+.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel], [data-side-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet]) {
   display: flex; flex-direction: column; max-height: calc(100dvh - var(--rm-dialog-top) - var(--rm-dialog-bottom)); }
 .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet]) { max-height: calc(100dvh - var(--rm-dialog-top) - var(--rm-dialog-bottom) - 10px); }
-:is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) {
+:is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel], [data-side-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) {
   min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-:is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) > *, :is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) > [data-dialog-step] > * { flex-shrink: 0; }
-:is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) > [data-dialog-scroll], :is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) > [data-dialog-step] > [data-dialog-scroll] {
+:is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel], [data-side-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) > *, :is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel], [data-side-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) > [data-dialog-step] > * { flex-shrink: 0; }
+:is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel], [data-side-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) > [data-dialog-scroll], :is(.rmb > .fixed > [role='dialog']:not([data-sheet], [data-drawer], [data-menu-panel], [data-side-panel]), .rmb > [data-dialog-stack] > .grid > [data-stack-depth]:not([data-sheet])) > div:not([data-stack-surface]) > [data-dialog-step] > [data-dialog-scroll] {
   flex-shrink: 1; min-height: min(5rem, 20dvh); overflow-y: auto; overscroll-behavior: contain;
   margin-inline: calc(-1 * var(--spacing-md)); padding-inline: var(--spacing-md); }
 /* a body that scrolls shows where it's cut: a hairline above and below (T69's answer had them always) */

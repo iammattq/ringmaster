@@ -1,5 +1,5 @@
-// The idea's chat (T538, T506 step two): the picked idea's whole conversation as the middle pane of Idea view. Its head
-// (the idea's line, its title, Park), the thread (QuestionThread's own list and bubbles, with the idea's events between
+// The idea's chat (T538, T506 step two): the picked idea's whole conversation, Idea view's second panel (T866). Its head
+// (the idea's line, its title, "This idea", which opens Track.tsx's panel, and Park), the thread (QuestionThread's own list and bubbles, with the idea's events between
 // the messages as boxed lines that open what they name), and at its foot the composer (levain's ChatInput) over one row
 // of tools: Start a job, Summarize to doc, Make a task; under each of the designer's responses, Use as conclusion. A
 // Parked or Done idea is the same thread, read only, with one bar in the composer's place (Drop and Pick up on a Parked
@@ -23,16 +23,16 @@ import { lastOf } from '../../apply.mjs';
 import { watchKeyboard } from '../../dialog';
 import { useDraft } from '../../update';
 import { modelLabel } from '../modelLabel';
-import { kindWord, VIEW_NAMES } from '../pageTitle';
+import { kindWord } from '../pageTitle';
 import { jobRows, PickMark, type JobRow } from '../QuestionActions';
 import { atNewest, boxScroller, Jumps, messagesOf, ResponseInput, actsOf, settleActs, ThreadList, useFollow, type Message, type Scroller } from '../QuestionThread';
 import { StatusIcon } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
 import { fits, ImageField } from '../TodoDialog';
-import { useShapeContext } from './context';
+import { useShapeContext, type Started } from './context';
 import { ideaNumber, ParkDialog } from './ParkDialog';
 import { StudyBar } from './StudyBar';
-import { TrackOpenContext } from './Track';
+import { ABOUT, TrackOpenContext } from './Track';
 
 export type ChatLine = { at: string; who: 'you' | 'model' | 'event'; text: string; event?: IdeaEvent };
 
@@ -188,7 +188,9 @@ export function landingTop({ paneEnd, screen, scrollY, stripTop, land }: { paneE
  * and over the foot once it does) and keeps to its newest message; on the phone (inside levain's strip) the page
  * scrolls and the foot is pinned to the screen, moving with its column.
  */
-function Frame({ kind, id, head, foot, messages = NONE, swap = '', children }: {
+function Frame({ kind, id, head, foot, messages = NONE, swap = '', asked = 0, children }: {
+  /** each new count puts the focus in the foot's box (New) */
+  asked?: number
   kind: string; id?: string; head?: ReactNode; foot?: ReactNode; messages?: Message[]; swap?: string
   children: (list: RefObject<HTMLDivElement | null>) => ReactNode
 }) {
@@ -341,6 +343,9 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', children }: {
     if (phone && here.current && stick.current && !follow.held()) toPaneEnd();
   }, [messages.length, last?.key, last?.waiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // on the phone's first draw too, once the foot has moved to the screen (`phone`), which draws its box anew
+  useEffect(() => { if (asked) footBox.current?.querySelector('textarea')?.focus({ preventScroll: true }); }, [asked, phone]);
+
   const footEl = foot && <div ref={footBox} className="chat-foot" data-chat-foot data-phone={phone || undefined} role={phone ? 'group' : undefined} aria-label={phone ? 'Chat: respond' : undefined}>
     {/* the phone's "↑ Top of reply" (T619) rides over the pinned foot; no "Newest ↓" there */}
     {phone && <Jumps {...follow} newest={false} />}{foot}</div>;
@@ -466,24 +471,6 @@ function Rest({ idea, drop }: { idea: Idea; drop: () => void }) {
   );
 }
 
-/** Whether the designer has touched idea `id`'s chat (T633 review 1): a press or a key in its pane, or in its composer
- *  (the phone's is a portal on the body). Listened for on the page, so the pane's layout stays as it is. */
-function useTouched(id: string) {
-  const [touched, setTouched] = useState(false);
-  useEffect(() => {
-    if (touched) return;
-    const on = (e: Event) => {
-      const t = e.target instanceof Element ? e.target : null;
-      if (t?.closest('[data-pane="chat"]')?.getAttribute('data-idea') === id || t?.closest('[data-chat-composer]')) setTouched(true);
-    };
-    // not focus: a chat that focuses its own box would read itself
-    const kinds = ['pointerdown', 'keydown'] as const;
-    for (const k of kinds) document.addEventListener(k, on, true);
-    return () => { for (const k of kinds) document.removeEventListener(k, on, true); };
-  }, [id, touched]);
-  return touched;
-}
-
 /** Runs `read` while `unread`, the page in front: at once, or when the page comes back in front (a board left open in
  *  another tab doesn't read an answer that comes meanwhile). */
 function useReadWhileShown(unread: boolean, read: () => void) {
@@ -500,13 +487,11 @@ function useReadWhileShown(unread: boolean, read: () => void) {
 
 /** An idea's chat: its thread, and its composer (Active, Done by its cards, or Parked under its bar) or its bar (Done). */
 function IdeaThread({ idea }: { idea: Idea }) {
-  const { state, m, open, chatSeen, picked } = useShapeContext();
+  const { state, m, open, chatSeen, about, setAbout } = useShapeContext();
   const q = threadOf(idea, state.questions);
   const messages = paneMessages(idea, q);
-  // the chat on screen marks its last answer read (T633): the Ideas row's dot goes; one that comes while it's open too.
-  // Not the idea the page opened on by itself (T633 review 1): its dot stays until it's picked or its chat touched
-  const touched = useTouched(idea.id);
-  const unread = chatSeen && (picked || touched) && !!q && idea.state !== 'done' && !q.read && !!lastOf(q).answer;
+  // the chat on screen marks its last answer read (T633): the Ideas row's dot goes; one that comes while it's open too
+  const unread = chatSeen && !!q && idea.state !== 'done' && !q.read && !!lastOf(q).answer;
   useReadWhileShown(unread, () => void m.markRead(idea.id));
   // the composer on an Active idea, on one Done because its cards are (T632: a response brings it back), and on a Parked
   // one, which stays parked (T858). A question made into a card takes one too: the talk goes on, on the same idea (T858)
@@ -523,7 +508,10 @@ function IdeaThread({ idea }: { idea: Idea }) {
   return (
     <>
       <Frame kind={idea.state} id={idea.id} swap={idea.id} messages={messages}
-        head={<Head label={`Feature · ${ideaNumber(idea.id)}`} title={idea.title} action={active && idea.from !== 'study' && <Button size="sm" variant="outline" onClick={() => setParking(true)} data-park>Park</Button>} />}
+        head={<Head label={`Feature · ${ideaNumber(idea.id)}`} title={idea.title} action={<div className="chat-head-acts">
+          <Button size="sm" variant="outline" aria-expanded={!!about} onClick={() => setAbout(!about)} data-this-idea>{ABOUT}</Button>
+          {active && idea.from !== 'study' && <Button size="sm" variant="outline" onClick={() => setParking(true)} data-park>Park</Button>}
+        </div>} />}
         foot={parked && (live || isNote(idea)) ? <div className="chat-parked"><Rest idea={idea} drop={() => setDropping(true)} />{live ? <Composer idea={idea} q={live} /> : <NoteComposer idea={idea} />}</div> : live ? <Composer idea={idea} q={live} /> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} drop={() => setDropping(true)} />}>
         {list => (
           <ThreadList listRef={list} messages={messages} itemClass={arrival}
@@ -546,39 +534,37 @@ export function madeBy(sent: { text: string; before: Set<string> }, ideas: Idea[
 }
 
 /**
- * New: no idea yet. The thread's place holds one line; the box is focused; no tools until there's an answer. Send
- * starts the idea (today's brainstorm action); the words show as sent, waiting on their answer, until the board has
- * the idea, which is then the one in view. A send the network lost puts the words back in the box (T173).
+ * New: no idea yet, as Idea view opens (T866). The thread's place holds one line; a press on New focuses the box; no
+ * tools until there's an answer. Send starts the idea (today's brainstorm action); the words show as sent, waiting on their
+ * answer, until the board has the idea, which is then the one in view; leaving Idea view meanwhile keeps them (`started`,
+ * the shape's). A send the network lost puts the words back in the box (T173), then or on the way back.
  */
 function NewIdea() {
-  const { state, m, pickIdea } = useShapeContext();
+  const { state, m, pickIdea, newAsked, started, setStarted } = useShapeContext();
   const [text, setText] = useDraft(state.project.name, draftId());
   const [images, setImages] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState<{ text: string; images: string[]; at: string; before: Set<string> } | null>(null);
-  const box = useRef<HTMLTextAreaElement>(null);
-  const now = useRef(text);
-  now.current = text;
+  const sent = started?.failed ? null : started;
   const ideas = state.ideas ?? [];
-  useEffect(() => { box.current?.focus({ preventScroll: true }); }, []);
   // the board has the idea this message started: it's the one in view from here. Its own: a new Brainstorm whose words
   // are the ones sent, never one an Ask made at the same moment (T558)
   useEffect(() => {
     const made = sent && madeBy(sent, ideas, state.questions);
     if (made) pickIdea(made.id);
   }, [ideas, sent]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!started?.failed) return;
+    if (!text.trim()) setText(started.text);
+    setImages(im => (im.length ? im : started.images));
+    setStarted(null);
+  }, [started]); // eslint-disable-line react-hooks/exhaustive-deps
   const send = () => {
     const words = text.trim();
     if (!words || !fits(words) || busy || sent) return;
-    const mine = images;
-    setSent({ text: words, images: mine, at: new Date().toISOString(), before: new Set(ideas.map(i => i.id)) });
+    const mine: Started = { project: state.project.name, text: words, images, at: new Date().toISOString(), before: new Set(ideas.map(i => i.id)) };
+    setStarted(mine);
     setText(''); setImages([]);
-    void m.brainstorm(words, mine).then(went => {
-      if (went) return;
-      setSent(null);
-      if (!now.current.trim()) setText(words);
-      setImages(im => (im.length ? im : mine));
-    });
+    void m.brainstorm(words, images).then(went => { if (!went) setStarted({ ...mine, failed: true }); });
   };
   const messages: Message[] = sent ? [
     { key: 'new', from: 'you', at: sent.at, text: sent.text, label: 'You', ...(sent.images.length ? { images: sent.images } : {}) },
@@ -586,10 +572,10 @@ function NewIdea() {
   ] : NONE;
   return (
     // (swap: the thread's list is drawn only once the message is sent, so useFollow binds to it then, T558)
-    <Frame kind="new" head={<Head title="New feature" />} messages={messages} swap={sent ? 'sent' : ''}
+    <Frame kind="new" head={<Head title="New feature" />} messages={messages} swap={sent ? 'sent' : ''} asked={newAsked}
       foot={(
         <div className="chat-composer" data-chat-composer="new">
-          <ChatInput ref={box} id="idea-chat-new" aria-label="A new feature" submitLabel="Send" data-reply-box
+          <ChatInput id="idea-chat-new" aria-label="A new feature" submitLabel="Send" data-reply-box
             placeholder={sent ? `Waiting for ${ANSWERER}…` : 'What’s on your mind?'} value={text} onChange={e => setText(e.target.value)} disabled={!!sent} onSubmit={send}
             error={fits(text) ? undefined : `This is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
           {!sent && <ImageField images={images} onImages={setImages} onBusy={setBusy} holds="A feature" />}
@@ -603,11 +589,11 @@ function NewIdea() {
 }
 
 export function IdeaChat() {
-  const { idea, fresh } = useShapeContext();
-  if (fresh) return <NewIdea />;
+  const { state, idea, fresh } = useShapeContext();
+  if (fresh) return <NewIdea key={state.project.name} />;
   if (!idea) return (
     <Frame kind="none">
-      {() => <p className="chat-empty" data-chat-empty>No feature picked. Pick one from {VIEW_NAMES.idea}, or press New.</p>}
+      {() => <p className="chat-empty" data-chat-empty>This feature isn’t on the board. Pick another from the list, or press New.</p>}
     </Frame>
   );
   // keyed by the idea: its box, its Park dialog and its arrivals are its own

@@ -453,6 +453,14 @@ export function studyDecided(data, name, how, words = "", { at = new Date().toIS
   writeOutcomes(data, m);
 }
 
+/** Study `name` as it was before a verdict (T867, Change): its outcome and when it was archived, each none when absent. */
+export function restoreStudy(data, name, outcome, archived) {
+  const m = readOutcomes(data);
+  if (outcome) m[name] = outcome; else delete m[name];
+  if (outcome || fs.existsSync(outcomesFile(data))) writeOutcomes(data, m);
+  if (String(readArchived(data)[name] ?? "") !== String(archived ?? "")) archiveStudy(data, name, !!archived, { at: archived });
+}
+
 /** A study's line in an index for a Claude (T399 asker, T400 member): title (what it found) · project and card · date ·
  *  its page on disk. */
 export const studyLine = (s) => `- ${s.title}${s.note ? ` (found: ${s.note})` : ""} · ${s.project ? `${s.project}${s.card ? ` ${s.card}` : ""}` : "project not recorded"} · ${String(s.at).slice(0, 10)} · ${s.path}`;

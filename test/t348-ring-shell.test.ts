@@ -73,7 +73,7 @@ describe("the pulse carries each member's Claude status, and the PM's vitals cou
     put(`${dir}/sessions/${pid}.json`, { pid, procStart: "1", sessionId: `dead${pid}`, cwd, startedAt: Date.now(), statusUpdatedAt: Date.now(), ...o });
   };
   const pulse = () => {
-    const script = `import(${JSON.stringify(path.resolve(__dirname, "../core/board/pulse.mjs"))}).then(m => console.log(JSON.stringify(m.pulse({ name: "proj", project: ${JSON.stringify(dir + "/repo")}, board: ${JSON.stringify(dir + "/board.json")}, pmName: "pm-proj" }))))`;
+    const script = `import(${JSON.stringify(path.resolve(__dirname, "../core/board/pulse.mjs"))}).then(async m => console.log(JSON.stringify(await m.pulse({ name: "proj", project: ${JSON.stringify(dir + "/repo")}, board: ${JSON.stringify(dir + "/board.json")}, pmName: "pm-proj" }))))`;
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(RINGMASTER_|CLAUDE)/.test(k)) env[k] = v;
     const r = spawnSync("node", ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...env, HOME: dir, RINGMASTER_STATE: dir + "/state", RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_CLAUDE_SESSIONS: dir + "/sessions", RINGMASTER_CLAUDE_PROJECTS: dir + "/.claude/projects" } });

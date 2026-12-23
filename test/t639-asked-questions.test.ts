@@ -155,7 +155,7 @@ describe("the question's chat", () => {
   const ideaOf = (o: Record<string, unknown> = {}) => ({ id: "Q743", from: "question", state: "active", title: "Why did it all ship in 0.51?", at: ago(59), badge: "Talking", cards: [], messages: 2, track: {}, events: [], ...o });
   const draw = (q: Any, i: Any) => act(async () => root.render(createElement(ShapeContext.Provider, {
     value: { state: { ideas: [i], questions: [q], cardIdea: {}, next: [], progress: { stages: {} }, project: { name: "t639" } }, m, idea: i, fresh: false, newIdea: () => {}, view: "idea",
-      setView: () => {}, pickIdea: () => {}, open: () => {}, chatSeen: true, picked: true } as unknown as ShapeValue,
+      setView: () => {}, pickIdea: () => {}, open: () => {}, chatSeen: true } as unknown as ShapeValue,
   }, createElement(IdeaChat))));
 
   it("its answer is Sonnet's; the composer takes a response; Make a task and A study, no summary or Fable review", async () => {

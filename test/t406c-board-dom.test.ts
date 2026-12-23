@@ -104,7 +104,7 @@ describe("FromQuestion on a Brainstorm picks its idea", () => {
     // alone since T634) marks Q3 as the picked idea
     expect(document.querySelector("[data-shape]")?.getAttribute("data-want")).toBe("idea");
     await vi.waitFor(() => expect(document.querySelector("[data-shape]")?.getAttribute("data-view")).toBe("idea"), { timeout: 3000, interval: 50 });
-    expect(document.querySelector('[aria-current="true"]')?.textContent).toBe("Which rim?");
+    expect(document.querySelector('[data-id][aria-current="true"]')?.getAttribute("data-id")).toBe("Q3");
   });
 });
 

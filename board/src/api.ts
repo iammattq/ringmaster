@@ -2,7 +2,7 @@
 // The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, StoryReply, UploadReply } from '../../core/types';
+import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, FeedbackQuote, FeedbackReply, FeedbackReport, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, StoryReply, UploadReply } from '../../core/types';
 /** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan. */
 type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases };
 import { apply, pmAnswer } from './apply.mjs';
@@ -812,5 +812,23 @@ export async function storyOf(id: string, activity = false) {
   if (!reply.ok) throw new Error(reply.error);
   return { lines: Array.isArray(reply.lines) ? reply.lines : [], activity: Array.isArray(reply.activity) ? reply.activity : [] };
 }
+/** This page's key (T566) once the live socket has brought it, or '' after 3 s without one: a page's first read is
+ *  often ahead of its socket, and the feedback routes keep why a report is held, and its words, for the key. */
+async function pageKey(): Promise<string> {
+  for (let i = 0; !liveKey && i < 30; i++) await new Promise(res => setTimeout(res, 100));
+  return liveKey;
+}
+async function feedbackGet<T>(route: string, id?: string): Promise<T> {
+  const p = project(), q = new URLSearchParams({ ...(p ? { project: p } : {}), ...(id ? { id } : {}) }), key = await pageKey();
+  const r = await fetch(`/api/${route}?${q}`, { headers: key ? { 'x-board-key': key } : {}, signal: timeout(LOAD_TIMEOUT_MS) });
+  const reply = (await r.json()) as (T & { ok: true }) | { ok: false; error?: string };
+  if (!reply.ok) throw new Error(reply.error ?? 'The board server refused');
+  return reply;
+}
+/** The feedback intake (T820, GET /api/feedback): each report's checked fields, none of its words. Rejects on a refusal
+ *  or a lost link. The preview has none. */
+export const feedbackReports = async (): Promise<FeedbackReport[]> => (DEMO ? [] : (await feedbackGet<FeedbackReply>('feedback')).reports);
+/** One report's own words (GET /api/feedback-quote): asked for only when the designer opens the quote, and kept nowhere. */
+export const feedbackQuote = (id: string): Promise<FeedbackQuote> => feedbackGet<FeedbackQuote>('feedback-quote', id);
 /** A card's thread and its history (T503): what cardChat brings. */
 export type CardThread = { lines: CardChatLine[]; history: CardHistoryEntry[] };

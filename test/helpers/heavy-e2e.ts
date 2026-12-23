@@ -20,7 +20,7 @@ export function heavyE2E() {
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_")) e[k] = v;
     return {
       ...e, HEAVY_SSH: dir + "/ssh", RINGMASTER_PC: "pc-host", STUB_HOME: home, RINGMASTER_PROJECT: laptop, RINGMASTER_CONFIG: dir + "/machine.json",
-      HEAVY_LOCK_DIR: dir + "/locks", HEAVY_STATE: dir + "/state", RINGMASTER_STATE: dir + "/state", TEST_WORKERS: "",
+      HEAVY_LOCK_DIR: dir + "/locks", HEAVY_STATE: dir + "/state", RINGMASTER_STATE: dir + "/state", TEST_WORKERS: "", HEAVY_TMP: dir + "/pc-tmp",
       PATH: `${dir}/pc-bin:${process.env.PATH}`, ...extra,
     };
   };
@@ -51,7 +51,7 @@ export function heavyE2E() {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "heavy-test-"));
     laptop = dir + "/laptop"; home = dir + "/home";
-    fs.mkdirSync(laptop); fs.mkdirSync(home);
+    fs.mkdirSync(laptop); fs.mkdirSync(home); fs.mkdirSync(dir + "/pc-tmp"); // the PC's /tmp (T882)
     // the stub: `ssh -G` names a host; otherwise the command after the host runs in the fake home (STUB_PC=off: no answer)
     fs.writeFileSync(dir + "/ssh", `#!/usr/bin/env bash
 G=; E=/dev/stderr; every=0; count=3

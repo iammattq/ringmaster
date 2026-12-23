@@ -18,15 +18,17 @@ The header has two tabs: **Board** and **Metrics** (on a phone, rows in the menu
 Ideas** | **Build and Deploy**, and goes back to whichever was last. **Your work** runs across the top of both: everything waiting on the designer, as a stack, each card naming its feature. **Show all N** spreads it out;
 **Stack** folds it again.
 
-- **Knowledge and Ideas**: the features list at the left (Active open; Parked and Done folded; **New** in its head starts one), the picked
-  feature's **Chat** in the middle, and **Where it is** at the right: its stages, from Talk to Done, and its cards.
+- **Knowledge and Ideas**: the list at the left (Active and Parked; its search box finds the done and dropped ones) and the
+  **Chat** beside it. It opens on "What's on your mind?", where a line starts a new feature; pick one from the list and its
+  chat is there instead. **New** in the list's head goes back to the empty box. **This idea** at the top of a chat opens
+  its stages, from Talk to Done, and its cards.
 - **Build and Deploy**: four columns. **Queued** (approved work, in order, waiting for a member), **In progress** (one card per
   member at work, its latest line under it, and a count like "3 / 4": members working / the pool's size), **In review**
   and **Done**, grouped by release, the planned one with **Release…** on it.
 
 **Metrics** shows shipping (releases so far, how often, what's done but not released, PRs) and each release's figures.
-On a phone the view switch sits above the column pills, and the columns are swiped one at a time: three in Knowledge
-and Ideas, four in Build and Deploy.
+On a phone the view switch sits above the column pills, and the columns are swiped one at a time: two in Knowledge
+and Ideas (it opens on the chat; the list is a swipe or a tap away), four in Build and Deploy.
 
 More: [A day with it](https://github.com/iammattq/ringmaster/blob/main/docs/day.md),
 [the README's screenshots](https://github.com/iammattq/ringmaster/blob/main/README.md)
@@ -38,7 +40,7 @@ Plain grey is normal; colour means look now.
 
 | Glyph | Means |
 |---|---|
-| dashed ring | a feature (the Features head), or a stage not reached yet |
+| dashed ring | a feature, or a stage not reached yet |
 | numbered list | queued, not started |
 | three arcs, turning / still | a member working / idle |
 | faint ring, one wide gap | a member that's gone silent |
@@ -72,8 +74,8 @@ More: [A day with it](https://github.com/iammattq/ringmaster/blob/main/docs/day.
 
 ## The usual moves
 
-**Start a feature, ask, or make a task.** **New** at the head of Features starts a feature as a conversation with the PM,
-in its chat; from there the PM makes its cards (**Make a task**), and they show on its track. **Park** puts a feature
+**Start a feature, ask, or make a task.** **New** at the head of the list starts a feature as a conversation with the PM,
+in its chat; from there the PM makes its cards (**Make a task**), and they show in **This idea**. **Park** puts a feature
 aside (Later, as Parked; or No, as Done and dropped), with a line of why; **Pick up** brings a Parked one back.
 
 The round button at the bottom right opens the + window: one box with three tabs at the top, **Feature**, **Task** and

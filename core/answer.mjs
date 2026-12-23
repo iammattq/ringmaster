@@ -184,6 +184,32 @@ function heldFor(item) {
   return readHeld().find(h => h.id === item.id || Object.hasOwn(h.answers ?? {}, item.id) || (item.for && h.id === item.for));
 }
 
+/** The card an item is about: its branch's first code, else its title's (leading, then final parenthetical), else its id's
+ *  ("D-T57m" reads T57m: the id is the last resort); never the item's own id ("L3"). Null for none. */
+export function codeOf(it) {
+  const title = String(it.title ?? "");
+  return [...branchCodes(it.branch), ...leadingCodes(title), ...finalCodes(title), ...taskIds(it.id ?? "")].find(c => c !== it.id) ?? null;
+}
+
+/** Takes item `id` (of `kind`) off the board for good: the queue `q`, its answer in `given`, that answer's images, its
+ *  park, and quiet for a late bell line. `at`: the project's files. The caller holds the answer lock and has recorded what
+ *  was said: this script's clear, and a verdict on an idea's prototype (T867, core/board/actions.mjs). */
+export function offBoard(at, q, given, kind, id) {
+  q[kind] = q[kind].filter(x => x.id !== id);
+  writeJson(at.queue, tidyLooks(q, at.project));
+  delete given[id];
+  writeJson(at.answers, given);
+  // its images (T396) go with it
+  const imgs = readJson(at.answerImages, null);
+  if (imgs && typeof imgs === "object" && id in imgs) { delete imgs[id]; writeJson(at.answerImages, imgs); }
+  // its park, if any (T286), goes with it
+  const file = `${at.state}/parked-answers.json`, parked = readJson(file, {}) ?? {};
+  if (parked[id]) { delete parked[id]; writeJson(file, parked); }
+  // the doorbell never rings this id again (doorbell/hooks/bell.ts, T65): a late or repeated bell line for it stays quiet
+  const cleared = readJson(`${at.state}/bell-cleared.json`, []);
+  writeJson(`${at.state}/bell-cleared.json`, [...(Array.isArray(cleared) ? cleared : []).filter(x => x !== id), id].slice(-500));
+}
+
 function clear(id, { typed, expected, featureArg, landed = false, other = false, say = () => {} }) {
   const q = readJson(QUEUE, null), given = readJson(ANSWERS, {});
   if (!q) throw new Error(`can't read ${QUEUE}`);
@@ -236,31 +262,13 @@ function clear(id, { typed, expected, featureArg, landed = false, other = false,
     }
     if (/^good\b/i.test(answer) && Array.isArray(item.answering)) closed = supersede(item.answering, id);
   }
-  /** The card an item is about: its branch's first code, else its title's (leading, then final parenthetical), else its id's
-   *  ("D-T57m" reads T57m: the id is the last resort); never the item's own id ("L3"). Null for none. */
-  function codeOf(it) {
-    const title = String(it.title ?? "");
-    return [...branchCodes(it.branch), ...leadingCodes(title), ...finalCodes(title), ...taskIds(it.id ?? "")].find(c => c !== it.id) ?? null;
-  }
   if (kind !== "run") keep(item, q); // the head a merge was asked at stays known to the tool guard
   // the head it was answered at, on the metrics log (T571: a Hold keeps the passed-PR alarm cleared until the head moves)
   const stamp = kind === "run" ? null : stampOf(item, q);
   // the designer's own words on the board, before they leave: the metrics log's answered time is when the board took them
   // (T605), not now (a Merge or a Good is cleared when the landing queue lands it, minutes or hours later)
   const boardWords = String(given[id] ?? "").trim();
-  q[kind] = q[kind].filter(x => x.id !== id);
-  writeJson(QUEUE, tidyLooks(q));
-  delete given[id];
-  writeJson(ANSWERS, given);
-  // its images (T396) go with it
-  const imgs = readJson(ANSWER_IMAGES, null);
-  if (imgs && typeof imgs === "object" && id in imgs) { delete imgs[id]; writeJson(ANSWER_IMAGES, imgs); }
-  // its park, if any (T286), goes with it
-  const parked = readJson(PARKED, {}) ?? {};
-  if (parked[id]) { delete parked[id]; writeJson(PARKED, parked); }
-  // the doorbell never rings this id again (doorbell/hooks/bell.ts, T65): a late or repeated bell line for it stays quiet
-  const cleared = readJson(`${STATE}/bell-cleared.json`, []);
-  writeJson(`${STATE}/bell-cleared.json`, [...(Array.isArray(cleared) ? cleared : []).filter(x => x !== id), id].slice(-500));
+  offBoard({ queue: QUEUE, answers: ANSWERS, answerImages: ANSWER_IMAGES, state: STATE, project: PROJECT }, q, given, kind, id);
   // on the metrics log once the answer is done: built inside append's guard, so nothing in it can fail the answer now
   // (ringmaster merge reads a non-zero exit as a failed answer)
   append(DATA, () => {

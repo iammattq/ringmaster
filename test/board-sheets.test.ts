@@ -14,8 +14,8 @@ const files = (dir: string): string[] => fs.readdirSync(new URL("../board/src/" 
   .flatMap(e => (e.isDirectory() ? files(dir + e.name + "/") : /\.tsx?$/.test(e.name) ? [dir + e.name] : []));
 
 describe("bottom sheets on the phone (T93)", () => {
-  it("levain is pinned to v0.17.0 06342f2 (T742; v0.16.1 2d4064b before, T326; main 0cd33c7 before, v0.15.0 with Modal size='6xl', T299; c890b58 before, T259 round 4; 2496473 before that; 1ec381b at T259, 82296fe at T201, 16d72b0 at T175), whose dialogs are sheets below md", () => {
-    for (const dep of ["@levain/tokens", "@levain/ui-react"]) expect(pkg.dependencies[dep]).toContain("#06342f2520e85af494b009e489952e140910568a&");
+  it("levain is pinned to v0.19.0 db64811 (T863; v0.17.0 06342f2 before, T742; v0.16.1 2d4064b before, T326; main 0cd33c7 before, v0.15.0 with Modal size='6xl', T299; c890b58 before, T259 round 4; 2496473 before that; 1ec381b at T259, 82296fe at T201, 16d72b0 at T175), whose dialogs are sheets below md", () => {
+    for (const dep of ["@levain/tokens", "@levain/ui-react"]) expect(pkg.dependencies[dep]).toContain("#db648114fb8e6800df4d551d7d963105e54a05b6&");
   });
   it("the board draws no sheet of its own: only levain's", () => {
     for (const f of files("")) expect(read(f), f).not.toMatch(/SheetPanel|SheetScrim|data-sheet-handle/);
@@ -35,8 +35,8 @@ describe("bottom sheets on the phone (T93)", () => {
   });
   it("the board's every-dialog-fits rules (T87, T91) leave the layer and panel rules to desktop dialogs", () => {
     const rules = css.slice(css.indexOf("/* the layer:"), css.indexOf("/* a body that scrolls shows"));
-    expect(rules).toContain(".rmb > .fixed:not([data-sheet-overlay], [data-drawer-overlay], [data-menu-overlay]):is("); // T206: nor the phone menu
-    expect(rules).not.toMatch(/\[role='dialog'\](?!:not\(\[data-sheet\](, \[data-drawer\](, \[data-menu-panel\])?)?\))[^)]/);
+    expect(rules).toContain(".rmb > .fixed:not([data-sheet-overlay], [data-drawer-overlay], [data-menu-overlay], [data-side-panel-overlay]):is("); // T206: nor the phone menu; T866: nor levain's SidePanel
+    expect(rules).not.toMatch(/\[role='dialog'\](?!:not\(\[data-sheet\](, \[data-drawer\](, \[data-menu-panel\](, \[data-side-panel\])?)?)?\))[^)]/);
     expect(rules).not.toMatch(/\[data-stack-depth\](?!:not\(\[data-sheet\]\))/);
   });
 });

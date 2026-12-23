@@ -1,15 +1,9 @@
-// @vitest-environment jsdom
 // T660: the v0.44.0 release review's defects (CodeRabbit, #262): the release-prep bell rings (no id needed), its words and
-// release.md say the version is readied on the release box (no Cut item, T636), the Features list opened empty opens the
-// first section that gets rows, and an unqueued card made from a feature keeps its link.
-import { act, createElement } from "../board/node_modules/react";
-import { createRoot, type Root } from "../board/node_modules/react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+// release.md say the version is readied on the release box (no Cut item, T636), and an unqueued card made from a feature keeps its link.
+import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { ideasOf } from "../core/board/ideas.mjs";
-import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
-import { IdeasList } from "../board/src/ly1/shape/IdeasList";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const src = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -62,49 +56,5 @@ describe("an unqueued card made from a feature keeps its link", () => {
     const old = { id: "Q9", at: "2026-01-01T00:00:00.000Z", text: "what time is it", answer: { at: "2026-01-01T00:01:00.000Z", text: "noon" } };
     const r = ideasOf({ questions: [old], unqueued: [{ ...card, question: "Q9", unqueued: { why: "x", at: ago(150) } }] } as Parameters<typeof ideasOf>[0], T0);
     expect(r.cardIdea).toEqual({});
-  });
-});
-
-describe("the Features list opened empty (IdeasList useOpenSection)", () => {
-  (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
-  let host: HTMLDivElement, root: Root;
-  beforeEach(() => { window.scrollTo = () => {}; host = document.createElement("div"); document.body.append(host); root = createRoot(host); localStorage.clear(); });
-  afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
-  const idea = (o: Record<string, unknown>) => ({ from: "brainstorm", state: "active", at: "2026-12-06T10:00:00.000Z", cards: [], messages: 2, track: {}, events: [], badge: "Talking", ...o });
-  const value = (ideas: unknown[]) => ({ state: { ideas, questions: [] }, m: { pickUpIdea: () => Promise.resolve(true) }, idea: undefined, view: "idea", setView: () => {},
-    pickIdea: () => {}, open: () => {}, fresh: false, newIdea: () => {} }) as unknown as ShapeValue;
-  const draw = (ideas: unknown[]) => act(async () => root.render(createElement(ShapeContext.Provider, { value: value(ideas) }, createElement(IdeasList))));
-  const openOnes = () => ["active", "parked", "done"].filter(id => host.querySelector(`[data-ideas="${id}"]`)?.hasAttribute("data-open"));
-  const rows = (id: string) => host.querySelector(`[data-ideas="${id}"]`)!.querySelectorAll("[data-id]").length;
-
-  it("from empty to one active feature: Active opens", async () => {
-    await draw([]);
-    expect(host.querySelector("[data-ideas-none]")).not.toBeNull();
-    await draw([idea({ id: "Q1", title: "One" })]);
-    expect(openOnes()).toEqual(["active"]);
-    expect(rows("active")).toBe(1);
-  });
-  it("from empty to only a parked one: Parked opens; then an active one doesn't move it", async () => {
-    await draw([]);
-    await draw([idea({ id: "Q3", title: "Three", state: "parked", reason: "later" })]);
-    expect(openOnes()).toEqual(["parked"]);
-    await draw([idea({ id: "Q3", title: "Three", state: "parked", reason: "later" }), idea({ id: "Q1", title: "One" })]);
-    expect(openOnes()).toEqual(["parked"]);
-  });
-  it("emptied and filled again: Active opens", async () => {
-    await draw([idea({ id: "Q1", title: "One" })]);
-    await draw([]);
-    await draw([idea({ id: "Q2", title: "Two" })]);
-    expect(openOnes()).toEqual(["active"]);
-  });
-  it("closed by its chevron, it stays closed as rows come (T648); the list emptied and filled again, Active opens", async () => {
-    await draw([idea({ id: "Q1", title: "One" })]);
-    await act(async () => (host.querySelector('button[aria-label="Collapse Active"]') as HTMLButtonElement).click());
-    expect(openOnes()).toEqual([]);
-    await draw([idea({ id: "Q1", title: "One" }), idea({ id: "Q2", title: "Two" })]);
-    expect(openOnes()).toEqual([]);
-    await draw([]);
-    await draw([idea({ id: "Q3", title: "Three" })]);
-    expect(openOnes()).toEqual(["active"]);
   });
 });

@@ -12,7 +12,6 @@ import { DONE_SHOWN, IdeasList, needsYouFirst, quietLine } from "../board/src/ly
 import { chatLines } from "../board/src/ly1/shape/IdeaChat";
 import { Track } from "../board/src/ly1/shape/Track";
 import { building, kanbanColumns } from "../board/src/ly1/shape/Kanban";
-import { firstIdea } from "../board/src/ly1/shape/Shape";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root;
@@ -36,6 +35,12 @@ const state = { ideas, cardIdea: { T520: "Q712" }, questions: [], next: [{ id: "
 const picked: string[] = [], opened: unknown[] = [], pickedUp: unknown[] = [];
 const value = (over: Partial<ShapeValue> = {}) => ({ state, m: { pickUpIdea: (...a: unknown[]) => { pickedUp.push(a); return Promise.resolve(true); } }, idea: ideas[0], view: "idea", setView: () => {},
   pickIdea: (id: string) => picked.push(id), open: (t: unknown) => opened.push(t), fresh: false, newIdea: () => {}, ...over }) as unknown as ShapeValue;
+/** T866: type in the list's search box; done and dropped ideas are found there and listed nowhere else */
+const search = (words: string) => act(async () => {
+  const box = host.querySelector("[data-ideas-search] input") as HTMLInputElement;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, words);
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+});
 const draw = (el: unknown, v = value()) => act(async () => root.render(createElement(ShapeContext.Provider, { value: v }, el as never)));
 
 // T541: the switch (?shape=2 / ?shape=1, kept in the browser, useShape.ts) is gone: the shape is the board
@@ -78,25 +83,24 @@ describe("the idea chip", () => {
 });
 
 describe("the bare panes' data", () => {
-  it("the Ideas list: Active, Parked and Done with their counts, the badge, the quiet lines, Pick up alone (its shelved cards are offered, never sent back with it)", async () => {
+  it("the Ideas list: Active and Parked with their counts, the badge, the quiet lines, Pick up alone (its shelved cards are offered, never sent back with it)", async () => {
     pickedUp.length = 0; picked.length = 0;
     await draw(createElement(IdeasList));
-    expect([...host.querySelectorAll("h3")].map(h => h.textContent)).toEqual(["Active · 2", "Parked · 1", "Done · 2"]);
+    expect([...host.querySelectorAll("h3")].map(h => h.textContent)).toEqual(["Active · 2", "Parked · 1"]);
     expect(host.querySelector('[data-id="Q712"] [data-badge]')?.textContent).toBe("Look needs you");
     expect(host.querySelector('[data-id="Q712"] [data-you]')).not.toBeNull();
-    expect(host.querySelector('[data-id="Q712"] button')?.getAttribute("aria-current")).toBe("true");
+    expect(host.querySelector('[data-id="Q712"]')?.getAttribute("aria-current")).toBe("true");
     expect(quietLine(ideas[2] as never)).toBe("waits for netcode · co-op.md");
     expect(quietLine(ideas[3] as never)).toBe("dropped: too slow to read");
     expect(quietLine(ideas[4] as never)).toBe("shipped v0.35.0 · pools.md");
-    await act(async () => (host.querySelector('[data-id="Q715"] button') as HTMLButtonElement).click());
+    await act(async () => (host.querySelector('[data-id="Q715"] [data-opens]') as HTMLElement).click());
     expect(picked).toEqual(["Q715"]);
-    // T537: Parked and Done are folded to start with; the chevron opens one (T648: one at a time)
-    expect(host.querySelector('[data-id="Q701"]')).toBeNull();
-    await act(async () => (host.querySelector('button[aria-label="Expand Parked"]') as HTMLButtonElement).click());
     const up = [...host.querySelectorAll('[data-id="Q701"] button')].find(b => b.textContent === "Pick up") as HTMLButtonElement;
     await act(async () => up.click());
     expect(pickedUp).toEqual([["Q701"]]);
-    await act(async () => (host.querySelector('button[aria-label="Expand Done"]') as HTMLButtonElement).click());
+    expect(picked).toEqual(["Q715"]); // the card's own open isn't pressed with it
+    await search("pools");
+    expect(host.querySelector('[data-id="Q640"]')).not.toBeNull();
     expect([...host.querySelectorAll('[data-id="Q640"] button')].some(b => b.textContent === "Pick up")).toBe(false);
   });
   it("T537 the list's rows: the ones that need you first, the current row only in Idea view, a just-started idea's thinking mark, no Pick up on a dropped one", async () => {
@@ -105,23 +109,23 @@ describe("the bare panes' data", () => {
     await draw(createElement(IdeasList), value({ state: { ...state, ideas: more } as never }));
     expect([...host.querySelectorAll('[data-ideas="active"] [data-id]')].map(e => e.getAttribute("data-id"))).toEqual(["Q712", "Q720", "Q715"]);
     expect(host.querySelector('[data-id="Q720"] [data-starting]')).not.toBeNull();
-    expect(host.querySelector('[data-id="Q712"] .rm-idea-surface')).not.toBeNull();
+    expect([...host.querySelectorAll("[aria-current]")].map(e => e.getAttribute("data-id"))).toEqual(["Q712"]);
     await draw(createElement(IdeasList), value({ view: "project" }));
-    expect(host.querySelector(".rm-idea-surface")).toBeNull();
     expect(host.querySelector("[aria-current]")).toBeNull();
-    await act(async () => (host.querySelector('button[aria-label="Expand Done"]') as HTMLButtonElement).click());
+    expect(host.querySelector('[data-id="Q662"]')).toBeNull();
+    await search("slow to read");
     expect(host.querySelector('[data-id="Q662"]')?.textContent).toContain("dropped: too slow to read");
     expect([...host.querySelectorAll('[data-id="Q662"] button')].some(b => b.textContent === "Pick up")).toBe(false);
   });
-  it("T537 the list's states: none; an empty section reads \u00b7 0 with no chevron; many: Done shows its newest 20, then Show all", async () => {
+  it("T537 the list's states: none; an empty group isn't drawn; many: a search shows the newest 20 done ones, then Show all", async () => {
     await draw(createElement(IdeasList), value({ state: { ...state, ideas: [] } as never, idea: undefined }));
     expect(host.textContent).toBe("No features yet. New starts one.");
     expect(host.querySelector("h3")).toBeNull();
     const many = [ideas[0], ...Array.from({ length: 45 }, (_, n) => idea({ id: `Q${100 + n}`, title: `Old ${n}`, state: "done", release: "v0.1.0" }))];
     await draw(createElement(IdeasList), value({ state: { ...state, ideas: many } as never }));
-    expect([...host.querySelectorAll("h3")].map(h => h.textContent)).toEqual(["Active \u00b7 1", "Parked \u00b7 0", "Done \u00b7 45"]);
-    expect(host.querySelector('button[aria-label="Expand Parked"]')).toBeNull();
-    await act(async () => (host.querySelector('button[aria-label="Expand Done"]') as HTMLButtonElement).click());
+    expect([...host.querySelectorAll("h3")].map(h => h.textContent)).toEqual(["Active \u00b7 1"]);
+    await search("old");
+    expect([...host.querySelectorAll("h3")].map(h => h.textContent)).toEqual(["Done and dropped \u00b7 45"]);
     expect(host.querySelectorAll('[data-ideas="done"] [data-id]').length).toBe(DONE_SHOWN);
     const all = [...host.querySelectorAll("button")].find(b => b.textContent === "Show all \u00b7 45") as HTMLButtonElement;
     await act(async () => all.click());
@@ -162,11 +166,5 @@ describe("the bare panes' data", () => {
     expect(cols.map(c => `${c.title} ${c.count}`)).toEqual(["Queued 1", "In progress 1", "In review 1", "Done 1"]);
     expect(cols[1]).toMatchObject({ pool: 4, glyph: "idle" });
     expect(cols[2]).toMatchObject({ you: true, glyph: "you" });
-  });
-  it("the page opens on the first Active idea waiting on you, else the first Active, else the first", () => {
-    expect(firstIdea(state as never)?.id).toBe("Q712");
-    expect(firstIdea({ ideas: [ideas[2], ideas[1]] } as never)?.id).toBe("Q715");
-    expect(firstIdea({ ideas: [ideas[3]] } as never)?.id).toBe("Q662");
-    expect(firstIdea({} as never)).toBeUndefined();
   });
 });

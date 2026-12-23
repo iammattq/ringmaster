@@ -17,7 +17,7 @@ import { actsOf, settleActs } from "../board/src/ly1/QuestionThread";
 import { QuestionActions } from "../board/src/ly1/QuestionActions";
 import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
 import { IdeaChat } from "../board/src/ly1/shape/IdeaChat";
-import { isPicked, pickedIdea } from "../board/src/ly1/shape/Shape";
+import { pickedIdea } from "../board/src/ly1/shape/Shape";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const PARK = "Park: waits for the new login", DROP = "Drop: nobody needs it", DECIDED = "Decided: one rail, on the left, for every size", PLAIN = "Keep talking";
@@ -399,7 +399,7 @@ describe("the page", () => {
   const thread = (o: Any = {}) => ({ id: "Q1", at, text: "A rail", brainstorm: true, answer: { at, text: OFFER }, ...o });
   const draw = (i: Any, q?: Any) => act(async () => root.render(createElement(ShapeContext.Provider, {
     value: { state: { ideas: [i], questions: q ? [q] : [], cardIdea: {}, next: [], progress: { stages: {} }, project: { name: "t858" } }, m, idea: i, fresh: false, newIdea: () => {}, view: "idea",
-      setView: () => {}, pickIdea: () => {}, open: () => {}, chatSeen: true, picked: true } as unknown as ShapeValue }, createElement(IdeaChat))));
+      setView: () => {}, pickIdea: () => {}, open: () => {}, chatSeen: true } as unknown as ShapeValue }, createElement(IdeaChat))));
   const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
   const box = () => $("[data-chat-composer] textarea") as HTMLTextAreaElement | null;
   const send = async (text: string) => {
@@ -453,8 +453,7 @@ describe("the page", () => {
   it("the note's pick is the idea it became", () => {
     const became = idea({ id: "Q9", note: "T7" });
     expect(pickedIdea("T7", [idea(), became] as Any)).toBe(became);
-    expect(isPicked("T7", became)).toBe(true);
-    expect(isPicked("T7", idea())).toBe(false);
+    expect(pickedIdea("T7", [idea()] as Any)).toBeUndefined();
     expect(pickedIdea(null, [became] as Any)).toBeUndefined();
   });
   it("a decided study Active again has no Park button", async () => {

@@ -123,7 +123,7 @@ export function PmHarnessPicker({
           title={pendingDiff ? `Running ${tag}; next start will use ${harnessTag(null, pmConfig)}` : `PM harness: ${tag} (click to switch)`}
           {...props}
           onClick={e => { e.stopPropagation(); onClick(); }}
-          className="type-caption inline-flex cursor-pointer items-center gap-0.5 rounded-[var(--radius-sm)] border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-1.5 py-0.5 text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-border-default)] hover:text-[var(--color-text-default)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+          className="type-caption inline-flex cursor-pointer items-center gap-0.5 rounded-[var(--radius-sm)] border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-1.5 py-0.5 text-[var(--color-text-muted)] transition-colors hover:border-[var(--color-border-default)] hover:text-[var(--color-text-default)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
         >
           <span>{tag}</span>
           <ChevronDown size={11} aria-hidden className="opacity-70" />
@@ -244,7 +244,7 @@ export function PmHarnessPicker({
                     'type-caption cursor-pointer rounded-[var(--radius-sm)] border px-2 py-0.5 transition-colors ' +
                     (selected
                       ? 'border-[var(--color-border-strong)] bg-[var(--color-state-active)] font-semibold text-[var(--color-text-default)]'
-                      : 'border-[var(--color-border-subtle)] text-[var(--color-text-secondary)] hover:bg-[var(--color-state-hover)]')
+                      : 'border-[var(--color-border-subtle)] text-[var(--color-text-muted)] hover:bg-[var(--color-state-hover)]')
                   }
                 >
                   {e.label}
@@ -254,7 +254,7 @@ export function PmHarnessPicker({
           </div>
         </div>
 
-        {error && <p className="type-caption text-[var(--color-status-error)]" role="alert">{error}</p>}
+        {error && <p className="type-caption text-[var(--color-error-fg)]" role="alert">{error}</p>}
 
         <div className="flex items-center justify-end gap-1.5 border-t border-[var(--color-border-subtle)] pt-2.5">
           {running ? (

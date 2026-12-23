@@ -83,7 +83,7 @@ import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
-import { CONFIG, MACHINE, NAME, STATE, TASKS, WATCH, memberMarked, suiteOnce } from "./paths.mjs";
+import { CONFIG, MACHINE, NAME, PROJECT, STATE, TASKS, WATCH, memberMarked, projectPaths, suiteOnce } from "./paths.mjs";
 import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
 import { proc } from "./proc.mjs";
 import { PC_PUSH } from "./pre-push.mjs";
@@ -290,6 +290,8 @@ const repo = () => CONFIG.heavy?.repo || NAME;
 const pcInfo = () => MACHINE.pcInfo || ".ringmaster-pc.json";
 /** The PC's slot locks: a folder from its home (or absolute), shared with any other tool on the PC that takes them. */
 const pcLockDir = () => MACHINE.pcLockDir || ".heavy-slots";
+/** That folder as a bash word on the PC. */
+const pcLockWord = (dir = pcLockDir()) => path.isAbsolute(dir) ? q(dir) : "~/" + q(dir);
 const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=2"];
 /** The job's own link (T284): a keepalive every 15 s, given up after 4 unanswered, so a dropped link ends ssh with 255
  *  in about a minute instead of hanging. The PC's sshd answers them, so a command that prints nothing isn't silence. */
@@ -759,7 +761,7 @@ export const BENCH_BUSY_MARK = "ringmaster heavy: the pc isn't empty (a job from
  * job's, which runLines closes in the command so no child of it can keep a slot.
  */
 export function slotLockLines({ kind = "suite", slots = 1, cap = slots, dir = pcLockDir(), label = "job", job = "", live = [], project = "", closePc = false, tryFor = BENCH_PC_TRY } = {}) {
-  const d = path.isAbsolute(dir) ? q(dir) : "~/" + q(dir);
+  const d = pcLockWord(dir);
   const who = q(`ringmaster heavy ${label}${kind === "bench" ? " (bench)" : ""} since`);
   const mark = (i) => `echo ${who} "$(date -u +%H:%MZ)" > "$d/${i}.who"; echo ${q(kind)} > "$d/${i}.kind"` + (project ? `; echo ${q(project)} > "$d/${i}.proj"` : "") + (job ? `; echo "$jobid $$ $mest" > "$d/${i}.job"; mine+=" ${i}"` : "");
   // each project's share of the suite places (T357): with a cap of 2 or more, no project takes its (cap - 1)th-plus-one
@@ -927,12 +929,15 @@ export function reapLines({ slots = 1, job = "", live = [] } = {}) {
  * locks, is never in that group.
  */
 export const guardLines = () => [
-  "job=; me=$$; watch=; timer=; tag=rmh-$$-$RANDOM$RANDOM",
+  "job=; me=$$; watch=; timer=; jobtmp=; tag=rmh-$$-$RANDOM$RANDOM",
   // what carries the job's tag in its environment: what left the group and session (setsid, a daemon's double fork)
   "marked() { grep -lzsx \"RINGMASTER_HEAVY_TAG=$tag\" /proc/[0-9]*/environ 2>/dev/null | sed -n 's#^/proc/\\([0-9]*\\)/environ$#\\1#p' || :; }",
   // every kill may find nothing to kill: `|| :` keeps set -e from ending the script there
   'stopjob() { [ -n "$job" ] && [ "$job" != "$me" ] || return 0; kill -TERM -- "-$job" 2>/dev/null || :; pkill -TERM -s "$job" 2>/dev/null || :; kill -TERM $(marked) 2>/dev/null || :; local k; for ((k = 0; k < 50; k++)); do { pgrep -s "$job" >/dev/null || [ -n "$(marked)" ]; } || break; sleep 0.1; done; kill -KILL -- "-$job" 2>/dev/null || :; pkill -KILL -s "$job" 2>/dev/null || :; kill -KILL $(marked) 2>/dev/null || :; job=; }',
-  `trap 's=$?; stopjob; for w in $watch $timer; do pkill -P "$w" 2>/dev/null || :; kill "$w" 2>/dev/null || :; done; exit $s' EXIT`,
+  // the job's own temp folder (T882, diskLines), once nothing of the job runs; a folder it made read-only goes too (folders
+  // only: a file may be a hard link to one elsewhere)
+  'droptmp() { [ -n "$jobtmp" ] || return 0; rm -rf -- "$jobtmp" 2>/dev/null || { find "$jobtmp" -type d -exec chmod u+rwx {} \\; 2>/dev/null; rm -rf -- "$jobtmp" 2>/dev/null; } || :; jobtmp=; }',
+  `trap 's=$?; stopjob; droptmp; for w in $watch $timer; do pkill -P "$w" 2>/dev/null || :; kill "$w" 2>/dev/null || :; done; exit $s' EXIT`,
   "trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM",
   "exec {hin}<&0",
   '( cat <&$hin >/dev/null 2>&1; kill -TERM "$me" 2>/dev/null; sleep 10; kill -KILL "$me" 2>/dev/null ) >/dev/null 2>&1 & watch=$!',
@@ -967,8 +972,113 @@ export const runLines = (cmd, limit = 0, token = "") => [
     `printf '\\n%s %s rc=%s%s\\n' "${JOB_END_MARK}" "${token}" "$rc" "\${sig:+ sig=$sig}" >&2`,
   ] : []),
   "stopjob",
+  // the PC's disk (T882): the checkout and the bare repo packed when due (diskLines); a script without it skips this
+  "! declare -F endjob >/dev/null || endjob || :",
   'exit "$rc"',
 ];
+
+/** The PC's disk (T882). Below LOW_GB free a job warns and the PM is rung, once until LOW_END_GB is free again; below
+ *  FULL_GB every checkout of the project nobody uses is packed before the job. No job is refused. */
+export const LOW_GB = 50, LOW_END_GB = 60, FULL_GB = 10;
+/** When history is packed (T882): a checkout or the bare repo past this many packs or loose objects. A checkout is
+ *  packed once whatever its counts, at its first job with shared objects; the bare repo at most once a day. */
+export const PACK_AT = { packs: 20, loose: 2000, barePacks: 20, bareLoose: 5000 };
+/** The line the PC side writes at a job's start with its free space, in GB. */
+export const PC_FREE_MARK = "ringmaster heavy: the pc's free disk space:";
+/** Names in /tmp only this harness gives (T882), as find's extended regex after the folder: a job's temp folder
+ *  (rmh-<its script's pid>-…) and its tests' own, ringmaster-<what>-…, from before jobs had one. The tests' other names
+ *  (t406-…, board-test-…) could be another project's, so they stay. */
+const TMP_NAMES = "(rmh-[0-9]+|ringmaster-[a-z0-9-]+)-[A-Za-z0-9]{6}";
+
+/**
+ * The PC script's disk functions (T882), defined once the job has its slot. The checkouts are clones of the bare repo
+ * that borrow its objects (git's alternates), so none keeps a copy:
+ * - keep: every ref of a checkout, and its HEAD, under refs/keep/<checkout>/ in the bare repo, so the bare repo never
+ *   prunes an object a checkout still needs;
+ * - share: an older checkout (its own full copy) starts borrowing, its refs kept first;
+ * - pack: a checkout's own objects packed, without what the bare repo has. Its reflog goes first: it holds every past
+ *   job's snapshot. Run only under the checkout's own lock, .git/heavy-use (the slot locks don't name a checkout: the
+ *   laptop's slot picks the folder, the PC's lock is another number);
+ * - packbare: the bare repo's gc, pruning what nothing has reached for a day. git's own stops for good at gc.log ("too
+ *   many unreachable loose objects"), so that file goes first. It can take minutes, so it runs beside the job's end,
+ *   under a lock of its own and holding none of the job's; git gc is safe beside a push or a fetch;
+ * - slotof: whether a folder is one of this project's checkouts: a real folder cloned from the bare repo, whatever its name;
+ *   share, keep and pack touch no folder that isn't one;
+ * - tidytmp: what jobs left in /tmp, by name (TMP_NAMES), with nothing in it written for a day and no process using it.
+ *   What can't be looked through stays.
+ * HEAVY_TMP stands in for /tmp in tests.
+ */
+export const diskLines = ({ dir, r = repo() } = {}) => [
+  `bare=~/${r}.git; tmp=\${HEAVY_TMP:-/tmp}`,
+  "freegb() { df -Pk \"$HOME\" 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }'; }",
+  // beside the job: in its own session, holding none of its locks, its output nowhere
+  'beside() { ( for n in $locks ${hin:-}; do eval "exec $n>&-"; done; exec setsid nice -n 10 bash -c "$@" ) </dev/null >/dev/null 2>&1 & }',
+  // the packs and loose objects of a repo: "<packs> <loose>"
+  "counts() { git -C \"$1\" count-objects -v 2>/dev/null | awk '/^count:/ { l = $2 } /^packs:/ { p = $2 } END { print p + 0, l + 0 }'; }",
+  'keep() { git -C "$bare" fetch -q --no-auto-gc --no-tags --no-write-fetch-head --prune "$1" "+refs/*:refs/keep/${1##*/}/*" "+HEAD:refs/keep/${1##*/}/HEAD"; }',
+  'share() { local a="$1/.git/objects/info/alternates"; if ! grep -qxF "$bare/objects" "$a" 2>/dev/null; then keep "$1" || return 1; mkdir -p "${a%/*}"; echo "$bare/objects" >> "$a"; fi; git -C "$1" config gc.auto 0; }',
+  // a job of an older harness doesn't hold .git/heavy-use: its processes are in the folder
+  // (this shell must be on the list: with no list nothing is known to be idle)
+  "idle() { local nl=$'\\n' at d; d=$(cd \"$1\" && pwd -P) || return 1; at=\"$nl$(find /proc/[0-9]*/cwd -maxdepth 0 -printf '%l\\n' 2>/dev/null)$nl\"; [[ \"$at\" == *\"$nl$(pwd -P)$nl\"* && \"$at\" != *\"$nl$d\"[/$nl]* ]]; }",
+  // a checkout's loose copies of what the bare repo holds loose too: git's own repack leaves those
+  `dupes() { ( cd "$1/objects" && find . -type f -regex './[0-9a-f][0-9a-f]/[0-9a-f]*' | sed 's|^\\./||; s|/||' | git -C "$bare" cat-file --batch-check='%(objectname)' | awk 'NF == 1 { print substr($1, 1, 2) "/" substr($1, 3) }' | xargs -r rm -f -- ); }`,
+  "pack() {",
+  '  local c=$1 g="$1/.git" p=0 l=0 t=$SECONDS',
+  '  read -r p l < <(counts "$c") || :',
+  `  if [ -e "$g/heavy-packed" ] && [ "$p" -le "\${2:-${PACK_AT.packs}}" ] && [ "$l" -le "\${3:-${PACK_AT.loose}}" ]; then return 0; fi`,
+  '  if keep "$c" && git -C "$c" reflog expire --expire=now --expire-unreachable=now --all && nice -n 10 git -C "$c" repack -q -a -d -l && nice -n 10 git -C "$c" prune --expire=1.day.ago && dupes "$g" && touch "$g/heavy-packed"; then',
+  '    echo "ringmaster heavy: packed ~/${c##*/} in $((SECONDS - t)) s ($p packs, $l loose objects before)" >&2',
+  '  else echo "ringmaster heavy: couldn\'t pack ~/${c##*/}; the next job there tries again" >&2; return 1; fi',
+  "}",
+  "packbare() {",
+  "  local p=0 l=0 f",
+  '  read -r p l < <(counts "$bare") || :',
+  `  [ -e "$bare/gc.log" ] || [ "$p" -gt ${PACK_AT.barePacks} ] || [ "$l" -gt ${PACK_AT.bareLoose} ] || return 0`,
+  '  [ -z "$(find "$bare/heavy-packed" -mmin -1440 2>/dev/null)" ] || return 0',
+  // a gc writes the new pack before the old ones go
+  `  f=$(freegb); [ "\${f:-0}" -ge ${FULL_GB} ] || return 0`,
+  `  beside 'exec {b}>>"$1/heavy-pack.lock"; flock -n "$b" || exit 0; touch "$1/heavy-packed"; rm -f "$1/gc.log"; git -C "$1" gc -q --prune=1.day.ago' packbare "$bare"`,
+  "}",
+  `endjob() { cd "$HOME"; if slotof ~/${dir}; then share ~/${dir} && keep ~/${dir} || :; pack ~/${dir} || :; fi; packbare; }`,
+  `slotof() { [ ! -L "$1" ] && [ ! -L "$1/.git" ] && [ ! -L "$1/.git/objects" ] && [ ! -L "$1/.git/objects/info" ] && [ ! -L "$1/.git/objects/info/alternates" ] && [ -O "$1/.git/objects" ] && [ -d "$1/.git/objects" ] && [ "$(git -C "$1" config --local remote.origin.url 2>/dev/null)" = "$bare" ]; }`,
+  "tidytmp() {",
+  // under the test runner, never the machine's real /tmp: only a test's own stand-in for it (its runs once swept the PC's)
+  `  [ "$(readlink -f "$tmp")" != "$(readlink -f /tmp)" ] || [ -z "\${VITEST:-}${process.env.VITEST ? "1" : ""}" ] || return 0`,
+  `  beside ${q([
+    `mkdir -p ${pcLockWord()}; exec {b}>>${pcLockWord()}/tidy.lock; flock -n "$b" || exit 0`,
+    // whose output folder is whose (ownOut): none is a job's a week later
+    `find ${pcLockWord()} -maxdepth 1 -type f -name "out-*" -mmin +10080 -delete`,
+    // every folder and file a process has open or works in, a line each
+    'nl=$\'\\n\'; used="$nl$(find /proc/[0-9]*/cwd /proc/[0-9]*/fd -maxdepth 1 -type l -printf "%l\\n" 2>/dev/null)$nl"',
+    // no list of them (this very shell isn't on it): nothing is known to be unused
+    '[[ "$used" == *"$nl$(pwd -P)$nl"* ]] || exit 0; me=$(id -un) || exit 0',
+    `find "$1" -mindepth 1 -maxdepth 1 -user "$me" -type d -mmin +1440 -regextype posix-extended -regex "$1/${TMP_NAMES}" -print0 | while IFS= read -r -d "" x; do`,
+    // a job's folder carries its script's pid: one still running keeps it. Its own name only: a folder on the way there
+    // can be a running job's too (T890: the tests' stand-in for /tmp is inside their job's TMPDIR)
+    '  n=${x##*/}; p=${n#rmh-}; [ "$p" = "$n" ] || ! kill -0 "${p%%-*}" 2>/dev/null || continue',
+    '  [[ "$used" != *"$nl$x"[/$nl]* ]] && new=$(find "$x" \\( -mmin -1440 -o ! -user "$me" \\) -print -quit 2>/dev/null) && [ -z "$new" ] || continue',
+    '  rm -rf -- "$x"',
+    "done",
+  ].join("\n"))} tidytmp "$(readlink -f "$tmp")"`,
+  "}",
+];
+/** The disk's part of a job's start (T882), after its slot: the free space said, the sweep of /tmp, the job's own temp
+ *  folder (TMPDIR: gone with the job, guardLines' trap), and under FULL_GB every checkout nobody uses packed. */
+export const diskStartLines = ({ r = repo() } = {}) => [
+  "gb=$(freegb) || :",
+  `[ -z "$gb" ] || echo "${PC_FREE_MARK} $gb GB" >&2`,
+  "tidytmp",
+  'if jobtmp=$(mktemp -d "$tmp/rmh-$$-XXXXXX" 2>/dev/null); then export TMPDIR="$jobtmp"; else jobtmp=; fi',
+  `if [ -n "$gb" ] && [ "$gb" -lt ${FULL_GB} ]; then`,
+  `  echo "ringmaster heavy: under ${FULL_GB} GB: packing this project's checkouts before the job" >&2`,
+  `  for c in ~/${r} ~/${r}-[0-9]*; do`,
+  `    [[ "\${c##*/${r}}" =~ ^(-[0-9]+)?$ ]] && slotof "$c" || continue`,
+  '    ( exec {u}>>"$c/.git/heavy-use"; flock -n "$u" && idle "$c" || exit 0; share "$c" && pack "$c" 1 100 ) || :',
+  "  done",
+  '  gb=$(freegb) || :; echo "ringmaster heavy: $gb GB free after packing" >&2',
+  "fi",
+];
+
 
 /** The command's parent on the PC (T590), run as `perl -e SIG_WAIT <file> <command…>`: it ignores the stop signals
  *  itself (the command keeps the default ones), waits for the command and exits with its code, 128 + the signal's
@@ -1052,16 +1162,23 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
     ...guardLines(),
     ...slotLockLines({ label, job, live, ...locks }),
     `echo ${q(PC_SLOT_MARK)} >&2`,
+    ...diskLines({ dir, r }),
+    ...diskStartLines({ r }),
     // A failed upload or a stop before checkout can strand a resume folder.
     `find "$HOME" -mindepth 1 -maxdepth 1 -type d -name '.heavy-seed-*' -mmin +1439 -exec rm -rf -- {} + || :`,
     'export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null',
     // ~/.local/bin, where Claude Code installs itself (plugin tests, T298): a plain ssh command's PATH lacks it
     // appended, so nvm's node and pnpm still come first
     'export PATH="$PATH:$HOME/.local/bin"',
-    `[ -d ~/${dir}/.git ] || git clone -q ~/${r}.git ~/${dir} 2>/dev/null`,
+    `[ -d ~/${dir}/.git ] || git clone -q --shared ~/${r}.git ~/${dir} 2>/dev/null`,
     `cd ~/${dir}`,
+    // the checkout is this job's until its end (T882): packing takes the same lock
+    'exec {usefd}>>.git/heavy-use; flock -n "$usefd" || { echo "ringmaster heavy: waiting: this checkout is being packed" >&2; flock "$usefd"; }; locks+=" $usefd"',
+    // before the fetch: a checkout that borrows the bare repo's objects fetches none
+    `if ! slotof ~/${dir}; then echo "ringmaster heavy: ~/${dir} isn't a plain clone of ~/${r}.git: its objects are left as they are" >&2; else ! git rev-parse -q --verify HEAD >/dev/null || share ~/${dir} || echo "ringmaster heavy: ~/${dir} couldn't share the bare repo's objects; it keeps its own copy" >&2; fi`,
     `git fetch -q ~/${r}.git ${slotRef(slot)}`,
     "git checkout -q -f --detach FETCH_HEAD",
+    `git -C "$bare" update-ref refs/keep/${dir}/HEAD "$(git rev-parse HEAD)" || echo "ringmaster heavy: couldn't note ~/${dir}'s commit in ~/${r}.git; the job's end tries again" >&2`,
     "git clean -q -ffdx -e node_modules",
     // the lockfiles: the root's and those one folder down; the [p] keeps a missing one out under nullglob
     "shopt -s nullglob; lfs=([p]npm-lock.yaml [p]ackage-lock.json */[p]npm-lock.yaml */[p]ackage-lock.json); shopt -u nullglob",
@@ -1076,7 +1193,10 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
     "fi",
   ];
   if (out) {
-    lines.push(out.inRepo ? `mkdir -p ~/${q(out.remote)}` : (out.remote.startsWith("/tmp/") ? `rm -rf ${q(out.remote)}; ` : "") + `mkdir -p ${q(out.remote)}`);
+    const make = out.inRepo ? `mkdir -p ~/${q(out.remote)}` : (out.remote.startsWith("/tmp/") ? `[[ "$(readlink -f -- ${q(out.remote)})" != "$(readlink -f /tmp)"/?* ]] || rm -rf -- ${q(out.remote)}; ` : "") + `mkdir -p ${q(out.remote)}`;
+    // under the lock dropOut takes, with this job's token once the folder is its own (T882)
+    if (out.owner) lines.push(`exec {outfd}>>${ownOut(out.remote)}; flock "$outfd"`, make, `echo ${q(out.owner)} "$(${whichOut(out.remote)})" > ${ownOut(out.remote)}`, "exec {outfd}>&-");
+    else lines.push(make);
     lines.push(`export HEAVY_OUT=${out.inRepo ? "~/" : ""}${q(out.remote)}`);
     if (out.seed) lines.push(
       `rsync -a --checksum --safe-links ~/${q(out.seed)}/ "$HEAVY_OUT/"`,
@@ -1273,8 +1393,8 @@ const RELAY_MAX = 1 << 20, READER_STUCK_MS = 30_000;
 /** How long run() waits past a child's exit for its piped output to end (T590). */
 const STDERR_GRACE_MS = 2000;
 
-/** A feed for a stream's text in chunks (T493): calls each [text, fn] pair's fn once, at the first whole line holding
- *  its text, in the order the lines come; stops for good at a line holding `stop` (JOB_START_MARK: what follows is the
+/** A feed for a stream's text in chunks (T493): calls each [text, fn] pair's fn once, with the first whole line
+ *  holding its text, in the order the lines come; stops for good at a line holding `stop` (JOB_START_MARK: what follows is the
  *  job's own output). A line longer than MARK_LINE_MAX keeps only its tail, so newline-free output can't grow it. */
 const MARK_LINE_MAX = 4096;
 export function markWatcher(marks, stop = null) {
@@ -1286,7 +1406,7 @@ export function markWatcher(marks, stop = null) {
     part = (lines.pop() ?? "").slice(-MARK_LINE_MAX);
     for (const l of lines) {
       if (stop && l.includes(stop)) { left = []; part = ""; return; }
-      for (let i = 0; i < left.length; i++) if (l.includes(left[i][0])) { left.splice(i--, 1)[0][1](); }
+      for (let i = 0; i < left.length; i++) if (l.includes(left[i][0])) { left.splice(i--, 1)[0][1](l); }
     }
   };
 }
@@ -1318,7 +1438,40 @@ export function remoteBenchStatus({ token, pc }) {
   return probe.status === 0 ? "live" : probe.status === 1 ? "absent" : "unknown";
 }
 
-async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(top)) {
+/** The PC's note of the job an output folder in /tmp was last made for (T882): its token and which folder that was
+ *  (whichOut), in a file named by the path. */
+const ownOut = (remote) => `${pcLockWord()}/out-${crypto.createHash("sha256").update(remote).digest("hex").slice(0, 16)}`;
+/** Which folder a path is on the PC: its device, inode and real path, links followed; nothing when it is a link itself. */
+const whichOut = (remote) => `[ ! -L ${q(remote)} ] && cd -- ${q(remote)} 2>/dev/null && w=$(stat -c %d:%i .) && printf "%s %s" "$w" "$(pwd -P)"`;
+/** Removes an output folder in the PC's /tmp, only while the note says this job made it: not one that was there before a
+ *  job that never got so far, nor one a later job has made its own; and only that very folder, really in /tmp: not
+ *  another put in its place, nor one a link leads to. A job not seen to end (`dir`: its checkout) is waited for, 8 s;
+ *  one still going keeps the folder. `same`: this machine's id when that folder is also the one the files came back to. */
+export const dropOutLines = ({ remote, owner, dir = "", same = "" }) => [
+  ...(same ? [`[ "$(cat /etc/machine-id 2>/dev/null)" != ${q(same)} ] || exit 0`] : []),
+  ...(dir ? [`exec 8>>~/${dir}/.git/heavy-use && flock -w 8 8 || exit 0`] : []),
+  `f=${ownOut(remote)}; [ -f "$f" ] || exit 0`,
+  'exec 9>>"$f"; flock -w 5 9 || exit 0',
+  `w=$(${whichOut(remote)}) && [ "$(cat "$f")" = ${q(owner)}" $w" ] || exit 0`,
+  'p=${w#* }; [[ "$p" == "$(cd /tmp && pwd -P)"/?* ]] || exit 0',
+  'rm -rf -- "$p"; : > "$f"',
+].join("\n");
+
+/** A PC job, and then its output folder there when that is in /tmp (T882): it goes once its files are here, or when a
+ *  stopped job's aren't fetched. Kept when the fetch failed, or the link dropped (the job may still be ending, and its
+ *  files are only there). The PC script can't remove it itself: the files are fetched after it has ended. */
+async function runPc(o, pc, top, slot, ...rest) {
+  const out = o.out ? outPaths(top, o.out, slotDir(slot)) : null;
+  if (out && !out.inRepo && /^\/tmp\/./.test(out.remote)) out.owner = endToken();
+  const code = await pcRun(o, out, pc, top, slot, ...rest);
+  if (!out?.owner || outcome?.filesReturned === false || code === LOST_PC) return code;
+  // a PC that is this machine under another name: that folder is the one just brought back
+  let same = ""; try { if (path.resolve(process.env.HEAVY_OUT_LOCAL || out.local) === path.resolve(out.remote)) same = fs.readFileSync("/etc/machine-id", "utf8").trim(); } catch {}
+  const drop = dropOutLines({ remote: out.remote, owner: out.owner, dir: outcome?.ran ? "" : slotDir(slot), same });
+  spawnSync(sshBin(), [...SSH_OPTS, host(), "bash -c " + q(drop)], { stdio: "ignore", timeout: 20_000 });
+  return code;
+}
+async function pcRun(o, out, pc, top, slot, endCard, limit = null, snap = contentOf(top)) {
   // the project's bare repo on the PC, made on first use
   const r = repo(), url = `${host()}:${r}.git`;
   // the push check passes this push, to this URL only, when its host is the machine config's pc (T310)
@@ -1329,7 +1482,6 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   const env = { HEAVY_MACHINE: "pc" };
   const names = [...FORWARD, ...(process.env.HEAVY_ENV ?? "").split(/[\s,]+/).filter(Boolean)];
   for (const k of names) if (process.env[k] !== undefined) env[k] = process.env[k];
-  const out = o.out ? outPaths(top, o.out, slotDir(slot)) : null;
   const local = process.env.HEAVY_OUT_LOCAL || out?.local;
   const rsync = process.env.HEAVY_RSYNC || "rsync";
   const transport = ["-e", [sshBin(), ...SSH_OPTS].map(q).join(" ")];
@@ -1404,11 +1556,13 @@ async function runPc(o, pc, top, slot, endCard, limit = null, snap = contentOf(t
   let code = await run(sshBin(), [...SSH_OPTS, ...link, "-E", sshLog, host(), "bash -c " + q(script)], { stdio: ["pipe", silent ? "pipe" : "inherit", "pipe"],
     onChild: quiet.child, onOut: (t, from) => { if (quiet.output(t, from)) tests?.read(t, from); }, onMarks: [
     [PC_SLOT_MARK, () => { pcSlotAt = Date.now(); taken = true; }],
+    [PC_FREE_MARK, (l) => { pcFree = Number(/(\d+) GB/.exec(l)?.[1] ?? NaN); lowDisk = ringLowDisk(); }],
     [QUIET_WAIT_MARK, () => { pcQuietAt = Date.now(); }],
     ...QUIET_END_MARKS.map((m) => [m, () => { pcQuietEnd ??= Date.now(); }]),
     [BENCH_BUSY_MARK, () => { benchBusy = true; }],
   ], onEnd: (t) => { errTail = (errTail + t).slice(-8192); const rc = pcEnded(errTail, token); if (rc !== null) { endRc = rc; endSig = pcSignal(errTail, token); } } });
   quiet.end();
+  await lowDisk; // said and rung as the job started; only the writing of it may still be going
   let said = "";
   try { said = fs.readFileSync(sshLog, "utf8"); } catch {}
   rm(sshLog);
@@ -1649,6 +1803,31 @@ export function recordTime(entry) {
   fs.appendFileSync(timesFile(), JSON.stringify(entry) + "\n");
   return `ringmaster heavy: ${fmt(entry.secs)} on the ${entry.machine} (exit ${entry.code})` +
     (last ? `; ${other} last: ${fmt(last.secs)} (${last.at.slice(0, 10)})` : `; no ${other} time yet`);
+}
+
+/** The PC's free space at this job's start, in GB (PC_FREE_MARK), or null. */
+let pcFree = null;
+/** ringLowDisk's run for this job, begun when the PC said its free space. */
+let lowDisk = null;
+const lowFile = () => path.join(stateDir(), "pc-low.json");
+/** Notes the PC's free space (T882): true at the first job under LOW_GB, once until LOW_END_GB is free again. */
+export function noteFree(gb, now = new Date()) {
+  if (!Number.isFinite(gb)) return false;
+  if (gb >= LOW_END_GB) rm(lowFile());
+  if (gb >= LOW_GB) return false;
+  fs.mkdirSync(stateDir(), { recursive: true });
+  // wx: of two jobs at once, one rings
+  try { fs.writeFileSync(lowFile(), JSON.stringify({ since: localIso(now), gb }) + "\n", { flag: "wx" }); return true; } catch { return false; }
+}
+/** Warns of a nearly full PC, and rings the PM once per low spell. Never fails the job. */
+async function ringLowDisk() {
+  if (!(pcFree < LOW_GB)) { try { if (pcFree !== null) noteFree(pcFree); } catch {} return; }
+  console.error(`ringmaster heavy: warning: the pc had only ${pcFree} GB free when this job started`);
+  try {
+    if (!noteFree(pcFree)) return;
+    const { bell } = await import("./board/actions.mjs");
+    bell(projectPaths(PROJECT), { kind: "held-merge", id: "PC-low", text: `alarm: the PC has ${pcFree} GB of disk left (under ${LOW_GB}). Jobs still run, and pack their checkouts as they end. See what fills it: ssh ${host()} 'du -sh ~/* /tmp | sort -rh | head'. Said once until ${LOW_END_GB} GB is free.` });
+  } catch (e) { console.error(`ringmaster heavy: couldn't tell the PM: ${e.message}`); }
 }
 
 const downFile = () => path.join(stateDir(), "pc-down.json");
@@ -1996,12 +2175,19 @@ async function main() {
     if (stopped) { notRun("heavy was stopped while a bench waited to start again"); process.exit(stopped); }
   }
   const end = Date.now();
-  const entry = { at: new Date().toISOString(), machine: c.machine, kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (end - t0) / 1000, code, ...timesFields({ branch, snap, asked, t0, linkAt: pcLinkAt, slotAt: pcSlotAt, quietAt: pcQuietAt, quietEnd: pcQuietEnd, end }), ...(o.timing ? { timing: o.timing } : {}), ...(later ? { later } : {}) };
+  const entry = { at: new Date().toISOString(), machine: c.machine, kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (end - t0) / 1000, code, ...timesFields({ branch, snap, asked, t0, linkAt: pcLinkAt, slotAt: pcSlotAt, quietAt: pcQuietAt, quietEnd: pcQuietEnd, end }), ...(c.machine === "pc" && Number.isFinite(pcFree) ? { freeGb: pcFree } : {}), ...(o.timing ? { timing: o.timing } : {}), ...(later ? { later } : {}) };
   if (finishCapture) {
     entry.card = card || null;
     if (outcome?.filesReturned || (c.machine === "laptop" && outcome?.ran)) {
-      try { summary += "; " + finishCapture(c.machine === "pc"); }
-      catch (e) {
+      try {
+        // over its limit is a warning on the record (T774); the exit code stays the command's own
+        const { words, warning } = finishCapture(c.machine === "pc");
+        summary += "; " + words;
+        if (warning) {
+          entry.warning = words;
+          console.error(`ringmaster heavy: ${warning}${code === 0 ? " The capture passed: don't run it again." : ""}`);
+        }
+      } catch (e) {
         console.error(`ringmaster heavy: ${e.message}`);
         entry.code = code = code || 1;
       }

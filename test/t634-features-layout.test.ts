@@ -99,7 +99,7 @@ describe("the edge", () => {
     const e = await draw(300, () => {});
     expect(e.getAttribute("role")).toBe("separator");
     expect(e.getAttribute("aria-orientation")).toBe("vertical");
-    expect(e.getAttribute("aria-label")).toBe("Knowledge and Ideas width");
+    expect(e.getAttribute("aria-label")).toBe("Ideas width");
     expect(e.tabIndex).toBe(0);
     expect([e.getAttribute("aria-valuenow"), e.getAttribute("aria-valuemin"), e.getAttribute("aria-valuemax")]).toEqual(["300", "220", "420"]);
   });

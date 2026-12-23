@@ -1,80 +1,58 @@
 /* The new shape's shell (T537): what the panes' frame needs beyond the board's classes. Spacing, colours and radii are
    levain tokens or board.css's --rm-*; nothing here is a new colour or duration. Some sizes are plain numbers, not
-   tokens: the panes' 480 px floor, the section head's row height, the title's 12 px type and line height, the badge
-   icon's 12 px, the focus ring's 2 px, the phone's 44 px rows and Pick up's pull into the row, and the 768 px break. */
+   tokens: the panes' 480 px floor, the badge icon's 12 px, the current card's 1.5 px edge, the phone's 44 px rows and Pick
+   up's pull into the row, and the 768 px break. */
 
 /* Idea view's panes share one height, measured in Shape.tsx (--rm-pane-h: the window less the bar, Your work and the
-   paddings, never under 480 px). The track grows past it when it holds more (the page then scrolls as one); the chat
-   keeps it, pinned under the bar, and scrolls inside itself (the exception to D242), and so does the Features list
-   (T648): its open section scrolls inside itself. */
+   paddings, never under 480 px). Each scrolls inside itself (the exception to D242): the list under its search box, the
+   chat over its composer, and "This idea" beside the chat (T866). */
 .rmb .rm-shell { --rm-pane-h: 480px; }
-.rmb .rm-shell .rm-pane > .column { min-height: var(--rm-pane-h); }
-.rmb .rm-shell .rm-pane[data-pane='chat'] { position: sticky; top: calc(var(--rm-bar) + var(--spacing-md)); }
-.rmb .rm-shell .rm-pane[data-pane='chat'] > .column { display: flex; flex-direction: column; height: var(--rm-pane-h); }
-.rmb .rm-shell .rm-pane[data-pane='chat'] > .column > :last-child { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.rmb .rm-shell .rm-pane > .column { display: flex; flex-direction: column; height: var(--rm-pane-h); }
+.rmb .rm-shell .rm-pane > .column > :last-child { flex: 1 1 0; min-height: 0; }
+.rmb .rm-shell .rm-pane[data-pane='chat'] > .column > :last-child { overflow-y: auto; overscroll-behavior: contain; }
+.rmb .rm-chat-row { display: flex; min-width: 0; height: var(--rm-pane-h); }
 
 /* ---- the Ideas list ---- */
-/* levain's Column spaces its body's children by gap-md and pads it by xs; the list is one child */
-/* one rhythm (T648): xs between the sections' heads, and xs from a head to its first row's title (the row's own
-   padding); one left edge: a head's label starts at the rows' titles (the body's xs, then the head's or the row's xs) */
-.rmb .rm-ideas { --rm-ideas-head: 1.75rem; display: flex; flex-direction: column; gap: var(--spacing-xs); min-width: 0; }
-.rmb .rm-ideas-head { flex: none; display: flex; align-items: center; justify-content: space-between; min-height: var(--rm-ideas-head); padding-left: var(--spacing-xs); padding-right: var(--spacing-2xs); }
-/* T648, the desktop: the list keeps the panes' height; the open section fills it (flex-grow 1, moved by Section's
-   motion) and its rows scroll in its body; a closed one is its head (flex-grow 0, held at the head's height), so the
-   closed ones' heads sit at the pane's bottom, under the open one. The phone's sections stack, the page scrolling */
-.rmb .rm-shell .rm-pane[data-pane='ideas'] > .column { display: flex; flex-direction: column; height: var(--rm-pane-h); }
-.rmb .rm-shell .rm-pane[data-pane='ideas'] > .column > :last-child { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+/* levain's Column pads its body by xs; the list is its one child: the search box, then the groups, which scroll under it
+   on the desktop (the phone's page scrolls) */
+.rmb .rm-ideas { display: flex; flex-direction: column; gap: var(--spacing-xs); min-width: 0; }
+.rmb .rm-shell .rm-pane[data-pane='ideas'] > .column > :last-child { display: flex; flex-direction: column; }
 .rmb .rm-shell .rm-ideas { flex: 1 1 0; min-height: 0; }
-.rmb .rm-shell .rm-ideas-section { display: flex; flex-direction: column; flex-basis: 0; flex-shrink: 1; min-height: var(--rm-ideas-head); }
-.rmb .rm-shell .rm-ideas-body { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.rmb .rm-shell .rm-ideas-section:not([data-open]) > .rm-ideas-body { overflow: hidden; }
-.rmb .rm-ideas-rows { display: flex; flex-direction: column; gap: var(--spacing-3xs); margin: 0; padding: 0; list-style: none; }
-/* a row: the title (the button, stretched over the row), then its line; its height is steady: two lines of title at
-   most, one line under */
-.rmb .rm-idea { position: relative; display: flex; flex-direction: column; gap: var(--spacing-3xs); min-width: 0; padding: var(--spacing-xs); border-radius: var(--radius-lg, 0.5rem); isolation: isolate; }
-@media (hover: hover) { .rmb .rm-idea:hover:not(:has(.rm-idea-surface)) { background-color: var(--rm-hover); } }
-/* the current idea's row: the card's surface and edge, sliding from row to row (Shape's `shift`) */
-.rmb .rm-idea-surface { position: absolute; inset: 0; border-radius: inherit; background-color: var(--rm-card); box-shadow: var(--rm-edge); }
-.rmb .rm-idea-title {
-  position: static; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
-  margin: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; overflow-wrap: anywhere;
-  font: inherit; font-size: 0.75rem; /* 12: the bar tabs' size (the brief) */ line-height: 1.4; font-weight: 600; color: var(--color-text-default);
-}
-.rmb .rm-idea-title::after { content: ''; position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
-.rmb .rm-idea-title:focus-visible { outline: none; }
-.rmb .rm-idea-title:focus-visible::after { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
-.rmb .rm-idea > * { position: relative; }
-.rmb .rm-idea > .rm-idea-surface { position: absolute; z-index: -1; }
-.rmb .rm-idea > .rm-idea-top { position: static; }
-/* Parked and Done: the title in medium weight, muted */
-.rmb .rm-idea:not([data-state='active']) .rm-idea-title { font-weight: 500; color: var(--color-text-muted); }
-.rmb .rm-idea .meta { align-items: center; min-width: 0; }
-.rmb .rm-idea-n { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
-.rmb .rm-idea-badge { display: inline-flex; align-items: center; gap: var(--spacing-3xs); min-width: 0; }
-/* the pill's hairline is lost on the pane's grey in the light theme (it is drawn for a card's white): the next edge up */
-.rmb .rm-idea .meta .ver.rm-idea-badge { border-color: var(--color-border-default); }
-.rmb .rm-idea-badge > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* a Parked or Done row: the number beside the title; the reason and its doc on two lines at most */
-.rmb .rm-idea-top > .rm-idea-title { flex: 1 1 auto; min-width: 0; }
-.rmb .rm-idea-top { display: flex; align-items: baseline; gap: var(--spacing-xs); min-width: 0; position: static; }
-.rmb .rm-idea-top > .rm-idea-n { font-size: var(--rm-2xs); }
-/* T633: the unread dot, on the title's first line (12 px at 1.4: a 17 px line, the 14 px glyph centred in it) */
-.rmb .rm-idea-top > .rm-idea-unread { flex: none; align-self: flex-start; display: inline-flex; height: 1.05rem; align-items: center; margin-right: calc(var(--spacing-3xs) - var(--spacing-xs)); }
-.rmb .rm-idea .meta > .rm-idea-quiet { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
-.rmb .rm-idea-quiet { color: var(--color-text-muted); }
+.rmb .rm-ideas-search { flex: none; }
+.rmb .rm-ideas-groups { display: flex; flex-direction: column; gap: var(--spacing-sm); min-width: 0; }
+.rmb .rm-shell .rm-ideas-groups { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.rmb .rm-ideas-group { display: flex; flex-direction: column; gap: var(--spacing-2xs); min-width: 0; }
+.rmb .rm-ideas-rows { display: flex; flex-direction: column; gap: var(--spacing-2xs); margin: 0; padding: 0; list-style: none; }
+.rmb .rm-ideas-note { margin: 0; padding-inline: var(--spacing-xs); color: var(--color-text-muted); overflow-wrap: anywhere; }
+/* empty, it takes no gap but stays in the page: a screen reader only speaks a status line that was there before its words */
+.rmb .rm-ideas-note:empty { position: absolute; }
+/* a card: levain's StatusCard with the board's surface and edge; the focus ring stays levain's. The idea in view's has
+   the stronger edge (levain's card has no current state, GAPS.md) */
+.rmb .rm-idea { min-width: 0; }
+.rmb .rm-idea-card { background-color: var(--rm-card); }
+.rmb .rm-idea-card:not(:has([data-opens]:focus-visible)) { box-shadow: var(--rm-edge); }
+.rmb .rm-idea[aria-current] .rm-idea-card { background-color: var(--rm-card-target); }
+.rmb .rm-idea[aria-current] .rm-idea-card:not(:has([data-opens]:focus-visible)) { box-shadow: inset 0 0 0 1.5px var(--color-text-muted); }
+@media (hover: hover) { .rmb .rm-idea-card:hover { background-image: linear-gradient(var(--rm-hover), var(--rm-hover)); } }
+.rmb .rm-idea-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+/* Parked and done: the title muted */
+.rmb .rm-idea:not([data-state='active']) .rm-idea-title { color: var(--color-text-muted); }
+/* T633: the unread dot, on the title's first line */
+.rmb .rm-idea-unread { display: inline-flex; margin-right: var(--spacing-3xs); vertical-align: -0.125em; }
+.rmb .rm-idea-badge { display: flex; align-items: center; gap: var(--spacing-3xs); min-width: 0; margin: 0; color: var(--color-text-muted); }
+.rmb .rm-idea-badge > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* an idea that needs the designer: the board's amber, with the `you` glyph; never a filled pill */
 .rmb .rm-idea-badge[data-you] { color: var(--rm-amber); }
 .rmb .rm-idea-badge[data-you] .ic { flex: none; width: 0.75rem; height: 0.75rem; }
-/* Pick up: over the row's own button */
-.rmb .rm-idea-pick { position: relative; z-index: 2; flex: none; }
-/* a To do row's Start, Drop (and Pick up), and Drop's ask (T661) */
-.rmb .rm-idea-acts { position: relative; z-index: 2; flex: none; display: inline-flex; gap: var(--spacing-xs); }
+/* why it is parked or how it ended, and its doc: two lines at most, its whole words its tooltip */
+.rmb .rm-idea-quiet { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; min-width: 0; margin: 0; overflow: hidden; overflow-wrap: anywhere; color: var(--color-text-muted); }
+/* a card's own actions: Pick up; a To do note's Start and Drop, and Drop's ask (T661) */
 .rmb .rm-idea-danger { color: var(--color-error); }
 .rmb .rm-idea-more { padding: var(--spacing-3xs) var(--spacing-xs); }
-/* the phone: a row and Pick up are at least 44 px tall */
+/* the phone: a card and its actions are at least 44 px tall */
 @media (max-width: 767.98px) {
-  .rmb .rm-idea { min-height: 2.75rem; justify-content: center; }
-  .rmb .rm-idea-pick { display: inline-flex; align-items: center; min-height: 2.75rem; margin-block: -0.875rem; padding-inline: var(--spacing-xs); }
+  .rmb .rm-idea-pick { display: inline-flex; align-items: center; min-height: 2.75rem; margin-block: -0.5rem; padding-inline: var(--spacing-2xs); }
+  .rmb .rm-idea-pick:first-child { margin-left: calc(-1 * var(--spacing-2xs)); } /* its words start where the card's do */
   .rmb .rm-idea-more .archive-link { display: inline-flex; align-items: center; min-height: 2.75rem; }
 }
 
@@ -94,10 +72,6 @@
 .rmb .rm-switch .rm-flow-tabs [role='tab']:last-child::after { inset: -10px -20px -10px -1px; }
 /* a 320 px screen: square tabs, so both pairs fit on the line at their own text size */
 @media (max-width: 340px) { .rmb .rm-flow-tab { width: 24px; } }
-
-/* the list's name (T838) stays on one line at the list's least width, 220 px: it is 5 px too long there, taken from the gap
-   before New */
-.rmb [data-pane='ideas'] [data-column-head] h2 { white-space: nowrap; margin-right: -6px; }
 
 /* ---- the Features list's edge (T634, the desktop) ---- */
 /* levain has no splitter: a 12 px grab strip centred in the grid's gap, its 2 px line drawn on hover, focus and drag */

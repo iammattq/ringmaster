@@ -79,7 +79,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { ANSWERS, LEDGER, PROJECT as REPO, QUEUE, STATE, lookAt, lookRow, needProject, projectPaths, rel, tidyLooks } from "./paths.mjs";
+import { ANSWERS, LEDGER, PROJECT as REPO, QUEUE, STATE, lookAt, lookRow, needProject, projectPaths, rel, stateFor, tidyLooks } from "./paths.mjs";
 import { lookConcepts } from "./concepts.mjs";
 import { briefPath, imageCardOf } from "./image-card.mjs";
 import { formatEntry, isUnknown, lineage, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
@@ -88,6 +88,8 @@ import { KINDS } from "./done.mjs";
 import { AREAS, AREA_QUOTED } from "./metrics-events.mjs";
 import { previewOf, published } from "./previews.mjs";
 import { headOf } from "./merge-heads.mjs";
+import { marked } from "./memo.mjs";
+import { fileMark, refStamp } from "./ref-stamp.mjs";
 import { checkSecurityReview } from "./security-review.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { mainMergedIn } from "./notices.mjs";
@@ -336,6 +338,27 @@ export function gateFailures(queue = readJson(QUEUE, {}), { state = STATE, ...at
     else delete bad[id];
   }
   return bad;
+}
+
+const gates = marked();
+/**
+ * gateFailures for the project `p` (projectPaths), as the board and its notifier ask it every few seconds (T880): the last
+ * answer stands, a minute at most, until something it reads changes: the looks, their pictures, targets and pages, the answers and holds,
+ * or a ref (ref-stamp.mjs). Asked afresh each time when a look's branch has no file mark.
+ */
+export function gateFor(p, queue) {
+  const state = stateFor(p.name), seen = state + "/look-screenshots.json", at = { root: p.project, seen, state };
+  const looks = Array.isArray(queue.look) ? queue.look : [];
+  if (!looks.length) return {};
+  const refs = refStamp(p.project, looks.filter(l => l?.study !== true).map(l => l?.branch));
+  if (refs === null) return gateFailures(queue, at);
+  const files = looks.flatMap(l => [l?.screenshot, /^https?:/.test(l?.target ?? "") ? "" : l?.target]).filter(Boolean).map(f => absIn(p.project, String(f)));
+  let lost;
+  const key = JSON.stringify([looks, refs, looks.map(l => { const n = l?.study === true && l.link ? previewOf(l.link) : ""; return n ? !!published(n) : null; }),
+    [p.answers, seen, `${state}/held-merges.json`, `${state}/parked-answers.json`, ...files].map(fileMark)]);
+  // the branch is there (it has a mark), so "not found" is git failing to run: not kept
+  const bad = gates(p.project, key, () => { const b = gateFailures(queue, at); return Object.values(b).some(w => /^branch .* not found$/.test(w)) ? void (lost = b) : b; });
+  return { ...(bad ?? lost) };
 }
 
 /** Every look on the queue, sorted into those that pass and those that don't. */
