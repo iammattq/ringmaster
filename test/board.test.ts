@@ -1186,12 +1186,15 @@ describe("a brainstorm's conclusion (T406 step 2)", () => {
     expect(root()).toMatchObject({ closed: expect.any(String), archived: expect.any(String), conclusion: { text: "Frosted rim — on both [sizes]" } });
     // out of the open list, where archived brainstorms go, still there to open
     expect(r.json.state.questions.find((q: { id: string }) => q.id === "Q3")).toMatchObject({ closed: expect.any(String), archived: expect.any(String), answer: expect.anything() });
-    // closed stays closed: no second close, no unarchive, no response, no pick
+    // closed stays closed: no second close, no unarchive, no pick
     expect((await act({ kind: "brainstorm-close", id: "Q3", text: "again" })).json).toMatchObject({ ok: false, error: "Q3 is closed already" });
     expect((await act({ kind: "question-unarchive", id: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 is closed: its conclusion is in decided.md" });
-    expect((await act({ kind: "question", text: "one more", followUp: "Q3" })).json.ok).toBe(false);
     expect((await act({ kind: "brainstorm-pick", id: "Q3", from: "Q4" })).json).toMatchObject({ ok: false, error: "Q3 is closed already" });
     expect(ledger().match(/B-Q3/g)).toHaveLength(1);
+    // T4 is still open, so the idea is Active, and a response opens it again (T858)
+    expect((await act({ kind: "question", text: "one more", followUp: "Q3" })).json.ok).toBe(true);
+    expect(root().closed).toBeUndefined();
+    expect(root().archived).toBeUndefined();
   });
 
   it("a brainstorm with no cards closes under Brainstorms; one with a card being written, or archived, is refused", async () => {
@@ -2244,8 +2247,10 @@ describe("Make a task (T251)", () => {
     await state();
     expect(read(data("next.json"))).toHaveLength(2);
     expect((await act({ kind: "question", makeTask: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 is already task T4" });
-    // a response is closed once it's made into one
-    expect((await act({ kind: "question", text: "x", followUp: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 is already task T4" });
+    // its idea is still on the go, so it takes a response all the same (T858): the same thread, open again
+    expect((await act({ kind: "question", text: "x", followUp: "Q3" })).json.ok).toBe(true);
+    expect(read(data("questions.json"))[0]).toMatchObject({ id: "Q3", task: "T4", brainstorm: true });
+    expect(read(data("questions.json"))[0].archived).toBeUndefined();
   });
 
   it("one of each per question: an idea after the task (the question archived by it), and a task after the idea", async () => {

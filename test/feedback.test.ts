@@ -199,8 +199,6 @@ describe("the PM's guard: feedback-read", () => {
     expect(hook("Read", { file_path: repo + "/feedback/x.md" })).toBe("");
     expect(hook("Read", { file_path: dir + "/s/proj/a.json" })).toBe("");
     expect(hook("Bash", { command: "cat feedback/x.md" })).toBe("");
-    // the rule is the PM's
-    expect(hook("Read", { file_path: F() + "/R-1.json" }, {})).toBe("");
   });
 
   it("refuses a call the rule fails on: one that names the state folder, and any of a Gemini PM's", () => {

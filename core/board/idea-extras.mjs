@@ -1,0 +1,52 @@
+// What the designer keeps on an idea (T864): lines of its chat, saved word for word with a note of theirs, to find again.
+// They lie in the idea's mark in <data>/ideas.json, beside its park and pick-up (core/board/ideas.mjs), so they stay with
+// it whatever becomes of it:
+//   kept: [{ id, at, on, by: "you" | "answer", text, note? }]     `on` the turn (Q#), `by` whose words they are
+// Pure: a mark in, a mark (or a refusal) out. actions.mjs (idea-keep, idea-unkeep) reads and writes the file.
+
+export const KEPT_TEXT_MAX = 1000, KEPT_NOTE_MAX = 300, KEPT_MOST = 100;
+
+const flat = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+/** A message as the page shows it: a link's words, no bold, code or strike marks, no list, heading or quote marks. */
+const shown = (s) => s.replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, "$1").replace(/^[ \t]*(?:[-*+]|\d+[.)]|#{1,6}|>)[ \t]+/gm, "").replace(/\*+|`+|~~/g, "");
+/** `text`'s place in message `s`, as written or as shown, spacing aside: the message's own words there, or "". */
+function wordsIn(s, text) {
+  const want = text.replace(/\s+/g, "");
+  for (const from of [String(s ?? ""), shown(String(s ?? ""))]) {
+    const at = [...from.matchAll(/\S/g)].map(m => m.index), i = at.map(x => from[x]).join("").indexOf(want);
+    if (i >= 0) return flat(from.slice(at[i], at[i + want.length - 1] + 1));
+  }
+  return "";
+}
+
+const tooLong = (s) => `A kept line is at most ${KEPT_TEXT_MAX} characters (this one is ${s.length})`;
+
+/** An idea's kept lines, oldest first; [] when none are saved. */
+export const keptOf = (mark) => (Array.isArray(mark?.kept) ? mark.kept.filter(k => k?.id && k.text) : []);
+
+/** `mark` with one more kept line, `a` { on, text, note?, by? }, or { error }: `turns` are the idea's chat, each { id, text,
+ *  answer?: { text } }, and the words must stand in the one `on` names: in the designer's message or its answer, as `by` says ("you", "answer"), else in
+ *  either, the answer first. */
+export function keepLine(mark, turns, a, at = new Date().toISOString(), id = `k-${Math.random().toString(36).slice(2, 10)}`) {
+  const asked = flat(a.text), note = flat(a.note), kept = keptOf(mark);
+  if (!asked) return { error: "Pick the words to keep" };
+  if (asked.length > KEPT_TEXT_MAX) return { error: tooLong(asked) };
+  if (note.length > KEPT_NOTE_MAX) return { error: `A note is at most ${KEPT_NOTE_MAX} characters (this one is ${note.length})` };
+  const turn = turns.find(t => t.id === a.on);
+  if (!turn) return { error: `${a.on || "that message"} isn't in this idea's chat` };
+  // what is kept is the message's own words, never the caller's copy of them
+  const answered = a.by === "you" ? "" : wordsIn(turn.answer?.text, asked), text = answered || (a.by === "answer" ? "" : wordsIn(turn.text, asked)), by = answered ? "answer" : "you";
+  if (!text) return { error: `Those words aren't in ${a.on}` };
+  if (text.length > KEPT_TEXT_MAX) return { error: tooLong(text) };
+  if (kept.some(k => k.on === a.on && k.by === by && k.text === text)) return { error: "Kept already" };
+  if (kept.length >= KEPT_MOST) return { error: `An idea keeps at most ${KEPT_MOST} lines: remove one first` };
+  return { mark: { ...mark, kept: [...kept, { id, at, on: a.on, by, text, ...(note ? { note } : {}) }] } };
+}
+
+/** `mark` without kept line `id`, or { error }. The last one gone takes `kept` with it. */
+export function unkeepLine(mark, id) {
+  const kept = keptOf(mark), left = kept.filter(k => k.id !== id);
+  if (left.length === kept.length) return { error: "That line isn't kept" };
+  const { kept: _k, ...rest } = mark;
+  return { mark: left.length ? { ...rest, kept: left } : rest };
+}

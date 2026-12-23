@@ -45,7 +45,8 @@ describe("the board's text, one step down (T829)", () => {
     // the panel's ×: a glyph drawn as text, an icon, so it kept its size
     expect(off).toEqual([".flow-close 22px"]);
     const units = rules.filter(([rule]) => drawn(rule)).flatMap(([, body]) => [...body.matchAll(/font-size:(?:calc\()?([\d.]+)px(?: \+ ([\d.]+)px)?/g)].map(m => +m[1]! + +(m[2] ?? 0)));
-    const was = [20, 16, 15, 16, 7, 20, 15, 16, 7, 9, 16, 12, 13, 10, 5.5, 6];
+    // T878: the second 10 is "+3", the cards a short line has no lane for, the size of "+N more"
+    const was = [20, 16, 15, 16, 7, 20, 15, 16, 7, 9, 16, 12, 13, 10, 10, 5.5, 6];
     expect(units.map((v, i) => Math.abs(v / was[i]! - 7 / 8) < .012)).toEqual(was.map(() => true));
   });
   it("steps the offline page too, which the service worker writes with no stylesheet of the board's", () => {

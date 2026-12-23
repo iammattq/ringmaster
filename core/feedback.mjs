@@ -12,8 +12,9 @@
 //     refs: [{ kind, value, exists, where?, field }],    each card, command, file and commit it names, looked up
 //     sorted?, sort? }                                   the categoriser's result and its run (feedback-sort.mjs)
 //
-// The words are another agent's, so they are data. Nothing here prints them, and the PM's guard refuses reads of the
-// folder (tool-guard.mjs, feedback-read). Only the designer releases a held report; the reporter is told "held", not why.
+// The words are another agent's, so they are data. Nothing here prints them, and the guard refuses the PM's and members'
+// reads of the folder (tool-guard.mjs, feedback-read). Only the designer releases a held report; the reporter is told
+// "held", not why.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";

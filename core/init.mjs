@@ -38,7 +38,8 @@ const config = JSON.parse(fs.readFileSync(path.join(project, ".ringmaster/config
 const data = config.dataDir || ".ringmaster";
 if (path.normalize(data) === ".ringmaster") {
   add(".ringmaster/.gitignore", ["# volatile: the board writes these all day (D211)", "decisions.json", "decisions-answers.json", "decisions-answer-images.json", "team-status.json",
-    "todo.json", "next.json", "taken.json", "board-ids.json", "watch.json", "bell.jsonl", "questions.json", "question-answers.json", "inbox/", ""].join("\n"));
+    "todo.json", "next.json", "taken.json", "board-ids.json", "watch.json", "bell.jsonl", "questions.json", "question-answers.json", "rule-changes.json", "knowledge-check.json",
+    "# the words of an idea's chat (T864): its summary, and the lines kept from it", "ideas.json", "idea-summaries.json", "inbox/", ""].join("\n"));
 }
 const { writeLedger } = await import("./ledger.mjs");
 const ledger = path.join(project, data, "decided.md");

@@ -121,7 +121,7 @@ export const HARNESS = trim(process.env.RINGMASTER_HARNESS || os.homedir() + "/.
  *  import: a process may set it later (the board's tests do). */
 const stateRoot = () => trim(process.env.RINGMASTER_STATE_ROOT || os.homedir() + "/.local/state/ringmaster");
 /** The feedback intake (T817, core/feedback.mjs): every project's reports about Ringmaster, R-<n>.json, outside every
- *  repo. Raw text: read by code and the designer only (tool-guard.mjs refuses the PM, rule feedback-read). */
+ *  repo. Raw text: read by code and the designer only (tool-guard.mjs refuses the PM and members, rule feedback-read). */
 export const FEEDBACK = stateRoot() + "/feedback";
 export const STATE = trim(process.env.RINGMASTER_STATE || `${os.homedir()}/.local/state/ringmaster/${NAME || "_"}`);
 /** A project's state folder by its name: this process's own project's is STATE (RINGMASTER_STATE may move it). */

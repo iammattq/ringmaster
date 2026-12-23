@@ -34,7 +34,7 @@
 // decisions-answer-images.json, beside its words: the ledger line names them after a " · " ("· Images: <absolute paths>"),
 // so a brief's Settled points at them, and a look's Good with images isn't bare, so it gets its line too. They leave that
 // file with the answer. An answer from before T396 (T382: a Needs work's last line "Images: <paths>") reads the same.
-import { ANSWERS, ANSWER_IMAGES, DATA, LEDGER, QUEUE, STATE, needProject, rel, tidyLooks } from "./paths.mjs";
+import { ANSWERS, ANSWER_IMAGES, DATA, LEDGER, PROJECT, QUEUE, STATE, needProject, projectPaths, rel, tidyLooks } from "./paths.mjs";
 import { bucketOf, record, recText, supersede } from "./ledger.mjs";
 import { keep, stampOf } from "./merge-heads.mjs";
 import { approves, lookApproves } from "./stack.mjs";
@@ -46,6 +46,7 @@ import { append } from "./metrics-events.mjs";
 import { givenAt } from "./doorbell-check.mjs";
 import { isMain, localIso, readJson, writeJson } from "./queue-lib.mjs";
 import { codesOf, readHeld } from "./suite.mjs";
+import { answerWarning } from "./knowledge-docs.mjs";
 
 /** The parked answers (T286): { id: { text, why, at, raised? } }. */
 const PARKED = `${STATE}/parked-answers.json`;
@@ -275,5 +276,11 @@ function clear(id, { typed, expected, featureArg, landed = false, other = false,
     };
   });
   say(kind === "decide" || noted ? `${id} recorded in ${rel(LEDGER)} and cleared` : `${id} cleared`);
+  // T865: a decide that carries a Knowledge rule's new wording, cleared on an answer that doesn't approve it
+  if (item.rule) {
+    let warning;
+    try { warning = answerWarning(projectPaths(PROJECT), id); } catch (e) { warning = `rules: warning: ${id}'s rule wasn't checked: ${e.message}`; }
+    if (warning) say(warning);
+  }
   if (closed.length) say(`${id} answered ${closed.join(", ")}: marked superseded by ${id}`);
 }

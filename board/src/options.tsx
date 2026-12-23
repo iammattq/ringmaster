@@ -10,10 +10,12 @@
 // An option that says its action (T646: "Task: …", "Study: …", "Idea: …") is that action: picked, it presses the thread's
 // own Make of its kind with the option, so the card is written from its words in one press; its row carries the action's
 // label and icon, then "Writing the task…" and "Made into task T12", never pressable twice.
+// One that says what becomes of its idea (T858: "Park: …", "Drop: …", "Decided: …") does that, with its words as the reason
+// or the conclusion, and then reads "Parked", "Dropped" or "Decided".
 import { Button, Tag } from '@levain/ui-react';
-import { FlaskConical, Lightbulb, ListPlus, Reply } from 'lucide-react';
+import { CircleCheck, CirclePause, CircleX, FlaskConical, Lightbulb, ListPlus, Reply } from 'lucide-react';
 import { recOption } from '../../core/board/rec.mjs';
-import { actionOf, letterOf, parseOptions } from '../../core/board/options.mjs';
+import { actionOf, letterOf, parseOptions, settles } from '../../core/board/options.mjs';
 import type { OptionPick } from '../../core/types';
 import { kindWord } from './ly1/pageTitle';
 
@@ -28,22 +30,29 @@ export const asksToMakeTask = (text: string) =>
   /^\s*(?:please\s+)?make\s+(?:the|a|it\s+(?:into\s+)?a)\s+task(?:\s+now)?(?:\s+for\s+(?:[\w'’-]+\s+){0,4}?[\w'’-]+)?(?:\s+now)?(?:\s*,\s*with\s+[^,:;]{1,80}?)?\s*[.!]?\s*$/i.test(text);
 /** What an option can make when picked (T646): a task, a study, or an idea saved for later. */
 export type MakeKind = 'task' | 'study' | 'idea';
+/** What an option can do to its idea when picked (T858). */
+export type SettleKind = 'park' | 'drop' | 'decided';
+export type ActKind = MakeKind | SettleKind;
 /** The thread's Makes, for a live answer's action options (T429, T646): each kind's handler is the thread's own Make of
  *  that kind (its button's), given the option picked (none for an old "Make the task" option: the card is written from the
  *  answer); `busy` the kinds being written now (a brainstorm writes one thing at a time, so all of them while any is). */
-export type OptionActs = { make: Partial<Record<MakeKind, (option?: string) => void>>; writing?: MakeKind
+export type OptionActs = { make: Partial<Record<ActKind, (option?: string) => void>>; writing?: MakeKind
   /** one thing at a time (a brainstorm): while anything is written, every kind waits */ one?: boolean };
 /** What a picked option says it does, by kind: the verb on its row, the noun once made. */
-export const ACT_VERB: Record<MakeKind, string> = { task: 'Make a task', study: 'Make a study', idea: 'Save for later' };
-const ACT_NOUN: Record<MakeKind, string> = { task: 'Task', study: 'Study', idea: 'Idea' };
-const ACT_ICON = { task: ListPlus, study: FlaskConical, idea: Lightbulb } as const;
+export const ACT_VERB: Record<ActKind, string> = { task: 'Make a task', study: 'Make a study', idea: 'Save for later', park: 'Park it', drop: 'Drop it', decided: 'Mark it decided' };
+const ACT_NOUN: Record<ActKind, string> = { task: 'Task', study: 'Study', idea: 'Idea', park: 'Park', drop: 'Drop', decided: 'Decided' };
+/** What a used one says (T858). */
+const SETTLED: Record<SettleKind, string> = { park: 'Parked', drop: 'Dropped', decided: 'Decided' };
+const ACT_ICON = { task: ListPlus, study: FlaskConical, idea: Lightbulb, park: CirclePause, drop: CircleX, decided: CircleCheck } as const;
+const isSettle = (k: ActKind | null): k is SettleKind => settles(k);
 /** An option's action and the words it shows (T646): a "Task:", "Study:" or "Idea:" option is that kind, shown without its
  *  prefix (the label says it); an old "Make the task" option (T429) is a task with no picked words; else a reply. */
-/** Whether an option of kind `k` waits on what's being written: its own kind, or anything in a brainstorm. */
-const waits = (acts: OptionActs | undefined, k: MakeKind) => !!acts?.writing && (!!acts.one || acts.writing === k);
+/** Whether an option of kind `k` waits on what's being written: its own kind, or anything in a brainstorm. Park and Drop
+ *  never wait; Decided does, whatever is being written (the server closes no idea with a card on its way, T858). */
+const waits = (acts: OptionActs | undefined, k: ActKind) => !!acts?.writing && k !== 'park' && k !== 'drop' && (!!acts.one || k === 'decided' || acts.writing === k);
 /** The option's pick that made (or is making) its card (T646), if any. */
 const pickOf_ = (picks: OptionPick[] | undefined, o: string) => picks?.find(p => p.option === o);
-export function optionAct(o: string): { kind: MakeKind | null; words: string; option?: string } {
+export function optionAct(o: string): { kind: ActKind | null; words: string; option?: string } {
   const a = actionOf(o);
   if (a.kind) return { kind: a.kind, words: a.words, option: o };
   return { kind: asksToMakeTask(o) ? 'task' : null, words: o };
@@ -79,7 +88,8 @@ export function OptionList({ options, rec, picked, onPick, label = 'Options', re
         // the action's cue: shown for a pressable one, a picked one, and a prefixed one read only
         const cue = kind && (handler || pick || act.option) ? kind : null;
         const off = !!handler && waits(acts, kind!);
-        const on = o === picked || !!pick?.card, isRec = o === named, makes = !!handler, lit = on || makes || !!pick;
+        const did = pick && isSettle(kind) ? SETTLED[kind] : undefined;
+        const on = o === picked || !!pick?.card || !!did, isRec = o === named, makes = !!handler, lit = on || makes || !!pick;
         const Icon = cue ? ACT_ICON[cue] : null;
         const inner = (
           <>
@@ -89,7 +99,7 @@ export function OptionList({ options, rec, picked, onPick, label = 'Options', re
               {/* the cue (T429, T646): what pressing does, said before the words; muted on a list that's read only */}
               {cue && Icon && <span className={'type-label-compact inline-flex items-center gap-3xs font-medium ' + (handler || pick ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-muted)]')} data-option-makes={cue} data-option-makes-task={cue === 'task' || undefined}>
                 <Icon aria-hidden size={14} strokeWidth={2} className="shrink-0" />
-                {pick?.card ? `Made into ${kindWord(cue)} ${pick.card}` : pick?.writing ? `Writing the ${kindWord(cue)}…` : off ? `Writing the ${kindWord(acts!.writing!)}…` : handler ? ACT_VERB[cue] : ACT_NOUN[cue]}
+                {did ?? (isSettle(cue) ? (off ? `Writing the ${kindWord(acts!.writing!)}…` : handler ? ACT_VERB[cue] : ACT_NOUN[cue]) : pick?.card ? `Made into ${kindWord(cue)} ${pick.card}` : pick?.writing ? `Writing the ${kindWord(cue)}…` : off ? `Writing the ${kindWord(acts!.writing!)}…` : handler ? ACT_VERB[cue] : ACT_NOUN[cue])}
               </span>}
               <span className="type-body-sm text-[var(--color-text-default)] [overflow-wrap:anywhere]">{act.option ? act.words : o}</span>
               {isRec && <Tag size="sm" variant="muted">Recommended</Tag>}
@@ -100,7 +110,7 @@ export function OptionList({ options, rec, picked, onPick, label = 'Options', re
           + (lit ? 'border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]'
             : reply ? 'border-dashed border-[var(--color-border-emphasis)] bg-transparent' : 'border-[var(--color-border-default)] bg-[var(--color-surface-elevated)]');
         return (
-          <li key={o} data-option-row={letterOf(i)} data-rec={isRec || undefined} data-picked={on || undefined} data-makes-task={(makes && kind === 'task') || undefined} data-makes={handler ? kind : undefined} data-pick={pick ? (pick.card ?? 'writing') : undefined}>
+          <li key={o} data-option-row={letterOf(i)} data-rec={isRec || undefined} data-picked={on || undefined} data-makes-task={(makes && kind === 'task') || undefined} data-makes={handler ? kind : undefined} data-pick={pick ? (did ? kind : pick.card ?? 'writing') : undefined}>
             {makes
               ? <button type="button" className={box + ' cursor-pointer hover:bg-[var(--color-state-hover)] disabled:cursor-default disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]'} aria-label={`${ACT_VERB[kind!]} (option ${letterOf(i)}): ${act.words}`} disabled={off} onClick={() => handler!(act.option)}>{inner}</button>
               : onPick && !pick

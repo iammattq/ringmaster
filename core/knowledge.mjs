@@ -258,7 +258,7 @@ const trailer = (p) => (p.config?.commitTrailer ? `\n\n${p.config.commitTrailer}
  *  the project's main through `ringmaster commit` (as briefs are). Returns the commit, or "" with nothing to commit; a
  *  file the project's repo ignores is never committed (pm-commit.sh's update-index would add it all the same, and it
  *  would be pushed and released). */
-function commitPrivate(p, file, msg, deps) {
+export function commitPrivate(p, file, msg, deps = {}) {
   const files = [file].flat();
   const top = tryGit(p.data, "rev-parse", "--show-toplevel");
   if (!top) return "";

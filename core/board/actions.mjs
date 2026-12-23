@@ -9,7 +9,7 @@ import { localIso, readJson, runKey, writeJson } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
 import { actionOf, workerOf } from "./options.mjs";
 import { categoryNamed, guessCategory, readCategories } from "../categories.mjs";
-import { addFollowUp, addMake, addQuestion, addSummary, questionsFor, brainstormClose, brainstormPick, byId, raiseJobLimit, saveConceptDraft, startReview, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionRead, questionUnarchive } from "./questions.mjs";
+import { addFollowUp, addMake, addQuestion, addSummary, questionsFor, brainstormClose, closeIdea, markSettled, settleOption, brainstormPick, byId, raiseJobLimit, saveConceptDraft, startReview, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionRead, questionUnarchive, rootId } from "./questions.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { openAsks } from "../open-asks.mjs";
@@ -23,11 +23,13 @@ import { completedFor, gitFor } from "./completed.mjs";
 import { recordWithdrawal, withdraw } from "../withdraw.mjs";
 import { askerOn, attachmentLines, dropSession, startAsker } from "../asker.mjs";
 import { ideasOf, isAsked, parkRefusal } from "./ideas.mjs";
+import { keepLine, unkeepLine } from "./idea-extras.mjs";
+import { summaryOf, summaryText } from "../idea-summary.mjs";
 import { doneWord } from "./park-rule.mjs";
 import { CARD_ID, MAX_MESSAGE, cardJob, onBoard, send } from "../card-chat.mjs";
 import { sendNote, stopMember, wakeNotes } from "../card-note.mjs";
 import { archiveStudy, noteOf, previewUrl, studyDecided, studyRound } from "../previews.mjs";
-import { studiesOf } from "./state.mjs";
+import { readState, studiesOf } from "./state.mjs";
 import { cardCode } from "./progress.mjs";
 import { cardCode as ledgerCardCode, featureOf, record } from "../ledger.mjs";
 import crypto from "node:crypto";
@@ -170,7 +172,13 @@ export const ideasFile = (p) => path.join(p.data, "ideas.json");
 const marksOf = (p) => { const m = readJson(ideasFile(p), {}); return m && typeof m === "object" && !Array.isArray(m) ? m : {}; };
 /** Whether To do note `id` is an idea (T549): one no Brainstorm or study made. A note a Brainstorm made is that idea's
  *  card, and one a study names as its card is the study's (T552: read with the studies, as the board's state is). */
-const noteIsIdea = (p, id, marks) => !(id in ideasOf({ questions: questionsFor(p), todo: list(p.todo), next: list(p.next), taken: list(p.taken), ...studiesOf(p), marks }).cardIdea);
+const noteIsIdea = (p, id, marks) => !(id in ideasNow(p, marks).cardIdea);
+const ideasNow = (p, marks) => ideasOf({ questions: questionsFor(p), todo: list(p.todo), next: list(p.next), taken: list(p.taken), ...studiesOf(p), marks });
+/** Idea `id` as the board shows it now: read as the board's own state is (progress, merges and releases too), so a card
+ *  that landed while still in taken.json never leaves its idea looking open here and Done there. */
+const ideaState = (p, id) => (readState(p.project, { readOnly: true }).ideas ?? []).find(i => i.id === id);
+/** Whether an idea's chat takes a message (T858): it's Active or Parked, or Done only by its cards (T632). */
+const ideaTalks = (p, id) => { const i = ideaState(p, id); return !!i && (i.state !== "done" || !!i.cardsDone); };
 /** A park or drop reason: one line, at most this long. */
 export const IDEA_REASON_MAX = 200;
 /** The queued cards of Brainstorm `id` (next.json): those it or its thread made (`tasks`, `ideas`, `studies`), or that
@@ -180,13 +188,19 @@ function queuedOf(p, id) {
   const ids = new Set(thread.map(q => q.id)), made = new Set(thread.flatMap(q => [...(q.ideas ?? []), ...(q.tasks ?? []), ...(q.studies ?? []), q.idea, q.task, q.study].filter(Boolean)));
   return list(p.next).filter(t => t.id && (made.has(t.id) || ids.has(t.question)));
 }
-/** What a picked-up Brainstorm's fresh session starts from (T535): its concept and its conclusion, never the chat. */
-function seedOf(root, mark) {
+/** Why an idea was put aside, from its mark: "parked: <reason>", "dropped: <reason>" or "". */
+const asideOf = (mark) => (mark?.parked ? `parked: ${mark.parked.reason}` : mark?.dropped ? `dropped: ${mark.dropped.reason}` : "");
+/** What a picked-up Brainstorm's fresh session starts from (T535): its summary (T864) when it has one, its concept and
+ *  its conclusion, never the chat. A summary written before the last messages (picked up within its half hour, or its
+ *  run failed) comes with the designer's words since, so a changed mind isn't lost. */
+function seedOf(p, root, mark, summary = null) {
   const concept = (root.concepts ?? []).findLast(c => c.draft?.text)?.draft.text;
-  const why = mark?.parked?.reason ?? mark?.dropped?.reason;
+  const why = asideOf(mark), later = summary ? saidIn(p, root.id).filter(q => q.at > summary.upTo) : [];
   return [
-    `The designer picked the idea ${root.id} up again${why ? ` (it was ${mark?.dropped ? "dropped" : "parked"}: ${why})` : ""}. This is a fresh session: you have none of the earlier chat, only what is below.`,
+    `The designer picked the idea ${root.id} up again${why ? ` (it was ${why})` : ""}. This is a fresh session: you have none of the earlier chat, only what is below.`,
     `The idea: ${root.text}`,
+    ...(summary ? [summaryText(summary)] : []),
+    ...(later.length ? [`What the designer said after that summary was written, in their own words (your answers aren't here). Where it differs from the summary, it holds; ask when one isn't clear without its answer:\n\n${later.map(q => `${q.id}: ${wordsOf(p, q)}`).join("\n\n")}`] : []),
     concept ? `Its concept, as last written:\n\n${concept}` : "No concept was written for it.",
     root.conclusion?.text ? `Its conclusion: ${root.conclusion.text}` : "It has no conclusion yet.",
   ].join("\n\n");
@@ -194,19 +208,39 @@ function seedOf(root, mark) {
 /** A turn's job on Brainstorm `rootId`'s thread, seeded when the idea was picked up (T535): a fresh session is sent the
  *  seed, the turns since and `last` (this turn's ask), never the chat before the pick-up (`whole`, what any other fresh
  *  session gets); `since` (the pick-up's time) has the asker start fresh over a session older than it, one that a turn
- *  still running at the pick-up put back. */
-function seededJob(p, root, last, whole, skip) {
+ *  still running at the pick-up put back. A message (`message`) on an idea never picked up starts from its summary (T864)
+ *  once it has one, with the turns the summary doesn't cover, in place of the whole chat; a job that writes from the
+ *  thread (a Make, Summarize to doc) is always sent it whole. */
+function seededJob(p, root, last, whole, skip, { message = false } = {}) {
   const rootId = root.id;
-  const seed = marksOf(p)[rootId]?.seed;
-  const context = seed?.text ? { full: seededThread(p, rootId, seed, last, skip), since: seed.at } : { full: whole };
+  const mark = marksOf(p)[rootId], seed = mark?.seed, summary = message ? summaryOf(p, rootId) : null;
+  const context = seed?.text ? { full: seededThread(p, rootId, seed, last, skip), since: seed.at } : { full: summary ? summedThread(p, root, mark, summary, last, skip) : whole };
   return root.featurePick ? { ...context, featurePick: root.featurePick } : context;
 }
 /** A fresh session's prompt on a picked-up idea: its seed, the turns since the pick-up, then `last` (this turn's ask). */
 function seededThread(p, rootId, seed, last, skip) {
+  return [seed.text, ...turnsSaid(p, list(p.questions).filter(q => q.followUp === rootId && q.id !== skip && q.at > seed.at)), last].join("\n\n");
+}
+/** What the designer said in idea `id`'s chat, its first message and each one after, without its Makes. */
+const saidIn = (p, id) => list(p.questions).filter(q => q.id === id || (q.followUp === id && !q.makeIdea && !q.makeTask && !q.makeStudy && !q.makeConcept));
+/** A message's words, with its attachments' paths. */
+const wordsOf = (p, q) => `${q.text}${q.images?.length ? attachmentLines(q.images.map(i => path.join(p.data, i))) : ""}`;
+/** Turns as a fresh session reads them: the designer's words, their attachments, and the answer. */
+function turnsSaid(p, turns) {
   const answers = readJson(p.questionAnswers, {});
-  const since = list(p.questions).filter(q => q.followUp === rootId && q.id !== skip && q.at > seed.at)
-    .map(q => `The designer: ${q.text}${q.images?.length ? attachmentLines(q.images.map(i => path.join(p.data, i))) : ""}${answers[q.id]?.text ? `\n\nYou answered: ${answers[q.id].text}` : ""}`);
-  return [seed.text, ...since, last].join("\n\n");
+  return turns.map(q => `The designer: ${wordsOf(p, q)}${answers[q.id]?.text ? `\n\nYou answered: ${answers[q.id].text}` : ""}`);
+}
+/** A fresh session's prompt on an idea with a summary (T864): the summary, why it is put aside if it is, the turns since
+ *  what the summary covers (always the last one, which this turn answers to), then `last`. The summary's run saw no
+ *  attachment, so those of the turns it covers are named with their message. */
+function summedThread(p, root, mark, summary, last, skip) {
+  const turns = saidIn(p, root.id).filter(q => q.id !== skip);
+  const since = turns.filter((q, i) => q.at > summary.upTo || i === turns.length - 1), why = asideOf(mark);
+  const attached = turns.filter(q => q.images?.length && !since.includes(q));
+  // the Fable reviews that came back: the summary is of the chat alone
+  const answers = readJson(p.questionAnswers, {}), reviews = (root.reviews ?? []).filter(r => answers[r.id]?.text && !answers[r.id].failed).map(r => `An earlier Fable review (${answers[r.id].at}):\n${answers[r.id].text}`);
+  return [`This is a fresh session on the idea ${root.id}: you have none of the earlier chat, only what is below.${why ? ` The idea is ${why}.` : ""}`,
+    `The idea: ${root.text}`, summaryText(summary), ...(attached.length ? [`Attached earlier, not read for the summary:\n\n${attached.map(q => `With ${q.id}: ${wordsOf(p, q)}`).join("\n\n")}`] : []), ...reviews, `Its last turns:`, ...turnsSaid(p, since), last].join("\n\n");
 }
 /** `<id>, the designer asks: <text>`: a new thread's first prompt for the asker. */
 const asks = (q) => `${q.id}, the designer ${q.brainstorm ? "starts a brainstorm" : "asks"}: ${q.text}`;
@@ -766,6 +800,51 @@ function saveAnswers(root, p, a, designer, reached) {
   }
 }
 
+/** Parks or drops an idea (`a`: the idea-park action; the case's note says what each does). `option` (T858): it comes from
+ *  an answer's option, whose reason the designer read whole before pressing, so the typed box's length doesn't hold; and a
+ *  dropped idea that an open card made Active again is settled anew. Returns "" or why it couldn't be. */
+function parkIdea(p, ids, a, option = false) {
+  const id = String(a.id ?? ""), how = a.how === "no" ? "no" : a.how === "later" ? "later" : "";
+  if (!how) return "Park it for later, or say no";
+  const reason = String(a.reason ?? "").replace(/\s+/g, " ").trim();
+  if (!reason) return how === "no" ? "Say why it's dropped, in a line" : "Say why it's parked, in a line";
+  if (!option && reason.length > IDEA_REASON_MAX) return `A reason is one line of at most ${IDEA_REASON_MAX} characters (this one is ${reason.length})`;
+  const marks = marksOf(p), was = marks[id] ?? {};
+  // a Brainstorm, or a question the designer asked (T639)
+  const root = /^Q\d+$/.test(id) ? list(p.questions).find(q => q.id === id && ((q.brainstorm && !q.followUp && !q.dismissed) || isAsked(q))) : null;
+  // a note a Brainstorm made is that idea's card, not an idea (T549)
+  const note = !root && /^T\d+$/.test(id) && noteIsIdea(p, id, marks) ? list(p.todo).find(t => t.id === id) : null;
+  const study = !root && !note && id.startsWith("study:") ? Object.values(studiesOf(p)).flat().find(x => x.name === id.slice(6)) : null;
+  if (!root && !note && !study) return `no idea ${id} on this board`;
+  // one rule for all three (T549, parkRefusal; the page's apply.mjs reads the same): a parked idea can be dropped, not
+  // parked again; a note and an open study are parked by what they are; a Done one (a mark on it would never show, and
+  // Pick up couldn't lift it) takes neither
+  const done = root ? doneWord(root) : study ? (study.decided ? "decided" : study.archived ? "archived" : "") : "";
+  // a study decided as a drop is dropped, as the page reads it (ideasOf's `dropped`): one wording on both sides (T552)
+  const refused = parkRefusal({ id, dropped: (!!was.dropped && !(option && ideaState(p, id)?.state === "active")) || study?.decided?.how === "drop", parked: !!was.parked || (!root && !done), done }, how);
+  if (refused) return refused;
+  if (a.summarize === true) {
+    if (!root) return "Only a Brainstorm's idea can be summarized to a doc";
+    const r = addSummary(p, ids, id);
+    if (r.error) return r.error;
+    const line = { kind: "question", id: r.q.id, text: r.ring, makeConcept: r.q.makeConcept, ...ring(p, { images: r.root.images }) };
+    toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.short, r.ring, r.q.id), brainstorm: true });
+  }
+  const at = new Date().toISOString(), title = String((root ?? note)?.text ?? study?.title ?? id).split("\n")[0];
+  const queued = root ? queuedOf(p, id) : [];
+  if (queued.length) writeJson(p.next, list(p.next).filter(t => !queued.some(c => c.id === t.id)));
+  // dropping a parked idea lifts its park: parked would win over dropped (ideasOf). An earlier pick-up's `seed` stays
+  // until the next one: a Parked idea still takes messages (T858), and a fresh session never gets the chat before it
+  const { pickedUp: _p, parked: _k, dropped: _d, ...rest } = was;
+  const cards = [...(was.cards ?? []).filter(c => !queued.some(x => x.id === c.id)), ...queued.map(unhold)];
+  writeJson(ideasFile(p), { ...marks, [id]: { ...rest, [how === "no" ? "dropped" : "parked"]: { at, reason }, ...(cards.length ? { cards } : {}) } });
+  const left = queued.length ? ` Its queued ${queued.length === 1 ? "card" : "cards"} ${queued.map(c => c.id).join(", ")} left Queued and ${queued.length === 1 ? "stays" : "stay"} on the idea; don't start ${queued.length === 1 ? "it" : "them"}.` : "";
+  bell(p,
+    { kind: "idea", id, how, text: `The designer ${how === "no" ? "dropped" : "parked"} the idea ${id} (${title}): ${reason}.${left} Cards of it already in progress finish.`, ...(queued.length ? { cards: queued.map(c => c.id) } : {}) },
+    ...queued.map(c => ({ kind: "cancel", text: c.text, whose: "PM", id: c.id, project: path.resolve(p.project) })));
+  return "";
+}
+
 /** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. `designer`: the action came
  *  from the board page in the designer's browser (T566: the server saw its live socket's key); only then does a task
  *  carry a model, and an answer's bell line say `designer: true` (T763: the security check's named reviewer needs it). */
@@ -1088,12 +1167,17 @@ export function apply(root, a, { designer = false } = {}) {
       // Respond (T105): a follow-up in an answered question's thread; the PM is asked it with the thread before it,
       // or alone when the live PM is the session that answered and hasn't been compacted since (T281)
       if (responds) {
-        const r = addFollowUp(p, ids, String(a.followUp), text, undefined, { session: pmSession(p)?.sessionId, state: stateFor(p.name) }, im.images);
+        // a dropped idea takes none, though its thread was never closed (T858): its chat has no box, but the Ask dialog, a
+        // For you card or an old page can still ask
+        // (any turn of the thread may name it; one that left the board, Done over a day, is still dropped)
+        const on = byId(list(p.questions), String(a.followUp)), idea = on && rootId(on);
+        if (marksOf(p)[idea]?.dropped && !["active", "parked"].includes(ideaState(p, idea)?.state)) return `${idea} is dropped: it takes no messages`;
+        const r = addFollowUp(p, ids, String(a.followUp), text, undefined, { session: pmSession(p)?.sessionId, state: stateFor(p.name) }, im.images, (q) => ideaTalks(p, q.id));
         if (r.error) return r.error;
         // the thread's first images ride every turn, as before; the response's own after them
         const line = { kind: "question", id: r.q.id, text: r.ring, followUp: r.q.followUp, ...ring(p, { images: [...new Set([...(r.root.images ?? []), ...im.images])] }) };
         // a picked-up idea (T535): with no session kept, its fresh one starts from its concept and conclusion, not the thread
-        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.says, r.whole, r.q.id), images: line.images ?? [], brainstorm: !!r.root.brainstorm });
+        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.says, r.whole, r.q.id, { message: true }), images: line.images ?? [], brainstorm: !!r.root.brainstorm });
         return "";
       }
       const pick = a.featurePick === undefined ? undefined : newFeature(p, a.featurePick, designer);
@@ -1141,7 +1225,15 @@ export function apply(root, a, { designer = false } = {}) {
     // a brainstorm's conclusion (T406 step 2): the designer's own response marked as the pick, or Close with conclusion
     // (a decided.md line, B-<id>; the brainstorm leaves the open list). No bell
     case "brainstorm-pick": return brainstormPick(p, String(a.id ?? ""), String(a.from ?? ""));
-    case "brainstorm-close": return brainstormClose(p, String(a.id ?? ""), String(a.text ?? ""));
+    // decided while parked (a page from before the park): the park is lifted, as the option's Decided does (T858), or the
+    // idea would stay Parked over its conclusion and a message would reopen it
+    case "brainstorm-close": {
+      const id = String(a.id ?? ""), no = brainstormClose(p, id, String(a.text ?? "")), marks = marksOf(p);
+      if (no || !marks[id]?.parked) return no;
+      const { parked: _p, ...rest } = marks[id];
+      writeJson(ideasFile(p), { ...marks, [id]: rest });
+      return "";
+    }
     // Start a job → Fable review on an open brainstorm (T507): a background asker job on Fable with a spending cap, its
     // result a line in the thread; refused while one runs, without the asker, or past the Brainstorm's job limit. No bell
     case "brainstorm-review": {
@@ -1168,44 +1260,37 @@ export function apply(root, a, { designer = false } = {}) {
     // Park an idea (T535): Later → Parked, No → Done, dropped (Drop), each with its one-line reason. Its queued cards
     // leave Queued and stay on the idea (kept whole in the mark, offered back at Pick up); cards in progress finish.
     // `summarize`: a Brainstorm's Summarize to doc turn first (T508), on the session it still has. Rings the PM
-    case "idea-park": {
-      const id = String(a.id ?? ""), how = a.how === "no" ? "no" : a.how === "later" ? "later" : "";
-      if (!how) return "Park it for later, or say no";
-      const reason = String(a.reason ?? "").replace(/\s+/g, " ").trim();
-      if (!reason) return how === "no" ? "Say why it's dropped, in a line" : "Say why it's parked, in a line";
-      if (reason.length > IDEA_REASON_MAX) return `A reason is one line of at most ${IDEA_REASON_MAX} characters (this one is ${reason.length})`;
-      const marks = marksOf(p), was = marks[id] ?? {};
-      // a Brainstorm, or a question the designer asked (T639)
-      const root = /^Q\d+$/.test(id) ? list(p.questions).find(q => q.id === id && ((q.brainstorm && !q.followUp && !q.dismissed) || isAsked(q))) : null;
-      // a note a Brainstorm made is that idea's card, not an idea (T549)
-      const note = !root && /^T\d+$/.test(id) && noteIsIdea(p, id, marks) ? list(p.todo).find(t => t.id === id) : null;
-      const study = !root && !note && id.startsWith("study:") ? Object.values(studiesOf(p)).flat().find(x => x.name === id.slice(6)) : null;
-      if (!root && !note && !study) return `no idea ${id} on this board`;
-      // one rule for all three (T549, parkRefusal; the page's apply.mjs reads the same): a parked idea can be dropped, not
-      // parked again; a note and an open study are parked by what they are; a Done one (a mark on it would never show, and
-      // Pick up couldn't lift it) takes neither
-      const done = root ? doneWord(root) : study ? (study.decided ? "decided" : study.archived ? "archived" : "") : "";
-      // a study decided as a drop is dropped, as the page reads it (ideasOf's `dropped`): one wording on both sides (T552)
-      const refused = parkRefusal({ id, dropped: !!was.dropped || study?.decided?.how === "drop", parked: !!was.parked || (!root && !done), done }, how);
-      if (refused) return refused;
-      if (a.summarize === true) {
-        if (!root) return "Only a Brainstorm's idea can be summarized to a doc";
-        const r = addSummary(p, ids, id);
-        if (r.error) return r.error;
-        const line = { kind: "question", id: r.q.id, text: r.ring, makeConcept: r.q.makeConcept, ...ring(p, { images: r.root.images }) };
-        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.short, r.ring, r.q.id), brainstorm: true });
+    case "idea-park": return parkIdea(p, ids, a);
+    // An answer's option that parks, drops or decides its idea (T858, "Park: <reason>"): what the button does, with the
+    // option's words as the reason or the conclusion, once: used, it is marked on the thread and refused after
+    case "idea-option": {
+      const id = String(a.id ?? ""), o = settleOption(p, id, String(a.on ?? ""), String(a.option ?? ""));
+      if (o.error) return o.error;
+      const marks = marksOf(p), was = marks[id] ?? {}, at = new Date().toISOString();
+      if (o.kind === "decided") {
+        if (!o.root.brainstorm && !isAsked(o.root)) return `no idea ${id} on this board`;
+        const done = doneWord(o.root), stands = !!was.dropped && ideaState(p, id)?.state !== "active";
+        if (done || stands) return done ? `${id} is done already: it's ${done}` : `${id} is dropped already`;
+        const no = closeIdea(p, o.root, o.words, at);
+        if (no) return no;
+        // decided now: its park (or an old drop) is lifted, as parked would win over it (ideasOf); the cards that left
+        // Queued stay on the idea
+        if (was.parked || was.dropped) { const { parked: _k, dropped: _d, ...rest } = was; writeJson(ideasFile(p), { ...marks, [id]: rest }); }
+      } else {
+        const no = parkIdea(p, ids, { id, how: o.kind === "drop" ? "no" : "later", reason: o.words }, true);
+        if (no) return no;
       }
-      const at = new Date().toISOString(), title = String((root ?? note)?.text ?? study?.title ?? id).split("\n")[0];
-      const queued = root ? queuedOf(p, id) : [];
-      if (queued.length) writeJson(p.next, list(p.next).filter(t => !queued.some(c => c.id === t.id)));
-      // dropping a parked idea lifts its park: parked would win over dropped (ideasOf)
-      const { pickedUp: _p, seed: _s, parked: _k, ...rest } = was;
-      const cards = [...(was.cards ?? []).filter(c => !queued.some(x => x.id === c.id)), ...queued.map(unhold)];
-      writeJson(ideasFile(p), { ...marks, [id]: { ...rest, [how === "no" ? "dropped" : "parked"]: { at, reason }, ...(cards.length ? { cards } : {}) } });
-      const left = queued.length ? ` Its queued ${queued.length === 1 ? "card" : "cards"} ${queued.map(c => c.id).join(", ")} left Queued and ${queued.length === 1 ? "stays" : "stay"} on the idea; don't start ${queued.length === 1 ? "it" : "them"}.` : "";
-      bell(p,
-        { kind: "idea", id, how, text: `The designer ${how === "no" ? "dropped" : "parked"} the idea ${id} (${title}): ${reason}.${left} Cards of it already in progress finish.`, ...(queued.length ? { cards: queued.map(c => c.id) } : {}) },
-        ...queued.map(c => ({ kind: "cancel", text: c.text, whose: "PM", id: c.id, project: path.resolve(p.project) })));
+      markSettled(p, id, o, at);
+      return "";
+    }
+    // Keep a line of an idea's chat, or take one off (T864): on the idea's mark, whatever its state; no bell, no job
+    case "idea-keep": case "idea-unkeep": {
+      const id = String(a.id ?? ""), marks = marksOf(p), root = /^Q\d+$/.test(id) ? questionsFor(p).find(q => q.id === id && (q.brainstorm || isAsked(q))) : null;
+      if (!root) return `no idea ${id} on this board`;
+      const r = a.kind === "idea-keep" ? keepLine(marks[id], [root, ...(root.thread ?? [])], { on: String(a.on ?? ""), text: a.text, note: a.note, by: a.by }) : unkeepLine(marks[id], String(a.line ?? ""));
+      if (r.error) return r.error;
+      const { [id]: _was, ...others } = marks;
+      writeJson(ideasFile(p), Object.keys(r.mark).length ? { ...marks, [id]: r.mark } : others);
       return "";
     }
     // Pick up an idea (T535): a parked or dropped Brainstorm is Active again, the same id and chat; its model session is
@@ -1219,11 +1304,22 @@ export function apply(root, a, { designer = false } = {}) {
       const note = /^T\d+$/.test(id) && noteIsIdea(p, id, marks) ? list(p.todo).find(t => t.id === id) : null;
       if (note) {
         if (want.length) return `${id} has no cards to queue`;
-        const q = addQuestion(p, ids, note.text, undefined, note.images ?? [], "", { brainstorm: true });
+        // its first message, sent from the note's own reply box (T858): the chat starts from the note and that message
+        const said = String(a.text ?? "").trim(), im = imagesFrom(p.project, a.images, "A message");
+        if (im.error) return im.error;
+        if (was.dropped && (said || im.images.length)) return `${id} is dropped: it takes no messages`; // (Pick up alone restores it)
+        const long = tooLong("This message", said, MAX_QUESTION);
+        if (long) return long;
+        // together they are one question, held to a question's limits before anything is written; the note alone always
+        // picks up, so a long one can be picked up first and answered after
+        const text = said ? `${note.text}\n\n${said}` : note.text, images = [...new Set([...(note.images ?? []), ...im.images])];
+        if (said && text.length > MAX_QUESTION) return `${tooLong(`${id} and this message together`, text, MAX_QUESTION).replace(" is ", " are ")}. Pick it up first, then send the message`;
+        if (im.images.length && images.length > IMAGE.most) return `${id} and this message hold ${images.length} images together; the most is ${IMAGE.most}. Pick it up first, then send the message`;
+        const q = addQuestion(p, ids, text, undefined, images, "", { brainstorm: true });
         writeJson(p.todo, list(p.todo).filter(t => t.id !== id));
         const { [id]: _gone, ...others } = marks;
         writeJson(ideasFile(p), { ...others, [q.id]: { pickedUp: q.at, from: id } });
-        const line = { kind: "question", id: q.id, text: note.text, brainstorm: true, ...ring(p, q) };
+        const line = { kind: "question", id: q.id, text: q.text, brainstorm: true, ...ring(p, q) };
         toAnswer(p, line, { id: q.id, thread: q.id, text: asks(q), images: line.images ?? [], brainstorm: true });
         bell(p, { kind: "idea", id: q.id, how: "pickup", text: `The designer picked up the To do idea ${id} (${note.text.split("\n")[0]}): it is the Brainstorm ${q.id} now, and ${id} is off To do.` });
         return "";
@@ -1234,13 +1330,14 @@ export function apply(root, a, { designer = false } = {}) {
       const missing = want.filter(c => !offered.some(x => x.id === c));
       if (missing.length) return `${missing.join(", ")} ${missing.length === 1 ? "isn't a card" : "aren't cards"} ${id} offers back`;
       const fresh = !!(was.parked || was.dropped);
-      // one parked before this rule, then archived or closed: Done whatever its mark says, so nothing is picked up
-      if (fresh && doneWord(root)) return `${id} is done: it's ${doneWord(root)}, so it can't be picked up`;
+      // one parked before this rule, then archived or closed: Done whatever its mark says, so nothing is picked up; nor
+      // are the cards it still holds queued once it's decided (T858: Decided on a parked idea lifts the mark, not them)
+      if ((fresh || back.length) && doneWord(root)) return `${id} is done: it's ${doneWord(root)}, so it can't be picked up`;
       if (!fresh && !back.length) return `${id} isn't parked`;
       const at = new Date().toISOString(), left = offered.filter(c => !back.includes(c));
       const { parked: _k, dropped: _d, cards: _c, ...rest } = was;
       if (fresh) dropSession(p, id);
-      writeJson(ideasFile(p), { ...marks, [id]: { ...rest, ...(fresh ? { pickedUp: at, seed: { at, text: seedOf(root, was) } } : {}), ...(left.length ? { cards: left } : {}) } });
+      writeJson(ideasFile(p), { ...marks, [id]: { ...rest, ...(fresh ? { pickedUp: at, seed: { at, text: seedOf(p, root, was, summaryOf(p, id)) } } : {}), ...(left.length ? { cards: left } : {}) } });
       if (back.length) writeJson(p.next, [...list(p.next), ...back.map(c => ({ ...c, at }))]);
       const title = String(root.text).split("\n")[0];
       bell(p,

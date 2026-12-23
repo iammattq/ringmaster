@@ -38,6 +38,7 @@ import { fabShown, fabStyle, useProjectWipe } from './ProjectWipe';
 import { Shape, ShapeContext } from './shape/Shape';
 import { ConceptDialog, conceptKey, slugOf, type ConceptTarget } from './shape/ConceptDialog';
 import { ReviewDialog, reviewKey } from './shape/ReviewDialog';
+import { isShut } from './shape/IdeaChat';
 import { cardIdeaMarker, IdeaChip } from './shape/IdeaChip';
 import { TrackOpenContext, type TrackOpen } from './shape/Track';
 import { isCutVersion } from '../release-lists';
@@ -50,7 +51,7 @@ import { fits, IdeaActions, Thumbs, TodoFields } from './TodoDialog';
 import { DialogBody } from '../dialog';
 import { FromQuestion, QuestionActions } from './QuestionActions';
 import { CardChat, type CardAct, type ChatBrief, type Filed } from './CardChat';
-import { QuestionThread } from './QuestionThread';
+import { QuestionThread, settleActs } from './QuestionThread';
 import { lastOf } from '../apply.mjs';
 import { PmStrip } from './PmLog';
 import { PmPanel } from './PmPanel';
@@ -341,6 +342,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       () => setDropped(droppedLine(key, label) + (project() !== at && at ? ` in ${at}` : '')), () => failed());
     hold.hold(key, label, away => told(run, away, at).then(r => { if (!r.ok) failed(r.error); return r.ok; }), undefined, check);
   };
+  // an answer's Park:, Drop: and Decided: options (T858), on the last answer of a thread that is an idea's
+  const settles = (q: BoardQuestion) => (state.ideas ?? []).some(i => i.id === q.id);
+  const isParked = (q: BoardQuestion) => (state.ideas ?? []).some(i => i.id === q.id && i.state === 'parked');
   const answerActs = (q: BoardQuestion, key = 'answer-' + q.id) => (
     <QuestionActions q={q} idea={ideaOf(q.idea)} task={ideaOf(q.task)} study={ideaOf(q.study)} onOpenIdea={openIdea}
       archive={() => holdPress(key, 'Archive', () => m.archive(q.id))}
@@ -349,6 +353,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       makeIdea={o => holdPress(key, o ?? 'Save for later', () => m.makeIdea(q.id, q.id, o))}
       makeTask={o => holdPress(key, o ?? 'Make a task', () => m.makeTask(q.id, q.id, o))}
       makeStudy={o => holdPress(key, o ?? 'Make a study', () => m.makeStudy(q.id, q.id, o))}
+      settle={settles(q) ? o => holdPress(key, o, () => m.settleIdea(q.id, lastOf(q).id, o)) : undefined} parked={isParked(q)}
       respond={async text => { holdPress(key, text, () => m.respond(q.id, text)); return true; }}
       reply={() => openWork(key)} />
   );
@@ -604,8 +609,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       markers={[{ icon: Clock, label: <RelativeTime at={lastAt} />, title: (shownLast?.answer ? 'answered ' : 'responded ') + formatSpan(secondsSince(lastAt)) + ' ago' }]}>
       {/* the thread as a chat (T230), scrolling inside; the header, the actions and the reply box stay on screen (T69) */}
       <QuestionThread key={'thread-' + shownAnswer.id} q={shownAnswer} data-answer data-answer-scroll
-        respond={shownAnswer.archived || shownAnswer.idea || shownAnswer.task || shownAnswer.study ? undefined : text => m.respond(shownAnswer.id, text)}
-        make={{ task: (_, o) => void m.makeTask(shownAnswer.id, shownAnswer.id, o), study: (_, o) => void m.makeStudy(shownAnswer.id, shownAnswer.id, o), idea: (_, o) => void m.makeIdea(shownAnswer.id, shownAnswer.id, o) }} />
+        respond={isShut(shownAnswer) ? undefined : text => m.respond(shownAnswer.id, text)}
+        make={{ task: (_, o) => void m.makeTask(shownAnswer.id, shownAnswer.id, o), study: (_, o) => void m.makeStudy(shownAnswer.id, shownAnswer.id, o), idea: (_, o) => void m.makeIdea(shownAnswer.id, shownAnswer.id, o),
+          ...(settles(shownAnswer) ? settleActs((from, o) => void m.settleIdea(shownAnswer.id, from, o), isParked(shownAnswer)) : {}) }} />
       {m.failed?.key === 'answer-' + shownAnswer.id && <p role="alert" data-answer-failed className="type-body-sm rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-2xs">
         {failedText(m.failed)}
       </p>}
@@ -616,6 +622,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         makeIdea={o => void m.makeIdea(shownAnswer.id, shownAnswer.id, o)}
         makeTask={o => void m.makeTask(shownAnswer.id, shownAnswer.id, o)}
         makeStudy={o => void m.makeStudy(shownAnswer.id, shownAnswer.id, o)}
+        settle={settles(shownAnswer) ? o => void m.settleIdea(shownAnswer.id, lastOf(shownAnswer).id, o) : undefined} parked={isParked(shownAnswer)}
         respond={(...a) => m.respond(shownAnswer.id, ...a)} />
     </StatusCardDialog>
   ) : waitingDialog;

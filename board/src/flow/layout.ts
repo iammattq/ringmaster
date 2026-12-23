@@ -36,13 +36,19 @@ export const PITCH = 16;
 const APART = 144;
 /** The least straight line at a station: its ring, the ground around it and a little rail. */
 const RUN = 32;
-/** The straight run a lane station's most cards need (maxLanes), and Building's: chips and all, clear of the bends. */
+/** The straight run a lane station's most cards need (maxLanes), and Building's: chips and all, clear of the bends. T878: on
+ *  a shorter one they squeeze closer, then fold into a count (`seats`). */
 const LANES = 240, BRANCHES = 224;
-/** And the most they get: on a longer line the lanes are in its middle, or by one end if a station is in their way. */
+/** And the most they get: on a longer line the lanes are in its middle, or by one end if a station is in their way.
+ *  Building's have all of it (T878), and less only where something is in their way. */
 const LONGEST = 288;
 /** How far from its own station and from the next a station's fan keeps, and from a bend. */
 const LEADS: Record<number, [number, number]> = { 1: [56,56], 2: [40,40], 3: [40,40], 4: [40,56] };
 const OFF_BEND = 20;
+/** T878: the least of each on a line too short for that, and the least run: one chip's, most of it. */
+const LEAD = 36, OFF = 12, LEAST = 24;
+/** T878: and the shorter fans tried on a run where the longest would be in something's way. */
+const SHORTER = [LONGEST, 224, 160, 104];
 /** The most a fan's outer lanes are from its middle. */
 const SPREAD = 81;
 
@@ -53,9 +59,12 @@ type Route = { points: Point[]; out: Way; in: Way; cost: number; fan?: Fan };
 
 /**
  * T846: the ways a line can go from a point to another: straight, or in straight runs with 45° bends, one corner cut or a
- * step aside. A lane station's (1 to 4) has a straight run long enough for its lanes, where they fan out.
+ * step aside. A lane station's (1 to 4) has a straight run long enough for its lanes, where they fan out. T878:
+ * Building's fan has all of its run, or with `part` a part of a long one; with `tight` a run may also be too short for all
+ * the lanes, at a cost. With `less` a fan has the longest part of its run that is clear of what is by the line.
  */
-export function routes(from: Point, to: Point, station = 0): Route[] {
+type Room = { part?: boolean; tight?: boolean; less?: boolean };
+export function routes(from: Point, to: Point, station = 0, { part, tight, less }: Room = {}): Route[] {
   const leads = LEADS[station], need = station === 1 ? BRANCHES : LANES, all: Route[] = [];
   const by = [to[0] - from[0], to[1] - from[1]], sign = by.map(Math.sign), size = by.map(Math.abs);
   const way = (axis: number) => (axis ? sign[1] < 0 ? 'up' : 'down' : sign[0] < 0 ? 'left' : 'right');
@@ -67,24 +76,37 @@ export function routes(from: Point, to: Point, station = 0): Route[] {
     const add = (points: Point[], last: number, cost: number, k = -1, start = 0, end = 0) => {
       const route: Route = { points, out: way(main), in: way(last), cost };
       if (k < 0) { all.push(route); return; }
-      const p = points[k], q = points[k + 1], axis = p[0] === q[0] ? 1 : 0, s = Math.sign(q[axis] - p[axis]);
-      const spare = Math.max(0, Math.abs(q[axis] - p[axis]) - start - end - LONGEST);
-      for (const u of spare ? [.5,0,1] : [0]) all.push({ ...route, fan: { before: points.slice(0, k + 1), after: points.slice(k + 1), across: p[1 - axis], upright: !!axis,
-        a: p[axis] + s * (start + spare * u), b: q[axis] - s * (end + spare * (1 - u)) } });
+      const p = points[k], q = points[k + 1], axis = p[0] === q[0] ? 1 : 0, s = Math.sign(q[axis] - p[axis]), leg = Math.abs(q[axis] - p[axis]);
+      const short = Math.max(0, start + need + end - leg);
+      if (short) {
+        // its ends give way first, then its lanes
+        start = Math.max(start === OFF_BEND ? OFF : LEAD, start - short / 2);
+        end = Math.max(end === OFF_BEND ? OFF : LEAD, end - short / 2);
+      }
+      const room = leg - start - end, most = station > 1 || part && !less ? Math.min(room, LONGEST) : room, runs = [most];
+      if (less && part && station === 1) for (let r = most - 64; r > LONGEST; r -= 64) runs.push(r);
+      if (less) runs.push(...(tight ? SHORTER : [LONGEST]).filter(r => r < most));
+      for (const run of runs) {
+        const spare = room - run, cost = route.cost + 2 * Math.min(1, Math.max(short, need - run) / need);
+        for (const u of spare ? [.5,0,1] : [0])
+          all.push({ ...route, cost, fan: { before: points.slice(0, k + 1), after: points.slice(k + 1), across: p[1 - axis], upright: !!axis,
+            a: p[axis] + s * (start + spare * u), b: q[axis] - s * (end + spare * (1 - u)) } });
+      }
     };
     if (!m) continue;
+    /** The leg its lanes need, and the least it takes. */
+    const full = (lead: number) => lead + need + OFF_BEND, least = (lead: number) => tight ? LEAD + LEAST + OFF : full(lead);
     if (!n) {
       if (!leads) add([at(0,0), at(m,0)], main, 0);
-      else if (m >= leads[0] + need + leads[1]) add([at(0,0), at(m,0)], main, 0, 0, ...leads);
+      else if (tight || m >= leads[0] + need + leads[1]) add([at(0,0), at(m,0)], main, 0, 0, ...leads);
       continue;
     }
     // a step aside: along, 45° across, along again
     const rest = m - n, step = (leave: number) => [at(0,0), at(leave,0), at(leave + n, n), at(m,n)];
     if (!leads) { if (rest >= 2 * RUN) add(step(Math.min(rest / 2 + 16, rest - RUN)), main, 1); }
     else {
-      const first = leads[0] + need + OFF_BEND, last = OFF_BEND + need + leads[1];
-      if (rest >= first + RUN) add(step(Math.max(first, Math.min(rest - RUN, rest - 88))), main, 1, 0, leads[0], OFF_BEND);
-      if (rest >= RUN + last) add(step(Math.min(40, rest - last)), main, 1, 2, OFF_BEND, leads[1]);
+      if (rest >= least(leads[0]) + RUN) add(step(Math.max(Math.min(full(leads[0]), rest - RUN), rest - 88)), main, 1, 0, leads[0], OFF_BEND);
+      if (rest >= RUN + least(leads[1])) add(step(Math.min(40, Math.max(RUN, rest - full(leads[1])))), main, 1, 2, OFF_BEND, leads[1]);
     }
     // one corner, cut at 45°: a long last run, a cut that isn't tiny, and a lane station's keeps its run long
     const corner = (most: number, k?: number, start?: number, end?: number) => {
@@ -93,8 +115,9 @@ export function routes(from: Point, to: Point, station = 0): Route[] {
     };
     if (!leads) corner(Infinity);
     else {
-      corner(Math.min(104, m - leads[0] - need - OFF_BEND), 0, leads[0], OFF_BEND);
-      corner(Math.min(104, n - leads[1] - need - OFF_BEND), 2, OFF_BEND, leads[1]);
+      const most = (leg: number, lead: number) => Math.min(104, tight ? Math.max(leg - full(lead), Math.min(40, leg - least(lead))) : leg - full(lead));
+      corner(most(m, leads[0]), 0, leads[0], OFF_BEND);
+      corner(most(n, leads[1]), 2, OFF_BEND, leads[1]);
     }
   }
   return all;
@@ -105,24 +128,43 @@ const box = (x: number, y: number, w = 0, h = w): Box => ({ x, y, w, h });
 const meet = (a: Box, b: Box, room = 0) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + room && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + room;
 /** Whether a box comes within `room` of a fan's lanes, its most cards'. */
 function onFan({ a, b, across, upright }: Fan, { x, y, w, h }: Box, room: number) {
-  const [along, over, half, deep] = upright ? [y, x, h / 2, w / 2] : [x, y, w / 2, h / 2];
+  const along = upright ? y : x, over = upright ? x : y, half = (upright ? h : w) / 2, deep = (upright ? w : h) / 2;
   const from = Math.min(a,b), to = Math.max(a,b), nearest = Math.min(along + half, Math.max(along - half, (from + to) / 2));
   return Math.max(0, Math.abs(over - across) - deep) < Math.min(SPREAD, nearest - from, to - nearest) + room;
 }
-/** Points along a line, a few units apart. */
-function dots(points: readonly Point[]) {
-  return points.slice(1).flatMap(([x,y], i) => {
-    const [px,py] = points[i], n = Math.ceil(Math.hypot(x - px, y - py) / 8);
-    return Array.from({ length: n + 1 }, (_, k): Point => [px + (x - px) * k / n, py + (y - py) * k / n]);
-  });
+/** How many points along a line, a few units apart, are within `room` of a fan's lanes. */
+function dots(points: readonly Point[], fan: Fan, room: number) {
+  let on = 0;
+  const dot = box(0,0);
+  for (let i = 1; i < points.length; i++) {
+    const [px,py] = points[i - 1], [x,y] = points[i], n = Math.ceil(Math.hypot(x - px, y - py) / 8);
+    for (let k = 0; k <= n; k++) {
+      dot.x = px + (x - px) * k / n; dot.y = py + (y - py) * k / n;
+      if (onFan(fan, dot, room)) on++;
+    }
+  }
+  return on;
+}
+/** Whether the straight piece from `a` to `b` comes within `room` of a box. */
+function hits(a: Point, b: Point, { x, y, w, h }: Box, room: number) {
+  let from = 0, to = 1;
+  // the part of the piece between the box's sides, then of that the part between its top and bottom
+  for (let i = 0; i < 2; i++) {
+    const mid = i ? y : x, half = (i ? h : w) / 2 + room, d = b[i] - a[i];
+    if (!d) { if (Math.abs(a[i] - mid) >= half) return false; continue; }
+    const one = (mid - half - a[i]) / d, two = (mid + half - a[i]) / d;
+    from = Math.max(from, Math.min(one, two)); to = Math.min(to, Math.max(one, two));
+    if (from >= to) return false;
+  }
+  return true;
 }
 /** Whether a line, its lanes too, comes within `room` of a box. */
 const onRoute = ({ points, fan }: Pick<Route, 'points' | 'fan'>, b: Box, room: number) =>
-  !!fan && onFan(fan, b, room) || dots(points).some(([x,y]) => meet(box(x,y), b, room));
+  !!fan && onFan(fan, b, room) || points.some((p, i) => i > 0 && hits(points[i - 1], p, b, room));
 /** Whether two stations' lanes would run over each other. */
 const cross = (p: Fan, q: Fan) => [[p,q],[q,p]].some(([one, two]) => [-SPREAD, 0, SPREAD].some(over => {
   const way = Math.sign(one.b - one.a), d = Math.abs(over), spot = (along: number, o: number): Point => one.upright ? [one.across + o, along] : [along, one.across + o];
-  return dots([spot(one.a, 0), spot(one.a + way * d, over), spot(one.b - way * d, over), spot(one.b, 0)]).some(([x,y]) => onFan(two, box(x,y), 12));
+  return dots([spot(one.a, 0), spot(one.a + way * d, over), spot(one.b - way * d, over), spot(one.b, 0)], two, 12) > 0;
 }));
 
 /** How far two straight pieces lie side by side, less than `room` apart; 0 where they only cross. */
@@ -137,20 +179,22 @@ function along(p: Route, q: Route) {
   const pieces = ({ points }: Route) => points.slice(1).map((to, i) => [points[i], to]);
   /** On its lanes for a while, side by side with them: they widen from the line, so by onFan. */
   const onLanes = ({ fan }: Route, r: Route) => !!fan && pieces(r).some(([a,b]) => (fan.upright ? a[0] === b[0] : a[1] === b[1])
-    && dots([a,b]).filter(([x,y]) => onFan(fan, box(x,y), 0)).length > 4);
+    && dots([a,b], fan, 0) > 4);
   return pieces(p).some(one => pieces(q).some(two => beside(one, two, 12) > 24)) || onLanes(p, q) || onLanes(q, p);
 }
 
-/** Why the stations can't be where they are: two too close, a line with no room for its station's cards or none at all, or
- *  one that would run through a station or along another line, or two stations' lanes that would meet. */
-export type Refused = { why: 'close' | 'run' | 'line' | 'through' | 'along' | 'lanes'; station: number; other?: number };
+/** The PM's place among the stations', once it has one of its own (T878). */
+export const PM = TODAY.length;
+/** Why the stations can't be where they are: two too close, no way for a line, one that would run through a station or along
+ *  another line, or two stations' lanes that would meet. `other` can be the PM's stop. */
+export type Refused = { why: 'close' | 'line' | 'through' | 'along' | 'lanes'; station: number; other?: number };
 
 /** The lines for the stations' places: the ones with the fewest turns, no line going back over the one it came by. */
-function join(places: readonly Point[]): Route[] | Refused {
+function join(places: readonly Point[], room: Room): Route[] | Refused {
   let ends: { cost: number; line: Route[] }[] = [{ cost: 0, line: [] }];
-  for (let i = 0; i < places.length - 1; i++) {
-    const all = routes(places[i], places[i + 1], i);
-    if (!all.length) return { why: i >= 1 && i <= 4 ? 'run' : 'line', station: i };
+  for (let i = 0; i < TODAY.length - 1; i++) {
+    const all = routes(places[i], places[i + 1], i, room);
+    if (!all.length) return { why: 'line', station: i };
     const through = (r: Route) => places.findIndex(([x,y], k) => k !== i && k !== i + 1 && onRoute(r, box(x,y,42), 14));
     const free = all.filter(r => through(r) < 0);
     if (!free.length) return { why: 'through', station: i, other: through(all[0]) };
@@ -172,7 +216,7 @@ const left: [number, number, Anchor] = [-50,-15,'end'], right: [number, number, 
 const corners: [number, number, Anchor][] = [[-14,56,'end'], [14,56,'start'], [-14,-66,'end'], [14,-66,'start']];
 const NAMES: [number, number, Anchor][] = [[0,53,'middle'], under, under, over, left, [0,56,'middle'], [0,-66,'middle'], [0,56,'middle'], [0,56,'middle']];
 /** And the PM's stop, from Queued. */
-const PM: Point[] = [[0,-192],[0,-160],[-176,0],[176,0],[0,192],[-160,-128],[160,-128],[-160,128],[160,128]];
+const BESIDE_QUEUED: Point[] = [[0,-192],[0,-160],[-176,0],[176,0],[0,192],[-160,-128],[160,-128],[-160,128],[160,128]];
 
 /** A name's box, with what is written or parked under it: `below` high. */
 function named([x, y, lx, ly, anchor]: Stop, below = 0): Box[] {
@@ -182,19 +226,25 @@ function named([x, y, lx, ly, anchor]: Stop, below = 0): Box[] {
 
 /**
  * T846: the computer's map with its stations at these places, or why they can't be there. Each name goes where TODAY's is,
- * or on the first side of its station that is clear of the lines, the lanes and the other stations.
+ * or on the first side of its station that is clear of the lines, the lanes and the other stations. T878: the PM's stop is
+ * at its own place, if there is one after the stations'; else by Queued. The lanes have all their room if they can.
  */
 export function arrange(places: readonly Point[]): Layout | Refused {
   for (const [i, [x,y]] of places.entries()) for (let k = 0; k < i; k++)
     if (Math.hypot(x - places[k][0], y - places[k][1]) < APART) return { why: 'close', station: i, other: k };
-  const line = join(places);
+  let made = draw(places, {});
+  for (const room of [{ part: true, less: true }, { part: true }, { tight: true, less: true }, { tight: true }, { part: true, tight: true }]) if (refused(made)) made = draw(places, room);
+  return made;
+}
+function draw(all: readonly Point[], room: Room): Layout | Refused {
+  const line = join(all, room), places = all.slice(0, TODAY.length);
   if (!Array.isArray(line)) return line;
   const fans: Layout['fans'] = Object.fromEntries(line.flatMap((r, i) => r.fan ? [[i, r.fan]] : []));
   for (let i = 2; i <= 4; i++) for (let k = 1; k < i; k++) if (cross(fans[i]!, fans[k]!)) return { why: 'lanes', station: i, other: k };
   for (let i = 1; i < line.length; i++) for (let k = 0; k < i; k++) if (along(line[i], line[k])) return { why: 'along', station: i, other: k };
 
-  const height = Math.max(HEIGHT, ...places.map(p => p[1] + BELOW));
-  const rings = places.map(([x,y]) => box(x,y,42)), taken: Box[] = [];
+  const height = Math.max(HEIGHT, ...all.map(p => p[1] + BELOW));
+  const rings = all.map(([x,y]) => box(x,y,42)), taken: Box[] = [];
   const clashes = (boxes: Box[]) => boxes.reduce((sum, b) => sum
     + 3 * +(b.x < b.w / 2 || b.x > WIDTH - b.w / 2 || b.y < b.h / 2 || b.y > height - b.h / 2)
     + 3 * rings.filter(r => meet(b, r, 4)).length + 2 * taken.filter(t => meet(b, t, 4)).length + line.filter(r => onRoute(r, b, 4)).length, 0);
@@ -208,7 +258,8 @@ export function arrange(places: readonly Point[]): Layout | Refused {
     // Queued's chips and Ready's to Prod's park under their names, and under Building's its returns are listed
     stop => named(stop, i === 1 ? 110 : i > 1 && i < 5 ? 0 : 32)));
   const [x,y] = places[0];
-  const pm = best(PM.map(([dx,dy]): Stop => [x + dx, y + dy, x + dx, y + dy + 53, 'middle']), stop => [box(stop[0], stop[1], 58), ...named(stop)]);
+  const own = all[PM], pm = own ? best([[0,53,'middle'] as const, under, over, left, right, ...corners].map(([dx,dy,anchor]): Stop => [own[0], own[1], own[0] + dx, own[1] + dy, anchor]), stop => named(stop))
+    : best(BESIDE_QUEUED.map(([dx,dy]): Stop => [x + dx, y + dy, x + dx, y + dy + 53, 'middle']), stop => [box(stop[0], stop[1], 58), ...named(stop)]);
   return { width: WIDTH, height, stops, tracks: line.map((r, i) => i === 1 ? null : r.points), pm, fans };
 }
 export const refused = (made: Layout | Refused): made is Refused => 'why' in made;
@@ -222,11 +273,12 @@ export function snap([x,y]: Point, places: readonly Point[]): Point {
   };
   return [near(x, FIELD.left, FIELD.right, places.map(p => p[0])), near(y, FIELD.top, FIELD.bottom, places.map(p => p[1]))];
 }
-/** The map kept from an earlier visit; none if it isn't one, or the stations no longer fit there. */
+/** The map kept from an earlier visit; none if it isn't one, or the stations no longer fit there. One without a place for the
+ *  PM's stop has it by Queued. */
 export function kept(text: string | null): Point[] | undefined {
   try {
     const places = JSON.parse(text ?? '') as Point[];
-    if (!Array.isArray(places) || places.length !== TODAY.length) return;
+    if (!Array.isArray(places) || places.length !== TODAY.length && places.length !== PM + 1) return;
     if (!places.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)
       && p[0] >= FIELD.left && p[0] <= FIELD.right && p[1] >= FIELD.top && p[1] <= FIELD.bottom)) return;
     return refused(arrange(places)) ? undefined : places;
@@ -261,16 +313,38 @@ function fork(which: Which, station: number, offset: number, split = true) {
   return { d: rounded(points, i => forks(i) ? which === true ? 9 : 14 : bend(which)), spot, way, upright, middle: (a + b) / 2, half: Math.abs(b - a) / 2 };
 }
 
+/** T878: how long a station's fan is on an arranged map where it hasn't the room for its most cards; none where it has. */
+function short(which: Which, station: number) {
+  const { a, b } = layout(which).fans[station]!, run = Math.abs(b - a);
+  return which !== true && run < (station === 1 ? BRANCHES : LANES) ? run : undefined;
+}
+/** The least from one lane to the next: a chip's height and a hair. */
+const CLOSEST = 11.5;
+/** The most lanes a station's fan has: on a short one (`folds`) as many as keep a chip's length straight on the outer ones,
+ *  the last for the count of the cards past them (model.ts seated). */
+export function laneRoom(which: Which, station: number) {
+  const run = short(which, station);
+  return run === undefined ? { most: station === 1 ? Infinity : maxLanes(which === true), folds: false }
+    : { most: Math.min(15, Math.max(1, 1 + Math.floor((run - 34) / CLOSEST))), folds: true };
+}
+/** From one of `count` lanes to the next. On a short fan they squeeze: first as far apart as leaves the outer cards some way
+ *  to go, then only as far as each has its name on its own lane. */
+function gapOf(which: Which, station: number, count: number) {
+  const phone = which === true, run = short(which, station), full = (phone ? 96 : 162) / Math.max(1, count - 1), most = Math.min(phone ? 22 : 32, full);
+  if (run === undefined || count < 2) return most;
+  return Math.max(Math.min(most, (run - 62) / (count - 1)), Math.min(BESIDE, full, (run - 34) / (count - 1)));
+}
+
 export function branch(which: Which, index: number, count: number) {
   const phone = which === true;
-  const gap = Math.min(phone ? 22 : 32, (phone ? 96 : 162) / Math.max(1, count - 1));
+  const gap = gapOf(which, 1, count);
   const offset = (index - (count - 1) / 2) * gap, d = Math.abs(offset), own = fork(which, 1, offset);
   // A train's travel each side of the middle. The outer two start at their straight run's left end; an inner one a
   // little later, its ticket clear of the rail that forks away beside it.
   const outer = index === 0 || index === count - 1;
   const reach = own.half - (phone ? outer ? 22 : 29 : outer ? 26 : 32);
   // `half` (T823): the run each side of the middle for a train's time beside it, clear of the bends
-  return { d: own.d, at: own.spot(own.middle), way: own.way, upright: own.upright, offset, span: Math.max(2, reach - d), inline: gap < BESIDE, half: own.half - d - BEND };
+  return { d: own.d, at: own.spot(own.middle), tight: short(which, 1) !== undefined, way: own.way, upright: own.upright, offset, span: Math.max(2, reach - d), inline: gap < BESIDE, half: own.half - d - BEND };
 }
 
 /** The least space between lanes that holds a chip, the name over it and the next lane's chip. Below it the name sits
@@ -284,9 +358,8 @@ export const maxLanes = (phone: boolean) => phone ? 14 : 24;
  */
 export function lane(which: Which, station: number, index: number, count: number) {
   const phone = which === true;
-  const pitch = (spread: number) => Math.min(phone ? 22 : 32, spread / Math.max(1, count - 1));
-  const one = pitch(phone ? 96 : 162), rows = one < 11.5;
-  const gap = rows ? pitch(phone ? 76 : 140) : one; // two rows need a longer straight run
+  const one = gapOf(which, station, count), tight = short(which, station) !== undefined, rows = !tight && one < CLOSEST;
+  const gap = rows ? (phone ? 76 : 140) / (count - 1) : one; // two rows need a longer straight run
   const offset = (index - (count - 1) / 2) * gap;
   const inline = gap < BESIDE;
   // one card's is the line an empty station keeps; two or more have the same corners each, so a lane can ease to its next place
@@ -295,7 +368,7 @@ export function lane(which: Which, station: number, index: number, count: number
   // `straight`: how much of the lane's straight run the chip's middle has on its shorter side
   // `room` (T823): the run after the chip's middle for its time, clear of the bends; none where chips rest in two rows
   const half = own.half - Math.abs(offset);
-  return { d: own.d, at: own.spot(own.middle + shift), way: own.way, upright: own.upright, offset, inline, straight: half - Math.abs(shift), room: rows ? 0 : half - shift - BEND };
+  return { d: own.d, at: own.spot(own.middle + shift), tight, way: own.way, upright: own.upright, offset, inline, straight: half - Math.abs(shift), room: rows ? 0 : half - shift - BEND };
 }
 /** T815: where "+3 more" goes for the cards a station has past its lanes: over the fan's middle, or right of one that runs
  *  up or down (Flow.tsx starts it there), left of it where the map ends. */

@@ -45,6 +45,10 @@
 // result goes to question-answers.json under the review's id with its real cost and time (review()); it holds its own
 // lock, not the thread's, so a Respond is answered while it runs.
 //
+// An idea's summary (T864, `kind: "summary"`, core/idea-summary.mjs): once a chat has been quiet for half an hour the
+// sweep starts one short call on Haiku, no tools, its own prompt, the chat on its stdin. What it writes is checked
+// against the chat and goes to <data>/idea-summaries.json; it holds its own lock, never the thread's.
+//
 // The asker session itself writes nothing; this script writes the sessions file, the asks and tasks files and the answer, each
 // under one lock (a folder made exclusively), since several threads can be answered at once.
 import { execFileSync, spawn as nodeSpawn } from "node:child_process";
@@ -60,6 +64,7 @@ import { proc } from "./proc.mjs";
 import { previewsDir, studiesIndex, studyLine } from "./previews.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { append } from "./metrics-events.mjs";
+import { chatOf, due, readSummary, summable, summaries, summariesFile, summaryPrompt, SUMMARY_CAP, SUMMARY_MODEL, SUMMARY_SYSTEM } from "./idea-summary.mjs";
 import { appendLine, cardSheet, changedParts, keepSent, sentParts, settle, sheetParts, streamFile } from "./card-chat.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -322,11 +327,67 @@ export async function review(p, job, deps = {}) {
   const r = await call({ session: uuid(), model: REVIEW_MODEL, prompt: String(job.text ?? ""), budget: cap });
   const stopped = r.stopped === "cap" || r.stopped === "time" ? r.stopped : "";
   const failed = !r.ok && !stopped;
-  const text = r.text ? r.text : stopped ? "It wrote nothing before it stopped." : `The review failed: ${r.error || "no reply"}.`;
+  const text = r.text ? unnamed(r.text) : stopped ? "It wrote nothing before it stopped." : `The review failed: ${r.error || "no reply"}.`;
   const line = { at: now(), text, kind: "review", model: REVIEW_MODEL, cost: Math.round((Number(r.cost) || 0) * 10_000) / 10_000, ms: Number(r.ms) || 0, cap,
     ...(stopped ? { stopped } : {}), ...(failed ? { failed: true } : {}) };
   withLock(p, () => writeJson(p.questionAnswers, { ...record(p.questionAnswers), [job.id]: line }));
   log(`${job.id}: review ${failed ? `failed (${r.error})` : stopped ? `stopped (${stopped})` : "done"}, $${line.cost}`);
+  return line;
+}
+
+/** A summary's one call (T864): no tools, none of the machine's customizations (--safe-mode: no hooks, skills, plugins
+ *  or CLAUDE.md), its own system prompt, no session kept, a spending cap, the chat on stdin (an argument has a length limit).
+ *  Resolves { ok, text, cost, error }. `spawn` is node's (the tests stub it). */
+export function callSummary(p, { model, system, prompt, cap }, { spawn = nodeSpawn, env = process.env, bin = findClaude(env), timeoutMs = 5 * 60_000, graceMs = 15_000 } = {}) {
+  return new Promise(resolve => {
+    let out = "", err = "", child;
+    try {
+      fs.mkdirSync(askerCwd(p), { recursive: true });
+      child = spawn(bin, ["-p", "--model", model, "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+        "--max-budget-usd", String(cap), "--system-prompt", system, "--output-format", "json"],
+      { cwd: askerCwd(p), env: askerEnv(p, env), stdio: ["pipe", "pipe", "pipe"] });
+    } catch (e) { return resolve({ ok: false, text: "", cost: 0, error: String(e.message ?? e) }); }
+    let late = false, grace;
+    const end = (r) => { clearTimeout(timer); clearTimeout(grace); resolve({ text: "", cost: 0, error: "", ...r }); };
+    // past its time it is stopped, and the run (with its lock) ends when the process has: one that won't stop is killed
+    const timer = setTimeout(() => {
+      late = true;
+      try { child.kill("SIGTERM"); } catch {}
+      grace = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, graceMs);
+    }, timeoutMs);
+    child.stdout?.setEncoding?.("utf8");
+    child.stdout?.on("data", d => { out += d; });
+    child.stderr?.on("data", d => { err += d; });
+    child.on("error", e => end({ ok: false, error: String(e.message ?? e) }));
+    child.on("close", code => {
+      let r = null; try { r = JSON.parse(out); } catch {}
+      const text = typeof r?.result === "string" ? r.result.trim() : "", ok = !late && code === 0 && !!r && !r.is_error && !!text;
+      end({ ok, text: ok ? text : "", cost: Number(r?.total_cost_usd) || 0, error: ok ? "" : late ? "timed out" : r?.is_error ? String(r.result ?? r.subtype ?? "error") : err.trim().split("\n").at(-1) || `exit ${code}` });
+    });
+    child.stdin?.on?.("error", () => {}); // a claude that ended before reading it: its exit says why
+    child.stdin?.end(prompt);
+  });
+}
+
+/**
+ * One idea's summary, start to end (T864): `job` is { id: "<Qn>-S", thread: the idea, kind: "summary", last: the last thing
+ * said when it was found quiet }. One call, never
+ * retried in the same quiet spell. A failed or unbelievable one leaves the last summary as it was; a chat that went on
+ * since the job was made isn't summarized (its next quiet spell is). Resolves the record saved, or null.
+ */
+export async function summarize(p, job, deps = {}) {
+  const call = deps.call ?? ((a) => callSummary(p, a));
+  const now = deps.now ?? (() => new Date().toISOString());
+  const log = deps.log ?? (() => {});
+  const chat = chatOf(p, job.thread);
+  if (!summable(chat) || (job.last && chat.last !== job.last)) { log(`${job.id}: the chat went on; no summary yet`); return null; }
+  const r = await call({ model: SUMMARY_MODEL, system: SUMMARY_SYSTEM, prompt: summaryPrompt(chat), cap: SUMMARY_CAP });
+  const cost = Math.round((Number(r.cost) || 0) * 10_000) / 10_000;
+  const got = r.ok ? readSummary(r.text, chat) : { error: r.error || "no reply" };
+  if (got.error) { log(`${job.id}: summary failed (${got.error}), $${cost}; the last one stays`); return null; }
+  const line = { tried: chat.last, at: now(), upTo: chat.last, summary: got.summary, decisions: got.decisions, topics: got.topics, cost };
+  withLock(p, () => writeJson(summariesFile(p), { ...summaries(p), [job.thread]: line }));
+  log(`${job.id}: summarized, ${got.decisions.length} decisions${got.dropped ? ` (${got.dropped} dropped: not the designer's words)` : ""}, $${cost}`);
   return line;
 }
 
@@ -356,8 +417,9 @@ export const threadSession = (p, id) => record(sessionsFile(p))[id] ?? null;
 function keepSession(p, id, session, model, at, extra = {}) {
   withLock(p, () => writeJson(sessionsFile(p), { ...record(sessionsFile(p)), [id]: { session, model, at, ...extra } }));
 }
-function saveAnswer(p, id, text, session, at, kind = "") {
-  withLock(p, () => writeJson(p.questionAnswers, { ...record(p.questionAnswers), [id]: { at, text, ...(session ? { session } : {}), ...(kind ? { kind } : {}) } }));
+/** `extra`: the reply's `kind` (T376), and the idea's `name` and `stand` (T864), when it had them. */
+function saveAnswer(p, id, text, session, at, extra = {}) {
+  withLock(p, () => writeJson(p.questionAnswers, { ...record(p.questionAnswers), [id]: { at, text, ...(session ? { session } : {}), ...extra } }));
 }
 
 /** A card turn's spend for its thread line: cost in dollars (to a hundredth of a cent), ms, first, fresh. */
@@ -398,12 +460,44 @@ export function replyAsk(p, text, id = "", at = new Date().toISOString()) {
 // line is taken off before the answer is read for an ask or saved, the kind kept on the answer (question-answers.json,
 // this script's file: questions.json is the board server's) and logged as {kind: "question", status}. A Make an idea, a
 // Make a task and an Assess aren't the designer's questions: none is tagged.
-export const KIND_ASK = "\n\n(For the record, not shown to the designer: unless your reply is an `Ask the PM:` line, end it with one last line (after a `Make a task:` line, when you make one), `Kind: status` if the designer's question is about what's happening, whether something landed or where it went, else `Kind: other`.)";
+export const KIND_ASK = "\n\n(For the record, not shown to the designer: unless your reply is an `Ask the PM:` line, end it with one last line (after a `Make a task:` line, when you make one, and the `Idea name:` line), `Kind: status` if the designer's question is about what's happening, whether something landed or where it went, else `Kind: other`.)";
 const KIND_LINE = /\n?[ \t]*\**kind\**[ \t]*:[ \t]*\**[ \t]*(status|other)[ \t*.]*\s*$/i;
 /** A reply's `Kind:` line taken off: { text, kind } (kind "" when it has none). */
 export function kindOf(text) {
   const s = String(text ?? ""), m = KIND_LINE.exec(s);
   return m ? { text: s.slice(0, m.index).trimEnd(), kind: m[1].toLowerCase() } : { text: s, kind: "" };
+}
+// The idea's name and where it stands (T864): the same replies carry one more line near their end, `Idea name: <a few
+// words> | <where it stands, one line>` (playbook/ASKER.md). It is taken off with the `Kind:` line, in whichever order the
+// two came, and kept on the answer as `name` and `stand`; the idea shows the last good one (core/board/ideas.mjs).
+const NAME_LINE = /(?:^|\n)[ \t]*[*`_]*idea name[*`_]*[ \t]*:([^\n]*)\s*$/i;
+/** The longest name and stand taken: a longer one is malformed, and the idea keeps the last good pair. */
+export const NAME_MAX = 60, STAND_MAX = 160;
+/** What follows `Idea name:`: { name, stand }, or null when it isn't a name, a bar and a line within the caps. */
+function named(rest) {
+  const bare = (s) => s.replace(/^[\s*`_"“]+|[\s*`_"”]+$/g, "").replace(/\s+/g, " ");
+  const bar = rest.indexOf("|");
+  if (bar < 0) return null;
+  const name = bare(rest.slice(0, bar)), stand = bare(rest.slice(bar + 1));
+  return name && stand && name.length <= NAME_MAX && stand.length <= STAND_MAX ? { name, stand } : null;
+}
+/** A reply's closing lines taken off, `Kind:` and `Idea name:` in any order: { text, kind, named } (`kind` "" and
+ *  `named` null with none, or with a malformed one, whose line still goes). A reply that is only the name line is left as it is. */
+export function closingOf(text) {
+  let s = String(text ?? ""), kind = "", pair = null;
+  for (;;) {
+    const k = kindOf(s);
+    if (k.kind) { s = k.text; kind ||= k.kind; continue; }
+    const m = NAME_LINE.exec(s), rest = m ? s.slice(0, m.index).trimEnd() : "";
+    if (!m || !rest) return { text: s, kind, named: pair };
+    s = rest; pair ??= named(m[1]);
+  }
+}
+/** A reply without the `Idea name:` line it ends with, for one that names nothing (a job's, a review's, a card's): the
+ *  asker is told to leave it off those, and one that slips through is never shown or made into a card. */
+export function unnamed(text) {
+  const s = String(text ?? ""), m = NAME_LINE.exec(s);
+  return (m && s.slice(0, m.index).trimEnd()) || s;
 }
 /** Whether question `id` is one the designer asked (not a Make an idea, a Make a task or an Assess). */
 function designers(p, id) {
@@ -552,11 +646,13 @@ export async function answer(p, job, deps = {}) {
   // The first turn already saved its session and PM question. Resume the
   // original wait (including a reply received while the worker was down).
   const pending = job.retry && kept && asks(p).findLast(l => l.kind === "ask" && l.id === job.id);
-  let text = "", kind = "";
+  let text = "", kind = "", pair = null;
+  // the closing lines (Kind, Idea name) off a reply; what a later turn leaves out stays as an earlier one gave it
+  const close = (s) => { if (!tag) return unnamed(s); const c = closingOf(s); kind = c.kind || kind; pair = c.named ?? pair; return c.text; };
   if (!pending) {
     text = await turn(job.text + images + ask, (job.full ?? job.text) + images + ask);
     if (!text) return failed();
-    if (tag) ({ text, kind } = kindOf(text));
+    text = close(text);
   }
   const asked = pending ? pending.text : askOf(text);
   if (asked) {
@@ -577,14 +673,14 @@ export async function answer(p, job, deps = {}) {
       : `The PM didn't answer your question ("${asked}") in ${ASK_WAIT_MS / 60_000} minutes. Answer the designer now with what you have, saying what you couldn't check. Don't ask the PM again.`;
     let second = await turn(then + ask, undefined, true);
     if (!second) return failed();
-    if (tag) { const k = kindOf(second); second = k.text; kind = k.kind || kind; }
+    second = close(second);
     // one ask per question (T442): a second is refused, and it answers with what it has
     const again = askOf(second);
     if (again) {
       log(`${job.id}: a second ask refused: ${again}`);
       let third = await turn(`You've had this question's one ask of the PM; "${again}" can't be asked. Answer the designer now with what you have, saying what you couldn't check.` + ask, undefined, true);
       if (!third) return failed();
-      if (tag) { const k = kindOf(third); third = k.text; kind = k.kind || kind; }
+      third = close(third);
       second = askOf(third) ? third.replace(ASK_LINE, (_, q) => `I couldn't check this with the PM: ${q}`) : third;
     }
     text = second;
@@ -592,8 +688,8 @@ export async function answer(p, job, deps = {}) {
   // Make a task (T442): on a designer's question or a card turn, at most one, its line taken off and the task recorded
   let task = "";
   if (tag || card) ({ text, task } = taskOf(text));
-  // a Kind line put before the task line instead of after it
-  if (task && tag && !kind) { const k = kindOf(text); text = k.text; kind = k.kind; }
+  // a closing line put before the task line instead of after it
+  if (task) text = close(text);
   if (task) {
     appendTask(p, { at: now(), text: task, thread: job.thread, ...(card ? { card } : {}) });
     log(`${job.id}: made a task: ${task}`);
@@ -601,7 +697,7 @@ export async function answer(p, job, deps = {}) {
     if (!card) text = [text, addedLine(task)].filter(Boolean).join("\n\n");
   }
   if (card) { saveHost(p, card, { at: now(), from: "host", text, model, ...money(spent), ...(task ? { task } : {}) }); return text; }
-  saveAnswer(p, job.id, text, kept?.session ?? "", now(), kind);
+  saveAnswer(p, job.id, text, kept?.session ?? "", now(), { ...(kind ? { kind } : {}), ...pair });
   if (kind) append(p.data, { kind: "question", id: job.id, thread: job.thread, status: kind === "status" });
   return text;
 }
@@ -650,7 +746,7 @@ function launch(p, job, file, ts, spawn) {
   });
 }
 
-const threadLock = (p, job) => path.join(jobsDir(p), `${job.kind === "review" ? job.id : job.thread ?? job.id}.lock`);
+const threadLock = (p, job) => path.join(jobsDir(p), `${job.kind === "review" || job.kind === "summary" ? job.id : job.thread ?? job.id}.lock`);
 // A sibling may have taken over a stale directory while the board was down.
 function lockIdentity(lock) {
   const stat = fs.statSync(lock, { throwIfNoEntry: false, bigint: true });
@@ -670,9 +766,28 @@ function dead(job, file, lock, now) {
   return now - Math.max(modified(file), modified(lock)) >= LOCK_STALE_MS;
 }
 
+/** When each data folder's chats were last looked over for a summary (this process's: the board server's). */
+const swept = new Map();
+/** Starts one summary (T864) for the chat that has been due one longest, looking at most once a minute (the sweep runs
+ *  before every read of the board's state too). `tried` is written before the run starts, under the lock, so a quiet
+ *  spell has one run whatever becomes of it, two board servers included. */
+export function sweepSummaries(p, { spawn = nodeSpawn, now = Date.now() } = {}) {
+  if (now - (swept.get(p.data) ?? -Infinity) < 60_000 || lockHeld(p)) return;
+  swept.set(p.data, now);
+  if (!due(p, now).length) return;
+  const quiet = withLock(p, () => {
+    const c = due(p, now)[0], all = summaries(p);
+    if (c) writeJson(summariesFile(p), { ...all, [c.id]: { ...all[c.id], tried: c.last } });
+    return c;
+  });
+  if (quiet) startAsker(p, { id: `${quiet.id}-S`, thread: quiet.id, kind: "summary", last: quiet.last }, { spawn });
+}
+
 /** Recover board questions only. Card chats settle separately and a paid
  * review must never be replayed. Claim and sweep share the data lock. */
 export function sweepAskers(p, { spawn = nodeSpawn, now = Date.now() } = {}) {
+  // on its own: a chats file it can't read must not keep a lost answer from being asked again
+  try { sweepSummaries(p, { spawn, now }); } catch (e) { logAsker(p, `summaries: ${e.stack ?? e}`); }
   const dir = jobsDir(p);
   if (!fs.existsSync(dir) || lockHeld(p)) return;
   for (const name of fs.readdirSync(dir)) {
@@ -748,6 +863,7 @@ async function main() {
     writeJson(file, { ...worker, locked: lockIdentity(lock) });
     const touch = () => { try { const t = new Date(); fs.utimesSync(lock, t, t); } catch {} };
     if (job.kind === "review") { const line = await review(p, job, { log }); answered = true; log(`${job.id}: ${line.failed ? "no review" : "reviewed"}`); return; }
+    if (job.kind === "summary") { await summarize(p, job, { log }); answered = true; return; }
     const text = await answer(p, job, { log, touch });
     answered = true;
     log(text ? `${job.id}: answered` : `${job.id}: no answer after two tries; it waits`);

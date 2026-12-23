@@ -2,10 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runGuard } from "./agy-member.mjs";
-import { DATA, MACHINE_FILE, PROJECT, STATE } from "./paths.mjs";
+import { DATA, FEEDBACK, MACHINE_FILE, PROJECT, STATE } from "./paths.mjs";
 import { patchPmState, runInteractivePm } from "./pm-interactive.mjs";
 import { pmFile } from "./pm-restart.mjs";
 import { isMain, readJson } from "./queue-lib.mjs";
+import { readsFeedbackFrom } from "./tool-guard.mjs";
 
 const script = fileURLToPath(import.meta.url);
 const core = path.dirname(script);
@@ -42,6 +43,10 @@ export function codexGuard(input, env, guard = runGuard) {
   } else {
     return deny("Use Ringmaster commands to coordinate the team.");
   }
+  // a call that reaches the feedback intake from the command's own folder goes to the guard as a Read of the intake; the
+  // guard keeps the session's folder, which its project and its other rules come from (T877)
+  const own = input.tool_input.workdir;
+  if (typeof own === "string" && own) calls = calls.map(c => readsFeedbackFrom(c.tool_name, c.tool_input, own, input.cwd) ? { ...c, tool_name: "Read", tool_input: { file_path: FEEDBACK } } : c);
   const deadline = Date.now() + 20_000;
   for (const call of calls) {
     const timeout = deadline - Date.now();

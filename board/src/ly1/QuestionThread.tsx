@@ -14,7 +14,8 @@ import type { BoardConcept, BoardQuestion, BoardReview, IdeaEvent, OptionPick } 
 import { knowledgeUrl } from '../api';
 import { DialogBody } from '../dialog';
 import { Markdown } from '../markdown';
-import { AnswerOptions, parseOptions, type MakeKind, type OptionActs } from '../options';
+import { settles } from '../../../core/board/options.mjs';
+import { AnswerOptions, parseOptions, type ActKind, type MakeKind, type OptionActs } from '../options';
 import { lastOf } from '../apply.mjs';
 import { day } from '../time';
 import { kindWord } from './pageTitle';
@@ -234,15 +235,22 @@ export function Bubble({ m, respond, makes, acts, saveConcept }: { m: Message; r
 }
 
 /** A thread's Make handlers, by kind: each given the answer's question it's made from, and the option picked (T646). */
-export type ThreadMakes = Partial<Record<MakeKind, (from: string, option?: string) => void>>;
+export type ThreadMakes = Partial<Record<ActKind, (from: string, option?: string) => void>>;
+/** One handler for an answer's Park:, Drop: and Decided: options (T858): the server reads which from the option. None for
+ *  Park on an idea `parked` already: the server refuses it, so its option is a plain reply. */
+export const settleActs = (settle: (from: string, option: string) => void, parked = false): ThreadMakes => {
+  const on = (from: string, option?: string) => { if (option) settle(from, option); };
+  return { ...(parked ? {} : { park: on }), drop: on, decided: on };
+};
 /** The live answer's Makes (T429, D-T429opt; T646: a task, a study or an idea from a picked option), as the thread's own
  *  buttons do them: a brainstorm's makes from its last answer and waits while any card is being written (BrainstormMakes);
- *  a plain question's makes from the thread, each kind waiting while its own is written. None without a handler. */
+ *  a plain question's makes from the thread, each kind waiting while its own is written. A Park, Drop or Decided (T858) is the last answer's in either: its option is
+ *  read there. None without a handler. */
 export function actsOf(q: BoardQuestion, makes: ThreadMakes = {}): OptionActs | undefined {
-  const kinds = (Object.keys(makes) as MakeKind[]).filter(k => makes[k]);
+  const kinds = (Object.keys(makes) as ActKind[]).filter(k => makes[k]);
   if (!kinds.length) return undefined;
-  const from = q.brainstorm ? lastOf(q).id : q.id;
-  const make = Object.fromEntries(kinds.map(k => [k, (option?: string) => makes[k]!(from, option)]));
+  const last = lastOf(q).id, from = q.brainstorm ? last : q.id;
+  const make = Object.fromEntries(kinds.map(k => [k, (option?: string) => makes[k]!(settles(k) ? last : from, option)]));
   const writing: MakeKind | undefined = q.writingTask ? 'task' : q.writing ? 'idea' : q.writingStudy ? 'study' : undefined;
   return { make, ...(writing ? { writing } : {}), ...(q.brainstorm ? { one: true } : {}) };
 }
@@ -537,8 +545,9 @@ export function sendResponse(text: string, respond: (text: string, images?: stri
  * A chat's response box (T669, T680): levain's ChatInput, with the new-chat box's ImageField under it (TodoDialog: a
  * long paste's chip, and an image pasted, dropped or picked with Add image). Send sends the typed words with the chips;
  * with chips and no words, Enter in the box sends them, and so does the Send beside them (levain's ChatInput turns its
- * own arrow off while its box is empty: a design-system gap). A chip still uploading holds the send. A pasted image is
- * the box's only while focus is in it (`data-paste-focused`), so another field on the page never takes it too.
+ * own arrow off while its box is empty: a design-system gap). While a chip uploads, the arrow and that Send are greyed
+ * and Enter sends nothing (T742); typing goes on, and no send is queued for when it lands. A pasted image is the box's
+ * only while focus is in it (`data-paste-focused`), so another field on the page never takes it too.
  */
 export function ResponseInput({ id, boxRef, text, setText, placeholder, off, respond, setSending }: {
   id: string; boxRef?: RefObject<HTMLTextAreaElement | null>; text: string; setText: (t: string) => void; placeholder: string; off: boolean
@@ -554,7 +563,7 @@ export function ResponseInput({ id, boxRef, text, setText, placeholder, off, res
   return (
     <div className="flex flex-col gap-2xs" data-response-input data-paste-focused>
       <ChatInput ref={boxRef} id={id} aria-label="Response" submitLabel="Send" data-reply-box placeholder={placeholder}
-        value={text} onChange={e => setText(e.target.value)} disabled={off} onSubmit={send}
+        value={text} onChange={e => setText(e.target.value)} disabled={off} submitDisabled={busy} onSubmit={send}
         onKeyDown={e => { if (chipsOnly && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
         error={fits(text) ? undefined : `This response is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
       {/* off (sending, waiting, writing): no Add image, as the new-chat box once sent; the chips live here, not in it */}

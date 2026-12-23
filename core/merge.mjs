@@ -78,6 +78,10 @@
 //                 "updated: …" line; folded into the merge commit (amended), so one commit carries code, concept and line.
 //                 A landing (--landed, T517) never amends the commit the queue tested: the lines go in a commit of their own.
 //                 One that can't be written (no report line, private, a private name in the words) is named, never a Stop
+//      rules      (T865, core/knowledge-docs.mjs landRules) each rule of a Knowledge document whose new wording the designer
+//                 approved on this decide, or on one with no branch naming the card, gets it written in; never a commit of
+//                 its own on main. One that can't be written is named, never a Stop. In a queue landing, whose output
+//                 nobody reads, what the PM has to act on rings the bell too
 //   3. answer     ringmaster answer <D###> (and the look paired with it), with the designer's words; the branch's other
 //                 answered decides and looks are cleared with it (T773: an earlier round's), each named with its answer. One
 //                 with no answer, or changed during the merge, stays on the board, named. An S merge has no
@@ -128,9 +132,28 @@ import { chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, 
 import { AREAS, AREA_WORDS, WATCH_DAYS, append, areaWrong, readEvents, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
 import { CONCEPT_BRANCH, conceptDiff, markNotesSaved, markSaved, NOTES_BRANCH, notesAt, notesDiff, readSaves, saveAt, titleOf } from "./knowledge.mjs";
 import { mergeChanges } from "./concepts.mjs";
+import { landRules } from "./knowledge-docs.mjs";
+import { bell } from "./board/actions.mjs";
 import { readLedger } from "./ledger.mjs";
 import { closeAsks } from "./pool.mjs";
 import { waitsFor, waitsWords } from "./version-gate.mjs";
+/** The Knowledge documents' step (T865), said. A queue landing's output goes to a log or nowhere, so there the lines the PM
+ *  acts on (a file to commit, a warning not given before, an answer's notes) go on the bell too. */
+function sayRules(landing, say) {
+  const lines = landRules(projectPaths(PROJECT), landing);
+  for (const l of lines) say(l);
+  const act = lines.filter(l => (/^rules: \S+ in \S+ is live: /.test(l) ? /commit it/.test(l) : !/ still isn't written: /.test(l)));
+  if (!landing.at || !act.length) return;
+  try { bell(projectPaths(PROJECT), { kind: "held-merge", id: landing.id || landing.codes[0] || "rules", text: `${landing.codes.join(", ")} landed. ${act.join(" ")}` }); }
+  catch (e) { say(`rules: warning: the PM wasn't rung (${e.message})`); }
+}
+/** The merge commit as it stands once the concepts' and the documents' lines are folded in, which gives it a new sha: what
+ *  every step after names. A queue landing's is never amended. */
+function amended(merged, mode, say) {
+  const now = mode === "landed" ? merged : git("rev-parse", "--short=10", "HEAD");
+  if (now !== merged) say(`merge: with those lines folded in, it is ${now}`);
+  return now;
+}
 /** Card `code`'s category (T213) from taken.json, for its repair event; undefined for none. */
 const categoryOf = (code) => (readJson(TAKEN, []).find(t => t?.id === code)?.category) || undefined;
 
@@ -616,6 +639,9 @@ export function merge(argv, say = console.log, carriedHead = null) {
   if (mode === "landed") { merged = git("rev-parse", "--short=10", landedAt); say(`merge: ${branch} landed on main at ${merged}, tested with the cards beside it (the landing queue)`); }
   else { gitMerge(msg, full); merged = git("rev-parse", "--short=10", "HEAD"); say(`merge: ${branch} merged into main at ${merged}${direct ? " (--direct: no whole suite)" : ""}`); }
   for (const l of mergeChanges(projectPaths(PROJECT), codes, mode === "landed" ? { at: landedAt } : {})) say(l);
+  // T865: before the answer clears, while the decide is still on the queue with the answer just checked
+  sayRules({ id, codes, at: landedAt }, say);
+  merged = amended(merged, mode, say);
   dropHeld(branch);
   if (pr) for (const l of landed(branch, `Approved by the designer on the board (${id}: "${String(given[id]).trim()}"); ${mode === "landed" ? "landed on main through the landing queue, the whole suite passing," : "merged into main"} at ${merged}`)) say(l);
 
@@ -737,6 +763,8 @@ function small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, 
   if (mode === "landed") { merged = git("rev-parse", "--short=10", landedAt); say(`merge: ${branch} landed on main at ${merged} (its reviewed commit ${head}), tested with the cards beside it (the landing queue)`); }
   else { gitMerge(msg, sha); merged = git("rev-parse", "--short=10", "HEAD"); say(`merge: ${branch} merged into main at ${merged} (its reviewed commit ${head})`); }
   for (const l of mergeChanges(projectPaths(PROJECT), codes, mode === "landed" ? { at: landedAt } : {})) say(l);
+  sayRules({ codes, at: landedAt }, say);
+  merged = amended(merged, mode, say);
   dropHeld(branch);
   if (pr) for (const l of landed(branch, `Merged on the PM's review (D-T104, an S fix reviewed at ${review.head.slice(0, 10)}); ${mode === "landed" ? "landed on main through the landing queue, the whole suite passing," : "merged into main"} at ${merged}`)) say(l);
   const extras = clearAnswers({ id: null, snapshot, clears: [], others, merged });

@@ -1,4 +1,4 @@
-import { maxLanes } from './layout';
+import { laneRoom, maxLanes, type Which } from './layout';
 import { signalFor, type Signal } from './signals';
 import type { BoardState, DeployState, Holder, Todo, Wait } from '../../../core/types';
 import { releaseLine } from '../release-lists';
@@ -40,6 +40,16 @@ export function chipsOf(cards: Card[], station: number) {
   if (station) return shown;
   const waited = new Set(shown.flatMap(c => c.waitsOn ?? [])), first = (c: Card) => !!c.waitsOn || waited.has(c.id);
   return [...shown.filter(first), ...shown.filter(c => !first(c))];
+}
+/** T878: a station's cards on its lanes, Building to Landing CI, and how many lanes that is. On an arranged map's short line the
+ *  ones past its room are `folded` into a count on the last lane: a failed card keeps its lane first, then one that waits on
+ *  the PM or on you. */
+export function seated(which: Which, station: number, cards: Card[]): { cards: Card[]; folded: Card[]; count: number } {
+  const { most, folds } = laneRoom(which, station), count = Math.min(cards.length, most);
+  if (cards.length <= most || !folds) return { cards: cards.slice(0, most), folded: [], count };
+  const last = (c: Card) => c.failed ? 0 : !c.who || c.who === 'PM' ? 1 : 2;
+  const first = new Set([...cards].sort((a, b) => last(a) - last(b)).slice(0, most - 1));
+  return { cards: cards.filter(c => first.has(c)), folded: cards.filter(c => !first.has(c)), count };
 }
 export const names = ['Queued', 'Building', 'Review', 'PR checks', 'Landing CI', 'Ready', 'Release', 'Deploy', 'Prod'];
 

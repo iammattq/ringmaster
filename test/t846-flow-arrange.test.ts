@@ -5,7 +5,8 @@ import { createRoot, type Root } from '../board/node_modules/react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ARRANGE_KEY } from '../board/src/flow/Arrange';
 import { Flow } from '../board/src/flow/Flow';
-import { arrange, branch, chipSpots, kept, lane, layout, maxLanes, morePlace, PITCH, refused, returnsPlace, snap, TODAY, type Layout, type Point } from '../board/src/flow/layout';
+import { arrange, branch, chipSpots, kept, lane, layout, maxLanes, morePlace, PITCH, PM, refused, returnsPlace, snap, TODAY, type Layout, type Point } from '../board/src/flow/layout';
+import { seated, type Card } from '../board/src/flow/model';
 import { places as cardPlaces } from '../board/src/flow/Trains';
 import { asides, waitPath, waitRoute } from '../board/src/flow/waits';
 import { ShapeContext, type ShapeValue } from '../board/src/ly1/shape/context';
@@ -146,11 +147,92 @@ describe('an arranged map', () => {
   });
 });
 
+// T878: one unit of the map a pixel at 1440, near enough
+const card = (id: string, more: Partial<Card> = {}): Card => ({ id, title: id, wait: '', age: NaN, who: 'eng1', ...more });
+const cards = (n: number) => Array.from({ length: n }, (_, i) => card('T' + (i + 1)));
+const SHORT: Record<number, Point> = { [REVIEW]: [520, 152] };
+describe('the room a line has for its cards', () => {
+  it.each([['short', SHORT, 36], ['default', {}, 56], ['long', { [REVIEW]: [888, 152] }, 56]] as [string, Record<number, Point>, number][])(
+    'fans Building’s branches out over the whole of a %s leg to Review, less the curves at its ends', (_, moved, lead) => {
+      const map = made(moved), { a, b } = map.fans[BUILDING]!;
+      expect([a, b]).toEqual([320 + lead, put(moved)[REVIEW][0] - lead]);
+      // its cards have all of it too: an outer one goes from the start of its straight run to the end
+      const { span, offset } = branch(map, 0, 5);
+      expect(span).toBeCloseTo(Math.max(2, (b - a) / 2 - 26 - Math.abs(offset)));
+    });
+  it('fans out over part of a long line where a station is by the rest of it, not on a stub at its end', () => {
+    // Prod is over Landing CI's line to Ready: all its lanes would run over it
+    const map = made({ 6: [1160, 296] }), { a, b } = map.fans[4]!;
+    expect(Math.abs(b - a)).toBeGreaterThanOrEqual(224);
+    expect(seated(map, 4, cards(12)).folded).toEqual([]);
+  });
+  it('keeps Building’s branches on the longest part that is clear of a stop by a long line', () => {
+    const far = put({ [REVIEW]: [1000, 152], [CHECKS]: [1464, 152], 4: [1464, 488] });
+    const { a, b } = (arrange([...far, [500, 220]]) as Layout).fans[BUILDING]!;
+    expect(b).toBe(1000 - 56);
+    expect(b - a).toBeGreaterThan(350);
+  });
+  it('squeezes the lanes on a short line, never closer than a chip is high, and folds the cards past that into a count', () => {
+    const map = made(SHORT), all = [1, 2, 3, 4].flatMap(station => {
+      const { most, run } = { most: seated(map, station, cards(40)).count, run: Math.abs(map.fans[station]!.b - map.fans[station]!.a) };
+      return Array.from({ length: most }, (_, i) => ({ station, count: i + 1, run }));
+    });
+    for (const { station, count } of all.filter(x => x.station > CHECKS - 1)) expect(lane(map, station, 0, count)).toEqual(lane(false, station, 0, count)); // those lines are as they were
+    for (const { count, run } of all.filter(x => x.station === 1 && x.count > 1)) {
+      const [one, two] = [branch(map, 0, count), branch(map, 1, count)];
+      expect(two.offset - one.offset).toBeGreaterThanOrEqual(11.5 - 1e-9);
+      expect(two.offset - one.offset).toBeLessThanOrEqual(32);
+      expect(run - 2 * Math.abs(one.offset), 'a chip’s length straight').toBeGreaterThanOrEqual(34 - 1e-9);
+    }
+    const ten = seated(map, BUILDING, cards(10));
+    expect([ten.cards.length, ten.folded.map(c => c.id), ten.count]).toEqual([8, ['T9', 'T10'], 9]);
+    expect(seated(map, BUILDING, cards(9)).folded).toEqual([]);
+    expect(seated(false, BUILDING, cards(30))).toMatchObject({ count: 30, folded: [] });
+    expect(seated(false, REVIEW, cards(30))).toMatchObject({ count: maxLanes(false), folded: [] });
+  });
+  it('folds a card the PM or you have to act on last', () => {
+    const map = made(SHORT), all = cards(14).map((c, i) => i === 13 ? { ...c, failed: true } : i === 12 ? { ...c, who: 'PM' } : i === 11 ? { ...c, who: undefined } : c);
+    expect(seated(map, BUILDING, all).cards.map(c => c.id)).toEqual(['T1', 'T2', 'T3', 'T4', 'T5', 'T12', 'T13', 'T14']);
+  });
+  it('has a folded card on the count, for a line to it or its own way there', () => {
+    const map = made(SHORT), stops = Array.from({ length: 9 }, (_, i) => ({ name: '', cards: i === BUILDING ? cards(12) : [], rows: [], tone: 'good', rest: 'good', caption: '', count: 0 }));
+    const at = cardPlaces(stops as never, map);
+    expect(at.get('T12')).toMatchObject({ index: 8, spot: branch(map, 8, 9).at });
+  });
+  it.each([['Landing CI', { 4: [1240, 488] }], ['Review', SHORT]] as [string, Record<number, Point>][])('takes a spot that once needed a longer line: %s', (_, moved) => {
+    expect(refused(arrange(put(moved)))).toBe(false);
+  });
+});
+
+describe('the PM’s stop', () => {
+  it('is where it was with no place of its own, and at its own place with one, its name beside it', () => {
+    expect(made({}).pm).toEqual([104, 120, 104, 173, 'middle']);
+    const map = arrange([...put({}), [840, 312]]) as Layout;
+    expect(map.pm.slice(0, 2)).toEqual([840, 312]);
+    expect(map.tracks).toEqual(layout(false).tracks);
+  });
+  it('is refused as a station is: too close to one, or on a line or lanes that can’t go another way', () => {
+    expect(arrange([...put({}), [200, 312]])).toEqual({ why: 'close', station: PM, other: 0 });
+    expect(arrange([...put({}), [230, 488]])).toMatchObject({ why: 'close' });
+    expect(arrange([...put({}), [500, 152]])).toMatchObject({ why: 'through', other: PM });
+    // under the line, by the lanes: they are on less of it
+    const { a, b } = (arrange([...put({}), [500, 220]]) as Layout).fans[BUILDING]!;
+    expect(b - a).toBeLessThan(TODAY[REVIEW][0] - TODAY[BUILDING][0] - 112);
+    // the line goes round it where it has another way, as it does round a station
+    expect((arrange([...put({}), [1200, 152]]) as Layout).tracks[CHECKS]).not.toEqual(layout(false).tracks[CHECKS]);
+  });
+  it('is kept with the stations; an older map without it still loads', () => {
+    const older = put(REVIEW_BELOW), newer = [...older, [840, 312] as Point];
+    expect(kept(JSON.stringify(older))).toEqual(older);
+    expect(kept(JSON.stringify(newer))).toEqual(newer);
+    for (const bad of [[...older, [104, 330]], [...newer, [840, 600]], [...older, null]]) expect(kept(JSON.stringify(bad))).toBeUndefined();
+  });
+});
+
 describe('the spots it refuses', () => {
-  it('one too close to another station, one too near for the lanes, one with a line through a station', () => {
+  it('one too close to another station, one with a line through a station or along another', () => {
     expect(arrange(put({ [REVIEW]: [400, 152] }))).toEqual({ why: 'close', station: REVIEW, other: BUILDING });
-    expect(arrange(put({ [REVIEW]: [520, 152] }))).toEqual({ why: 'run', station: BUILDING });
-    expect(arrange(put({ [REVIEW]: [320, 680] }))).toMatchObject({ why: 'through', station: BUILDING, other: 7 });
+    expect(arrange(put({ [REVIEW]: [616, 536] }))).toMatchObject({ why: 'through', station: BUILDING, other: 6 });
     // the next would lie on another line, and on Landing CI's cards
     expect(arrange(put({ 7: [776, 424] }))).toEqual({ why: 'along', station: 7, other: 5 });
     expect(arrange(put({ 0: [1400, 536] }))).toMatchObject({ why: 'along' });
@@ -174,11 +256,13 @@ describe('the spots it refuses', () => {
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const state = { project: { name: 'sample' }, next: [], progress: { started: [], members: {}, stages: {} } } as unknown as BoardState;
 describe('Arrange', () => {
-  let host: HTMLDivElement, root: Root;
+  let host: HTMLDivElement, root: Root, board = state;
+  const opened = vi.fn();
   const show = (phone = false) => act(async () => root.render(createElement(ShapeContext.Provider,
-    { value: { state, m: { deployGo() {}, cut: null }, open() {} } as unknown as ShapeValue }, createElement(Flow, { state, phone, visible: true }))));
+    { value: { state, m: { deployGo() {}, cut: null }, open() {} } as unknown as ShapeValue }, createElement(Flow, { state: board, phone, visible: true,
+      pm: { vitals: null, open: false, onToggle: opened, onClose() {}, stop: { current: null } } }))));
   beforeEach(async () => {
-    localStorage.clear();
+    localStorage.clear(); board = state; opened.mockClear();
     window.matchMedia = (q => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} })) as never;
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     vi.stubGlobal('fetch', async () => { throw Error('offline'); });
@@ -192,9 +276,14 @@ describe('Arrange', () => {
   afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
   const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.flow-arrange button')].find(b => b.textContent === name);
   const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); });
-  const send = (el: EventTarget, type: string, [clientX, clientY]: Point) => act(async () => { el.dispatchEvent(new PointerEvent(type, { clientX, clientY, bubbles: true, cancelable: true })); });
-  const ring = (i: number) => host.querySelector(`[data-station="${i}"] .ring`)!;
-  const at = (i: number) => [+ring(i).getAttribute('x')! + 21, +ring(i).getAttribute('y')! + 21];
+  const send = (el: EventTarget, type: string, [clientX, clientY]: Point) => act(async () => {
+    el.dispatchEvent(new PointerEvent(type, { clientX, clientY, bubbles: true, cancelable: true }));
+    if (type === 'pointermove') await new Promise(requestAnimationFrame); // the drag is drawn once a frame
+  });
+  const ring = (i: number) => host.querySelector(i === PM ? '.pm-stop .ring' : `[data-station="${i}"] .ring`)!;
+  const at = (i: number) => i === PM ? ['cx', 'cy'].map(k => +ring(i).getAttribute(k)!) : [+ring(i).getAttribute('x')! + 21, +ring(i).getAttribute('y')! + 21];
+  /** How far a stop is drawn from its spot. */
+  const lean = (i: number) => (ring(i) as SVGElement).style.getPropertyValue('translate').split(' ');
   const drag = async (i: number, to: Point, drop = true) => {
     const from = at(i) as Point;
     await send(ring(i), 'pointerdown', from);
@@ -229,6 +318,95 @@ describe('Arrange', () => {
     await send(window, 'pointerup', [400, 152]);
     expect(words()).toBe('Drag a station to move it');
     expect(host.querySelector('.arrange-grid .refused')).toBe(null);
+  });
+  it('draws the station in hand at the pointer, its lines at the grid’s spot or the last that fit, and lets it go there', async () => {
+    await click(button('Arrange')!);
+    await drag(REVIEW, [267, 661], false);
+    expect([at(REVIEW), lean(REVIEW)]).toEqual([[264, 664], ['3px', '-3px']]);
+    await send(ring(REVIEW), 'pointermove', [300, 200]);
+    expect([at(REVIEW), lean(REVIEW)]).toEqual([[264, 664], ['36px', '-464px']]);
+    expect(host.querySelector('.stop[data-held]')).toBe(ring(REVIEW).closest('.stop'));
+    await send(window, 'pointerup', [300, 200]);
+    expect([at(REVIEW), lean(REVIEW), host.querySelector('.stop[data-held]')]).toEqual([[264, 664], ['0px', '0px'], null]);
+  });
+  it('works out a frame’s moves once, and the last one before the button is let go', async () => {
+    await click(button('Arrange')!);
+    await send(ring(REVIEW), 'pointerdown', at(REVIEW) as Point);
+    await act(async () => {
+      for (const [clientX, clientY] of [[680, 300], [400, 500], [264, 664]]) ring(REVIEW).dispatchEvent(new PointerEvent('pointermove', { clientX, clientY, bubbles: true }));
+      expect(at(REVIEW)).toEqual(TODAY[REVIEW]);
+      window.dispatchEvent(new PointerEvent('pointerup', { clientX: 264, clientY: 664 }));
+    });
+    expect(at(REVIEW)).toEqual([264, 664]);
+  });
+  it('moves the PM’s stop as it does a station: to the grid, kept, refused with why, back by Reset, and opens no panel', async () => {
+    await click(button('Arrange')!);
+    expect(at(PM)).toEqual([104, 120]);
+    await drag(PM, [842, 309]);
+    expect(at(PM)).toEqual([840, 312]);
+    await click(ring(PM));
+    expect(opened).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem(ARRANGE_KEY)!)).toEqual([...TODAY, [840, 312]]);
+    await drag(PM, [200, 312], false);
+    expect([at(PM), words()]).toEqual([[840, 312], 'PM and Queued are too close']);
+    await send(window, 'pointerup', [200, 312]);
+    await drag(REVIEW, [840, 200], false);
+    expect(words()).toBe('Review and PM are too close');
+    await send(window, 'pointerup', [840, 200]);
+    await drag(PM, [500, 152]);
+    expect(at(PM)).toEqual([840, 312]);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await show();
+    expect(at(PM)).toEqual([840, 312]);
+    await click(button('Arrange')!);
+    await click(button('Reset')!);
+    expect(at(PM)).toEqual([104, 120]);
+    expect(localStorage.getItem(ARRANGE_KEY)).toBe(null);
+  });
+  it('ends a drag by a Reset from the keyboard: letting the button go then moves and keeps nothing', async () => {
+    await click(button('Arrange')!);
+    await drag(REVIEW, [264, 664], false);
+    await click(button('Reset')!);
+    expect([at(REVIEW), host.querySelector('.stop[data-held]')]).toEqual([TODAY[REVIEW], null]);
+    await send(ring(REVIEW), 'pointermove', [264, 696]);
+    await send(window, 'pointerup', [264, 696]);
+    expect([at(REVIEW), localStorage.getItem(ARRANGE_KEY)]).toEqual([TODAY[REVIEW], null]);
+  });
+  it('places a card that comes out of the count, and one that was in it once sets out again when it comes back', async () => {
+    window.matchMedia = (q => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as never;
+    localStorage.setItem(ARRANGE_KEY, JSON.stringify(put(SHORT)));
+    const building = async (ids: string[]) => {
+      board = { ...state, progress: { started: ids.map(id => ({ id, text: id })), members: {}, stages: {} } } as unknown as BoardState;
+      await show();
+    };
+    const along = (id: string) => +/translate\(([-\d.]+)/.exec(host.querySelector(`[data-chip="${id}"]`)!.closest('[transform]')!.getAttribute('transform')!)![1];
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    const twelve = cards(12).map(c => c.id);
+    await building(twelve);
+    expect(host.querySelector('[data-chip="T12"]')).toBe(null);
+    await building(['T1', 'T12']);
+    expect(along('T12'), 'on its run').toBeGreaterThan(20);
+    await building(['T1']);
+    await building(['T1', 'T12']);
+    expect(along('T12'), 'at the start of its line').toBeLessThan(20);
+  });
+  it('counts the cards a short line has no room for, and a click on the count opens their station', async () => {
+    board = { ...state, progress: { started: cards(12).map(c => ({ id: c.id, text: c.title })), members: {}, stages: {} } } as unknown as BoardState;
+    await show();
+    expect(host.querySelectorAll('.train')).toHaveLength(12);
+    expect(host.querySelector('.fold')).toBe(null);
+    await click(button('Arrange')!);
+    await drag(REVIEW, [520, 152]);
+    expect(at(REVIEW)).toEqual([520, 152]);
+    expect(host.querySelectorAll('.train')).toHaveLength(8);
+    expect(host.querySelector('.fold text')!.textContent).toBe('+4');
+    expect(host.querySelector('.fold title')!.textContent).toContain('T12');
+    expect(host.querySelector(`[data-station="${BUILDING}"] .count`)!.textContent).toBe('12');
+    await click(button('Arrange')!);
+    await click(host.querySelector('.fold rect')!);
+    expect(host.querySelectorAll('.flow-panel article')).toHaveLength(12);
   });
   it('opens nothing by a tap; Escape puts a station in hand back, then leaves', async () => {
     const escape = () => act(async () => { svg().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });

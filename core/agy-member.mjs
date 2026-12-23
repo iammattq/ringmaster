@@ -49,11 +49,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ANSWERS, DATA, HARNESS, INBOX, LEDGER, MACHINE_FILE, QUEUE, STATE } from "./paths.mjs";
+import { looksOf } from "./pm-agy.mjs";
+import { ANSWERS, DATA, FEEDBACK, HARNESS, INBOX, LEDGER, MACHINE_FILE, QUEUE, STATE } from "./paths.mjs";
 import { isLookNote, isUnknown, readLedger } from "./ledger.mjs";
 import { isMain, localIso, readJson, writeJson } from "./queue-lib.mjs";
 import { entries, recordedFor, remember } from "./sessions.mjs";
 import { SLOTS } from "./slots.mjs";
+import { readsFeedbackFrom } from "./tool-guard.mjs";
 
 const CORE = path.dirname(fileURLToPath(import.meta.url));
 export const agyBin = () => process.env.AGY_BIN || "agy";
@@ -214,6 +216,9 @@ export function hook(event, input, env = process.env) {
   if (event === "PreToolUse") {
     const c = toClaude(input, "PreToolUse");
     if (c.refuse) return { decision: "deny", reason: `${c.refuse}. Use run_command for shell work and agy's file tools with a path.` };
+    // a call that reaches the feedback intake goes to the guard as a Read of it, by its own tool's name or a command's own folder (T877)
+    const looks = c.tool_name === "Bash" ? [c] : looksOf(input.toolCall.name, input.toolCall.args ?? {});
+    if (looks.some(l => readsFeedbackFrom(l.tool_name, l.tool_input, c.tool_name === "Bash" && c.tool_input.cwd || ".", c.cwd))) Object.assign(c, { tool_name: "Read", tool_input: { file_path: FEEDBACK } });
     // the guard knows it's an agy member (its .agents/ refusal is for agy members only)
     return fromClaude(event, [runGuard(c, { ...env, RINGMASTER_AGY_NAME: name })]);
   }
