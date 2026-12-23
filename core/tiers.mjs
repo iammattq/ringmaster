@@ -18,7 +18,7 @@ import { BOARD, DATA, INBOX, NEXT, PROJECT, TAKEN, TASKS } from "./paths.mjs";
 import { QueueBusy, isMain, readJson, withQueueLock, writeJson } from "./queue-lib.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { handoffs, briefCodes, finalCodes, leadingCodes } from "./board/progress.mjs";
-import { memberBranches } from "./notices.mjs";
+import { liveBase, memberBranches } from "./notices.mjs";
 import { taskIds } from "./stats.mjs";
 import { IN_REVIEW, poolNames, poolSize, poolSource, whyNotFree } from "./pool.mjs";
 import { append } from "./metrics-events.mjs";
@@ -113,6 +113,100 @@ export function briefOf(id) {
 
 /** The files a branch changes against main (`git diff --name-only main...<branch>`). */
 export const branchFiles = (branch) => git("diff", "--name-only", `main...${branch}`).split("\n").filter(Boolean);
+
+/* ---------------- running cards on the same files (T765) ---------------- */
+
+const changed = (range) => git("diff", "--name-only", "--no-renames", range).split("\n").filter(Boolean);
+
+/** The files a branch changes itself: against main, and against `base` too while it's stacked on one, so neither its
+ *  base's files nor what a merge of main brought in count. A rename counts as both its names. */
+export function ownFiles(branch, base = liveBase(branch)) {
+  const files = changed(`main...${branch}`);
+  if (!base) return files;
+  const past = new Set(changed(`${base}...${branch}`));
+  return files.filter(f => past.has(f));
+}
+
+/** Of `files`, those both branches changed since they last shared a commit: once one has merged the other in, only what
+ *  either changes after that. */
+function sinceShared(a, b, files) {
+  const fork = git("merge-base", a, b);
+  if (!fork) return files;
+  const [x, y] = [a, b].map(ref => new Set(changed(`${fork}..${ref}`)));
+  return files.filter(f => x.has(f) && y.has(f));
+}
+
+/**
+ * The pairs of running branches that change the same files: [{ a, b, files }], a and b two of `branches`
+ * ([{ branch, ids, base }]). A pair stacked one on the other, directly or through others, or carrying the same card is
+ * left out. `filesOf(x)` is the files x changes itself; `still(a, b, files)` keeps those that still differ.
+ */
+export function runningOverlaps(branches, filesOf = x => ownFiles(x.branch, x.base), still = (a, b, files) => sinceShared(a.branch, b.branch, files)) {
+  const baseOn = new Map(branches.map(x => [x.branch, x.base]));
+  const under = (x) => { const out = new Set(); for (let b = x.base; b && !out.has(b); b = baseOn.get(b) ?? liveBase(b)) out.add(b); return out; };
+  const all = branches.map(x => ({ x, files: new Set(filesOf(x)), under: under(x) }));
+  const out = [];
+  all.forEach((p, i) => {
+    for (const q of all.slice(i + 1)) {
+      if (p.under.has(q.x.branch) || q.under.has(p.x.branch) || p.x.ids?.some(c => q.x.ids?.includes(c))) continue;
+      const both = [...p.files].filter(f => q.files.has(f));
+      const files = both.length ? still(p.x, q.x, both) : [];
+      if (files.length) out.push({ a: p.x, b: q.x, files });
+    }
+  });
+  return out;
+}
+
+/**
+ * The running cards' branches: [{ branch, ids, base, at, built }]. A card's branch is its member's, else (its member on
+ * another card since) the one it was last launched on, while that is still a branch. `at` is when its first card was
+ * taken; `built`, that every card on it is done and waits to land.
+ */
+export function runningBranches({ running = runningCards(), members = memberBranches(), events = readEvents(DATA), inbox = readInboxes() } = {}) {
+  const on = members.map(m => ({ branch: m.branch, codes: assignedCodes(m.branch, events) ?? branchCodes(m.branch) }));
+  const cards = new Map();
+  for (const t of running) {
+    const last = () => events.filter(e => e?.kind === "launched" && e.branch && e.codes?.includes(t.id)).at(-1)?.branch;
+    const branch = on.find(m => m.codes.includes(t.id))?.branch ?? last();
+    if (!branch || (!cards.has(branch) && !git("rev-parse", "--verify", "-q", `refs/heads/${branch}`))) continue;
+    cards.set(branch, [...(cards.get(branch) ?? []), t]);
+  }
+  return [...cards].map(([branch, ts]) => ({
+    branch, ids: ts.map(t => t.id), base: liveBase(branch), at: ts.map(t => t.at ?? "").sort()[0], built: ts.every(t => isBuilt(t, inbox)),
+  }));
+}
+
+/** Which of two running branches is further behind, so merges the other in: the one still being built when the other is
+ *  done, else the one with fewer commits of its own, else the later start. */
+export function furtherBehind(a, b, commits = x => Number(git("rev-list", "--count", "--first-parent", "--no-merges", x.branch, "^main", ...(x.base ? [`^${x.base}`] : [])))) {
+  if (a.built !== b.built) return a.built ? b : a;
+  const [m, n] = [commits(a), commits(b)];
+  if (m !== n) return m < n ? a : b;
+  return String(a.at) > String(b.at) ? a : b;
+}
+
+/** The most shared files an overlap's line names. */
+const OVERLAP_FILES = 5;
+/**
+ * The check-in's lines for the running branches on the same files, each pair once, and again when a new file joins:
+ * { lines, seen }, `seen` the files rung by pair, for the next check-in's `previous`. A pair is kept while both cards
+ * run, so a file that leaves and comes back doesn't ring again.
+ */
+export function overlapAlarms(branches, previous = {}, { overlaps = runningOverlaps, behind = furtherBehind } = {}) {
+  const key = (a, b) => JSON.stringify([a, b].sort());
+  const lines = [], seen = {}, live = new Set(branches.map(x => x.branch));
+  for (const [k, files] of Object.entries(previous)) if (JSON.parse(k).every(b => live.has(b))) seen[k] = files;
+  for (const { a, b, files } of overlaps(branches)) {
+    const k = key(a.branch, b.branch), was = seen[k] ?? [];
+    const fresh = files.filter(f => !was.includes(f));
+    if (!fresh.length) continue;
+    seen[k] = [...was, ...fresh];
+    const last = behind(a, b), first = last === a ? b : a, name = x => x.ids.join("+");
+    const all = [...fresh, ...files.filter(f => was.includes(f))], more = all.length - OVERLAP_FILES;
+    lines.push(`alarm: ${name(a)} and ${name(b)} both change ${all.slice(0, OVERLAP_FILES).join(", ")}${more > 0 ? `, +${more} more` : ""}: ${name(last)} is further behind, so it merges ${name(first)} in when that lands, or early if both are near done`);
+  }
+  return { lines, seen };
+}
 
 /** The cards dispatch gave a branch (T602, D-effq B): the codes of its latest `launched` event, the stamp `ringmaster
  *  team` puts on the metrics log at each start or resume (core/stamps.mjs: each brief's own codes, so
@@ -220,7 +314,24 @@ export function harnessBlock(id, { touches = [], stackedOn = [], taken = readJso
 /** The hold an H card gets when it can't start (harnessBlock's answer), and the one `ringmaster next hold <id> --after
  *  harness` writes: it follows the harness line, not one card (T132). Every `next` run checks it again: its words follow
  *  whichever H cards run, and it clears once fewer than H_MAX are being built and no unmerged one overlaps. */
-export const harnessHold = (block) => ({ reason: block.reason, at: new Date().toISOString(), auto: { after: block.after.id, why: "H" } });
+export const harnessHold = (block, prior) => {
+  // a stacked hold it replaces stays with it (T887): what the card is stacked on is still asked about, and it comes back
+  const was = prior?.auto ? prior.was : prior?.stacked?.length ? prior : undefined;
+  return { reason: block.reason, at: new Date().toISOString(), auto: { after: block.after.id, why: "H" }, ...(was ? { was } : {}) };
+};
+
+/**
+ * Whether the harness line has room for queued card `item` (T887): harnessBlock's answer, null when it has. The one check
+ * of `next take --tier H`, `next hold --after harness`, the automatic hold (refreshHolds) and the PM guard's ready holds,
+ * with the same facts of the card: its touches, and the cards it is stacked on, also while the line's own hold stands in
+ * for the PM's. T859 heard "room now" from one and "full" from another five times in half an hour. `id` when it's taken
+ * under another code (--as).
+ */
+export const harnessRoom = (item, { id = item.id, ...facts } = {}) => harnessBlock(id, {
+  touches: Array.isArray(item.touches) ? item.touches : [],
+  stackedOn: pmHold(item)?.stacked ?? [],
+  ...facts,
+});
 
 /**
  * The pool members free to take a card now (T603, D-effq D, review 1): the ones `team auto`'s pick would take, by its
@@ -302,16 +413,22 @@ export function refreshHolds(list, { taken = readJson(TAKEN, []), board = readJs
   const freeAt = new Map(); // when each card's free spell began, when that is earlier than now (review 1, Done 4)
   for (const item of list) {
     if (item.hold && !item.hold.auto && !isCapacityHold(item.hold)) continue;
-    // the harness line's hold (T132): held while harnessBlock says so, its words following the running H cards
-    if (item.hold?.auto?.why === "H") {
-      const b = harnessBlock(item.id, { touches: Array.isArray(item.touches) ? item.touches : [], taken, board, inbox: inbox ??= readInboxes() });
+    // the harness line's hold (T132): held while harnessRoom says so, its words following the running H cards; a card known
+    // to be H (its take or its hold on the line said so) is held again when the line fills before it's taken (T887)
+    if (item.hold?.auto?.why === "H" || (item.tier === "H" && !item.hold)) {
+      const b = harnessRoom(item, { taken, board, inbox: inbox ??= readInboxes() });
       if (b) {
-        if (item.hold.reason !== b.reason || item.hold.auto.after !== b.after.id) { item.hold = harnessHold(b); changed = true; }
+        if (item.hold?.reason !== b.reason || item.hold.auto.after !== b.after.id) { item.hold = harnessHold(b, item.hold); changed = true; }
         continue;
       }
-      // a named card still running with no tier recorded (taken before tiers, or by hand) keeps it, as before T132
-      if (running.some(t => t.id === item.hold.auto.after && !t.tier)) continue;
-      delete item.hold; changed = true;
+      if (item.hold) {
+        // a named card still running with no tier recorded (taken before tiers, or by hand) keeps it, as before T132
+        if (running.some(t => t.id === item.hold.auto.after && !t.tier)) continue;
+        const was = item.hold.was;
+        delete item.hold; changed = true;
+        // the PM's stacked hold it replaced comes back while a card it is stacked on still runs (T887)
+        if (running.some(t => was?.stacked?.includes(t.id))) { item.hold = was; continue; }
+      }
     }
     const mine = [...(Array.isArray(item.touches) ? item.touches : []), ...(item.id ? parseTouches(briefOf(item.id)) : [])];
     let hold = null;
@@ -488,6 +605,19 @@ export function readyHolds(list, facts = {}) {
   }
   return out;
 }
+
+/** The hold the PM wrote on a queued card, also while the harness line's own stands in for it (harnessHold's `was`). */
+export const pmHold = (item) => (item?.hold?.auto ? item.hold.was : item?.hold);
+/** A hold the PM wrote, as one thing to ring for (T887): when it was written and what it waits on. The check-in and the PM
+ *  guard each say it is ready once per key, however its blockers go on (done, sent back, done again, merged). */
+export const holdKey = (hold) => [hold.at ?? "", (hold.after ?? []).join(","), ...(hold.merged ? ["merged"] : [])].join(" ");
+
+/** STATE's file of the ready holds the PM guard has asked about (T887): { <card>: holdKey }. */
+export const READY_RUNG = "ready-rung.json";
+
+/** The ready holds that can start now (T887): not an H card's while the harness line has no room for it (harnessRoom), since
+ *  its take would be refused. */
+export const startableHolds = (list, facts = {}, room = harnessRoom) => readyHolds(list, facts).filter(r => r.item.tier !== "H" || !room(r.item));
 
 /** blockerDone's and readyHolds' facts as they stand now: taken.json, the finished codes, the members' inboxes, main's
  *  merge times, and each member's worktree branch. */

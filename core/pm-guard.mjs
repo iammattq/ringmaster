@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ANSWERS, BOARD, CONFIG, DATA, HANDOFF, INBOX, NAME, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, projectPaths, rel } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
-import { blockerWords, freeMembers, outsideReason, holdDrift, holdFacts, isCapacityHold, knownCodes, readyHolds, refreshNext, startWords } from "./tiers.mjs";
+import { READY_RUNG, blockerWords, freeMembers, outsideReason, holdDrift, holdFacts, holdKey, isCapacityHold, knownCodes, pmHold, readyHolds, refreshNext, startWords, startableHolds } from "./tiers.mjs";
 import { namesOf, readCategories } from "./categories.mjs";
 import { clearContextWarning, setContextWarning } from "./context-warning.mjs";
 import { gateFailures, heldAnswers } from "./looks.mjs";
@@ -242,11 +242,15 @@ function liveMember() {
   const drift = held.map(x => ({ x, codes: holdDrift(x.hold, known, x.id) })).filter(d => d.codes.length);
   if (drift.length) refuse("hold-drift", `A hold's reason names cards its --after doesn't list: ${drift.map(({ x, codes }) => `${x.id ?? JSON.stringify(x.text)} names ${codes.join(", ")}`).join("; ")}. Re-hold each with them linked, so the board shows their state: ringmaster next hold <id> "<reason>" --after <ids>.`);
   // a hold that outlived its blocker (T435, another project's T262 fix 3): every --after card is done, and the card is neither
-  // taken nor held again with new words since. Raised at every stop until one of those; nothing starts it itself (D-T116)
+  // taken nor held again with new words since. Asked once per hold (T887: it came at every stop, and again as its blocker
+  // merged), so again only once the hold changes; `ringmaster next` keeps showing it. Nothing starts it itself (D-T116).
+  // An H card waits for the harness line's room, or its take would be refused (startableHolds)
   // quiet while no member is left to start one (T603, D-effq D): every free one goes to a card with no hold, which
   // queued-no-reason asks for already; the ready card waits as a capacity-held one would
   const room = () => freeMembers().free.length > waiting.length;
-  const ready = held.some(x => x.hold.after?.length) && room() ? readyHolds(list, holdFacts()).filter(r => !r.reheld) : [];
+  const asked = readJson(`${STATE}/${READY_RUNG}`, {}) ?? {}, unasked = (x) => !x.id || asked[x.id] !== holdKey(x.hold);
+  const ready = held.some(x => x.hold.after?.length && unasked(x)) && room() ? startableHolds(list, holdFacts()).filter(r => !r.reheld && unasked(r.item)) : [];
+  if (ready.length) writeJson(`${STATE}/${READY_RUNG}`, Object.fromEntries([...list.filter(x => x.id && pmHold(x) && asked[x.id] === holdKey(pmHold(x))), ...ready.map(r => r.item)].filter(x => x.id).map(x => [x.id, holdKey(pmHold(x))])));
   if (ready.length) refuse("hold-ready", `${ready.length === 1 ? "A held card is" : "Held cards are"} ready, their blockers done: ${ready.map(r => `${r.id ?? JSON.stringify(r.item.text)} (${r.blockers.map(blockerWords).join("; ")}): ${startWords(r)}`).join("; ")}. Start each now, or hold it again with a new reason if it must still wait: ${ready.some(r => r.item.hold.merged) && !ready.every(r => r.item.hold.merged) ? `ringmaster next hold <id> "<reason>" --after <ids> (add --merged on ${ready.filter(r => r.item.hold.merged).map(r => r.id).join(", ")}, as now)` : `ringmaster next hold <id> "<reason>" --after <ids>${ready.every(r => r.item.hold.merged) ? " --merged" : ""}`}.`);
   // no idle member beside a startable card (T515): while a pool member sits idle, a hold must name the card whose code
   // it needs (--after); "step 3 of 5" or "after the look" isn't one. A --merged hold whose blockers are all done stacks

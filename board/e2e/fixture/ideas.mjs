@@ -404,8 +404,8 @@ write("ideas-many.json", board("ideas-many", {
   ];
   // only an Active idea has a badge
   const quiet = ({ badge, ...i }) => (i.state === "active" ? { ...i, badge } : i);
-  // T541 (D-T541homes2): an open study in its second round, one gone ahead, and a note saved for later, for the study's
-  // bar and a Parked idea's Drop. Q925 gets a response of the designer's marked as its conclusion (as Use as conclusion did, until T870)
+  // T541 (D-T541homes2): an open study in its second round, one gone ahead, and a note saved for later, for a study's
+  // chat and a Parked idea's. Q925 gets a response of the designer's marked as its conclusion (as Use as conclusion did, until T870)
   const studyOpen = { name: "wire-colours", title: "Wire colours: three palettes", at: ago(3 * 1440), path: "/p/wire-colours/index.html", url: "/api/study?name=ideas-chat--wire-colours", note: "B reads best at night", round: 2 };
   const studyGone = { name: "pool-shapes", title: "Pool shapes, round or square", at: ago(12 * 1440), path: "/p/pool-shapes/index.html", url: "/api/study?name=ideas-chat--pool-shapes", decided: { how: "go", at: ago(11 * 1440), words: "round pools" } };
   const note = { id: "T640", at: ago(5 * 1440), text: "Mirror tiles that bounce light back" };

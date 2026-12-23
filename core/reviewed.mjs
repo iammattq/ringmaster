@@ -20,6 +20,7 @@ import { QueueBusy, isMain, readJson, withQueueLock, writeJson } from "./queue-l
 /** The full sha a branch is at, or "" (the review records it whole: merge merges exactly that commit). */
 export const fullHead = (branch) => { try { return execFileSync("git", ["-C", PROJECT, "rev-parse", "--verify", "--quiet", `${branch}^{commit}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
 import { leadingCodes } from "./board/progress.mjs";
+import { verdictSteps } from "./security-review.mjs";
 import { branchTier, fixCodes } from "./tiers.mjs";
 
 export const REVIEWED = () => `${STATE}/reviewed.json`;
@@ -106,7 +107,10 @@ export function reviewed(argv) {
   writeJson(REVIEWED(), all);
   if (busy) throw new Error(`the queue was busy: ${drop.join(", ")} reverted on ${branch} and the review recorded at ${sha.slice(0, 10)}, but ${drop.length > 1 ? "they aren't" : "it isn't"} back in Queued: queue ${drop.length > 1 ? "them" : "it"} again with ringmaster next add (it gets a new number). Don't run this again`);
   const then = tier === "S" ? `merge it with ringmaster merge ${branch}` : `open its PR (ringmaster pr open ${branch}), then its look or merge decide`;
-  return [...said, `reviewed: ${branch} at ${sha.slice(0, 10)}${drop.length ? " (after the reverts)" : ""}; ${then}`];
+  // an H card's safety review is a second record, made in its worktree on the whole sha (T887): the commands, ready to run
+  const steps = verdictSteps(branch, sha, treeOf(branch));
+  return [...said, `reviewed: ${branch} at ${sha.slice(0, 10)}${drop.length ? " (after the reverts)" : ""}; ${then}`,
+    ...(steps.length ? ["its safety review comes first:", ...steps.map(s => `  ${s}`)] : [])];
 }
 
 if (isMain(import.meta.url)) {

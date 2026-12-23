@@ -39,6 +39,7 @@ import { dropMergedNotes } from "./card-note.mjs";
 import { finalCodes, markFinished } from "./board/progress.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
 import { kindOf } from "./release.mjs";
+import { inferAreaOf } from "./fix-area.mjs";
 import { append, areaWrong, hasRepair, repairEvent, takeArea } from "./metrics-events.mjs";
 
 /** A done line's kinds (T163): what the release planner bumps by. */
@@ -183,6 +184,15 @@ export function rewordCut(q, from, to) {
   return changed;
 }
 
+/** A fix with no --area takes it from its card's commit on main (T887, fix-area.mjs), said. */
+function inferTags(kind, tags, codes) {
+  if (kind !== "fix" || tags.area) return;
+  for (const code of codes) {
+    const read = inferAreaOf(code);
+    if (read) { tags.area = read.area; console.log(`${read.why}; --area overrides it`); return; }
+  }
+}
+
 if (isMain(import.meta.url)) {
   const USAGE = "usage: ringmaster done --fix|--feature|--breaking '<text>' [--area harness|board|project] [--fixes <code>|old] | ringmaster done --edit <code> [--fix|--feature|--breaking] [--area …] [--fixes …] '<words>' | ringmaster done --drop [<n>|'<text>']";
   // help anywhere prints the usage and runs nothing (T428 round 1: `--drop -h` or `--fix x --help` used to skip the
@@ -220,6 +230,7 @@ if (isMain(import.meta.url)) {
     catch (e) { console.error(`ringmaster done --edit: ${e.message}`); process.exit(1); }
     // T180: a line made a fix needs its area; one that already was a fix may be given it (a repair not yet logged)
     const was = kindOf(r.from.replace(FINAL, "")), now = kindOf(r.to.replace(FINAL, ""));
+    if (was !== "fix") inferTags(now, tags, [code]);
     const tagWrong = was === "fix" && now === "fix" && !tags.area ? (tags.fixes ? "--fixes needs --area with it" : "") : areaWrong(now, tags);
     if (tagWrong) { console.error(`ringmaster done --edit: ${tagWrong} (nothing written)`); process.exit(2); }
     writeBoardFile(b);
@@ -241,6 +252,7 @@ if (isMain(import.meta.url)) {
   if (!kind) { console.error(`ringmaster done: say the line's kind: --fix, --feature or --breaking (nothing written)\n${USAGE}`); process.exit(2); }
   try { text = withKind(text, kind); }
   catch (e) { console.error(`ringmaster done: ${e.message} (nothing written)`); process.exit(2); }
+  inferTags(kindOf(text), tags, finalCodes(text));
   const tagWrong = areaWrong(kindOf(text), tags);
   if (tagWrong) { console.error(`ringmaster done: ${tagWrong} (nothing written)\n${USAGE}`); process.exit(2); }
   const b = readBoardFile();

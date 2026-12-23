@@ -22,13 +22,14 @@ import { LetterButtons, letterOf, OptionList, recOf } from './options';
 import { ImageField } from './ly1/TodoDialog';
 import { ShapeContext } from './ly1/shape/context';
 import { IdeaChip } from './ly1/shape/IdeaChip';
+import { toPrototype } from './ly1/shape/arriving';
 
 /** A run, with the machine its commands run on ("your Mac", T841), when the PM named one. */
 export type RunItem = Run & { where?: string };
 /** `origins`: the designer's cards a decide or look answers (T73, core/board/origins.mjs), from the state. */
 export type Item = (
   | { kind: 'decide'; id: string; title: string; d: Decision }
-  | { kind: 'look'; id: string; title: string; l: Look }
+  | { kind: 'look'; id: string; title: string; l: Look; /** the idea whose prototype it shows (T872): its verdict is given on the prototype's card there, nowhere else */ prototype?: string }
   | { kind: 'run'; id: string; title: string; r: RunItem }
 ) & { origins?: Origin[] };
 export type LookItem = Extract<Item, { kind: 'look' }>;
@@ -426,6 +427,17 @@ export type Choice = { label: string; answer: string | null; letter?: string; re
  *  card while it waited. `key` is the stack's key (an item's id, or answer-<id>). */
 export type Failed = { key: string; label: string; why: string; withdrawn?: boolean };
 export const failedText = (f: Failed) => f.withdrawn ? `“${f.label}” wasn’t sent. Answer it here.` : `“${f.label}” didn’t go: ${f.why} Answer again here.`;
+/** Opens a stack's card (T872): a prototype's look opens its idea at the prototype's card (`leave` first), any other as `onOpen` does. */
+export function useOpener(onOpen?: (key: string) => void, leave?: () => void) {
+  const shape = useContext(ShapeContext);
+  return (key: string) => {
+    const idea = shape?.state.ideas?.find(i => i.prototype?.look === key);
+    if (!shape || !idea) return onOpen?.(key);
+    leave?.();
+    shape.pickIdea(idea.id);
+    toPrototype(idea.id);
+  };
+}
 const NEEDS_WORK = 'Needs work';
 export function choicesOf(it: Item): Choice[] {
   const lettered = (options: string[], rec: string | undefined, sends: (o: string) => string | null) => {
@@ -434,6 +446,7 @@ export function choicesOf(it: Item): Choice[] {
   };
   if (it.kind === 'decide') return it.d.options?.length ? lettered(it.d.options, it.d.rec, o => o) : optionsOf(it.d).map(o => ({ label: o, answer: o, rec: o === it.d.rec }));
   if (it.kind === 'look') {
+    if (it.prototype) return [];
     // Needs work needs words, so it opens the full card; a look whose own options name it has it once, in its place
     const own: Choice[] = it.l.options?.length ? lettered(it.l.options, it.l.rec, o => (o === NEEDS_WORK ? null : lookAnswer(it.l, o))) : [{ label: 'Good', answer: 'Good' }];
     return own.some(c => c.label === NEEDS_WORK) ? own : [...own, { label: NEEDS_WORK, answer: null }];
@@ -592,6 +605,7 @@ export function ItemBody({ item, answer, project, gone, failed }: {
   const [asked, setAsked] = useState(false);
   const hint = asked && !draft[0].trim() ? NEEDS_WORDS : undefined;
   const pick = gone ? undefined : (o: string) => void press(o);
+  const shape = useContext(ShapeContext);
   const didntGo = failed && (
     <p role="alert" data-answer-failed className="type-body-sm rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-2xs">
       {failedText(failed)}
@@ -628,6 +642,15 @@ export function ItemBody({ item, answer, project, gone, failed }: {
               </div>}
           <Comment label="Or answer in your own words" onSend={send} draft={draft} hint={hint} box={box} busy={busy}>{field}</Comment>
         </>)}
+      </>
+    );
+  }
+  if (item.kind === 'look' && item.prototype && shape) {
+    const idea = item.prototype;
+    return (
+      <>
+        <DialogBody><LookContent item={item} /></DialogBody>
+        {actions(<div><Button size="sm" variant="primary" onClick={() => { shape.m.setOpen(null); shape.pickIdea(idea); toPrototype(idea); }}>Go to its card</Button></div>)}
       </>
     );
   }

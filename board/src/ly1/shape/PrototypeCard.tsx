@@ -1,0 +1,177 @@
+// A prototype's card in its idea's chat (T872, T853 card 11): what it is, the way to its page, and the only place its
+// verdict is given. Proceed, Park and Drop go in one press; Refine opens its box first, since it needs words, and words
+// already in that box go with a Proceed as its notes. A Park or Drop then asks why, in a line, on the card. Once given,
+// the card shows the verdict with Change, until the PM has started on it (T867: `locked`, its reason in place of Change).
+// It is the last thing in the thread, so a chat that lands on its newest shows it. On the phone the four share one row.
+//
+// What a study is called and where it stands is here too (a study's idea, its rows and its chat's foot).
+import './prototype.css';
+import { Button, StatusCard, TextArea, TextInput } from '@levain/ui-react';
+import { useEffect, useRef, useState } from 'react';
+import type { BoardState, Idea, Prototype, Study, Verdict } from '../../../../core/types';
+import { VERDICTS } from '../../../../core/board/idea-extras.mjs';
+import { studyState } from '../faces';
+import { useDraft } from '../../update';
+import { fits, ImageField } from '../TodoDialog';
+import { prototypeThere } from './arriving';
+import { useShapeContext } from './context';
+import { bringTo } from './Highlights';
+
+/** The longest a Park's or Drop's reason may be (core/board/actions.mjs IDEA_REASON_MAX). */
+const REASON_MAX = 200;
+
+/** A study's name from its idea's id (core/board/ideas.mjs: `study:<name>`). */
+export const studyName = (id: string) => (id.startsWith('study:') ? id.slice(6) : '');
+/** The number a row and a chat head show: a study's id is its page's name, so it shows as Study. */
+export const ideaNumber = (id: string) => (studyName(id) ? 'Study' : id);
+
+/** The study an idea is, where the board lists it: open, decided or archived. */
+export function studyOf(state: BoardState, idea: Idea): { study: Study; open: boolean } | null {
+  const name = studyName(idea.id);
+  const open = (state.studies ?? []).find(x => x.name === name);
+  if (open) return { study: open, open: true };
+  const shut = [...(state.studiesDecided ?? []), ...(state.studiesArchived ?? [])].find(x => x.name === name);
+  return shut ? { study: shut, open: false } : null;
+}
+
+/** A study's line: its note while open (its reason once parked by a verdict), went ahead or dropped once decided, and its round. */
+export function studyLine(idea: Idea, study?: Study): string {
+  const why = idea.reason && idea.reason !== 'study' ? idea.reason : '';
+  const base = idea.state === 'parked' ? (idea.prototype?.verdict?.how === 'park' ? `Parked${why ? `: ${why}` : ''}` : why ? `Study: ${why}` : 'An open study')
+    : idea.dropped ? `Dropped: ${idea.reason ?? 'no reason given'}` : study?.decided?.how === 'go' ? studyState({ decided: study.decided }) : idea.reason ? `Done: ${idea.reason}` : 'Done';
+  return study?.round ? `${base} · Round ${study.round}` : base;
+}
+
+const HOWS: Verdict[] = ['proceed', 'refine', 'park', 'drop'];
+const refusal = (error?: string) => (error?.trim() ? `${error.trim().replace(/[.\s]+$/, '')}. Nothing changed.` : 'The board didn’t take it. Nothing changed: try again.');
+
+/** The study an idea is while there is nothing to give a verdict on: open, with no look up and no verdict given. */
+export function lookless(state: BoardState, idea: Idea): Study | null {
+  const found = idea.from === 'study' && idea.state === 'parked' && !idea.prototype ? studyOf(state, idea) : null;
+  return found?.open ? found.study : null;
+}
+
+/** That study's card (T872): its page and Drop. Proceed and Refine wait for a look, and there is no Park, since an open
+ *  study is Parked already (core/board/park-rule.mjs). The board takes this Drop only with a reason, so it's asked first. */
+export function OpenStudyCard({ idea, study }: { idea: Idea; study: Study }) {
+  const { m } = useShapeContext();
+  const [asking, setAsking] = useState(false), [why, setWhy] = useState('');
+  const [sending, setSending] = useState(false), [error, setError] = useState<string | null>(null);
+  const drop = async () => {
+    const line = why.trim();
+    if (!line || sending) return;
+    setSending(true); setError(null);
+    const went = await m.studyDrop(study.name, line);
+    // taken: the card goes with the board's next state, and stays off until then
+    if (went.ok) return;
+    setSending(false); setError(refusal(went.error));
+  };
+  return (
+    <div className="proto-card" data-prototype-card={study.name} data-no-look>
+      <StatusCard id={`prototype-${idea.id}`} kind={{ label: 'Prototype', tone: 'muted' }} title={study.title} fillActions
+        actions={<Button size="sm" variant="outline" aria-expanded={asking} disabled={sending} onClick={() => setAsking(v => !v)} data-study-drop>Drop</Button>}>
+        <div className="proto-body">
+          <a className="proto-link" href={study.url} target="_blank" rel="noreferrer">Open the prototype</a>
+          {asking && (
+            <form className="proto-why" data-study-drop-why onSubmit={e => { e.preventDefault(); void drop(); }}>
+              <TextInput id={`drop-why-${idea.id}`} label="Why is it dropped?" autoComplete="off" autoFocus maxLength={REASON_MAX} value={why} onChange={e => setWhy(e.target.value)} />
+              <Button type="submit" size="sm" variant="primary" disabled={!why.trim() || sending}>Drop it</Button>
+            </form>
+          )}
+          {error && <p className="type-body-sm chat-refused" role="alert" data-verdict-refused>{error}</p>}
+        </div>
+      </StatusCard>
+    </div>
+  );
+}
+
+export function PrototypeCard({ idea, prototype: p, project }: { idea: Idea; prototype: Prototype; project: string }) {
+  const { m } = useShapeContext();
+  const [words, setWords, clearWords] = useDraft(project, `${idea.id}#refine-${p.study}`);
+  const [images, setImages] = useState<string[]>([]);
+  const [refining, setRefining] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [why, setWhy] = useState('');
+  const given = p.look ? undefined : p.verdict;
+  // For you's look leads here: a few frames, since the chat lands and the phone's strip pages as the idea opens
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => prototypeThere(idea.id, () => {
+    let frames = 12;
+    const go = () => {
+      const el = card.current, pane = el?.closest<HTMLElement>('[data-pane=chat]');
+      if (!el || !pane) return;
+      bringTo(el, pane);
+      if (frames-- > 0) requestAnimationFrame(go); else el.focus({ preventScroll: true });
+    };
+    requestAnimationFrame(go);
+  }), [idea.id]);
+  // a Park or Drop closes the box, with an image still on its way: its field is gone, so it never says it's done
+  const boxOpen = !!p.look && refining;
+  useEffect(() => { if (!boxOpen) setUploading(false); }, [boxOpen]);
+  const text = refining ? words.trim() : '';
+
+  const tell = async (send: () => Promise<{ ok: boolean; error?: string }>) => {
+    if (sending) return false;
+    // its buttons are off, or gone, from here: focus waits on the card, and goes back to a box that was refused
+    const from = document.activeElement, held = !!card.current?.contains(from);
+    if (held) card.current?.focus({ preventScroll: true });
+    setSending(true); setError(null);
+    const went = await send();
+    setSending(false);
+    if (!went.ok) setError(refusal(went.error));
+    if (!went.ok && held && document.activeElement === card.current && from?.matches('textarea, input')) (from as HTMLElement).focus({ preventScroll: true });
+    return went.ok;
+  };
+  const give = async (how: Verdict) => {
+    if (!p.look) return;
+    // the box's words go only while it's open, and only what went is cleared: a closed box keeps its own
+    const look = p.look, noted = refining && (how === 'refine' || how === 'proceed');
+    if (await tell(() => m.giveVerdict(idea.id, look, how, noted ? text : '', noted ? images : []))) {
+      if (noted) { clearWords(); setImages([]); }
+      setRefining(false);
+    }
+  };
+  const canRefine = !!text && fits(words) && !uploading && !sending;
+
+  return (
+    <div ref={card} className="proto-card" data-prototype-card={p.study} tabIndex={-1}>
+      <StatusCard id={`prototype-${idea.id}`} kind={{ label: 'Prototype', tone: given ? 'muted' : 'accent' }} title={p.title} fillActions
+        actions={p.look ? HOWS.map(how => (
+          <Button key={how} size="sm" variant={how === 'proceed' ? 'primary' : 'outline'} data-verdict={how}
+            disabled={sending || (uploading && (how === 'proceed' || how === 'refine')) || (how === 'proceed' && !fits(text))} aria-expanded={how === 'refine' ? refining : undefined}
+            onClick={() => { if (how === 'refine') setRefining(v => !v); else void give(how); }}>{VERDICTS[how]}</Button>
+        )) : given && !given.locked ? (
+          <Button size="sm" variant="outline" disabled={sending} onClick={() => void tell(() => m.changeVerdict(idea.id))} data-verdict-change>Change</Button>
+        ) : undefined}>
+        <div className="proto-body">
+          <a className="proto-link" href={p.url} target="_blank" rel="noreferrer">Open the prototype</a>
+          {given && (
+            <p className="type-body-sm proto-given" data-verdict-given={given.how}>
+              <strong>{VERDICTS[given.how]}</strong>{given.words ? <span>{given.words}</span> : null}
+            </p>
+          )}
+          {given?.locked && <p className="type-body-sm proto-quiet" data-verdict-locked>{given.locked}</p>}
+          {given?.asks === 'why' && (
+            <form className="proto-why" data-verdict-why onSubmit={e => { e.preventDefault(); const line = why.trim(); if (line) void tell(() => m.verdictWhy(idea.id, line)).then(ok => { if (ok) setWhy(''); }); }}>
+              <TextInput id={`verdict-why-${idea.id}`} label={given.how === 'park' ? 'Why is it parked? (optional)' : 'Why is it dropped? (optional)'} autoComplete="off" maxLength={REASON_MAX}
+                value={why} onChange={e => setWhy(e.target.value)} />
+              <Button type="submit" size="sm" variant="outline" disabled={!why.trim() || sending}>Save</Button>
+            </form>
+          )}
+          {boxOpen && (
+            <div className="proto-refine" data-refine data-paste-focused>
+              <TextArea id={`refine-${idea.id}`} label="What to change" rows={2} autoFocus value={words} onChange={e => setWords(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (canRefine) void give('refine'); } }}
+                error={fits(words) ? undefined : `This is ${words.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
+              <ImageField images={images} onImages={setImages} onBusy={setUploading} holds="A verdict" />
+              <Button size="sm" variant="primary" disabled={!canRefine} onClick={() => void give('refine')} data-refine-send>Send</Button>
+            </div>
+          )}
+          {error && <p className="type-body-sm chat-refused" role="alert" data-verdict-refused>{error}</p>}
+        </div>
+      </StatusCard>
+    </div>
+  );
+}

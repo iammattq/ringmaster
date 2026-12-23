@@ -28,7 +28,7 @@ const ideas = [
   idea({ id: "Q662", title: "Day/night cycle", state: "done", dropped: true, reason: "too slow to read" }),
   idea({ id: "Q640", title: "Pools store light", state: "done", release: "v0.35.0", doc: "knowledge/pools.md" }),
 ];
-const state = { ideas, cardIdea: { T520: "Q712" }, questions: [], next: [{ id: "T518", at: "t", text: "Bridge tile snaps wrong" }],
+const state = { project: { name: "p" }, ideas, cardIdea: { T520: "Q712" }, questions: [], next: [{ id: "T518", at: "t", text: "Bridge tile snaps wrong" }],
   inReview: [{ id: "T520", text: "Light fades", line: "Look · waiting on you", you: true }],
   doneGroups: [{ version: "v0.37.0", status: "planned", cards: [{ id: "T515", text: "Mixer input colours" }], count: 1 }, { version: "v0.36.0", status: "shipped", at: "2026-12-04", cards: [], count: 6 }],
   progress: { stages: { T522: { stage: "building", who: "eng1" }, T520: { stage: "you" } }, started: [{ id: "T522", text: "Show the dry input", at: "t" }, { id: "T520", text: "Light fades", at: "t" }] } };

@@ -1,6 +1,6 @@
 // T399: a study's lines, kept after T541: the prefilled text a study's New task and New brainstorm carry (studyText) and
 // its state line (studyState). The study's card and the Studies list went with the old shape (T541): a study is a
-// Parked or Done idea, its outcomes and makes on its chat's bar (StudyBar; test/t541-homes-dom.test.ts).
+// Parked or Done idea, its outcomes on its prototype's card, its makes in its chat's menu (test/t538-idea-chat-prototype.test.ts).
 import { describe, expect, it } from "vitest";
 import { studyState } from "../board/src/ly1/faces";
 import { studyText } from "../board/src/ly1/AddMenu";

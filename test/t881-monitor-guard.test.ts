@@ -83,8 +83,11 @@ it("refuses a member's persistent Monitor an unbounded wait, in the words Bash g
   expect(persistent("timeout 600 tail -f run.log")).toEqual({ out: null, rules: [] });
 });
 
-it("keeps Monitor's own fields when the guard cuts the pipe off the PM's line", () => {
-  expect(monitor(`ringmaster ask "$(cat d.json)" | tail -2`, PM).out?.updatedInput).toEqual({ command: `ringmaster ask "$(cat d.json)"`, description: "watch it", timeout_ms: 300000 });
+it("refuses the PM's Monitor a piped gate as it does Bash, rewriting nothing", () => {
+  const m = monitor(`ringmaster ask "$(cat d.json)" | tail -2`, PM);
+  expect(m.rules).toEqual(["gate-chain"]);
+  expect(m.out?.updatedInput).toBeUndefined();
+  expect(m.out?.permissionDecisionReason).toMatch(/\n\nringmaster ask "\$\(cat d\.json\)"$/);
 });
 
 it("still refuses the asker a Monitor call, by its own name", () => {

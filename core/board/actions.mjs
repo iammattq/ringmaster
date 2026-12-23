@@ -21,7 +21,8 @@ import { askedFor, askPrep, cutRun, deployOf, goPlan, hasTag, holdPlan, macCheck
 import { MAC_FILE } from "../publish.mjs";
 import { completedFor, gitFor } from "./completed.mjs";
 import { recordWithdrawal, withdraw } from "../withdraw.mjs";
-import { askerOn, attachmentLines, dropSession, startAsker } from "../asker.mjs";
+import { CHANGES, UNSURE, WORDING, askerOn, attachmentLines, dropSession, startAsker } from "../asker.mjs";
+import { askWording, landRules, passageAt, passageText, questionDigest, typedOf } from "../knowledge-docs.mjs";
 import { ideasOf, isAsked, parkRefusal } from "./ideas.mjs";
 import { VERDICTS, dropVerdict, giveVerdict, keepLine, unkeepLine, whyVerdict } from "./idea-extras.mjs";
 import { codeOf, offBoard } from "../answer.mjs";
@@ -283,6 +284,150 @@ function sideFull(p, root, side, turn, ask) {
 }
 /** `<id>, the designer asks: <text>`: a new thread's first prompt for the asker. */
 const asks = (q) => `${q.id}, the designer ${q.brainstorm ? "starts a brainstorm" : "asks"}: ${q.text}`;
+
+/** The rule an action is made from (T873): its `passage` names a Knowledge document and a rule, and the words and the link
+ *  are read from the document, never taken from the page. { passage, text } to go with the line; { error }; {} for none. */
+function fromRule(p, a, text) {
+  if (a.passage === undefined) return { text, passage: {} };
+  const { doc, rule } = a.passage ?? {};
+  if (typeof doc !== "string" || typeof rule !== "string") return { error: "\"passage\" names its document and its rule" };
+  try {
+    const passage = passageAt(p, { doc, rule });
+    return { text: `${text}\n\n${passageText(passage)}`, passage: { passage } };
+  } catch (e) { return { error: e.message }; }
+}
+
+/* ---------------- a task made from a rule, sorted (T873) ---------------- */
+
+const SORTING = "Being sorted: does it change the rule, or only its words?";
+/** How a sorted card's question starts: the rule and the task, as the card had them. The question's text is in the digest its
+ *  Yes is checked against, so this, and no field beside it, says what it was asked about (askedOf). */
+const saidOf = (card) => `You asked, from the rule ${card.passage.rule}: “${typedOf(card.text)}”`;
+/** Whether question `d` is about card `x` as it is now: one edited since asks for something else. */
+const askedOf = (d, x) => !!x.passage && `${d.q ?? ""}\n\n`.startsWith(`${saidOf(x)}\n\n`);
+const waitsFor = (id) => `Waits for your answer to ${id}`;
+/** Whether the question card `item` waits for is still up. */
+const askOpen = (p, item) => !!item.sortAsk && (readJson(p.queue, null)?.decide ?? []).some(d => d.id === item.sortAsk);
+/** What a card made from a rule, queued now, carries while the asker sorts it: held, so nobody starts it. One sent back to
+ *  To do with its question still open waits for that answer again, unless it was edited: then it is sorted anew. {} for any other card, one sorted already, and with the
+ *  asker off (the PM sorts it, as sortedText says). */
+function toSort(p, item, at) {
+  if (!item.passage) return {};
+  // (`sortAsk`, its question, goes with the designer's own answer or an edit)
+  if (askOpen(p, item)) return { hold: { reason: waitsFor(item.sortAsk), at } };
+  // (its id names the run's files, and one kept from an older file could be anything)
+  return (!item.sort || item.sort === "sorting") && askerOn(p) && (!item.id || /^T\d+$/.test(item.id)) ? { sort: "sorting", hold: { reason: SORTING, at } } : item.sort === "sorting" ? { sort: undefined } : {};
+}
+/** The queue line's bell for `item`, and its sorting run when it has to be sorted first (settleSort rings it again then).
+ *  It rings at once all the same: that line is what says the card is the designer's (core/next.mjs unqueue). */
+function queuedRing(p, item, extra = {}) {
+  bell(p, { kind: "next", text: sortedText(item), ...(item.id ? { id: item.id } : {}), ...extra, ...ring(p, item) });
+  if (item.sort === "sorting" && item.passage && /^T\d+$/.test(item.id) && askerOn(p)) starter(p, { id: item.id, thread: item.id, kind: "sort", task: typedOf(item.text), queued: new Date().toISOString() });
+}
+/** A card's text for the PM, with what is known of it: its label, and its hold. */
+const sortedText = (item, why = "") => (item.passage ? `${item.text}\n\n${[
+  item.sort && item.sort !== "sorting" ? `Sorted: ${item.sort}.${why ? ` ${why}` : ""}` : item.hold ? "" : "Not sorted: say whether it changes the rule or only its words, and ask before the rule's words change.",
+  item.hold ? `Held, don't start it: ${item.hold.reason}` : ""].filter(Boolean).join(" ")}` : item.text);
+/** Card `item` with its label, and its hold off when that is the one `reason` gives: anyone else's stays. A category the PM
+ *  gave it while it was held doesn't say it has seen the label: marked as the board's again, its ring isn't folded away
+ *  (doorbell/hooks/bell.ts). */
+const released = ({ sortAsk, ...item }, sort, reason) => ({ ...(item.hold?.reason === reason ? unhold({ ...item }) : item), sort, ...(item.category ? { categoryBy: "board" } : {}) });
+
+/**
+ * Carries out what the asker said of Queued card `id` (core/asker.mjs sortTask): { label, why, wording }.
+ * Changes the rule: the card is an ordinary task, and the rule changes by its own question later (card 13's way).
+ * Wording only, or unsure: one question in For you, named after the card, which waits for it. With new words that can
+ * go in, it shows them beside the old ones and its Yes writes them (answeredSort); with none, it asks which it is.
+ * A card no longer waiting to be sorted (sent back, taken), or edited since (`task`: what was sorted), is left alone.
+ */
+export function settleSort(p, id, { label, why = "", wording = "" }, task) {
+  withAnswerLock(p.queue, () => withQueueLock(p.data, () => {
+    const next = list(p.next), card = next.find(x => x.id === id);
+    if (card?.sort !== "sorting" || !card.passage || (task !== undefined && typedOf(card.text) !== task)) return;
+    const put = (now) => writeJson(p.next, next.map(x => (x === card ? now : x)));
+    if (label === CHANGES) {
+      const now = released(card, CHANGES, SORTING);
+      put(now);
+      bell(p, { kind: "next", text: sortedText(now, why), id, ...ring(p, now) });
+      return;
+    }
+    const q = readJson(p.queue, null);
+    if (!q) throw new Error("the queue can't be read");
+    const { passage } = card, at = new Date().toISOString();
+    const used = new Set([...[q.decide, q.look, q.run].flatMap(l => l ?? []).map(d => d.id), ...readLedger(p.ledger).flatMap(s => s.entries.map(e => e.id)), ...Object.keys(readJson(path.join(p.data, "rule-changes.json"), {}) ?? {})]);
+    let n = 1;
+    while (used.has(`D-${id}wording${n > 1 ? n : ""}`)) n++;
+    const base = { id: `D-${id}wording${n > 1 ? n : ""}`, sorts: id, passage, asked: at };
+    const said = `${saidOf(card)}${why ? `\n\n${why}` : ""}`;
+    let item = null, stuck = "", reads = "", unread = "";
+    try { reads = passageAt(p, passage).words; } catch (e) { unread = e.message; }
+    if (wording) {
+      try {
+        if (unread) throw new Error(unread);
+        item = askWording(p, { ...base, title: `${label === WORDING ? "Only the wording" : "Only the wording, or a new rule"}: ${passage.rule} (${id})?`,
+          q: `${said}\n\n${label === WORDING ? "This changes how the rule is written, not what it asks for." : "I can't tell whether this changes what the rule asks for."} Yes writes the new words into the document at once, with no card and no merge, and keeps the old ones on its Changes line.`,
+          rec: label === WORDING ? SORT_YES : SORT_NO, options: [SORT_YES, SORT_NO], rule: { doc: passage.doc, id: passage.rule, wording, card: id } });
+      } catch (e) { stuck = `\n\nThe new words can't go in: ${e.message}.`; }
+    }
+    item ??= { ...base, title: `Does it change the rule, or only its words: ${passage.rule} (${id})?`,
+      q: `${said}\n\n${label === WORDING ? "This looks like how the rule is written, not what it asks for, but the new words can't go in now" : "I can't tell whether this changes what the rule asks for"}. Nothing is written into the document by this answer.${stuck}\n\n${reads ? `It reads now: ${reads}` : `It read: ${passage.words}`}`,
+      rec: label === WORDING ? SORT_WORDS : SORT_RULE, options: [SORT_RULE, SORT_WORDS] };
+    writeJson(p.queue, { ...q, decide: [...(q.decide ?? []), item] });
+    // (its hold gone, the designer pressed "Start it next" meanwhile: that stands, and the question is asked beside it; so does a hold someone else put on it)
+    put({ ...card, sort: item.rule ? label : UNSURE, sortAsk: item.id, ...(card.hold?.reason === SORTING ? { hold: { reason: waitsFor(item.id), at } } : {}) });
+  }));
+}
+const SORT_YES = "Yes, write these words in", SORT_NO = "No, it changes the rule: keep the task";
+const SORT_RULE = "It changes the rule: keep the task", SORT_WORDS = "Only its words";
+
+/**
+ * After the designer's answers `given` ([id, text]) are saved: a sorted card's question is carried out. A Yes to new words
+ * is checked where any rule change's is (core/knowledge-docs.mjs stateOf: the designer's stamped press, on this very
+ * question and these very words) and written in by landRules; then its card is off the list. Any other answer that settles
+ * it lets the card go to the PM. It never throws: the answer stands, and what went wrong is rung to the PM.
+ */
+function answeredSort(p, q, given, designer) {
+  for (const [id, text] of given) {
+    const d = (q.decide ?? []).find(x => x.id === id && typeof x.sorts === "string");
+    if (!d || !text) continue;
+    const tell = (words) => bell(p, { kind: "held-merge", id, text: `${d.sorts}: ${words}` });
+    if (!designer) { tell(`${id} was answered (“${text}”) without the designer's own press, so nothing was done: the card still waits.`); continue; }
+    // the card that waits for this answer, as it was asked about: one edited since stays, to be sorted anew
+    const asked = (x) => x.id === d.sorts && x.sortAsk === id && askedOf(d, x);
+    try {
+      let sort = [SORT_NO, SORT_RULE].some(o => text.startsWith(o)) ? CHANGES : text.startsWith(SORT_WORDS) ? WORDING : UNSURE, failed = "";
+      if (/^Yes\b/.test(text) && d.rule) {
+        // the card it takes off is the one the asked question names (`rule` is in the digest landRules checks, `sorts` isn't)
+        if (d.rule?.card !== d.sorts) { tell(`${id} names two cards (${d.rule?.card ?? "none"} in its rule), so nothing was done.`); continue; }
+        let said;
+        const wrote = [];
+        // `at`: the last merge commit is another card's, so the document never goes into it
+        try { said = landRules(p, { id, only: true, wrote, at: "answer" }).join(" "); } catch (e) { said = e.message; }
+        if (wrote.includes(id)) {
+          withQueueLock(p.data, () => {
+            for (const f of [p.next, p.todo]) if (list(f).some(asked)) writeJson(f, list(f).filter(x => !asked(x)));
+          });
+          const left = [p.next, p.todo].some(f => list(f).some(x => x.id === d.sorts));
+          tell(`the designer said Yes to the new words, and they are in the document. ${list(p.taken).some(x => x.id === d.sorts && !x.closed) ? "The card was taken already: stop it, there is nothing to build." : left ? "The card stays: it isn't waiting for this answer any more." : "Nothing to build: the card is off the list."} ${said}`);
+          continue;
+        }
+        [sort, failed] = [UNSURE, ` The rule isn't written. ${said}`];
+      }
+      let rung = false;
+      withQueueLock(p.data, () => {
+        // back on To do meanwhile: it keeps the label for when it is queued again
+        if (list(p.todo).some(asked)) writeJson(p.todo, list(p.todo).map(x => (asked(x) ? { ...x, sort, sortAsk: undefined } : x)));
+        const next = list(p.next), card = next.find(asked);
+        if (!card) return;
+        const now = released(card, sort, waitsFor(id));
+        writeJson(p.next, next.map(x => (x === card ? now : x)));
+        bell(p, { kind: "next", text: sortedText(now, `The designer answered ${id}: ${text}${failed}`), id: now.id, ...ring(p, now) });
+        rung = true;
+      });
+      if (failed && !rung) tell(`${id} was answered “${text}”.${failed}`);
+    } catch (e) { tell(`${id} is answered (“${text}”), but it wasn't carried out: ${e.message}`); }
+  }
+}
 
 /** `item` into `l` before the line with id `before` (null or missing: the end). */
 function insert(l, item, before) {
@@ -708,7 +853,7 @@ function verifyDone(p, q, given) {
 
 // Log only item identifiers and fixed reasons. Validation errors can contain
 // arbitrary input (including attachment names), so never copy them to this log.
-function press(root, p, a, designer) {
+function press(root, p, a, designer, live) {
   const raw = a.kind === "answer" ? [a] : Array.isArray(a.answers) ? a.answers : [];
   const ids = raw.map(x => x?.id).filter(id => typeof id === "string" && /^[a-zA-Z0-9_.-]{1,128}$/.test(id));
   const press = randomUUID();
@@ -727,7 +872,7 @@ function press(root, p, a, designer) {
     failure = "could not lock the answer files";
     result = withAnswerLock(p.queue, () => {
       failure = "could not save the answer";
-      return saveAnswers(root, p, a, designer, reached => { stage = reached; });
+      return saveAnswers(root, p, a, designer, live, reached => { stage = reached; });
     });
     if (result.error) {
       log("refused", result.reason);
@@ -740,6 +885,7 @@ function press(root, p, a, designer) {
   }
   log("accepted");
   verifyDone(p, result.q, result.given);
+  answeredSort(p, result.q, result.given, designer);
   return "";
 }
 
@@ -749,7 +895,9 @@ function press(root, p, a, designer) {
  *  the card the decide's id names (`card`, none when it isn't on the board) as the page showed it: `rev`, the revision
  *  the page had (cardRevs below) and sent with the answer, gives `cardDigest`, and `decideChanged` when the decide isn't
  *  the one it showed. Never the stored card's digest: an edit between the look and the press would pass as seen (T782
- *  round 6). With no `rev` there is no cardDigest, and the answer stands but picks no worker. */
+ *  round 6). With no `rev` there is no cardDigest, and the answer stands but picks no worker. `question` (T885): the
+ *  digest of the whole question as the page showed it, from `rev` too, which a rule's approval must match
+ *  (knowledge-docs.mjs unapproved); none from a page older than it. */
 export function pressed(q, id, text, p, rev) {
   const d = (q.decide ?? []).find(x => x.id === id);
   const t = String(text ?? "").trim();
@@ -757,10 +905,11 @@ export function pressed(q, id, text, p, rev) {
     .filter(x => t === x || t.startsWith(x + ": ")).sort((a, b) => b.length - a.length)[0];
   if (!o) return {};
   const card = p ? decideCard(id, { next: list(p.next), taken: list(p.taken), todo: list(p.todo) }) : null;
-  const [, seen, asked] = /^([0-9a-f]{16})\.([0-9a-f]{16})$/.exec(typeof rev === "string" ? rev : "") ?? [];
+  const [, seen, asked, question] = /^([0-9a-f]{16})?\.([0-9a-f]{16})(?:\.([0-9a-f]{64}))?$/.exec(typeof rev === "string" ? rev : "") ?? [];
   return {
     option: o, ...(p ? { project: path.resolve(p.project) } : {}),
-    ...(card ? { card: card.id, ...(seen ? { cardDigest: seen } : {}), ...(asked && asked !== shownRev(card, d).split(".")[1] ? { decideChanged: true } : {}) } : {}),
+    ...(card ? { card: card.id, ...(seen ? { cardDigest: seen } : {}) } : {}),
+    ...(question ? { question } : {}), ...(asked && asked !== shownRev(card, d).split(".")[1] ? { decideChanged: true } : {}),
   };
 }
 
@@ -771,13 +920,15 @@ const decideCard = (id, { next, taken, todo }) => {
   const open = (Array.isArray(taken) ? taken : []).filter(c => !c?.closed && !c?.finished);
   return code && code !== String(id).toUpperCase() ? [...next, ...open, ...todo].find(c => c?.id === code) ?? null : null;
 };
-/** Each decide's shown revision by its id (T782 round 6), for the board's state: the page sends it back with the answer. */
+/** Each decide's shown revision by its id (T782 round 6), for the board's state: the page sends it back with the answer.
+ *  "<card digest>.<decide digest>.<question digest>" (T885), the first empty when its id names no open card. */
 export const cardRevs = (decides, cards) => Object.fromEntries((Array.isArray(decides) ? decides : []).flatMap(d => {
-  const card = d?.id ? decideCard(d.id, cards) : null;
-  return card ? [[d.id, shownRev(card, d)]] : [];
+  if (!d?.id) return [];
+  const card = decideCard(d.id, cards), rev = shownRev(card, d);
+  return [[d.id, `${card ? rev : rev.slice(rev.indexOf("."))}.${questionDigest(d)}`]];
 }));
 
-function saveAnswers(root, p, a, designer, reached) {
+function saveAnswers(root, p, a, designer, live, reached) {
   const refuse = (error, reason) => ({ error, reason });
   const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
   // a held report's item (T819) takes no answer: apply() turns its button into the action, one at a time
@@ -793,7 +944,7 @@ function saveAnswers(root, p, a, designer, reached) {
       if (im.error) return refuse(im.error, "invalid answer images");
       const text = noImagesLine(words);
       if (!text && im.images.length) return refuse("Images go with an answer: say what you see, or pick one", "images without an answer");
-      const report = cardPress(root, p, q, a.id, text, { designer });
+      const report = cardPress(root, p, q, a.id, text, { designer: live });
       if (report?.error) return refuse(report.error, "the report can't be made a card");
       // a report's card (T821) is made before the answer is saved: one that fails leaves the question open on the
       // designer's list, to press again, never answered with no card. It rings in the hold that queues it (T896: `next unqueue` tells the
@@ -831,7 +982,7 @@ function saveAnswers(root, p, a, designer, reached) {
         const text = noImagesLine(words);
         if (!text) return refuse(`an empty answer for ${id}`, "empty answer");
         // the words as they are saved, their Images line gone
-        const report = cardPress(root, p, q, id, text, { designer });
+        const report = cardPress(root, p, q, id, text, { designer: live });
         if (report) return refuse(report.error ?? `Answer ${id} on its own`, "a report's decide is answered alone");
         given.push({ id, text, images: im.images, rev: x?.rev });
       }
@@ -1063,20 +1214,21 @@ export function apply(root, a, how = {}) {
 
 /** Applies one action to the project at `root`. Returns "" when done, or why it couldn't be. `designer`: the action came
  *  from the board page in the designer's browser (T566: the server saw its live socket's key); only then does a task
- *  carry a model, and an answer's bell line say `designer: true` (T763: the security check's named reviewer needs it). */
-function applyOne(root, a, { designer = false } = {}) {
+ *  carry a model, and an answer's bell line say `designer: true` (T763: the security check's named reviewer needs it). `live`: that
+ *  page is open now; an answer from one just closed is stamped, but acts on no feedback report (T885). */
+function applyOne(root, a, { designer = false, live = designer } = {}) {
   const p = projectPaths(root);
   if (a?.kind === "answer" || a?.kind === "answers") {
     // a held report's item (T819): its button is the action itself, never an answer left for the PM
     const q = a.kind === "answer" ? readJson(p.queue, {}) : null;
     if (a.kind === "answer" && isHeld(root, q, a.id)) {
-      const no = refused(root, designer);
+      const no = refused(root, live);
       if (no) return no;
       const does = actionIn(a.text), id = reportOf(q, a.id);
       if (!id) return "This item isn't its report's any more: look again";
-      return does ? onReport(root, p, { id, ...does }, designer) : "Press one of the item's buttons; only In my words takes a note";
+      return does ? onReport(root, p, { id, ...does }, live) : "Press one of the item's buttons; only In my words takes a note";
     }
-    return press(root, p, a, designer);
+    return press(root, p, a, designer, live);
   }
   // an idea's older actions end a verdict on it, so then they need the page's key as it does (T867)
   if (!designer && ["idea-park", "idea-option", "idea-pickup", "brainstorm-close"].includes(a?.kind) && marksOf(p)[String(a.id ?? "")]?.verdict) return VERDICT_ON_BOARD;
@@ -1087,9 +1239,9 @@ function applyOne(root, a, { designer = false } = {}) {
       if (!text) return "an empty to-do";
       const long = tooLong("This to-do", text, MAX.todo);
       if (long) return long;
-      const im = imagesFrom(root, a.images);
-      if (im.error) return im.error;
-      writeJson(p.todo, [...list(p.todo), withImages({ at: new Date().toISOString(), text }, im.images)]);
+      const im = imagesFrom(root, a.images), from = fromRule(p, a, text);
+      if (im.error || from.error) return im.error || from.error;
+      writeJson(p.todo, [...list(p.todo), withImages({ at: new Date().toISOString(), text: from.text, ...from.passage }, im.images)]);
       numberAll(p);
       return "";
     }
@@ -1105,12 +1257,12 @@ function applyOne(root, a, { designer = false } = {}) {
       const pick = parsePick({ agent: a.agent, model: a.model, effort: a.effort }, { designer });
       if (pick.error) return pick.error;
       if (pick.model && !designer) return MODEL_ON_BOARD;
-      const im = imagesFrom(root, a.images);
-      if (im.error) return im.error;
+      const im = imagesFrom(root, a.images), from = fromRule(p, a, text);
+      if (im.error || from.error) return im.error || from.error;
       const at = new Date().toISOString();
-      writeJson(p.next, [...list(p.next), withImages({ at, text, ...boardCategory(p, a, text), ...pick, ...(designer && pick.agent ? { agentBy: "designer" } : {}), ...(pick.model ? { modelBy: "designer" } : {}) }, im.images)]);
-      const item = numberAll(p).next.findLast(x => x.at === at && x.text === text);
-      bell(p, { kind: "next", text, ...(item?.id ? { id: item.id } : {}), ...pick, ...ring(p, { images: im.images }) });
+      writeJson(p.next, [...list(p.next), withImages({ at, text: from.text, ...from.passage, ...toSort(p, from.passage, at), ...boardCategory(p, a, text), ...pick, ...(designer && pick.agent ? { agentBy: "designer" } : {}), ...(pick.model ? { modelBy: "designer" } : {}) }, im.images)]);
+      const item = numberAll(p).next.findLast(x => x.at === at && x.text === from.text);
+      queuedRing(p, item ?? { text: from.text, images: im.images }, pick);
       return "";
     }
     case "drop": case "start": case "queue": {
@@ -1118,27 +1270,33 @@ function applyOne(root, a, { designer = false } = {}) {
       if (!item) return `no to-do ${a.id}`;
       if (a.kind === "drop") { writeJson(p.todo, todo.filter(x => x !== item)); return ""; }
       // Start takes the to-do off the list, as the /queue panel does: the bell line carries it to the PM
-      if (a.kind === "start") { writeJson(p.todo, todo.filter(x => x !== item)); bell(p, { kind: "start", text: item.text, id: item.id, ...ring(p, item) }); return ""; }
+      if (a.kind === "start") { writeJson(p.todo, todo.filter(x => x !== item)); bell(p, { kind: "start", text: sortedText(item, askOpen(p, item) ? `Its question ${item.sortAsk} is still open: the answer says whether there is anything to build.` : ""), id: item.id, ...ring(p, item) }); return ""; }
       const next = list(p.next);
       if (a.before && !next.some(x => x.id === a.before)) return `no Queued line ${a.before}`;
-      writeJson(p.next, insert(next, { ...item, ...boardCategory(p, a, item.text) }, a.before));
+      const now = { ...item, ...boardCategory(p, a, typedOf(item.text)), ...toSort(p, item, new Date().toISOString()) };
+      writeJson(p.next, insert(next, now, a.before));
       writeJson(p.todo, todo.filter(x => x !== item));
-      bell(p, { kind: "next", text: item.text, id: item.id, ...ring(p, item) });
+      queuedRing(p, now);
       return "";
     }
     case "edit": {
       // a To do line's text, by its id; it keeps its time, number and place
       const todo = list(p.todo), item = todo.find(x => x.id === a.id);
       if (!item) return `no to-do ${a.id}`;
-      const text = String(a.text ?? "").trim();
-      if (!text) return "an empty to-do";
-      const long = tooLong("This to-do", text, MAX.todo);
+      // on a line made from a rule (T873) only the designer's own part is edited: the rule's is put back from its passage
+      const typed = item.passage ? typedOf(a.text) : String(a.text ?? "").trim();
+      if (!typed) return "an empty to-do";
+      const long = tooLong("This to-do", typed, MAX.todo);
       if (long) return long;
+      const text = item.passage ? `${typed}\n\n${passageText(item.passage)}` : typed;
       // images left out keep the line's own; a list (empty too) replaces them
       const im = a.images === undefined ? { images: item.images ?? [] } : imagesFrom(root, a.images);
       if (im.error) return im.error;
       if (text === item.text && im.images.join("\n") === (item.images ?? []).join("\n")) return "";
       const edited = withImages({ ...item, text }, im.images);
+      // other words, or other images while its question is open: what was asked isn't this card any more, so the answer
+      // leaves it alone and it is sorted again when it is queued. A label already settled stands for the same words
+      if (text !== item.text || item.sortAsk) { delete edited.sort; delete edited.sortAsk; }
       writeJson(p.todo, todo.map(x => (x === item ? edited : x)));
       bell(p, { kind: "edit", id: item.id, text, list: "todo", ...ring(p, edited) });
       return "";
@@ -1150,6 +1308,7 @@ function applyOne(root, a, { designer = false } = {}) {
       // so a card queued again must arrive without one, or its "queued" line wouldn't wake the PM. Its agent, model and
       // effort go too (T407, T408): To do doesn't show one, so a card queued again is default unless picked again on New task
       const { category, categoryBy, agent, agentBy, model, modelBy, effort, pickDecide, ...rest } = unhold(item);
+      if (rest.sort === "sorting") delete rest.sort; // (queued again, it is sorted again)
       writeJson(p.todo, [...list(p.todo), rest]);
       writeJson(p.next, next.filter(x => x !== item));
       bell(p, { kind: "cancel", text: item.text, whose: "PM", id: item.id, project: path.resolve(p.project) });
@@ -1414,8 +1573,10 @@ function applyOne(root, a, { designer = false } = {}) {
       const pick = a.featurePick === undefined ? undefined : newFeature(p, a.featurePick, designer);
       if (pick?.error) return pick.error;
       const selected = pick ? { featurePick: pick } : {};
-      const q = addQuestion(p, ids, text, undefined, im.images, "", a.brainstorm === true ? { brainstorm: true, ...selected } : {});
-      const line = { kind: "question", id: q.id, text, ...(q.brainstorm ? { brainstorm: true } : {}), ...ring(p, q) };
+      const from = fromRule(p, a, text);
+      if (from.error) return from.error;
+      const q = addQuestion(p, ids, from.text, undefined, im.images, "", { ...from.passage, ...(a.brainstorm === true ? { brainstorm: true, ...selected } : {}) });
+      const line = { kind: "question", id: q.id, text: q.text, ...(q.brainstorm ? { brainstorm: true } : {}), ...ring(p, q) };
       toAnswer(p, line, { id: q.id, thread: q.id, text: asks(q), images: line.images ?? [], brainstorm: !!q.brainstorm, ...selected });
       return "";
     }
@@ -1551,7 +1712,7 @@ function applyOne(root, a, { designer = false } = {}) {
         const text = said ? `${note.text}\n\n${said}` : note.text, images = [...new Set([...(note.images ?? []), ...im.images])];
         if (said && text.length > MAX_QUESTION) return `${tooLong(`${id} and this message together`, text, MAX_QUESTION).replace(" is ", " are ")}. Pick it up first, then send the message`;
         if (im.images.length && images.length > IMAGE.most) return `${id} and this message hold ${images.length} images together; the most is ${IMAGE.most}. Pick it up first, then send the message`;
-        const q = addQuestion(p, ids, text, undefined, images, "", { brainstorm: true });
+        const q = addQuestion(p, ids, text, undefined, images, "", { ...(note.passage ? { passage: note.passage } : {}), brainstorm: true });
         writeJson(p.todo, list(p.todo).filter(t => t.id !== id));
         const { [id]: _gone, ...others } = marks;
         writeJson(ideasFile(p), { ...others, [q.id]: { pickedUp: q.at, from: id } });

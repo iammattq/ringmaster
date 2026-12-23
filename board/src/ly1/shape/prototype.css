@@ -1,0 +1,17 @@
+/* the prototype's card in the chat (T872, PrototypeCard.tsx): levain's StatusCard draws the card; this is what is in it */
+.rmb .proto-card { margin-top: var(--spacing-sm); border-radius: var(--radius-lg, 0.5rem); }
+.rmb .proto-card:focus { outline: none; }
+.rmb .proto-card:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.rmb .proto-body { display: flex; flex-direction: column; gap: var(--spacing-xs); padding-top: var(--spacing-2xs); }
+.rmb .proto-link { align-self: flex-start; color: var(--color-text-link); font-size: var(--rm-xs); text-underline-offset: 2px; }
+.rmb .proto-given { display: flex; flex-wrap: wrap; gap: 0 var(--spacing-2xs); margin: 0; overflow-wrap: anywhere; }
+.rmb .proto-given > span { min-width: 0; white-space: pre-line; }
+.rmb .proto-quiet { margin: 0; color: var(--color-text-muted); }
+.rmb .proto-why { display: flex; align-items: flex-end; gap: var(--spacing-2xs); }
+.rmb .proto-why > :first-child { min-width: 0; flex: 1; }
+.rmb .proto-refine { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2xs); }
+.rmb .proto-refine > :not(button) { width: 100%; }
+@media (pointer: coarse) {
+  .rmb .proto-link { position: relative; }
+  .rmb .proto-link::after { position: absolute; inset: -12px -8px; content: ''; }
+}

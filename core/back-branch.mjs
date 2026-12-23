@@ -7,7 +7,25 @@
 // With --branch, a member whose Claude has exited is resumed on that branch (reply.mjs), so only a running one on another
 // branch is refused: the line would reach the card it is working on now.
 import { branchCodes, notTask } from "./board/origins.mjs";
-import { leadingCodes } from "./board/progress.mjs";
+import { briefCodes, leadingCodes } from "./board/progress.mjs";
+
+/** A card's code as `ringmaster reply --back` takes it in place of a member's name (T887): capitals first ("eng2" isn't one). */
+export const isCard = (word) => /^[A-Z]{1,4}\d+[a-z]?$/.test(String(word ?? ""));
+/** The member working card `code`, by what each was last opened on (sessions.json `last`: its branch, else its brief):
+ *  { who, branch }, or { why } when none is or more than one. */
+export function memberOn(code, last = {}) {
+  const on = Object.entries(last ?? {}).filter(([, l]) => { const mine = branchCodes(l?.branch); return (mine.length ? mine : briefCodes(l?.task, "")).includes(code); });
+  if (on.length === 1) return { who: on[0][0], branch: on[0][1].branch ?? "" };
+  return { why: on.length ? `${on.map(([w, l]) => `${w} (${l.branch})`).join(" and ")} were each last on ${code}: name the member. Nothing recorded.`
+    : `no member's current work is ${code}: name the member, with --branch <branch> if it has moved on. Nothing recorded.` };
+}
+
+/** The other card a send-back for `cards` (a branch can carry several) starts with ("T6: …", sent to T7), or "" when its
+ *  text names one of them or none, or no card is known (T887): one card's go is never spent on another's fixes. */
+export function otherCard(text, cards) {
+  const codes = leadingCodes(text).filter(c => !notTask(c));
+  return codes.length && cards.length && !codes.some(c => cards.includes(c)) ? codes[0] : "";
+}
 
 /** The card a send-back names: { code, branch } (branch "" when only its code is known), or null when none is named. */
 export function backCard(text, brArg = "") {

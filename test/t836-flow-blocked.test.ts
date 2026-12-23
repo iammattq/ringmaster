@@ -39,7 +39,7 @@ it('a blocked card says why, and Building counts from its block, not from the ol
     { stage: 'building', age: 120 },
     { stage: 'building', age: 60, wait: { kind: 'blocked', text: 'the PC is down', at: ago(12) } },
   ])[1];
-  expect(red(building)).toEqual([['T2', 'Blocked: the PC is down', '12m']]);
+  expect(red(building)).toEqual([['T2', 'eng2 blocked · the PC is down', '12m']]);
   expect([building.tone, building.caption]).toEqual(['stop', 'Blocked · 12m']);
   expect(elapsed(building.cards[0].age)).toBe('2h 0m');
 });
@@ -50,8 +50,23 @@ it('a stopped session and a silent one say so, each from its last sign of life',
     { stage: 'building', age: 30, w: { state: 'stopped', alive: false, lastSeen: ago(11) } },
     { stage: 'building', age: 30, w: { state: 'silent', alive: true, lastSeen: ago(17) } },
   ])[1];
-  expect(red(building)).toEqual([['T2', 'Blocked: eng2 stopped', '11m'], ['T3', 'Blocked: eng3 silent', '17m']]);
+  expect(red(building)).toEqual([['T2', 'eng2 stopped · reason unknown', '11m'], ['T3', 'eng3 silent', '17m']]);
   expect(building.caption).toBe('Blocked · 17m');
+});
+
+it('a block that is a usage limit says so, in Building and past it, and its member\'s own box says the rest (T902)', () => {
+  const wait = { kind: 'blocked', text: 'Codex reports its Weekly (7-day) limit is used up (100%): no Codex run starts until it resets.', at: ago(8) };
+  const cards: Of[] = [{ stage: 'building', wait }, { stage: 'review', fact: { doneAt: ago(40) }, wait }], stops = read(cards);
+  expect([red(stops[1]), red(stops[2])]).toEqual([[['T1', 'eng1 stopped · hit its usage limit', '8m']], [['T2', 'eng2 stopped · hit its usage limit', '8m']]]);
+  expect(stops[1].caption).toBe('Blocked · 8m');
+  expect(stoppedCards(board(cards), ['T1', 'T2'], now)).toEqual([]);
+});
+
+it('a question to the PM whose words say "you" is still the PM\'s (T902)', () => {
+  const review = read([{ stage: 'review', fact: { doneAt: ago(9) }, wait: { kind: 'question', to: 'the PM', text: 'would you like it to fade?', at: ago(3) } }])[2];
+  expect(review.cards[0].wait).toBe('eng1 waiting on PM · would you like it to fade?');
+  expect(review.caption).toMatch(/^Waiting for PM/);
+  expect(red(review)).toEqual([]);
 });
 
 it('failed PR checks, a landing sent back and a block past Building each redden their own station', () => {
@@ -63,7 +78,7 @@ it('failed PR checks, a landing sent back and a block past Building each redden 
   expect([stops[3].tone, stops[3].caption, red(stops[3])]).toEqual(['stop', 'Failed · 9m', [['T1', 'PR checks failed', '9m']]]);
   expect([stops[2].tone, stops[2].caption, red(stops[2])]).toEqual(['stop', 'Failed · 7m', [['T3', 'Landing failed', '7m']]]);
   const review = read([{ stage: 'review', fact: { doneAt: ago(40) }, wait: { kind: 'blocked', text: 'needs a key', at: ago(3) } }])[2];
-  expect([review.caption, red(review)]).toEqual(['Blocked · 3m', [['T1', 'Blocked: needs a key', '3m']]]);
+  expect([review.caption, red(review)]).toEqual(['Blocked · 3m', [['T1', 'eng1 blocked · needs a key', '3m']]]);
 });
 
 it('a landing sent back is red until someone is on it: not while its member builds it again, nor once its fix is in', () => {
@@ -120,7 +135,7 @@ it('an opened card says why it stopped, unless its member\'s own box does', () =
   expect(why('T1')).toEqual([]);
   expect(why('T2')).toEqual([['T2', 'PR checks failed', '9m']]);
   expect(why('T3', 'T5', 'T3')).toEqual([['T3', 'Landing failed', '8m']]);
-  expect(why('T4')).toEqual([['T4', 'Blocked: eng4 stopped', '11m']]);
+  expect(why('T4')).toEqual([['T4', 'eng4 stopped · reason unknown', '11m']]);
   expect(why('T5')).toEqual([]);
 });
 
@@ -135,7 +150,7 @@ it('its chip and car are red and name the reason, its label is its time alone; a
     createElement(LaneChip, { card: stops[3].cards[0], tone: 'stop', station: 3, index: 0, ...own })))));
   const chip = (id: string) => host.querySelector(`[data-chip="${id}"]`)!;
   expect(['T1', 'T2', 'T3'].map(id => chip(id).closest('[data-tone]')!.getAttribute('data-tone'))).toEqual(['stop', 'good', 'stop']);
-  expect(chip('T1').getAttribute('aria-label')).toBe('T1, eng1: Sample T1. Blocked: the PC is down');
+  expect(chip('T1').getAttribute('aria-label')).toBe('T1, eng1: Sample T1. eng1 blocked · the PC is down');
   expect(chip('T2').getAttribute('aria-label')).toBe('T2, eng2: Sample T2');
   expect(chip('T3').getAttribute('aria-label')).toBe('T3, PM: Sample T3. PR checks failed');
   // on the line, the time only: the title and the reason are for the preview (the designer, L-T836, T843)

@@ -25,9 +25,11 @@ import { lastOf } from '../../apply.mjs';
 import { watchKeyboard } from '../../dialog';
 import { MarkdownBlocks } from '../../markdown';
 import { AnswerOptions, parseOptions, type OptionActs } from '../../options';
+import { FromRule } from '../../passage';
 import { day } from '../../time';
 import { useDraft } from '../../update';
 import { modelLabel } from '../modelLabel';
+import { studyText } from '../AddMenu';
 import { kindWord } from '../pageTitle';
 import { jobRows, type JobRow } from '../QuestionActions';
 import { actsOf, atNewest, boxScroller, Bubble, Jumps, messagesOf, ResponseInput, settleActs, Time, useFollow, waitingFor, type Message, type SaveConcept, type Scroller } from '../QuestionThread';
@@ -37,8 +39,8 @@ import { fits, ImageField, Thumbs } from '../TodoDialog';
 import { useShapeContext, type Started } from './context';
 import { showPlace, useJumps, useKeeping, type Place } from './Highlights';
 import { unreadOf } from './IdeasList';
-import { ideaNumber, ParkDialog } from './ParkDialog';
-import { StudyBar } from './StudyBar';
+import { ideaNumber, lookless, OpenStudyCard, PrototypeCard, studyLine, studyOf } from './PrototypeCard';
+import { closeSide, SideButtons, SideLine, useSide } from './SideThread';
 import { ABOUT, TrackOpenContext } from './Track';
 
 export type ChatLine = { at: string; who: 'you' | 'model' | 'event'; text: string; event?: IdeaEvent };
@@ -99,7 +101,7 @@ export function paneMessages(i: Idea, q?: BoardQuestion): Message[] {
   const seen = new Map<string, number>();
   const keyOf = (e: IdeaEvent) => { const k = `event-${e.at}-${e.text}`, n = seen.get(k) ?? 0; seen.set(k, n + 1); return n ? `${k}#${n + 1}` : k; };
   // what the bar in the composer's place says ("Parked: …", "Dropped: …") is said there, not again as the thread's last
-  // event (T558). A parked study's bar is its own (StudyBar: "Study: …"), so its events stay
+  // event (T558). A parked study's line is its own (studyLine: "Study: …"), so its events stay
   const rest = i.from === 'study' && i.state === 'parked' ? undefined : restLine(i)?.text, said = rest ? i.events.findLastIndex(e => e.text === rest) : -1;
   const events = i.events.flatMap((e, n): Message[] => {
     if (n === said) return [];
@@ -108,7 +110,9 @@ export function paneMessages(i: Idea, q?: BoardQuestion): Message[] {
     if (r && (!r.answer || i.events.findLastIndex(x => x.open?.kind === 'review' && x.open.id === r.id) !== n)) return [];
     return [{ key: keyOf(e), from: 'event', at: e.at, text: e.text + (r ? reviewEnd(r) : ''), event: e }];
   });
-  return events.reduce((l, e) => {
+  // the lines side threads brought back (T872), where they came back
+  const brought = (q?.sides ?? []).flatMap((s): Message[] => (s.back ? [{ key: SIDE + s.id, from: 'event', at: s.back.at, text: s.back.text }] : []));
+  return [...events, ...brought].reduce((l, e) => {
     // an event with no time leads, in its own order, as chatLines has it (T549, T573)
     if (Number.isNaN(Date.parse(e.at))) {
       const lead = l.findIndex(m => !(m.from === 'event' && Number.isNaN(Date.parse(m.at))));
@@ -123,11 +127,14 @@ export function paneMessages(i: Idea, q?: BoardQuestion): Message[] {
   }, turns);
 }
 
+/** The key of a brought-back line's message, before its side thread's ID. */
+const SIDE = 'side-';
+
 /** A draft's key in the browser: one for each idea, one for a new idea's first message. */
 export const draftId = (idea?: string) => 'idea-chat-' + (idea ?? 'new');
 
 /** What stands in the composer's place on an idea that takes no response, or over it on a Parked one: its reason (with
- *  Pick up; a study has its own bar, StudyBar), a shipped one's release, a dropped one's reason. */
+ *  Pick up; a study has its own line, studyLine), a shipped one's release, a dropped one's reason. */
 export function restLine(i: Idea): { text: string; pickUp?: true } | null {
   // a To do note an idea made (T661) is that idea's card: no Park or Pick up of its own (its row has Start and Drop)
   if (i.state === 'parked' && i.of) return { text: `Parked: ${i.reason ?? 'no reason given'} · a card of ${i.of}` };
@@ -221,6 +228,7 @@ function Conversation({ listRef, id, label, messages, itemClass, respond, acts, 
                       {/* (a response may be a long paste's chip alone, T669: no words) */}
                       {m.text && <p className="whitespace-pre-wrap">{m.text}</p>}
                       {!!m.images?.length && <div className="not-prose"><Thumbs images={m.images} /></div>}
+                      <FromRule of={m} />
                     </> : <Reply m={m} respond={m === live && !m.waiting ? respond : undefined} acts={acts} />}
                   </TranscriptMessage>}
               {!m.waiting && kept?.(m)}
@@ -560,11 +568,31 @@ function NoteComposer({ idea }: { idea: Idea }) {
   );
 }
 
+/** A study's "…" menu (T872): New task opens the + window's Task tab, New brainstorm the chat's New, each with the study
+ *  named and linked in its draft. */
+function StudyMore({ study }: { study: { title: string; url: string } }) {
+  const { newTask, newIdea } = useShapeContext();
+  const [open, setOpen] = useState(false);
+  const make = (start: (text: string) => void) => { setOpen(false); start(studyText(study.title, study.url)); };
+  return (
+    <Popover label="More" open={open} onOpenChange={setOpen} role="menu" placement="bottom" align="end" sideOffset={6} className="chat-jobs" data-chat-jobs=""
+      trigger={p => <Button {...p} size="sm" variant="ghost" aria-label="More" data-chat-more><Ellipsis size={16} aria-hidden /></Button>}>
+      <button type="button" role="menuitem" className="chat-job" onClick={() => make(newTask)}>New task</button>
+      <button type="button" role="menuitem" className="chat-job" onClick={() => make(newIdea)}>New brainstorm</button>
+    </Popover>
+  );
+}
+
 /** On a Parked idea, over its composer, or in the composer's place on a Done one: what it is, and Pick up on a Parked one
- *  (dropping it is asked for in its chat, T868). A study's is its own bar (StudyBar), whose Drop opens Park's No. */
-function Rest({ idea, drop }: { idea: Idea; drop: () => void }) {
-  const { m } = useShapeContext();
-  if (idea.from === 'study') return <StudyBar idea={idea} drop={drop} />;
+ *  (dropping it is asked for in its chat, T868). A study's is its own line, with no buttons: its verdict is the
+ *  prototype's card's (T872), what it makes is in the "…" menu. */
+function Rest({ idea }: { idea: Idea }) {
+  const { state, m } = useShapeContext();
+  if (idea.from === 'study') return (
+    <div className="chat-rest" data-chat-rest={idea.state} data-chat-study>
+      <p className="type-body-sm m-0 min-w-0 [overflow-wrap:anywhere]" data-study-line>{studyLine(idea, studyOf(state, idea)?.study)}</p>
+    </div>
+  );
   const line = restLine(idea);
   if (!line) return null;
   return (
@@ -589,18 +617,24 @@ function useReadWhileShown(unread: boolean, read: () => void) {
   }, [unread]);
 }
 
+/** The chat's own reply box and its tools, out of use while a side thread is open: its is the one in use (T872). They keep
+ *  their room and what is typed in them, so the chat stays where it was. */
+function Hold({ on, children }: { on: boolean; children: ReactNode }) {
+  return <div className="side-hold"><div inert={on}>{children}</div>{on && <p className="side-held type-body-sm">Replying in the side thread</p>}</div>;
+}
+
 /** An idea's chat: its thread, and its composer (Active, Done by its cards, or Parked under its bar) or its bar (Done). */
 function IdeaThread({ idea }: { idea: Idea }) {
   const { state, m, open, chatSeen, about, setAbout } = useShapeContext();
   const q = threadOf(idea, state.questions);
-  const messages = paneMessages(idea, q);
+  const messages = paneMessages(idea, q), side = useSide(idea, q);
   // the chat on screen marks its last answer read (T633): the Ideas row's dot goes; one that comes while it's open too
   const unread = chatSeen && !!q && idea.state !== 'done' && !q.read && !!lastOf(q).answer;
   useReadWhileShown(unread, () => void m.markRead(idea.id));
   // the composer on an Active idea, on one Done because its cards are (T632: a response brings it back), and on a Parked
   // one, which stays parked (T858). A question made into a card takes one too: the talk goes on, on the same idea (T858)
   const active = idea.state === 'active', parked = idea.state === 'parked', live = active || idea.cardsDone || parked ? q : undefined;
-  const [dropping, setDropping] = useState(false);
+  const study = idea.from === 'study' ? studyOf(state, idea)?.study ?? idea.prototype : undefined, bare = lookless(state, idea);
   const [said, hush] = useReplied(messages);
   const respond = live && ((...a: [text: string, images?: string[]]) => { hush(); return m.respond(live.id, ...a); });
   const arrival = useArrivals(idea.id, messages);
@@ -623,23 +657,26 @@ function IdeaThread({ idea }: { idea: Idea }) {
     <>
       <Frame kind={idea.state} id={idea.id} swap={idea.id} messages={messages} top={from > 0}
         head={<Head label={`Feature · ${ideaNumber(idea.id)}`} title={idea.name ?? idea.title} action={<div className="chat-head-acts">
-          <Button size="sm" variant="subtle" aria-expanded={!!about} onClick={() => setAbout(!about)} data-this-idea>{ABOUT}</Button>
+          <Button size="sm" variant="subtle" aria-expanded={!!about && !side} onClick={() => { closeSide(); setAbout(!!side || !about); }} data-this-idea>{ABOUT}</Button>
           {/* a question the designer asked (T639) has none until its third turn makes it a Brainstorm */}
           {live?.brainstorm && live.answer && !parked && !isShut(live) && <More q={live} />}
+          {study && <StudyMore study={study} />}
         </div>} />}
-        foot={keeping.foot(parked && (live || isNote(idea)) ? <div className="chat-parked"><Rest idea={idea} drop={() => setDropping(true)} />{live ? <Composer idea={idea} q={live} respond={respond!} /> : <NoteComposer idea={idea} />}</div> : live ? <Composer idea={idea} q={live} respond={respond!} /> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} drop={() => setDropping(true)} />)}>
+        foot={keeping.foot(<Hold on={!!side}>{parked && (live || isNote(idea)) ? <div className="chat-parked"><Rest idea={idea} />{live ? <Composer idea={idea} q={live} respond={respond!} /> : <NoteComposer idea={idea} />}</div> : live ? <Composer idea={idea} q={live} respond={respond!} /> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} />}</Hold>)}>
         {list => <>
           {from > 0 && idea.summary && <Fold summary={idea.summary} older={messages.slice(0, from)} more={from < messages.length} open={() => unfold({ key: messages.slice(0, from).findLast(x => x.from === 'you' || x.from === 'pm')?.key ?? folded! })} />}
           <Conversation listRef={list} id={idea.id} label={`Chat about ${idea.name ?? idea.title}`} messages={from ? messages.slice(from) : messages} itemClass={arrival} respond={respond}
-            acts={acts} kept={keeping.line}
+            acts={acts} kept={x => <>{keeping.line(x)}<SideButtons idea={idea} q={q} message={x.key} /></>}
             saveConcept={q ? m.saveConcept : undefined}
-            line={e => <EventLine m={e} open={open} />} />
+            line={e => { const s = q?.sides?.find(x => SIDE + x.id === e.key); return s ? <SideLine idea={idea} side={s} /> : <EventLine m={e} open={open} />; }} />
+          {/* last in the thread, so a chat that lands on its newest shows it (T872) */}
+          {idea.prototype && <PrototypeCard key={idea.id + idea.prototype.study} idea={idea} prototype={idea.prototype} project={state.project.name} />}
+          {bare && <OpenStudyCard key={idea.id} idea={idea} study={bare} />}
         </>}
       </Frame>
       {keeping.layer}
       {/* outside the transcript, whose log says a message only as it stands when it arrives (T868) */}
       <div role="status" className="sr-only" data-chat-said>{said}</div>
-      {idea.from === 'study' && parked && <ParkDialog idea={idea} open={dropping} onClose={() => setDropping(false)} drop />}
     </>
   );
 }

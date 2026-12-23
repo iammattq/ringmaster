@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { Button } from '@levain/ui-react';
 import type { BoardState } from '../../../core/types';
 import { cardAt, chipOf, Fold, LaneChip, named, Train, Transfers, WaitLines } from './Trains';
-import { Arranged, Grid, reason, useArrange } from './Arrange';
+import { Arranged, Grid, NoRoom, reason, useArrange } from './Arrange';
 import { DEMO } from '../api';
 import { SignalLine, historySignals } from './Signal';
 import { useCamera } from './camera';
@@ -90,8 +90,8 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
   const stops = carry(last.current, stations(state, feed, now), now);
   useLayoutEffect(() => { last.current = stops; });
   // T846: the computer's map is the one arranged in this browser, if there is one
-  const box = useRef<HTMLDivElement>(null), arranging = useArrange(box, phone, visible), { height } = arranging;
-  const map: Which = arranging.map ?? phone, { width, tracks, fans, stops: positions } = layout(map);
+  const box = useRef<HTMLDivElement>(null), arranging = useArrange(box, phone, visible), { size } = arranging;
+  const map: Which = arranging.map ?? phone, { tracks, fans, stops: positions } = layout(map);
   // T815: Review, PR checks and Landing CI fan out as Building does, a lane per card; T878: on a short line the last can be a count
   const seats = stops.map((s, i) => i >= 1 && i <= 4 ? seated(map, i, s.cards) : { cards: [], folded: [], count: 0 }), lanes = seats.map((s, i) => i > 1 ? s.count : 0);
   const builds = seats[1].cards, building = seats[1].count, returns = stops[1].cards.filter(c => c.history?.backs.length);
@@ -99,7 +99,7 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
   /** The builds that were in the count: one that has a lane again is at its place, it doesn't set out from Building. */
   const folded = useRef(new Set<string>());
   useEffect(() => { folded.current = new Set(seats[1].folded.map(c => c.id)); });
-  const { svg, still, level, zoom, home, nudge, tapped, grab } = useCamera(phone, instant, height);
+  const { svg, still, level, zoom, home, nudge, tapped, grab } = useCamera(phone, instant, size, arranging.canvas);
   // T823: the station whose details are open, and the side of the map they sit on: the one its station isn't
   const [panel, setPanel] = useState<{ station: number; left: boolean }>();
   const selected = stops[panel?.station ?? 0];
@@ -181,9 +181,10 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
         else if (e.key in arrows) nudge(...arrows[e.key]);
         else return;
         e.preventDefault();
-      }} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio={phone ? 'xMidYMin slice' : undefined} aria-label="Work from Queued to Prod">
+      }} viewBox={`0 0 ${size.width} ${size.height}`} preserveAspectRatio={phone ? 'xMidYMin slice' : undefined} aria-label="Work from Queued to Prod">
+        <Grid />
         <g>
-          {arranging.on && <Grid height={height} no={arranging.no} radius={radius} />}
+          {arranging.no && <NoRoom no={arranging.no} radius={radius} />}
           {/* T827: a tap on a station's lines, between its cards, opens the station: unseen, wide enough for a finger, under everything */}
           {[1, 2, 3, 4].map(i => (i > 1 ? lanes[i] ? Array.from({ length: lanes[i] }, (_,j) => lane(map,i,j,lanes[i]).d) : [rounded(tracks[i]!, bend(map))]
             : Array.from({ length: building || 1 }, (_,j) => branch(map,j,building || 1).d)).map((d,j) =>

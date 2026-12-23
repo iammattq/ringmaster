@@ -14,7 +14,7 @@ it.each([
   ["c", `grep -n "reviewApproval" .ringmaster/config.json; ringmaster ask "$(cat ${scratch}/d-t727m.json)"`],
   ["g", "cat >> private/minors.md <<'EOF'\nentry\nEOF\nringmaster ask d"],
 ])("keeps %s refused and supplies the corrected call", (_, command) => {
-  const fixed = command.replaceAll("; ", " && ").replace(" || ", " && ").replace("<<'EOF'", "<<'EOF' &&");
+  const fixed = command.replace(" | tail -3", "").replaceAll("; ", " && ").replace(" || ", " && ").replace("<<'EOF'", "<<'EOF' &&");
   expect(fixInPlace(command).deny).toContain("Send this call instead:\n\n" + fixed);
 });
 

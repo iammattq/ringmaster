@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Cross-provider review of committed containment changes. Run in the card's worktree.
 // The PM's reviewer reads the whole report. Heading counts and --fixed are statistics only.
+// After three rounds that each found something new, another waits for the designer's "One more round" (T904).
 // --tally includes historical Claude reports. Codex CLI reports no dollar charge here.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -8,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DATA, TAKEN, TASKS, PROJECT, STATE, LEDGER, QUEUE, ANSWERS, memberMarked, needProject } from "./paths.mjs";
-import { cardCode, isLookNote, isUnknown, readLedger } from "./ledger.mjs";
+import { answerOption, cardCode, isLookNote, isUnknown, readLedger } from "./ledger.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { assignedCodes, takenCard } from "./tiers.mjs";
 import { branchCodes } from "./board/origins.mjs";
@@ -148,6 +149,10 @@ function changeBase(cwd, branch, head, base) {
   return { commit: base, name: "main" };
 }
 
+/** What changed in `file` between two commits: [[old line, how many, new line, how many]] (git's hunks; none counted sits after its line). */
+const diffHunks = (cwd, from, to, file) => [...git(cwd, "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", "--inter-hunk-context=0", from, to, "--", `:(top,literal)${file}`)
+  .matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)].map(([, a, n = 1, b, m = 1]) => [+a, +n, +b, +m]);
+
 /** T898: a report's findings by whether the change touches the code their Location names: { base, inside, outside:
  *  [{ name, at: [location] }] }. One is outside only when every place it names was read, is lines of a file at `head`, and
  *  has none of them changed, and its text names no other file the change touches and no changed line; anything unsure is the
@@ -156,8 +161,7 @@ export function sortFindings(text, { cwd, branch, head, base }) {
   const from = changeBase(cwd, branch, head, base);
   const changed = new Set(changedFiles(cwd, from.commit, head));
   const files = new Set(git(cwd, "ls-tree", "-r", "--full-tree", "--name-only", "-z", head).split("\0"));
-  const hunks = file => [...git(cwd, "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", "--inter-hunk-context=0", from.commit, head, "--", `:(top,literal)${file}`)
-    .matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)].map(([, at, n = "1"]) => [+at, +at + Math.max(+n - 1, n === "0" ? 1 : 0)]); // lines only removed: the ones either side
+  const hunks = file => diffHunks(cwd, from.commit, head, file).map(([, , at, n]) => [at, at + (n ? n - 1 : 1)]); // lines only removed: the ones either side
   const touches = ({ file, ranges }) => {
     if (!files.has(file)) return true;
     const last = git(cwd, "show", `${head}:${file}`).split("\n").length;
@@ -260,6 +264,79 @@ export function tally(lines) {
   return out.join("\n");
 }
 
+/** How many rounds with new findings a card gets before the designer chooses (T904, D-rev065). */
+export const MAX_ROUNDS = 3;
+const MORE = "One more round";
+
+/** The findings of `text`, a review at `head`, no earlier round in `rounds` had (T904). One is a repeat only when every place
+ *  it names is lines an earlier round named too, all of them, unchanged since (they may have moved); anything unsure is new: a
+ *  place that can't be read, a file with no lines, a round that kept no places, a commit that is gone. Only what countFindings counts
+ *  is one: a section that just names a file isn't. */
+export function newFindings(text, { cwd, head, rounds }) {
+  const known = ({ file, ranges }) => ranges && rounds.some(r => {
+    const named = (r.places ?? []).flatMap(p => p.refs ?? []).filter(x => x.file === file && x.ranges).flatMap(x => x.ranges).sort((x, y) => x[0] - y[0]);
+    if (!named.length) return false;
+    let hunks = [];
+    try { // a name that is no file there ("permission.mjs") throws; a change with no hunks (a binary file) can't be placed
+      if (git(cwd, "rev-parse", `${r.head}:${file}`) !== git(cwd, "rev-parse", `${head}:${file}`) && !(hunks = diffHunks(cwd, r.head, head, file)).length) return false;
+    } catch { return false; }
+    return ranges.every(([a, b]) => {
+      if (hunks.some(([, , at, n]) => n ? at <= b && a < at + n : a <= at && at < b)) return false;
+      const by = hunks.filter(([, , at]) => at < a).reduce((sum, [, was, , n]) => sum + was - n, 0);
+      let line = a + by; // the first one not yet found among the earlier round's
+      for (const [c, d] of named) if (c <= line && line <= d) line = d + 1;
+      return line > b + by;
+    });
+  });
+  return findingsIn(text).filter(f => HEADING.test("# " + f.name) && !(f.refs && f.refs.every(known)));
+}
+
+/** The recorded reviews of a branch's cards (one read every card on its branch, `ids`), and how many had new findings; one
+ *  from before T904 names only its own card, and counts when it had any. */
+function roundsOf(ids, lines) {
+  const rounds = lines.filter(r => (r.ids ?? [r.id]).some(id => ids.includes(id)) && "costUsd" in r);
+  return { rounds, count: rounds.filter(r => (r.new ?? r.findings) > 0).length };
+}
+
+/** The designer's answer to the decide `id`, on the board or filed, without its images: { open, answer }. */
+function answerTo(id, ledger = LEDGER) {
+  const open = Boolean(readJson(QUEUE, {}).decide?.some(d => d.id === id));
+  const answer = open ? readJson(ANSWERS, {})[id] : readLedger(ledger).flatMap(s => s.entries).find(e => e.id === id && !e.supersededBy)?.answer;
+  return { open, answer: typeof answer === "string" ? answer.split(" · Images: ", 1)[0] : "" };
+}
+
+/** T904: throws when `id`'s cards have had their rounds and the designer hasn't answered "One more round" to the question
+ *  at this count, which it puts on the board the first time. Another round with new findings raises the count, so it needs
+ *  another answer; a failed run or one with nothing new uses none. */
+function capRounds(id, { ids, head }, { cwd, data, tasks, ledger }) {
+  const lines = readLines(data);
+  if (!lines.length && fs.statSync(file(data), { throwIfNoEntry: false })?.size)
+    throw new Error(`${id}'s rounds can't be counted: ${file(data)} doesn't read as JSON lines. Tell the PM (report.sh blocked)`);
+  const { rounds, count } = roundsOf(ids, lines);
+  if (count < MAX_ROUNDS) return;
+  const last = rounds.at(-1), q = `D-${ids[0]}rounds${count}`, { open, answer: said } = answerTo(q, ledger), answer = said.trim(); // ids[0]: one question whichever card a round ran under
+  if (answerOption(answer, [MORE])) return; // the button, alone or with a note
+  const stop = "Stop here: don't run it again, write what is still open in your report";
+  if (answer) throw new Error(`${id} gets no more rounds: the designer answered "${answer}" on ${q}. ${stop} and leave the card to the PM`);
+  if (!open) {
+    let since = 0;
+    try { since = Number(git(cwd, "rev-list", "--count", `${last.head}..${head}`)); } catch { /* that commit is gone: nothing to count from */ }
+    const later = `${since} commit${since === 1 ? "" : "s"} made since`;
+    // only a place ask.mjs reads as one: it refuses a bare "trust.mjs" as the team's own word
+    const placed = p => (p.refs ?? []).map(r => r.at).filter(at => /[./][\w@+-]+:\d|\/[\w.@+-]*\.\w+$/.test(at)).join(", ");
+    const found = last.places?.map(p => p.name + (placed(p) ? ` at ${placed(p)}` : "")) ?? [`${last.findings} finding${last.findings === 1 ? "" : "s"}`];
+    const md = report(tasks, last.id);
+    const item = { id: q, feature: `${ids[0]} safety rounds`, title: `The safety review keeps finding something new: what next? (${ids[0]})`,
+      q: `${count} rounds of the safety review each found something new. The last one: ${found.join("; ") || "nothing"}.${since ? ` The ${later} ${since === 1 ? "hasn't" : "haven't"} been checked.` : ""}\n\n`
+        + `Merge with the gaps merges the code that round read, with these points open${since ? `, without the ${later}` : ""}. One more round checks the code as it is now, and asks you again if that finds something new. Stop closes the card.`,
+      options: ["Merge with the gaps", MORE, "Stop"], ...(since ? { rec: `${MORE}: the ${later} may fix these points` } : {}), wake: true,
+      noBranch: "The PM asks its own merge question on the answer", newBecause: `Round ${count} found something new.`, ...(fs.existsSync(md) ? { link: md } : {}) };
+    const asked = spawnSync(process.execPath, [fileURLToPath(new URL("./ask.mjs", import.meta.url)), JSON.stringify(item)], { cwd, encoding: "utf8" });
+    if (asked.status !== 0) throw new Error(`${id} has had ${count} rounds with new findings, and the designer's choice couldn't be put on the board: ${failWords(asked.stderr)}. ${stop} and tell the PM (report.sh blocked)`);
+  }
+  throw new Error(`${id} has had ${count} rounds with new findings: another needs the designer's "${MORE}" on ${q}, ${open ? "still open" : "now"} on the board. ${stop}, then report.sh blocked with ${q}`);
+}
+
 const bellAnswers = files => files.flatMap(f => { try { return fs.readFileSync(f, "utf8").split("\n"); } catch { return []; } })
   .map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(b => b?.kind === "answer");
 
@@ -328,6 +405,7 @@ export function review(id, { cwd = process.cwd(), data = DATA, tasks = TASKS, ta
   // Keep the report under dispute available until the designer decides.
   if (readJson(verdictFile(target), {}).verdict === "disputed")
     throw new Error(`${id} already has a disputed review at this head. Keep the report for the designer`);
+  capRounds(id, target, { cwd, data, tasks, ledger });
   // T764: a used-up Codex window refuses before any run, naming its reset (the reason was only in codex/usage.json)
   if (provider === "codex") {
     // a reading kept from before its window reset (resetsAt passed) no longer holds; a resetsAt that won't parse counts
@@ -372,10 +450,11 @@ export function review(id, { cwd = process.cwd(), data = DATA, tasks = TASKS, ta
     const by = chose ? `${provider}${model ? ` (${model})` : ""}, named by the designer on ${chose.decide} ("${chose.words.replace(/\s+/g, " ")}"); the default reviewer was ${target.provider}${provider === author ? `, and ${author} also wrote the change` : ""}` : provider;
     const md = `# ${id} security review by ${by}\n\nBranch ${branch} at ${head} against ${base}.\n\n${text.trim()}\n`;
     fs.writeFileSync(report(tasks, id), md);
-    const row = { id, branch, head, base, author, provider, ...(chose ? { ...(model ? { model } : {}), decide: chose.decide, designerAnswer: chose.words, defaultProvider: target.provider } : {}), digest: digest(md), at: now.toISOString(), costUsd, ms: duration, findings: countFindings(text) };
+    const row = { id, ids: target.ids, branch, head, base, author, provider, ...(chose ? { ...(model ? { model } : {}), decide: chose.decide, designerAnswer: chose.words, defaultProvider: target.provider } : {}), digest: digest(md), at: now.toISOString(), costUsd, ms: duration, findings: countFindings(text),
+      new: newFindings(text, { cwd, head, rounds: roundsOf(target.ids, readLines(data)).rounds }).length, places: findingsIn(text).filter(f => HEADING.test("# " + f.name)).map(({ name, refs }) => ({ name, refs })) };
     fs.mkdirSync(data, { recursive: true });
     fs.appendFileSync(file(data), JSON.stringify(row) + "\n");
-    return row;
+    return { ...row, rounds: roundsOf(target.ids, readLines(data)).count };
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 
@@ -420,10 +499,7 @@ export function checkSecurityReview(branch, head, items, merging = false) {
     throw new Error(`${row.id} needs the PM reviewer's verdict: ringmaster security-review ${row.id} --verdict ${head} clear|confirmed|disputed "<reason>"`);
   // T898: a dispute only about code outside the change asked nothing: the merge question lists it (below)
   if (v.verdict === "disputed" && (v.decide || !v.outside?.length)) {
-    const settled = readLedger(LEDGER).flatMap(s => s.entries).find(e => e.id === v.decide && !e.supersededBy);
-    const open = readJson(QUEUE, {}).decide?.some(d => d.id === v.decide);
-    const answer = open ? readJson(ANSWERS, {})[v.decide] : settled?.answer;
-    if (typeof answer !== "string" || answer.split(" · Images: ", 1)[0] !== dismiss) throw new Error(`${row.id} security dispute: the designer must dismiss the finding on ${v.decide} or the defect needs a fix`);
+    if (answerTo(v.decide).answer !== dismiss) throw new Error(`${row.id} security dispute: the designer must dismiss the finding on ${v.decide} or the defect needs a fix`);
   }
   const outside = v.verdict === "disputed" ? v.outside ?? [] : [];
   // sorted again as things stand: a base that landed another way, was rewritten or is no longer the one it is stacked on
@@ -435,6 +511,19 @@ export function checkSecurityReview(branch, head, items, merging = false) {
   if (!merging) { const why = outsideRefusal(outside, items); if (why) throw new Error(why); }
   else if (outside.length && !listedBy(items, branch, head, outside))
     throw new Error(`the safety review left points outside this change open (${outside.flatMap(f => f.at).join("; ")}), and this merge has no answer from the designer to a question listing them. Ask one that names each, recommending "Merge ${WITH_LISTED}", and merge on that one`);
+}
+
+/** The commands still needed for `branch`'s safety review at `head` before it can merge (T887), whole, to run in `tree`
+ *  (its worktree): the review, then the verdict on it. None when it needs no review, or has a verdict at this head. */
+export function verdictSteps(branch, head, tree) {
+  let t, row;
+  try { t = reviewTarget(PROJECT, branch, head); } catch { return []; }
+  if (!t) return [];
+  try { row = evidence(t); } catch { /* not reviewed at this head */ }
+  const v = readJson(verdictFile(t), {});
+  if (row && v.digest === row.digest && ["clear", "confirmed", "disputed"].includes(v.verdict)) return [];
+  const cd = `cd ${tree ? (/^[\w@%+=:,./-]+$/.test(tree) ? tree : `'${tree.replaceAll("'", "'\\''")}'`) : `<a worktree on ${branch}>`} && ringmaster security-review ${row?.id ?? t.ids[0]}`;
+  return [...(row ? [] : [cd]), `${cd} --verdict ${head} "<clear, confirmed or disputed>" "<why>"`];
 }
 
 const RECS = { fix: "Require a fix", dismiss };
@@ -506,7 +595,8 @@ function main(argv) {
     } else if (argv.length !== 1) throw new Error("unexpected security-review arguments");
     const r = review(id, { named });
     if (!r) { console.log(`${id}: no containment changes, security review skipped`); return 0; }
-    console.log(`${id} ${r.provider} at ${r.head}: ${r.findings} finding${r.findings === 1 ? "" : "s"}, ${r.costUsd == null ? "cost unavailable" : usd(r.costUsd)}, ${Math.round(r.ms / 1000)}s; text in ${path.join(TASKS, "reports", id + "-security.md")}`);
+    console.log(`${id} ${r.provider} at ${r.head}: ${r.findings} finding${r.findings === 1 ? "" : "s"} (${r.new} new), ${r.costUsd == null ? "cost unavailable" : usd(r.costUsd)}, ${Math.round(r.ms / 1000)}s; text in ${path.join(TASKS, "reports", id + "-security.md")}`);
+    if (r.new && r.rounds >= MAX_ROUNDS) console.log(`That is ${r.rounds} rounds with new findings, so the next run waits for the designer: run it only when a fix has to be checked.`);
     return 0;
   } catch (e) { console.error(`ringmaster security-review: ${e.message}`); return 1; }
 }

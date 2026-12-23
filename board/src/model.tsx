@@ -2,7 +2,7 @@
 // moves between To do and Queued, and the item dialog. Layouts only arrange these; the cards are ly1/faces.tsx.
 import { StatusCardDialog, type SortableMove } from '@levain/ui-react';
 import { useMemo, useState } from 'react';
-import type { BoardAction, BoardQuestion, BoardState, Decision, Effort, FeaturePick, FeedbackAct, Live, OptionPick, Person, Todo } from '../../core/types';
+import type { BoardAction, BoardQuestion, BoardState, Decision, Effort, FeaturePick, FeedbackAct, Live, OptionPick, Person, Todo, Verdict } from '../../core/types';
 import { DEMO, type Board } from './api';
 import { GoneNote, ItemBody, itemMarkers, KIND, LOOK_WIDTH, PairDialog, type Failed, type Item, type Slot } from './items';
 import { followSlot, held, slotGone } from './gone';
@@ -15,6 +15,7 @@ import { releaseItem } from '../../core/board/release-item.mjs';
 import { answerWaits } from './stack/waiting';
 import { opensRelease, releaseView, shownCut as pickCut, type ReleaseView } from './release-lists';
 import { StatusLabel } from './ly1/status';
+import type { RuleAt, SentKind } from './passage';
 
 export const tag = (p: Person) => p.who.split(' ')[0] ?? p.who;
 
@@ -129,12 +130,13 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
       ...(releaseRun ? [{ kind: 'run' as const, id: releaseRun.id, title: releaseRun.title, r: releaseRun }] : []),
       // each decide and look with the designer's cards it answers (T73); an older server has none
       ...state.queue.decide.map(d => ({ kind: 'decide' as const, id: d.id, title: d.title ?? plainText(d.q), d, origins: state.origins?.[d.id] })),
-      ...state.queue.look.map(l => ({ kind: 'look' as const, id: l.id, title: l.title ?? plainText(l.what), l, origins: state.origins?.[l.id] })),
+      ...state.queue.look.map(l => ({ kind: 'look' as const, id: l.id, title: l.title ?? plainText(l.what), l, origins: state.origins?.[l.id], prototype: state.ideas?.find(i => i.prototype?.look === l.id)?.id })),
       ...runs.map(r => ({ kind: 'run' as const, id: r.id, title: r.title ?? plainText(r.what), r })),
     ].filter(it => !(it.id in state.answers));
-  }, [state.queue, state.answers, state.origins, state.next, state.releases]);
-  // Your work's slots: a look `for` a decide is pinned over it, one slot (T36)
-  const slots = useMemo(() => pairUp(items) as Slot[], [items]);
+  }, [state.queue, state.answers, state.origins, state.next, state.releases, state.ideas]);
+  // Your work's slots: a look `for` a decide is pinned over it, one slot (T36); a prototype's is answered on its card in
+  // its idea (T872), so its decide stands on its own
+  const slots = useMemo(() => (pairUp(items) as Slot[]).flatMap((s): Slot[] => (s.kind === 'pair' && s.look.prototype ? [s.look, s.decide] : [s])), [items]);
   // the dialog keeps the last slot it showed while it closes, so it can animate out after an answer
   const [shown, setShown] = useState<Slot | null>(null);
   // T292: a slot that changed its id while open (a look paired with the open decide, or a pair's look went) is followed
@@ -223,16 +225,8 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const makeTask = (id: string, from = id, option?: string) => act({ kind: 'question', makeTask: from, ...(option ? { option } : {}) }, setQ(id, q => ({ ...q, writingTask: q.writingTask ?? new Date().toISOString(), ...(option ? { picks: [...(q.picks ?? []), pickOn(q, from, option, 'task')] } : {}) })));
   /** Make a study (T406): as Make a task, the card queued as research, saying it is a study. */
   const makeStudy = (id: string, from = id, option?: string) => act({ kind: 'question', makeStudy: from, ...(option ? { option } : {}) }, setQ(id, q => ({ ...q, writingStudy: q.writingStudy ?? new Date().toISOString(), ...(option ? { picks: [...(q.picks ?? []), pickOn(q, from, option, 'study')] } : {}) })));
-  // a study's outcome (T406): Needs work (the words and images ring the PM, the card's round goes up), Go ahead (a
-  // decided.md line; the board then offers New task) and Drop (with its reason, archived); each shown at once, as the
-  // server will have it (the shared apply)
+  // shown at once, as the server will have it (the shared apply)
   const outcome = (a: BoardAction) => act(a, s => (applyTo(s, a) as { state?: BoardState }).state ?? s);
-  const studyNeedsWork = (name: string, text: string, images: string[] = []) => outcome({ kind: 'study-needs-work', name, text, ...(images.length ? { images } : {}) });
-  const studyGo = (name: string, text = '') => outcome({ kind: 'study-go', name, ...(text.trim() ? { text: text.trim() } : {}) });
-  const studyDrop = (name: string, text: string) => outcome({ kind: 'study-drop', name, text });
-  // Close with conclusion on a brainstorm (T406 step 2): the line to decided.md, the brainstorm into the archive,
-  // closed; shown at once, as the server will have it
-  const closeBrainstorm = (id: string, text: string) => outcome({ kind: 'brainstorm-close', id, text });
   // Start a job → Fable review on a brainstorm (T507), and Raise its job limit from the refusal: the server's state shows them
   const startReview = (id: string) => act({ kind: 'brainstorm-review', id });
   const raiseJobs = (id: string) => act({ kind: 'brainstorm-raise', id });
@@ -240,13 +234,7 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   // sends the (edited) draft to the PM as knowledge/<slug>.md, "Saving…" until it's done
   const summarize = (id: string) => outcome({ kind: 'question', makeConcept: id });
   const saveConcept = (draft: string, slug: string, text: string) => outcome({ kind: 'concept-save', id: draft, slug, text });
-  // an idea's Park, Drop and Pick up (T535): shown at once as the server will have them (apply.mjs); Drop is Park with
-  // "no". Pick up with `cards` puts those offered cards back in Queued
-  /** Park: whether the board took it, and its refusal in its own words when it didn't (none when the network lost it) */
-  const parkIdea = (id: string, how: 'later' | 'no', reason: string, summarize = false) => {
-    const a: BoardAction = { kind: 'idea-park', id, how, reason, ...(summarize ? { summarize: true } : {}) };
-    return tell(a, s => (applyTo(s, a) as { state?: BoardState }).state ?? s);
-  };
+  /** Pick up (T535): shown at once; with `cards`, those offered cards go back in Queued. */
   const pickUpIdea = (id: string, cards?: string[]) => outcome({ kind: 'idea-pickup', id, ...(cards?.length ? { cards } : {}) });
   /** A To do note's first message (T858): the note is picked up with it, a Brainstorm from its words and the message. */
   const talkOnNote = (id: string, text: string, images: string[] = []) => act({ kind: 'idea-pickup', id, ...(text ? { text } : {}), ...(images.length ? { images } : {}) });
@@ -256,7 +244,24 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
    *  if it had one. */
   const keepLine = (id: string, line: { on: string; by: 'you' | 'answer'; text: string; note?: string }) => keeping({ kind: 'idea-keep', id, ...line });
   const unkeepLine = (id: string, line: string) => keeping({ kind: 'idea-unkeep', id, line });
+  /** The verdict on an idea's prototype (T867, T872), on its look; Change takes back the latest; a Park's or Drop's why. */
+  const giveVerdict = (id: string, look: string, verdict: Verdict, text = '', images: string[] = []) =>
+    keeping({ kind: 'idea-verdict', id, look, verdict, ...(text ? { text } : {}), ...(images.length ? { images } : {}) });
+  const changeVerdict = (id: string) => keeping({ kind: 'idea-change', id });
+  const verdictWhy = (id: string, text: string) => keeping({ kind: 'idea-why', id, text });
+  /** Drop on an open study with no look up (T872), with its reason: a verdict needs a look, this doesn't. Not shown at
+   *  once: a dropped study has no card, and a refusal needs that card still there, with what was typed in it. */
+  const studyDrop = (name: string, text: string) => tell({ kind: 'study-drop', name, text });
+  /** Side threads (T869, T872): one made on a line by its first message, a message in it, its line brought back, removed. */
+  const openSide = (id: string, line: { on: string; by: 'you' | 'answer'; line: string }, text: string) => keeping({ kind: 'idea-side', id, ...line, text });
+  const saySide = (id: string, side: string, text: string) => keeping({ kind: 'idea-side-say', id, side, text });
+  const bringBack = (id: string, side: string) => keeping({ kind: 'idea-side-back', id, side });
+  const removeSide = (id: string, side: string) => keeping({ kind: 'idea-side-remove', id, side });
   const keeping = (a: BoardAction) => tell(a, s => (applyTo(s, a) as { state?: BoardState }).state ?? s);
+  /** A task, a question or an idea from a rule of a Knowledge document (T874): the server reads the rule's words and its
+   *  link itself (T873). Says why when it is refused; core/types has no `passage`. */
+  const sendFromRule = (kind: SentKind, text: string, { doc, rule }: RuleAt) =>
+    tell({ kind: kind === 'task' ? 'task' : 'question', text, ...(kind === 'idea' ? { brainstorm: true } : {}), passage: { doc, rule } } as BoardAction);
   /** New task (T251, T408, T414): straight to Queued's New, numbered; never in Ideas. */
   const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy' | 'codex'; model?: string; effort?: Effort }) => act({
     kind: 'task',
@@ -322,5 +327,5 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   /** What the designer does with a feedback report (T820): how it went, with the board's own words when it is refused. */
   const feedback = (id: string, how: FeedbackAct, text?: string) => tell({ kind: 'feedback', id, act: how, ...(text ? { text } : {}) });
 
-  return { feedback, failed, setFailed, parkIdea, pickUpIdea, talkOnNote, settleIdea, keepLine, unkeepLine, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, studyNeedsWork, studyGo, studyDrop, closeBrainstorm, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, answer, answerAll, dialog };
+  return { feedback, failed, setFailed, pickUpIdea, talkOnNote, settleIdea, keepLine, unkeepLine, sendFromRule, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, giveVerdict, changeVerdict, verdictWhy, studyDrop, openSide, saySide, bringBack, removeSide, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, answer, answerAll, dialog };
 }

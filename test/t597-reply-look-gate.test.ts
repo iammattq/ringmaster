@@ -141,6 +141,6 @@ describe("6-7. the look gate holds a queued look past it only on a bare Good, an
     held("Good");
     const g = guard({});
     expect(g).toContain("Looks that fail the gate");
-    expect(g).toContain("L7 (screenshot shot.png not found)");
+    expect(g).toContain("L7 (screenshot shot.png not found; target before.png not found)");
   });
 });

@@ -3,7 +3,9 @@
 // section (playbook/MEMBER.md, Reporting, step 2), in the member's worktree's copy of the tasks folder or the main
 // checkout's, before report.sh writes the done. Skipped for an S card (its tier in
 // taken.json), a batch whose codes are all S cards, and a card with no brief in the tasks folder (a paragraph brief:
-// a small fix, or a done that names no card). Never on progress, question, blocked or rebased.
+// a small fix, or a done that names no card). Never on progress, question, blocked or rebased. The same done is refused
+// while a picture in the card's capture folder is older than a later commit on the branch to a board/ or site/ page (T887),
+// as looks add would refuse it later.
 //
 //   node core/self-review.mjs done <branch> <text> <worktree>   report.sh's done: exit 0 to let it through, 1 with
 //                                                    the reason (the whole step, for members who don't read MEMBER.md)
@@ -81,14 +83,48 @@ export function gate({ id, codes = [], dirs = [TASKS], taken = readJson(TAKEN, [
   return { ok: true, why: `${id}'s report (${file}) has its Self-review` };
 }
 
+/** The card's pictures and recordings in <tasks>/reports/<ID>/, less the before frames: those show main, so they are
+ *  meant to be older than the work. A folder reached by a link inside <tasks> isn't read (readdir's own recursive walk
+ *  follows one). */
+export function captureFiles(id, dirs) {
+  const roots = dirs.map(d => path.join(d, "reports", id)).filter(d => fs.existsSync(d) && fs.realpathSync(d) === path.join(fs.realpathSync(path.join(d, "../..")), "reports", id));
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true })
+    .flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : e.isFile() ? [path.join(dir, e.name)] : []);
+  return roots.flatMap(root => walk(root)
+    .filter(f => /\.(?:png|jpe?g|webp|gif|webm|mp4)$/i.test(f))
+    .filter(f => !/(?:^|[-_./ ])before(?:[-_./ ]|$)/i.test(path.relative(root, f)))).sort();
+}
+/** Why the card's captures don't show the branch's last page change, or "". */
+export async function staleCaptures(id, dirs, tree) {
+  const files = tree ? captureFiles(id, dirs) : [];
+  if (!files.length) return "";
+  const { capturesBehind } = await import("./looks.mjs");
+  let old;
+  // git failing says nothing about the captures: said, never read as "none are old", and not a refusal of its own
+  try { old = capturesBehind(tree, files); } catch (e) { console.error(`${id}'s captures were not checked against the branch's page changes: ${e.message}`); }
+  if (!old) return "";
+  const names = old.frames.map(f => { const d = dirs.map(d => path.join(d, "reports", id)).find(d => f.startsWith(d + path.sep)); return path.relative(d, f); });
+  return `${names.length} of ${id}'s captures (${path.dirname(old.frames[0])}) are older than ${old.sha} (${old.subject}), which touches ` +
+    `${old.touched.slice(0, 3).join(", ")}${old.touched.length > 3 ? ` and ${old.touched.length - 3} more` : ""}. Retake: ${names.join(", ")}. ` +
+    "Delete a frame no longer used; a frame of the old state has \"before\" in its name";
+}
+/** The whole check on a card's done: the Self-review section, then its captures (a card that needs no section, an S or a
+ *  paragraph brief, too). */
+async function check(o, tree) {
+  const r = gate(o);
+  if (!r.ok || !o.id) return r;
+  const why = await staleCaptures(o.id, o.dirs, tree);
+  return why ? { ok: false, why } : r;
+}
+
 async function main() {
   const [cmd, ...args] = process.argv.slice(2);
   if (cmd === "done") {
     const [branch = "", text = "", tree = ""] = args;
-    const r = gate({ id: doneCard(branch, text), codes: branch ? fixCodes(branch) : [], dirs: tasksDirs(tree) });
+    const r = await check({ id: doneCard(branch, text), codes: branch ? fixCodes(branch) : [], dirs: tasksDirs(tree) }, tree);
     if (!r.ok) { console.error(`report.sh: done refused: ${r.why}. Nothing was written.`); process.exit(1); }
   } else if (cmd === "check") {
-    const r = gate({ id: args[0], dirs: tasksDirs(args[1]) });
+    const r = await check({ id: args[0], dirs: tasksDirs(args[1]) }, args[1]);
     console.log(`${r.ok ? (r.skip ? "skip" : "pass") : "refuse"}: ${r.why}`);
   } else {
     console.error("usage: node core/self-review.mjs done <branch> <text> | check <ID>");

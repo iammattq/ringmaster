@@ -17,6 +17,7 @@ import { Markdown } from '../markdown';
 import { settles } from '../../../core/board/options.mjs';
 import { AnswerOptions, parseOptions, type ActKind, type MakeKind, type OptionActs } from '../options';
 import { lastOf } from '../apply.mjs';
+import { FromRule, passageOf, type Passage } from '../passage';
 import { day } from '../time';
 import { kindWord } from './pageTitle';
 import { ThinkingMark } from './ThinkingMark';
@@ -27,6 +28,7 @@ import './shape/chat.css';
  *  any, the words streamed so far: T453). `label` names the left side when it isn't the PM (a card chat's "Host"). */
 export type Message = { key: string; from: 'you' | 'pm' | 'review' | 'concept' | 'event'; at: string; text: string; images?: string[]; waiting?: boolean; label?: string
   /** something that happened to an idea (T538), drawn by the thread's host (ThreadList's `line`), never as a bubble */ event?: IdeaEvent
+  /** the question's Knowledge rule (T874) */ passage?: Passage
   /** a waiting turn whose answerer has asked the PM and waits on the reply (T444) */ asking?: boolean
   /** an answer's question (the thread's first, or the response it answers) */ of?: BoardQuestion
   /** an answer's options picked to make a card (T646) */ picks?: OptionPick[]
@@ -64,7 +66,7 @@ const picksOn = (q: BoardQuestion, id: string) => { const picks = q.picks?.filte
 
 export function messagesOf(q: BoardQuestion): Message[] {
   const turns = [q, ...(q.thread ?? [])].flatMap((t): Message[] => [
-    { key: t.id, from: 'you', at: t.at, text: t.text, ...(t.images?.length ? { images: t.images } : {}) },
+    { key: t.id, from: 'you', at: t.at, text: t.text, ...(t.images?.length ? { images: t.images } : {}), ...(passageOf(t) ? { passage: passageOf(t) } : {}) },
     t.answer ? { key: t.id + '-answer', from: 'pm', at: t.answer.at, text: t.answer.text, of: t, ...picksOn(q, t.id) } : { key: t.id + '-waiting', from: 'pm', at: t.at, text: '', waiting: true },
   ]);
   // a review (T507) or a concept (T508) goes in before the first turn that came after it; a turn still waiting stays last
@@ -215,6 +217,7 @@ export function Bubble({ m, respond, makes, acts, saveConcept }: { m: Message; r
         {/* (a response may be a long paste's chip alone, T669: no words) */}
         {m.text && <p className={`type-body m-0 whitespace-pre-wrap text-[var(--color-text-default)] ${TEXT}`}>{m.text}</p>}
         <Thumbs images={m.images} />
+        <FromRule of={m} />
       </div>
       {/* a brainstorm's response (T406 step 2): its pick mark beside its time */}
       <span className="flex items-baseline gap-xs pr-2xs">{makes?.(m)}<Time at={m.at} /></span>

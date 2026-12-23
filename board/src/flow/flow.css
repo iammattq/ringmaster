@@ -18,6 +18,12 @@ html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }
 /* the phone's map fits its width, up to 490px */
 .rm-flow[data-phone] .flow-map > svg { padding-inline:max(0px,(100% - 490px) / 2) }
 @media (prefers-reduced-motion:reduce) { .flow-map > svg { transition:none } }
+/* T903: the grid is the map's own (Arrange.tsx Grid, camera.ts): it goes with a pan and a zoom, as the lines fixed to the box
+   (styles.css) can't. The dots are plainer while the stations are arranged on them */
+.rm-flow .flow-map { background-image:none }
+.flow-map .flow-grid { pointer-events:none }
+.flow-map > svg > pattern circle { fill:var(--muted); opacity:.25 }
+.flow-map[data-arranging] > svg > pattern circle { opacity:.45 }
 /* offline, the history's line in the map's top corner, on the side the details aren't: no row of its own, and no click or drag */
 .flow-corner { position:absolute; top:10px; left:calc(4vw - 8px); padding:0 8px; border-radius:6px; pointer-events:none;
   font-size:12px; line-height:18px; color:var(--muted); background:color-mix(in srgb,var(--ground) 85%,transparent) }
@@ -34,10 +40,7 @@ html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }
 /* the details panel takes this corner; from the other one the history's line comes over, beside the button */
 .flow-map:has(.flow-panel:not([data-left])) .flow-arrange { visibility:hidden }
 .rm-flow:not([data-phone]) .flow-map:has(.flow-panel[data-left]) .flow-corner { right:calc(4vw + 84px); top:14px }
-.flow-map[data-arranging] { background-image:none }
-.flow-map .arrange-grid { pointer-events:none }
-.flow-map .arrange-grid pattern circle { fill:var(--muted); opacity:.35 }
-.flow-map .arrange-grid .refused { fill:none; stroke:var(--stop); stroke-width:2.5; stroke-dasharray:6 5 }
+.flow-map .arrange-grid .refused { pointer-events:none; fill:none; stroke:var(--stop); stroke-width:2.5; stroke-dasharray:6 5 }
 .flow-map[data-arranging] :is(.stop[data-station],.pm-stop) { cursor:move }
 .flow-map[data-arranging] :is(.lanes,.car,.line-reach) { cursor:grab }
 /* T878: the stop in hand is at the pointer, the rest of it where the grid has it (Arrange.tsx); let go, it eases there */
@@ -85,7 +88,7 @@ html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }
 /* T836: why a failed card stopped, in full: in its preview, one box with the card, and in its station's details */
 .flow-peek-card[data-reason] { background:var(--rm-card); border-radius:var(--radius-lg,.5rem); box-shadow:var(--rm-edge) }
 .flow-peek-card[data-reason] > .card { box-shadow:none; padding-bottom:8px }
-.flow-peek-card[data-reason] [data-status-line=blocked] { display:none }
+.flow-peek-card[data-reason] [data-status-line=blocked], .flow-peek-card[data-reason=whole] .kb-holder { display:none !important } /* over kanban.css's own display */
 .flow-peek-card .flow-reason { margin:0; padding:0 1rem 1rem; font-size:10px; line-height:1.5; overflow-wrap:anywhere; color:var(--rm-red) }
 @media (width < 48rem) { .flow-peek-card .flow-reason { padding:0 1.5rem 1.5rem } } /* the card's own */
 .flow-panel .flow-reason { color:var(--stop) }

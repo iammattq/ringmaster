@@ -4,6 +4,7 @@ import type { BoardState, DeployState, Holder, Todo, Wait } from '../../../core/
 import { releaseLine } from '../release-lists';
 import { day } from '../time';
 import { USUAL } from '../../../core/board/usual.mjs';
+import { LIMIT, limitHit } from '../../../core/board/holder.mjs';
 
 export type History = {
   backs: { at: string; why: string | null; notice: string | null }[]
@@ -139,16 +140,18 @@ export function landingCaption(round: BoardState['landingProgress'], queued: num
     queued + ' queued'].filter(Boolean).join(' · ');
 }
 
+const LANDING = 'Landing failed', CHECKS = 'PR checks failed';
 /** T836: why a card is stopped and since when: what turns its station red. A question to the PM, a hold and a slow
  *  suite stop nothing. Nor does a landing's send-back once someone is on it, though its holder says so until the fix is
- *  reviewed: its member building again, or a done or a checks run since. */
-function stopped(i: number, h?: Holder, wait?: Wait, checks?: string, f?: { at?: string; doneAt?: string }, seen?: string | null) {
-  if (wait?.kind === 'blocked') return { reason: 'Blocked: ' + wait.text, at: wait.at ?? h?.at };
-  if (h?.lead === 'PM · landing failed' && i !== 1 && ![f?.doneAt, f?.at].some(t => Date.parse(t ?? '') > Date.parse(h.at ?? ''))) return { reason: 'Landing failed', at: h.at };
-  if (checks === 'failed') return { reason: 'PR checks failed', at: f?.at ?? h?.at };
+ *  reviewed: its member building again, or a done or a checks run since. T902: a member's stop is its holder's words, a
+ *  block in full, never "Blocked:" before them. */
+function stopped(i: number, member?: string, h?: Holder, wait?: Wait, checks?: string, f?: { at?: string; doneAt?: string }, seen?: string | null) {
+  if (wait?.kind === 'blocked') return { reason: member + (limitHit(wait.text) ? ' stopped · ' + LIMIT : ' blocked · ' + wait.text), at: wait.at ?? h?.at };
+  if (h?.lead === 'PM · landing failed' && i !== 1 && ![f?.doneAt, f?.at].some(t => Date.parse(t ?? '') > Date.parse(h.at ?? ''))) return { reason: LANDING, at: h.at };
+  if (checks === 'failed') return { reason: CHECKS, at: f?.at ?? h?.at };
   if (!h?.red) return undefined;
   // red while "building": the watchdog has heard nothing from its member since `seen` (core/board/holder.mjs)
-  return h.lead.endsWith(' building') ? { reason: `Blocked: ${h.who} silent`, at: seen ?? undefined } : { reason: 'Blocked: ' + h.lead, at: h.at };
+  return h.lead === h.who + ' building' ? { reason: h.who + ' silent', at: seen ?? undefined } : { reason: h.lead, at: h.at };
 }
 
 export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
@@ -180,7 +183,7 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     const waiting = i === 1 && member ? state.waiting?.[member] : undefined;
     const worker = i === 1 && member ? state.watch?.people?.[member] : undefined;
     // past Building a member's block shows on the one card the server gave it (holder.mjs)
-    const stop = stopped(i, h, waiting ?? (h?.red && member ? state.waiting?.[member] : undefined), s?.checks?.state, f, worker?.lastSeen);
+    const stop = stopped(i, member, h, waiting ?? (h?.red && member ? state.waiting?.[member] : undefined), s?.checks?.state, f, worker?.lastSeen);
     const waitsOn = !i && t.hold?.after?.length ? t.hold.after : undefined; // started, it's held no more
     const context = worker?.parked || worker?.job || f?.last?.text;
     const reason = [history?.queue.at(-1)?.state ?? 'Ready for pickup', f?.last?.text ?? 'Building',
@@ -236,7 +239,8 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     const stop = (i === 4 && paused) || (i === 7 && !!failed) || cards.some(c => c.failed);
     // the tone of its cards that didn't fail; a paused landing stops them all
     const rest = i === 4 && paused ? 'stop' : i !== 1 && longest(well) > limits[i] ? 'late' : 'good';
-    const broke = (bad.find(c => c.age === oldest) ?? bad[0])?.reason!.startsWith('Blocked') ? 'Blocked' : 'Failed'; // the card its time is from
+    const cause = (bad.find(c => c.age === oldest) ?? bad[0])?.reason; // the card its time is from
+    const broke = cause === LANDING || cause === CHECKS ? 'Failed' : 'Blocked';
     // the last four hold versions, which can have no cards of their own
     const listed = i < 5 ? cards : [...cards.filter(c => !rows[i].some(r => r.id === c.id)), ...rows[i]]; // a member's card just merged has no line yet
     const held = [later[0], next, waiting[0], live][i - 5] ?? listed.length;
@@ -245,7 +249,7 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     const frozen = holds.filter(c => /freeze/i.test(c.wait)).length;
     const queue = [frozen && frozen + ' frozen', holds.length > frozen && (holds.length - frozen) + ' held',
       cards.length > holds.length && (cards.length - holds.length) + ' ready'].filter(Boolean).join(' · ');
-    const word = [queue, stop ? broke : 'In progress', stop ? broke : cards.some(c => /\byou\b/i.test(c.wait)) ? 'Waiting for you' : cards.every(c => c.outside) ? 'Reviewed' : 'Waiting for PM',
+    const word = [queue, stop ? broke : 'In progress', stop ? broke : cards.some(c => /^waiting (on|for) you\b/i.test(c.wait)) ? 'Waiting for you' : cards.every(c => c.outside) ? 'Reviewed' : 'Waiting for PM',
       stop ? broke : 'Checking', paused || stop ? (paused ? 'Paused' : broke) + ' · ' + cards.length + ' queued' : landingCaption(state.landingProgress, cards.length, now),
       listed.some(c => !c.version) || !later[0] ? 'Landed' : later[0].version + ' · planned', next ? next.version + ' · next' : '',
       failed ? failed.tag + ' · failed' : waiting[0] ? waiting[0].tag + (deploy ? ' · to deploy' : ' · tagged') : '',
@@ -260,6 +264,6 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
 /** T836: the stopped cards an opened dialog must explain: `ids` that are red on the map, but not the one whose reason is
  *  the block its member's own box already gives. */
 export function stoppedCards(state: BoardState, ids: string[], now = Date.now()) {
-  const said = new Set(Object.values(state.waiting ?? {}).flatMap(w => w?.kind === 'blocked' ? ['Blocked: ' + w.text] : []));
-  return stations(state, undefined, now).flatMap(s => s.cards).filter(c => ids.includes(c.id) && c.failed && c.reason && !said.has(c.reason));
+  const said = (c: Card) => c.reason !== LANDING && c.reason !== CHECKS && state.waiting?.[c.member ?? '']?.kind === 'blocked';
+  return stations(state, undefined, now).flatMap(s => s.cards).filter(c => ids.includes(c.id) && c.failed && c.reason && !said(c));
 }

@@ -57,7 +57,7 @@ describe("ringmaster ask with a run item", () => {
   it("commands may be left out (an empty list); a missing title or a bad commands list is refused", () => {
     expect(run("ask", ['{"kind":"run","id":"R-a","title":"A","what":"Do a","checked":"c"}']).code).toBe(0);
     expect(read(data("decisions.json")).run[0].commands).toEqual([]);
-    expect(run("ask", ['{"kind":"run","id":"R-b","what":"Do b"}'])).toMatchObject({ code: 1, err: "a run item needs title" });
+    expect(run("ask", ['{"kind":"run","id":"R-b","what":"Do b","checked":"c"}'])).toMatchObject({ code: 1, err: "a run item needs title" });
     expect(run("ask", ['{"kind":"run","id":"R-c","title":"C","what":"Do c","checked":"c","commands":"ls"}'])).toMatchObject({ code: 1, err: "a run item's commands are a list of command lines" });
   });
   it("an id already on the queue, as any kind, is refused; an unknown kind too", () => {

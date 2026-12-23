@@ -2,7 +2,7 @@
 // the lines kept from it, each leading to its place there (T870), its conclusion, and
 // what came of it: its concept, reviews, studies, cards and releases, each a row that opens what it names. Shut until
 // its button in the chat's head is pressed; levain's SidePanel, beside the chat from 1024 px up and over the page below
-// it (T866). Only the parts the idea has are shown; core/board/ideas.mjs words every row (`track`).
+// it (T866). A side thread open on the idea takes its place there (T872). Only the parts the idea has are shown; core/board/ideas.mjs words every row (`track`).
 import { useContext, useEffect, type ReactNode } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { Prose, SidePanel } from '@levain/ui-react';
@@ -11,7 +11,9 @@ import { Guard, maybeThrow } from '../../boundary';
 import { MarkdownBlocks } from '../../markdown';
 import { useShapeContext } from './context';
 import { usePlaces } from './Highlights';
-import { studyOf } from './StudyBar';
+import { answererOf } from './IdeaChat';
+import { studyOf } from './PrototypeCard';
+import { closeSide, useSidePanel } from './SideThread';
 import { ABOUT, Item, liveItem, stageItems, TrackBadge, TrackOpenContext } from './Track';
 import './track.css';
 
@@ -110,15 +112,18 @@ function Parts({ idea }: { idea: Idea }) {
 }
 
 export function ThisIdea() {
-  const { idea, about, setAbout } = useShapeContext();
+  const { state, idea, about, setAbout } = useShapeContext();
+  const q = idea ? state.questions.find(x => x.id === idea.id) : undefined;
+  // one thing at a time: the side thread, and what was there before it once it closes
+  const side = useSidePanel(idea, q, answererOf(q));
   // closing gives the focus back to the button that opened it (levain's); after another pick that button is gone with
   // its chat, so the new chat's own takes it
   useEffect(() => {
     if (!about && document.activeElement?.closest('[data-side-panel]')) document.querySelector<HTMLElement>('[data-this-idea]')?.focus({ preventScroll: true });
   }, [about]);
   return (
-    <SidePanel open={about && !!idea} onClose={() => setAbout(false)} title={ABOUT} className="rm-this-idea">
-      <TrackBadge />{idea && <Guard where={ABOUT} reset={idea}><Parts idea={idea} /></Guard>}
+    <SidePanel open={(about || !!side) && !!idea} onClose={side ? closeSide : () => setAbout(false)} title={side ? 'Side thread' : ABOUT} footer={side?.footer} className="rm-this-idea">
+      {side ? side.body : <><TrackBadge />{idea && <Guard where={ABOUT} reset={idea}><Parts idea={idea} /></Guard>}</>}
     </SidePanel>
   );
 }

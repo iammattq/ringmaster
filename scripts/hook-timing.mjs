@@ -27,6 +27,7 @@ const git = (...a) => execFileSync("git", a, { cwd: repo, stdio: "ignore" });
 git("init", "-q", "-b", "main"); git("config", "user.email", "t@t"); git("config", "user.name", "t"); git("add", "-A"); git("commit", "-q", "-m", "a");
 
 // a member's session and nothing of the session that runs this: no RINGMASTER_* of its own
+// (so not RINGMASTER_HOOK either: the refusals it times aren't logged, T887)
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("RINGMASTER_")));
 Object.assign(env, { RINGMASTER_PROJECT: repo, RINGMASTER_STATE: path.join(dir, "state"), RINGMASTER_HARNESS: path.join(dir, "h"), RINGMASTER_CONFIG: path.join(dir, "machine.json"), RINGMASTER_SLOT: "eng9" });
 

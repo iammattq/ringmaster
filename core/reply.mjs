@@ -20,7 +20,7 @@
 // SendMessage needed, and its hook doesn't show the line a second time. With no conversation recorded for that branch
 // (it has taken other tasks since, past the last 20, or the done names no branch) it refuses, the line recorded.
 //
-//   ringmaster reply --back --why <why> [--branch <branch>] <member> "<what to fix>"
+//   ringmaster reply --back --why <why> [--branch <branch>] <member> "<what to fix>"  a card's code (T5) stands for the member working it (T887)
 //
 // A send-back reaches the member on its card (T463, core/back-branch.mjs): the card is --branch, else the first card code
 // the text leads with ("T450 round 2: …"; a D, F or Q code isn't a card). A member on another branch (sessions.json last)
@@ -101,7 +101,7 @@ import { lookFirst, readEvents } from "./study-first.mjs";
 import { previewsDir } from "./previews.mjs";
 import { forMember, heldNotes, markSent } from "./card-note.mjs";
 import { approvalHere } from "./review-gate.mjs";
-import { backCard, branchOf, wrongBranch } from "./back-branch.mjs";
+import { backCard, branchOf, isCard, memberOn, otherCard, wrongBranch } from "./back-branch.mjs";
 /** A member that runs one headless turn at a time, with no mailbox: on Antigravity (T235) or Codex (T645). */
 const headless = (agent) => agent === "agy" || agent === "codex";
 
@@ -129,8 +129,8 @@ if (back && whyArg === "review") {
   }
   classes = parsed.classes;
   args = parsed.rest;
-} else if (back && whyArg === "checks") {
-  // Checks ignore classifications. Leave other flags and the words after -- alone.
+} else if (back) {
+  // Only a review has classes: any other --why drops them, so the text starts with its own words (T887). Leave other flags and the words after -- alone.
   args = args.filter((arg, i) => arg !== "--class" && (args[i - 1] !== "--class" || arg.startsWith("--")));
 }
 const end = args.includes("--end"), ack = args.includes("--ack");
@@ -149,8 +149,19 @@ if (stop && (back || wi >= 0 || argv.includes("--branch"))) { console.error("rin
 if (ki >= 0 && !back) { console.error("ringmaster reply: --blocks goes with --back (a send-back before the study's look)"); process.exit(2); }
 if (wi >= 0 && !back) { console.error("ringmaster reply: --why goes with --back (why the work is sent back)"); process.exit(2); }
 const bi = args.indexOf("--branch");
-const brArg = bi >= 0 ? args[bi + 1] : "";
-const [who, ...flagged] = args.filter((a, i) => a !== "--end" && a !== "--ack" && a !== "--back" && a !== "--stop" && a !== "--wake" && a !== "--card-note" && (bi < 0 || (i !== bi && i !== bi + 1)));
+let brArg = bi >= 0 ? args[bi + 1] : "";
+let [who, ...flagged] = args.filter((a, i) => a !== "--end" && a !== "--ack" && a !== "--back" && a !== "--stop" && a !== "--wake" && a !== "--card-note" && (bi < 0 || (i !== bi && i !== bi + 1)));
+// a send-back may name the card in place of its member (T887): the one working it, said; refused when none or several are
+let namedCard = "";
+if (back && isCard(who) && !lastAll()[who]) {
+  const on = memberOn(who, lastAll());
+  if (on.why) { console.error(`ringmaster reply --back: ${on.why}`); process.exit(2); }
+  if (brArg && brArg !== on.branch) { console.error(`ringmaster reply --back: ${who} is on ${on.branch || "no recorded branch"} (${on.who}), not --branch ${brArg}: name the member, or leave --branch out. Nothing recorded.`); process.exit(2); }
+  const other = otherCard([...flagged, ...after].join(" "), [who]);
+  if (other) { console.error(`ringmaster reply --back: you named ${who}, but the text starts with ${other}: name ${other} to send it there, or start the text with ${who}. Nothing recorded.`); process.exit(2); }
+  console.log(`${who} is ${on.who}'s card (${on.branch}): sending it to ${on.who}`);
+  namedCard = who; who = on.who; brArg ||= on.branch;
+}
 // --branch names the card: a send-back's, or an agy member's open question's (T235)
 if (bi >= 0 && (!brArg || (!back && !wake && !headless(lastAll()[who]?.agent)))) { console.error('usage: ringmaster reply --back --why <why> [--branch <branch>] <member> "<what to fix>"  (or, to an agy member, ringmaster reply [--branch <branch>] <member> "<answer>")'); process.exit(2); }
 const words = [...flagged, ...after];
@@ -217,13 +228,23 @@ const refused = !end && !ack && !back && !wake && !cardNote && !stop && open?.la
 const card = (back ? branch : brArg || (refused && open.branch) || lastAll()[who]?.branch) || null;
 // a wake resumes the card's conversation: with none recorded on any branch it has nothing to name (T452)
 if (wake && !card) { console.error(`ringmaster reply --wake: no branch is recorded for ${who}: name the card's with --branch <branch>. Nothing recorded.`); process.exit(2); }
-const code = back ? onCard?.code ?? branchCodes(branch)[0] ?? leadingCodes(lastDone?.text)[0] ?? null : null;
+// on a branch with several cards, the one the text starts with (T887), else the first; on one with no code, the card of
+// the latest done on it, not of a done on another branch since (T545's send-back read T535's)
+const onBranch = back ? branchCodes(branch) : [];
+const code = back ? (namedCard || leadingCodes(text).find(c => onBranch.includes(c)) || onCard?.code) ?? onBranch[0] ?? leadingCodes((lines.findLast(l => l.kind === "done" && l.branch === branch) ?? lastDone)?.text)[0] ?? null : null;
+// however the card was found (its code, --branch, the member's branch or latest done), the text can't start with another's
+const cards = namedCard ? [namedCard] : onBranch.length ? onBranch : code ? [code] : [];
+const other = back ? otherCard(text, cards) : "";
+if (other) {
+  console.error(`ringmaster reply --back: this goes to ${who} on ${branch || "no recorded branch"} (${cards.join(", ")}), but the text starts with ${other}: send it to ${other}'s member or branch, or start the text with ${cards[0]}. Nothing recorded.`);
+  process.exit(2);
+}
 // a review send-back waits for the study's look (T436): refused, nothing recorded
 if (back && whyArg === "review" && !blocks && code) {
   const q = readJson(QUEUE, {});
   const wait = lookFirst(code, { project: NAME, dir: previewsDir(), looks: Array.isArray(q?.look) ? q.look : [], decides: Array.isArray(q?.decide) ? q.decide : [], events: readEvents(DATA) });
   if (wait) {
-    console.error(`ringmaster reply --back: ${code}'s study page ${wait.page} was published ${new Date(wait.published).toISOString()}, ${wait.look === null ? "and it has no look yet" : `after its last look (${new Date(wait.look).toISOString()})`}. Post the study look first (ringmaster guide looks: study: true, its link) and run the review beside it; review findings go in the look's text or the next round. Only a defect that stops the designer seeing or hearing it goes back before the look: ringmaster reply --back --why review --class regression --blocks "<what stops it>" ${who} "<what to fix>". Nothing recorded.`);
+    console.error(`ringmaster reply --back: ${code}'s study page ${wait.page} was published ${new Date(wait.published).toISOString()}, ${wait.look === null ? "and it has no look yet" : `after its last look (${new Date(wait.look).toISOString()})`}. Post the study look first, as ${wait.id}, of ${wait.file}: ringmaster looks add '${JSON.stringify({ id: wait.id, title: "<title>", what: "<what to look at>", study: true, link: wait.url })}'${wait.open.length ? ` (${wait.open.join(", ")} on the board ${wait.open.length === 1 ? "shows" : "show"} the older page: ${wait.open.map(id => `ringmaster withdraw ${id} '<why>'`).join(", ")})` : ""}. Run the review beside it; review findings go in the look's text or the next round. Only a defect that stops the designer seeing or hearing it goes back before the look: ringmaster reply --back --why review --class regression --blocks "<what stops it>" ${who} "<what to fix>". Nothing recorded.`);
     process.exit(2);
   }
 }

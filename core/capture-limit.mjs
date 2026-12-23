@@ -70,6 +70,24 @@ function backTexts(data, backs) {
 
 const setting = text => /^Captures:[ \t]*(\d+)\b(?:[ \t]+\((D[\w-]+)\))?/im.exec(text);
 
+/** A send-back's round without a Captures: line, and the most a count read from its words can be (more is the designer's). */
+const BACK = 8, MOST = 48;
+/** Words that say not to take pictures, to the end of their sentence, line or "but" ("don't forget to retake" says to). */
+const NOT_TAKEN = /\b(?:(?:do|should|must|need)(?:\s+not|n['’]?t)|never|no need to|without)\s+(?!(?:just|only|forget|miss|skip|hesitate|stop)\b)(?:[a-z]+\s+){0,2}?(?:(?:re-?)?(?:tak|shoot|captur)\w*|redo\w*|add\w*)\b.*?(?=[.;](?:\s|$)|\bbut\b|$)/gim;
+const TAKE_N = /\b(?:(?:re-?)?(?:take|taking|shoot|shooting|capture|capturing)|redo|redoing|add|adding)\b[^,.;\n\d]*\b(\d+)\s+(?:[a-z-]+\s+){0,2}(?:frames|pictures|captures|screenshots)\b/gi;
+/** "12 frames of the menu need retaking", "the 12 frames to retake": a few words between, none a "not", "pass" or "but". */
+const N_TO_TAKE = /\b(\d+)\s+(?:[a-z-]+\s+){0,2}(?:frames|pictures|captures|screenshots)\s+(?:(?!(?:not|no|never|but|and)\b|pass|\w+n['’]t\b)[\w-]+\s+){0,6}?(?:needs?|must|should|to)\s+(?:be\s+)?(?:re-?(?:tak|sho|captur)|redo)\w*/gi;
+/** The pictures a send-back's own words ask for (T887): the different picture files it names, or the "N frames" it says to
+ *  take. Only a number after a verb like retake, or before one ("12 frames need retaking"), counts ("the 402 frames" is a width, "all 24 pictures pass" a result), and
+ *  one past 48 is left out: that needs a Captures: line with the designer's decision. What it says not to take ("do not
+ *  retake 48 frames") is left out too, to the end of that sentence or its "but". */
+export function namedPictures(text) {
+  text = String(text).replace(NOT_TAKEN, "");
+  const files = new Set([...text.matchAll(/[\w@./-]*\w\.(?:png|jpe?g|webp|gif)\b/gi)].map(m => path.basename(m[0]).toLowerCase()));
+  const counts = [TAKE_N, N_TO_TAKE].flatMap(re => [...text.matchAll(re)]).map(m => Number(m[1]));
+  return Math.max(0, Math.min(files.size, MOST), ...counts.filter(n => n <= MOST));
+}
+
 export function captureLimit(card, data = DATA) {
   if (!card) return { limit: 24, publishLimit: 24 };
   card = canonical(card);
@@ -80,11 +98,11 @@ export function captureLimit(card, data = DATA) {
     return { study: true };
   const backs = readEvents(data).filter(e => e.kind === "back" && !e.notice && (e.code || branchCodes(e.branch)[0]) === card);
   const first = setting(brief);
-  const limits = [Number(first?.[1] ?? 24), ...backTexts(data, backs).map(text => Number(setting(text)?.[1] ?? 8))];
+  const limits = [Number(first?.[1] ?? 24), ...backTexts(data, backs).map(text => Number(setting(text)?.[1] ?? Math.max(BACK, namedPictures(text))))];
   const max = Math.max(...limits);
-  if (max > 48 && !(first?.[2] && max <= limits[0] &&
+  if (max > MOST && !(first?.[2] && max <= limits[0] &&
       readLedger(path.join(data, "decided.md")).some(s => s.entries.some(e => e.id === first[2])))) {
-    throw new Error(`Captures: ${max} exceeds 48. The brief needs the designer's decision ID from the project ledger, e.g. Captures: ${max} (D-…)`);
+    throw new Error(`Captures: ${max} exceeds ${MOST}. The brief needs the designer's decision ID from the project ledger, e.g. Captures: ${max} (D-…)`);
   }
   return { card, round: limits.length, limit: limits.at(-1), publishLimit: limits.reduce((sum, n) => sum + n, 0) };
 }

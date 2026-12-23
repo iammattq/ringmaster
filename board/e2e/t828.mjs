@@ -71,7 +71,7 @@ async function run(width) {
     assert.ok(text.includes(id) && text.includes(title(id)), `${width}: ${id}'s dialog says ${text}`);
     assert.equal(await dialog.locator('[data-stopped] > p').first().textContent(), reason, `${width}: ${id}'s stopped box`);
   };
-  if (!before) { await stopped('T780', 'Blocked: ' + words); await shut(); }
+  if (!before) { await stopped('T780', 'eng2 blocked · ' + words); await shut(); }
 
   await show(p, 'Flow');
   await p.waitForSelector('.flow-map .stop');
@@ -124,7 +124,7 @@ async function run(width) {
   say('the face opens T781\'s details; the map stays');
 
   // the stuck cards whose members have left, and one nobody has
-  for (const [id, station, reason] of [['T780', 1, 'Blocked: ' + words], ['T783', 3, 'PR checks failed'], ['T782', 2]]) {
+  for (const [id, station, reason] of [['T780', 1, 'eng2 blocked · ' + words], ['T783', 3, 'PR checks failed'], ['T782', 2]]) {
     await see(id, station);
     const was = await viewOf(p);
     await press(await holdOpen(id));

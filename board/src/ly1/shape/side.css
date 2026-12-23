@@ -1,0 +1,24 @@
+/* side threads (T872, SideThread.tsx): the panel's contents, the ways to one in the chat, and the chat's reply box while one is open */
+.side-body { display: flex; flex-direction: column; gap: var(--spacing-sm); }
+.side-quote { margin: 0; padding-left: var(--spacing-xs); border-left: 2px solid var(--color-border-emphasis); color: var(--color-text-secondary); overflow-wrap: anywhere; white-space: pre-line; }
+.side-quiet { margin: 0; color: var(--color-text-muted); }
+.side-brought { margin: 0; padding-top: var(--spacing-xs); border-top: 1px solid var(--color-border-default); overflow-wrap: anywhere; }
+.side-foot { display: flex; flex-direction: column; gap: var(--spacing-2xs); }
+.side-foot .chat-refused { margin: 0; color: var(--color-error); }
+.side-acts { display: flex; flex-wrap: wrap; gap: var(--spacing-2xs); }
+
+.rmb .side-open { display: block; max-width: 100%; margin-top: var(--spacing-3xs); padding: 0; border: 0; background: none; color: var(--color-text-link); font: inherit; font-size: var(--rm-xs); text-align: left; cursor: pointer; }
+.rmb .side-open:hover { text-decoration: underline; text-underline-offset: 2px; }
+.rmb .side-body:focus { outline: none; }
+.rmb .side-open:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.rmb .side-open-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rmb .side-from { color: var(--color-text-muted); }
+@media (pointer: coarse) {
+  .rmb .side-open { position: relative; }
+  .rmb .side-open::after { position: absolute; inset: -12px 0; content: ''; }
+}
+
+/* the chat's own box keeps its room, so the thread above it stays where it was */
+.rmb .side-hold { position: relative; }
+.rmb .side-hold > [inert] { visibility: hidden; }
+.rmb .side-hold > .side-held { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; color: var(--color-text-muted); }

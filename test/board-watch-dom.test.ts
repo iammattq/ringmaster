@@ -44,7 +44,7 @@ describe("MemberLine with Codex activity", () => {
   it.each([
     ["blocked", 3, "PC down", "blocked", "Blocked"],
     ["question", 16, "Should the click fade?", "you", "Asked"],
-    ["question", 3, "Should the click fade?", "member", "Awaiting an answer"],
+    ["question", 3, "Should the click fade?", "member", "Asked the PM"],
   ] as const)("keeps the %s words at %i minutes", async (kind, minutes, text, style, label) => {
     const line = { kind, text, at: new Date(Date.now() - minutes * 60000).toISOString() };
     const worker = { who: "eng1", agent: "Codex", action: kind === "blocked" ? "PC down" : "Awaiting an answer" };
@@ -55,6 +55,45 @@ describe("MemberLine with Codex activity", () => {
     expect(row.textContent).toContain(text);
     if (style === "member") expect(row.textContent).toContain(label);
     else expect(row.querySelector(".flag." + style)?.textContent).toContain(label);
+  });
+
+  // T902: the watchdog's snapshot is five minutes old at most, and the worker's own activity can still say Working
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
+  it.each([
+    ["its run ended, nothing recorded", { kind: "progress", text: "step 2", at: at(9) }, "blocked", "Stopped 3m ago: reason unknown"],
+    ["a block that is a usage limit", { kind: "blocked", text: "T5 Codex run ended without done (exit 1: You've hit your usage limit).", at: at(3) }, "blocked", "Stopped 3m ago: hit its usage limit"],
+    ["it has written since the snapshot (T881)", { kind: "progress", text: "resumed in its slot", at: at(1) }, "member", "eng1 · Codex · Working"],
+    ["it asked the PM and its run ended", { kind: "question", text: "which port?", at: at(3) }, "member", "Asked the PM 3m ago: which port?"],
+  ] as const)("%s", async (_, line, style, says) => {
+    const watch = { at: at(2), people: { eng1: { state: "stopped", alive: false, lastSeen: at(3) } } };
+    const state = { inbox: { eng1: line }, watch, workers: { T5: { who: "eng1", agent: "Codex", action: "Working" } }, next: [], progress: { stages: { T5: { stage: "building", who: "eng1" } } } } as never;
+    const a = agentOf({ who: "eng1", now: "T5: Mixer" }, state, null);
+    await act(async () => root.render(createElement(MemberLine, { a, code: "T5", state })));
+    expect(q(`[data-status-line="${style}"]`)?.textContent).toBe(says);
+  });
+});
+
+describe("a member whose session ended while it waits (T902)", () => {
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
+  it.each([
+    ["parked by the PM", { parked: "waits for the pick" }, { kind: "parked", text: "waits for the pick" }],
+    ["waiting on the designer's look", {}, { kind: "you", item: "Look:L-T5", text: "L-T5" }],
+    ["waiting on another project", {}, { kind: "project", text: "waits for levain" }],
+  ])("%s: its card doesn't say stopped, as its holder doesn't", (_, person, wait) => {
+    const state = { inbox: { eng1: { kind: "progress", text: "step 2", at: at(9) } }, waiting: { eng1: wait }, next: [], progress: { stages: { T5: { stage: "building", who: "eng1" } } },
+      watch: { at: at(2), people: { eng1: { state: "stopped", alive: false, lastSeen: at(3), ...person } } } } as never;
+    expect(agentOf({ who: "eng1", now: "T5: Mixer" }, state, null).stopped).toBe(false);
+  });
+  it.each([
+    ["its card building", { T5: { stage: "building", who: "eng1" } }, true],
+    ["its card in review, another member's building", { T5: { stage: "review", who: "eng1" }, T6: { stage: "building", who: "eng2" } }, false],
+    ["no card at all", {}, false],
+  ])("%s: stopped only while it builds, as its holder says", async (_, stages, stopped) => {
+    const state = { inbox: { eng1: { kind: "progress", text: "step 2", at: at(9) } }, next: [], progress: { stages },
+      watch: { at: at(2), people: { eng1: { state: "stopped", alive: false, lastSeen: at(3) } } } } as never;
+    const a = agentOf({ who: "eng1", now: "T5: Mixer" }, state, null);
+    await act(async () => root.render(createElement(MemberLine, { a, code: "T5", state })));
+    expect([a.stopped, !!q('[data-status-line="blocked"]')]).toEqual([stopped, stopped]);
   });
 });
 

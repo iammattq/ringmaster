@@ -278,9 +278,23 @@ const notABoard = (v: unknown) => (v && typeof v === 'object' && typeof (v as { 
 
 /** Actions and uploads on their way to the server, page-wide: the update reload waits for them (update.ts, T62). */
 let flying = 0;
-/** The key the server sent this page over its live socket (T566), the latest socket's; sent with each action, the only
- *  proof the server takes that New task's model is the designer's pick. Never stored: a reload gets a new one. */
-let liveKey = '';
+/** The key the server sent this page over its live socket (T566), the latest socket's of each project shown ('' for the
+ *  default one); sent with each action, the only proof the server takes that New task's model, or an answer (T885), is the
+ *  designer's own. Never stored: a reload gets a new one. */
+const liveKeys: Record<string, string> = {};
+/** How long an action waits for a new key (T885): a silent socket noticed (SILENT_MS), a retry and the open. */
+const KEY_WAIT_MS = 12_000;
+/** Waits until the socket brings a key for `at` other than `dead`, KEY_WAIT_MS have gone or the page is going: whether it
+ *  is, when the action has to leave now. Hidden counts as going, as for a held press (hold.ts): a phone may say no more. */
+const newKey = (at: string, dead: string | undefined) => new Promise<boolean>(done => {
+  const end = (going: boolean) => { clearInterval(look); window.removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', hidden); done(going); };
+  const hidden = () => { if (document.visibilityState === 'hidden') end(true); };
+  const leave = () => end(true), until = Date.now() + KEY_WAIT_MS;
+  const look = setInterval(() => { if ((liveKeys[at] && liveKeys[at] !== dead) || Date.now() >= until) end(false); }, 100);
+  window.addEventListener('pagehide', leave);
+  document.addEventListener('visibilitychange', hidden);
+  hidden();
+});
 export const inFlight = () => flying > 0;
 /** A signal that aborts a request after `ms` (T173: a request on a dropped link can hang for minutes). */
 const timeout = (ms: number): AbortSignal | undefined => (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(ms) : undefined);
@@ -432,7 +446,7 @@ export function useBoard(): Board {
       }
       if (m.type === 'pulse') setLive(m.live);
       // this page's key (T566): sent with each action, so New task's model is taken as the designer's pick
-      if (m.type === 'key') liveKey = m.key;
+      if (m.type === 'key') liveKeys[name] = m.key;
       // a card host's reply as it streams (T453): to the open card chat, never into the state
       passDelta(m, window);
     };
@@ -490,10 +504,20 @@ export function useBoard(): Board {
     if (optimistic) batch.pending++;
     flying++;
     try {
-      const post = () => fetch('/api/action' + qFor(at), { method: 'POST', headers: { 'content-type': 'application/json', ...(liveKey ? { 'x-board-key': liveKey } : {}) }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS), ...(away ? { keepalive: true } : {}) });
-      let r = await post();
-      // the server answers 503 "updating" for a moment while it hands over to a new version: once more, a second later
-      if (r.status === 503) { await new Promise(res => setTimeout(res, 1000)); r = await post(); }
+      const once = (waits: boolean, going: boolean) => fetch('/api/action' + qFor(at), { method: 'POST', headers: { 'content-type': 'application/json', ...(liveKeys[at] ? { 'x-board-key': liveKeys[at] } : {}), ...(waits ? { 'x-board-key-wait': '1' } : {}) }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS), ...(going ? { keepalive: true } : {}) });
+      const post = async (waits: boolean, going: boolean) => {
+        const r = await once(waits, going);
+        // the server answers 503 "updating" for a moment while it hands over to a new version: once more, a second later
+        if (r.status !== 503) return r;
+        await new Promise(res => setTimeout(res, 1000));
+        return once(waits, going);
+      };
+      // T885: with a key that died with its socket (a dropped link, a restarted server) the server does nothing and says 409;
+      // the action goes again with the new socket's key. Never asked for by a page that is going, or for a project no
+      // longer shown: no new key would come
+      const key = liveKeys[at];
+      let r = await post(!away && at === shown, away);
+      if (r.status === 409) r = await post(false, await newKey(at, key));
       const reply = (await r.json()) as ActionReply;
       // a reply that lands after a switch belongs to the project left behind
       if (load !== loads.current) return { ok: reply.ok === true };
@@ -815,8 +839,8 @@ export async function storyOf(id: string, activity = false) {
 /** This page's key (T566) once the live socket has brought it, or '' after 3 s without one: a page's first read is
  *  often ahead of its socket, and the feedback routes keep why a report is held, and its words, for the key. */
 async function pageKey(): Promise<string> {
-  for (let i = 0; !liveKey && i < 30; i++) await new Promise(res => setTimeout(res, 100));
-  return liveKey;
+  for (let i = 0; !liveKeys[shown] && i < 30; i++) await new Promise(res => setTimeout(res, 100));
+  return liveKeys[shown] ?? '';
 }
 async function feedbackGet<T>(route: string, id?: string): Promise<T> {
   const p = project(), q = new URLSearchParams({ ...(p ? { project: p } : {}), ...(id ? { id } : {}) }), key = await pageKey();

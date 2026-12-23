@@ -4,7 +4,7 @@
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot, type Root } from '../board/node_modules/react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bound, detail, isWhole, least, levelOf, step, zoomAt, type Room, type View } from '../board/src/flow/camera';
+import { bound, detail, fitted, isWhole, least, levelOf, step, zoomAt, type Room, type View } from '../board/src/flow/camera';
 import { Flow } from '../board/src/flow/Flow';
 import { branch, lane, layout, maxLanes, nameWidth, timeWidth } from '../board/src/flow/layout';
 import { ShapeContext, type ShapeValue } from '../board/src/ly1/shape/context';
@@ -34,6 +34,20 @@ describe('the camera\'s sums', () => {
       }
     const inside = { x: -300, y: -200, scale: 2 };
     expect(bound(inside, false, desk)).toEqual(inside);
+  });
+
+  it('goes as far as a larger map does, and shows as much of a card at the same size on the screen there (T901)', () => {
+    const large = { width: 3000, height: 1740 }, base = layout(false), canvas = { width: 1440, height: 700 };
+    const [mx, my] = under(bound({ x: -9e4, y: -9e4, scale: 2 }, false, desk, undefined, large), [780, 310]);
+    expect([mx, my]).toEqual([3000 - 80, 1740 - 80]);
+    expect(fitted(base, base, canvas)).toBe(1);
+    expect(fitted(large, base, { width: 0, height: 0 }), 'not on screen').toBe(1);
+    const by = fitted(large, base, canvas), fit = Math.min(1440 / 3000, 700 / 1740), was = Math.min(1440 / 1560, 700 / 620);
+    expect(fit * by).toBeCloseTo(was);
+    // the whole map, then a station as large as on the map that comes, then on as there
+    const stops = [.6]; for (let s = step(.6, 1, .6, by); s !== stops.at(-1); s = step(s, 1, .6, by)) stops.push(s);
+    expect(stops).toEqual([.6, 1, by, 1.7 * by, 2.8 * by, 4 * by]);
+    expect(step(1, 1, .6, 1.1), 'no step as small as that').toBe(1.7 * 1.1);
   });
 
   it('has no place the map jumps to: every scale, 100% and below too, keeps the view it is given (T831)', () => {

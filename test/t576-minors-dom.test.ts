@@ -1,14 +1,13 @@
 // @vitest-environment jsdom
 // T576 (the T541 review's minors): the card dialog's head reads each word once (the no-idea chip is "quick task", not
-// "quick fix" beside the category "fix"); the Park dialog's title follows its choice; a study's Drop names it Study,
-// not by its slug. And the preview sample: one latest release on Metrics, and ideas in the Ideas pane.
+// "quick fix" beside the category "fix"); a study's chat names it Study, not by its slug
+// (4, the Park dialog's title, went with the dialog, T872). And the preview sample: one latest release on Metrics, and ideas in the Ideas pane.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
 import { IdeaChat } from "../board/src/ly1/shape/IdeaChat";
 import { cardIdeaMarker } from "../board/src/ly1/shape/IdeaChip";
-import { ParkDialog, parkTitle } from "../board/src/ly1/shape/ParkDialog";
 import { IdeasList } from "../board/src/ly1/shape/IdeasList";
 import { sampleIdeas, sampleLanded, sampleMetrics, sampleVersions } from "../board/src/sample-data";
 import { CATEGORIES } from "../core/categories.mjs";
@@ -29,11 +28,6 @@ const value = (s: Any, id: string) => ({ state: s, m, idea: ideaOf(s, id), fresh
   newIdea: () => {}, newTask: () => {}, open: () => {} }) as unknown as ShapeValue;
 const draw = (v: ShapeValue, el: Any = createElement(IdeaChat)) => act(async () => root.render(createElement(ShapeContext.Provider, { value: v }, el)));
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
-const press = (el: HTMLElement | null) => act(async () => { el!.click(); });
-const segment = (label: string) => [...document.querySelectorAll<HTMLElement>("[data-park-dialog] [role=radio]")].find(b => b.textContent === label) ?? null;
-/** The open dialog's own text (its head: number and title). */
-const dialogText = () => ($("[role=dialog]") ?? $("dialog[open]") ?? document.body).textContent ?? "";
-
 describe("3: the dialog head reads each word once", () => {
   it("a card with no idea says quick task, which repeats no category's name", async () => {
     await draw(value(chat, "Q925"), cardIdeaMarker({ cardIdea: {} }, ["T1"]).label);
@@ -43,35 +37,10 @@ describe("3: the dialog head reads each word once", () => {
   });
 });
 
-describe("4: Park's title follows the choice", () => {
-  it("by the choice: Park, Drop, Close", () => {
-    expect(parkTitle("later", "Q925")).toBe("Park this feature");
-    expect(parkTitle("no", "Q925")).toBe("Drop this feature");
-    expect(parkTitle("decided", "Q925")).toBe("Close this feature");
-    expect(parkTitle("no", "Q910", true)).toBe("Drop this feature");
-  });
-  it("in the dialog: Park this feature, then Close this feature with Decided picked, Drop this feature with No", async () => {
-    const v = value(chat, "Q925");
-    await draw(v, createElement(ParkDialog, { idea: v.idea!, open: true, onClose: () => {} }));
-    expect($("[data-park-dialog]")!.getAttribute("aria-label")).toBe("Park this feature");
-    expect(dialogText()).toContain("Park this feature");
-    await press(segment("Decided (Done)"));
-    expect($("[data-park-dialog]")!.getAttribute("aria-label")).toBe("Close this feature");
-    expect(dialogText()).toContain("Close this feature");
-    expect(dialogText()).not.toContain("Park this feature");
-    await press(segment("No (Done, dropped)"));
-    expect(dialogText()).toContain("Drop this feature");
-  });
-});
-
-describe("5: a study's Drop names it Study", () => {
-  it("its number reads Study, not its slug, and its title says study", async () => {
+describe("5: a study is named Study", () => {
+  it("its number reads Study, not its slug", async () => {
     await draw(value(chat, "study:wire-colours"));
-    await press($("[data-study-outcome=drop]"));
-    expect($("[data-park-dialog=drop]")).not.toBeNull();
-    expect(dialogText()).toContain("Study");
-    expect(dialogText()).toContain("Drop this study");
-    expect(dialogText()).not.toContain("wire-colours");
+    expect($("[data-chat-label]")!.textContent).toBe("Feature · Study");
   });
 });
 

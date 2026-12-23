@@ -39,6 +39,7 @@ import { PhoneBrand, PhoneMenu, Spot, useSpot } from '../PhoneMenu';
 import { ProjectWipe, useViewWipe, type Box, type useProjectWipe } from '../ProjectWipe';
 import { UsageButton } from '../UsageButton';
 import { addToDraft } from '../../update';
+import { ruleIn, useRuleRequests } from '../../passage';
 import { ShapeContext, type ShapeValue, type ShapeView, type Started } from './context';
 import { draftId } from './IdeaChat';
 import { CHAT, IdeasEdge, ideaColumns, ideasTrack, useIdeasWidth } from './ideaColumns';
@@ -172,8 +173,17 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   const [ideaAt, setIdeaAt] = useState(CHAT), [projectAt, setProjectAt] = useState('Queued');
   const [menu, setMenu] = useState(false);
   // Knowledge's open document, and how far down it you were (T871)
-  const [doc, setDoc] = useState<string | null>(null), docAt = useRef(0);
-  const openDoc = (slug: string | null) => { docAt.current = 0; setDoc(slug); };
+  const [doc, setDoc] = useState<string | null>(() => ruleIn(location.search)?.doc ?? null), docAt = useRef(0);
+  // a rule's link (T874), pressed on the board or opened as an address: the reader goes to it, once
+  const [rule, setRule] = useState<string | null>(() => ruleIn(location.search)?.rule ?? null);
+  useEffect(() => {
+    const u = new URL(location.href);
+    if (!ruleIn(u.search)) return;
+    u.searchParams.delete('doc'); u.searchParams.delete('rule');
+    history.replaceState(history.state, '', u);
+  }, []);
+  useRuleRequests(to => { if (to.doc !== doc) docAt.current = 0; setDoc(to.doc); setRule(to.rule); setView('knowledge'); });
+  const openDoc = (slug: string | null) => { docAt.current = 0; setDoc(slug); setRule(null); };
   // the desktop's Features list: its width, the designer's (dragged or keyed on its edge), kept in this browser
   const [ideasW, setIdeasW] = useIdeasWidth();
   // the bar's usage ring and bell, rendered once and moved into the menu while it's open (T237: Spot, PhoneMenu.tsx)
@@ -184,7 +194,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   const [started, setStarted] = useState<Started | null>(null);
   // another project's board, drawn by the same Shape: its own box, never the last one's idea (T866)
   const [project, setProject] = useState(state.project.name);
-  if (project !== state.project.name) { setProject(state.project.name); setPicked(null); setIdeaAt(CHAT); setAbout(false); setNewAsked(0); setDoc(null); }
+  if (project !== state.project.name) { setProject(state.project.name); setPicked(null); setIdeaAt(CHAT); setAbout(false); setNewAsked(0); setDoc(null); setRule(null); }
   const bar = useRef<HTMLElement>(null), grid = useRef<HTMLElement>(null), panes = useRef<HTMLDivElement>(null), switchRow = useRef<HTMLDivElement>(null);
   // the phone: one keeper per view, so each view comes back on its column, each column at its place; Chat lands at its
   // end the first time (its newest message)
@@ -318,7 +328,8 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
               <main className={narrow ? 'fab-room px-sm pb-lg pt-xs' : 'px-lg py-md'}><div className="mx-auto max-w-5xl">{metrics}</div></main>
             ) : shown === 'knowledge' ? (
               <main ref={grid} className={'fab-room pb-lg ' + (narrow ? 'px-sm pt-xs' : 'rm-shell px-lg pt-md')} data-shell={shown}>
-                <Guard where={VIEW_NAMES.knowledge} reset={state}><Knowledge key={state.project.name} project={state.project.name} phone={narrow} doc={doc} onDoc={openDoc} at={docAt} /></Guard>
+                <Guard where={VIEW_NAMES.knowledge} reset={state}><Knowledge key={state.project.name} project={state.project.name} phone={narrow} doc={doc} onDoc={openDoc} at={docAt} rule={rule} onRule={() => setRule(null)}
+                  sending={{ state, send: m.sendFromRule, see: s => (s.kind === 'ask' ? openers.thread(s.id) : s.kind === 'idea' ? value.pickIdea(s.id) : value.open({ kind: 'card', id: s.id }, true)) }} /></Guard>
               </main>
             ) : (
               <>

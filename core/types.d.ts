@@ -140,8 +140,9 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
    *  before T396 (T382, a look's Needs work) has them in `text`, its last line "Images: <absolute paths>" */
   | { kind: 'answer'; id: string; text: string; images?: string[]; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string;
       /** Pressed on the open board page (T763, T782): the decide's option it is, the project, the card the decide's id
-       *  names, that card's digest as the page showed it, and whether the decide changed under the page */
-      designer?: true; option?: string; project?: string; card?: string; cardDigest?: string; decideChanged?: true }
+       *  names, that card's digest as the page showed it, the whole question's (T885, core/knowledge-docs.mjs
+       *  questionDigest), and whether the decide changed under the page */
+      designer?: true; option?: string; project?: string; card?: string; cardDigest?: string; question?: string; decideChanged?: true }
   /** queued approved work for the PM (added to next.json); `id` is the card's number: the to-do's when it was queued from
    *  one, a New task's (T251), or a Make a task reply's (T251, with `question`) */
   | { kind: 'next'; text: string; id?: string; /** the line's images, as absolute paths, when it has any */ images?: string[]; /** the board question it was made from (T69) */ question?: string; /** worker agent chosen on the board ('agy' = Gemini, 'codex' = Codex, 'claude' = Claude) */ agent?: WorkerAgent; /** worker model chosen on the board (T408) */ model?: string; /** worker effort chosen on the board (T408) */ effort?: Effort
@@ -276,7 +277,8 @@ export type Sync = { hash?: string; commit?: string; ok?: boolean; error?: strin
 // Every endpoint takes `?project=<name>` (a registered project's config name); left out, the first registered project.
 //   GET  /api/state            BoardState
 //   WS   /api/live             LiveMessage: first the page's `key` (T566), then a fresh `state` whenever a data file changes, a `pulse` every few seconds
-//   POST /api/action           a BoardAction as JSON; replies ActionReply
+//   POST /api/action           a BoardAction as JSON; replies ActionReply. A page that asks to wait gets a 409, nothing done,
+//                              when its key's socket is gone: it sends the action again with its new key (T885)
 //   POST /api/upload           a to-do's image, its bytes as the body; replies UploadReply (core/board/server.mjs has the limits)
 //   GET  /api/attachment?path= a to-do's image, by its path in `Todo.images`
 
@@ -749,7 +751,8 @@ export type BoardState = {
    *  item with none is left out. Absent from a server before it. */
   origins?: Record<string, Origin[]>
   /** The revision of each decide and the card its id names, as this state shows them, by decide id (T782,
-   *  core/pm-config.mjs shownRev); a decide naming no card on the board is left out. Absent from a server before it. */
+   *  core/board/actions.mjs cardRevs); the page sends it back as it is. Before T885 a decide naming no card on the board
+   *  was left out. Absent from a server before it. */
   cardRevs?: Record<string, string>
   /** The categories (T213, core/categories.mjs) for a card's label menu, and each Queued or In progress card's by its
    *  code (next.json and taken.json). Absent from a server before it. */

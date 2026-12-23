@@ -26,14 +26,17 @@ const mobile: Layout = {
 /** Where the stations are on the map as it comes. */
 export const TODAY: readonly Point[] = [[104,312],[320,152],[688,152],[1056,152],[1464,344],[1000,488],[620,376],[360,488],[104,488]];
 const WIDTH = 1560, HEIGHT = 620;
-/** The stations stay in here, so their lanes and names stay on the map. It goes on below TODAY's map: a line down needs
- *  over 300 for its lanes. The map is only as high as its stations make it, BELOW the lowest. */
-const FIELD = { left: 104, top: 104, right: 1464, bottom: 824 };
-const BELOW = 132;
+/** The stations stay in here, so their lanes and names stay on the map. T901: it goes on well to the right of TODAY's map and
+ *  below it. The map is only as large as its stations make it: BESIDE_LAST past the rightmost, BELOW the lowest. */
+const FIELD = { left: 104, top: 104, right: 2904, bottom: 1608 };
+const BESIDE_LAST = 96, BELOW = 132;
+/** T901: the largest map there can be, to pan over while the stations are arranged. */
+export const LARGEST = { width: FIELD.right + BESIDE_LAST, height: FIELD.bottom + BELOW };
 /** The grid the stations snap to, in map units. */
 export const PITCH = 16;
-/** The least from one station to the next: a name and its caption fit between two rings. */
-const APART = 144;
+/** The least from one station to the next, six steps of the grid (T901): their names still find a side each, and between two
+ *  lane stations there is just the run one lane needs (LEAST), its cards in the count. */
+const APART = 96;
 /** The least straight line at a station: its ring, the ground around it and a little rail. */
 const RUN = 32;
 /** The straight run a lane station's most cards need (maxLanes), and Building's: chips and all, clear of the bends. T878: on
@@ -226,8 +229,8 @@ function named([x, y, lx, ly, anchor]: Stop, below = 0): Box[] {
 
 /**
  * T846: the computer's map with its stations at these places, or why they can't be there. Each name goes where TODAY's is,
- * or on the first side of its station that is clear of the lines, the lanes and the other stations. T878: the PM's stop is
- * at its own place, if there is one after the stations'; else by Queued. The lanes have all their room if they can.
+ * or on the first side of its station that is clear of the lines, the lanes, the other stations and their names. T878: the
+ * PM's stop is at its own place, if there is one after the stations'; else by Queued. The lanes have all their room if they can.
  */
 export function arrange(places: readonly Point[]): Layout | Refused {
   for (const [i, [x,y]] of places.entries()) for (let k = 0; k < i; k++)
@@ -243,24 +246,35 @@ function draw(all: readonly Point[], room: Room): Layout | Refused {
   for (let i = 2; i <= 4; i++) for (let k = 1; k < i; k++) if (cross(fans[i]!, fans[k]!)) return { why: 'lanes', station: i, other: k };
   for (let i = 1; i < line.length; i++) for (let k = 0; k < i; k++) if (along(line[i], line[k])) return { why: 'along', station: i, other: k };
 
-  const height = Math.max(HEIGHT, ...all.map(p => p[1] + BELOW));
-  const rings = all.map(([x,y]) => box(x,y,42)), taken: Box[] = [];
-  const clashes = (boxes: Box[]) => boxes.reduce((sum, b) => sum
-    + 3 * +(b.x < b.w / 2 || b.x > WIDTH - b.w / 2 || b.y < b.h / 2 || b.y > height - b.h / 2)
-    + 3 * rings.filter(r => meet(b, r, 4)).length + 2 * taken.filter(t => meet(b, t, 4)).length + line.filter(r => onRoute(r, b, 4)).length, 0);
+  const width = Math.max(WIDTH, ...all.map(p => p[0] + BESIDE_LAST)), height = Math.max(HEIGHT, ...all.map(p => p[1] + BELOW));
+  const rings = all.map(([x,y]) => box(x,y,42));
+  /** The names there are, each at one of its `spots`. */
+  type Name = { spots: Stop[]; boxes: (stop: Stop) => Box[]; stop: Stop; taken: Box[] };
+  const names: Name[] = [];
+  const clashes = (boxes: Box[], own?: Name) => boxes.reduce((sum, b) => sum
+    + 3 * +(b.x < b.w / 2 || b.x > width - b.w / 2 || b.y < b.h / 2 || b.y > height - b.h / 2)
+    + 3 * rings.filter(r => meet(b, r, 4)).length + 2 * names.reduce((n, o) => o === own ? n : n + o.taken.filter(t => meet(b, t, 4)).length, 0) + line.filter(r => onRoute(r, b, 4)).length, 0);
   /** The first of `spots` with the fewest clashes. */
-  const best = (spots: Stop[], boxes: (stop: Stop) => Box[]) => {
-    const [stop] = spots.map(s => [s, clashes(boxes(s))] as const).reduce((a, b) => b[1] < a[1] ? b : a);
-    taken.push(...boxes(stop));
-    return stop;
+  const best = (spots: Stop[], boxes: Name['boxes'], own?: Name) => {
+    const [stop, count] = spots.map(s => [s, clashes(boxes(s), own)] as const).reduce((a, b) => b[1] < a[1] ? b : a);
+    return { stop, count, taken: boxes(stop) };
   };
-  const stops = places.map(([x,y], i) => best([NAMES[i], under, over, left, right, ...corners].map(([dx,dy,anchor]): Stop => [x, y, x + dx, y + dy, anchor]),
-    // Queued's chips and Ready's to Prod's park under their names, and under Building's its returns are listed
-    stop => named(stop, i === 1 ? 110 : i > 1 && i < 5 ? 0 : 32)));
-  const [x,y] = places[0];
-  const own = all[PM], pm = own ? best([[0,53,'middle'] as const, under, over, left, right, ...corners].map(([dx,dy,anchor]): Stop => [own[0], own[1], own[0] + dx, own[1] + dy, anchor]), stop => named(stop))
-    : best(BESIDE_QUEUED.map(([dx,dy]): Stop => [x + dx, y + dy, x + dx, y + dy + 53, 'middle']), stop => [box(stop[0], stop[1], 58), ...named(stop)]);
-  return { width: WIDTH, height, stops, tracks: line.map((r, i) => i === 1 ? null : r.points), pm, fans };
+  const place = (spots: Stop[], boxes: Name['boxes']) => { const { stop, taken } = best(spots, boxes); names.push({ spots, boxes, stop, taken }); };
+  const sides = ([x,y]: Point, first: readonly [number, number, Anchor]) => [first, under, over, left, right, ...corners].map(([dx,dy,anchor]): Stop => [x, y, x + dx, y + dy, anchor]);
+  // Queued's chips and Ready's to Prod's park under their names, and under Building's its returns are listed
+  places.forEach((p, i) => place(sides(p, NAMES[i]), stop => named(stop, i === 1 ? 110 : i > 1 && i < 5 ? 0 : 32)));
+  const [x,y] = places[0], own = all[PM];
+  if (own) place(sides(own, [0,53,'middle']), stop => named(stop));
+  else place(BESIDE_QUEUED.map(([dx,dy]): Stop => [x + dx, y + dy, x + dx, y + dy + 53, 'middle']), stop => [box(stop[0], stop[1], 58), ...named(stop)]);
+  // T901: one placed before a name that came to lie on it may have another side free. The PM's stop by Queued stays: it would
+  // move, not its name alone.
+  for (const name of own ? names : names.slice(0, PM)) {
+    if (!names.some(o => o !== name && o.taken.some(t => name.taken.some(b => meet(b, t, 4))))) continue;
+    const { count, ...at } = best(name.spots, name.boxes, name);
+    if (count < clashes(name.taken, name)) Object.assign(name, at);
+  }
+  const pm = names[PM].stop, stops = names.slice(0, PM).map(n => n.stop);
+  return { width, height, stops, tracks: line.map((r, i) => i === 1 ? null : r.points), pm, fans };
 }
 export const refused = (made: Layout | Refused): made is Refused => 'why' in made;
 
@@ -373,8 +387,8 @@ export function lane(which: Which, station: number, index: number, count: number
 /** T815: where "+3 more" goes for the cards a station has past its lanes: over the fan's middle, or right of one that runs
  *  up or down (Flow.tsx starts it there), left of it where the map ends. */
 export function morePlace(which: Which, station: number): Point {
-  const { a, b, across, upright } = layout(which).fans[station]!, phone = which === true;
-  return upright ? [across + (phone ? 54 : across > WIDTH - 140 ? -132 : 92), (a + b) / 2] : [(a + b) / 2, across - 92];
+  const { fans, width } = layout(which), { a, b, across, upright } = fans[station]!, phone = which === true;
+  return upright ? [across + (phone ? 54 : across > width - 140 ? -132 : 92), (a + b) / 2] : [(a + b) / 2, across - 92];
 }
 /** How far a lane's time ends before its straight run does: the next lane out comes in at 45° there. */
 const BEND = 8;

@@ -214,8 +214,9 @@ describe("ringmaster ask and looks add", () => {
     expect(r.err).toContain(`D5 not added: a merge decide (with "branch") needs "kind": "fix", "feature" or "breaking"`);
     expect(run("ask", [JSON.stringify({ ...d, kind: "patch" })]).code).toBe(2);
     expect(read(data("decisions.json")).decide).toEqual([]);
-    // T180: a fix decide with a branch needs a valid area, as its merge does
-    const noArea = run("ask", [JSON.stringify({ ...d, kind: "fix" })]);
+    // T180: a fix decide with a branch needs a valid area, as its merge does; one whose branch changes nothing has none to read (T887)
+    git("branch", "feature/t72-empty", "main");
+    const noArea = run("ask", [JSON.stringify({ ...d, kind: "fix", branch: "feature/t72-empty" })]);
     expect(noArea.code).toBe(1);
     expect(noArea.err).toContain(`D5 not added: a fix decide with "branch" needs "area": "harness", "board" or "project"`);
     expect(run("ask", [JSON.stringify({ ...d, kind: "fix", area: "both" })]).err).toContain(`"area" is "harness", "board" or "project", not "both"`);
@@ -236,8 +237,9 @@ describe("ringmaster ask and looks add", () => {
     const r = run("looks", ["add", JSON.stringify(look), "--capture", shot("a")]);
     expect(r.code).toBe(1);
     expect(r.err).toContain(`L1 not added: a look with "branch" needs "kind"`);
-    // T180: a fix look with a branch needs a valid area
-    expect(run("looks", ["add", JSON.stringify({ ...look, kind: "fix" }), "--capture", shot("b")]).err).toContain(`L1 not added: a fix look with "branch" needs "area": "harness", "board" or "project"`);
+    // T180: a fix look with a branch needs a valid area; one whose branch changes nothing has none to read (T887)
+    git("branch", "feature/t72-empty", "main");
+    expect(run("looks", ["add", JSON.stringify({ ...look, kind: "fix", branch: "feature/t72-empty" }), "--capture", shot("b")]).err).toContain(`L1 not added: a fix look with "branch" needs "area": "harness", "board" or "project"`);
     expect(run("looks", ["add", JSON.stringify({ ...look, kind: "fix", area: "web" }), "--capture", shot("b")]).err).toContain(`L1's area is "harness", "board" or "project", not "web"`);
     expect(run("looks", ["add", JSON.stringify({ ...look, kind: "fix", area: "project" }), "--capture", shot("b")]).code).toBe(0); // T652
     // a for-look: its decide's kind serves; with none on either it's refused
@@ -249,7 +251,7 @@ describe("ringmaster ask and looks add", () => {
     expect(read(data("decisions.json")).look.map((x: { id: string }) => x.id)).toEqual(["L1", "L3", "L4"]);
     // T180: a fix for-look takes its decide's area; with none on either it's refused; a different one is refused
     write(data("decisions.json"), { ...read(data("decisions.json")), decide: [{ id: "D4", title: "t", q: "q", kind: "fix", area: "harness" }, { id: "D5", title: "t", q: "q", kind: "fix" }] });
-    expect(run("looks", ["add", JSON.stringify({ ...look, id: "L5", for: "D5" }), "--capture", shot("f")]).err).toContain(`needs "area": "harness", "board" or "project", what broke (its merge logs the repair) (or D5 carries it)`);
+    expect(run("looks", ["add", JSON.stringify({ ...look, id: "L5", for: "D5", branch: "feature/t72-empty" }), "--capture", shot("f")]).err).toContain(`needs "area": "harness", "board" or "project", what broke (its merge logs the repair) (or D5 carries it)`);
     expect(run("looks", ["add", JSON.stringify({ ...look, id: "L5", for: "D4", area: "board" }), "--capture", shot("f")]).err).toContain("L5's area is board, but its decide D4's is harness");
     const fromDecide = run("looks", ["add", JSON.stringify({ ...look, id: "L5", for: "D4" }), "--capture", shot("f")]);
     expect(fromDecide.code, fromDecide.err).toBe(0);
@@ -339,14 +341,8 @@ describe("a fix's area and what it fixes (T180)", () => {
     write(data("decisions-answers.json"), { D1: "Merge" });
   }
 
-  it("merge refuses a fix without an area before merging, and takes it from the flag or the decide", () => {
+  it("merge takes a fix's area from the decide, over what its branch changed", () => {
     decide({ kind: "fix" });
-    const main = git("rev-parse", "main");
-    const r = run("merge", ["feature/t70-x", "D1"]);
-    expect(r.code).toBe(1);
-    expect(r.err).toContain(`a fix needs its area: --area harness (core/, doorbell/, bin/, playbook/…) or --area board (board/, what the designer sees) or --area project (the project's own code: a game's, an app's), or post the decide (or look) with "area". Nothing was merged`);
-    expect(git("rev-parse", "main")).toBe(main);
-    expect(events()).toEqual([]);
     write(data("decisions.json"), { ...read(data("decisions.json")), decide: [{ ...read(data("decisions.json")).decide[0], area: "harness", fixes: "T60" }] });
     const ok = run("merge", ["feature/t70-x", "D1"]);
     expect(ok.code, ok.err).toBe(0);
@@ -377,13 +373,12 @@ describe("a fix's area and what it fixes (T180)", () => {
     expect(events()).toEqual([expect.objectContaining({ kind: "repair", code: "T70", area: "project" })]);
   });
 
-  it("an S merge of a fix needs --area, and logs a repair per fix; --fixes refuses a batch", () => {
+  it("an S merge of a fix takes --area, and logs a repair per fix; --fixes refuses a batch", () => {
     write(data("taken.json"), [{ id: "T80", text: "card", at: "t", tier: "S", category: "fix" }, { id: "T81", text: "card", at: "t", tier: "S" }]);
     const t = member("eng1", "fix/t80", "a.txt", "T80: columns snap");
     commit(t, "b.txt", "y\n", "T81: the rim is white");
     run("reviewed", ["fix/t80", head(t)], { RINGMASTER_PM: "1" });
     const main = git("rev-parse", "main");
-    expect(run("merge", ["fix/t80", "--fix"], { RINGMASTER_SUITE_ON: "laptop" }).err).toContain("a fix needs its area");
     expect(run("merge", ["fix/t80", "--fix", "--area", "board", "--fixes", "T2"], { RINGMASTER_SUITE_ON: "laptop" }).err).toContain("--fixes names what one fix repairs");
     expect(git("rev-parse", "main")).toBe(main);
     const ok = run("merge", ["fix/t80", "--fix", "--area", "board"], { RINGMASTER_SUITE_ON: "laptop" });

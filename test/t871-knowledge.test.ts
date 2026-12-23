@@ -256,7 +256,8 @@ describe("the phone's menu", () => {
     expect(rows.slice(rows.indexOf("board"), rows.indexOf("usage"))).toEqual(["board", "knowledge", "metrics"]);
     expect($('[data-menu-row="board"]')!.textContent).toBe("Product");
     expect($('[data-menu-row="knowledge"]')!.textContent).toBe("Knowledge");
-    await go('[data-menu-row="knowledge"]', "knowledge");
+    await press(`[data-menu-row="knowledge"]`);
+    await settle(() => view() === "knowledge");
     expect($("[data-menu-button]")!.getAttribute("aria-expanded")).toBe("false");
   });
 });

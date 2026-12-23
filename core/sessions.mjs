@@ -799,9 +799,12 @@ export function tmpClean({ now = Date.now(), dry = false } = {}) {
   const held = holders().slice(0, 10);
   const line = (h) => `${h.path} ${gb(h.bytes)} (${h.whose})`;
   const ours = held.filter(h => h.ours), theirs = held.filter(h => !h.ours);
+  const level = Math.round(res.after / u.limit * 100);
   res.run = {
     id: "W-tmp",
-    title: `/tmp is ${Math.round(res.after / u.limit * 100)}% full: clear some space`,
+    title: `/tmp is ${level}% full: clear some space`,
+    // the Not now key (queue-lib runKey, T887): its level, not its title, which changes with every point
+    snooze: "/tmp is filling up", level,
     what: `Your /tmp quota is ${gb(u.limit)}; ${gb(res.after)} is used. When it fills, every session's commands fail. ` +
       `The harness cleared ${gb(res.freed)} of its own just now. ` +
       `Ours, kept (in use or touched lately; the harness clears it when it can): ${ours.length ? ours.map(line).join("; ") : "nothing large"}. ` +

@@ -45,7 +45,7 @@
 //   GET  /…                           the page, built into <harness copy>/board/dist by `ringmaster sync`; a missing
 //                                     /assets/ file is a 404, never the page (a reload's asset check, board/src/update.ts)
 // The port is the machine config's `port` (default 4777); RINGMASTER_BOARD_PORT (0: any free port), RINGMASTER_BOARD_DIST and
-// RINGMASTER_BOARD_PULSE_MS override.
+// RINGMASTER_BOARD_PULSE_MS override, and RINGMASTER_BOARD_KEY_GRACE_MS (T885) how long a closed page's key still stamps an answer.
 // `--read-only` writes nothing at all (no action, no card numbers, no folders: the switch-over's step 2, the board beside
 // a project's live files); `--project <dir>` serves that project alone, registered or not.
 // Updates: a server started from a harness release (HARNESS/releases/<hash>, as `ringmaster board` from the installed
@@ -178,6 +178,9 @@ const PLACEHOLDER = `<!doctype html><meta charset="utf-8"><title>Ringmaster</tit
  *  quarter of the time, so answers still get through. */
 export const pushWait = (since, took) => Math.max(100, Math.min(3 * took, 2000) - since);
 
+/** How long a page's key still counts for an action once its socket has gone (T885). */
+const KEY_GRACE_MS = Number(process.env.RINGMASTER_BOARD_KEY_GRACE_MS || 15_000);
+
 /**
  * Starts the server. Returns { port, close() } once it listens.
  * @param {{ port?: number, dist?: string, pulseMs?: number }} [o]
@@ -216,6 +219,10 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   // T566: each open page's key, sent over its own socket alone (no file, no GET), live while that socket is: key -> root.
   // A task carrying a model needs one (x-board-key), so only the board page picks a card's model, Fable above all
   const keys = new Map();
+  // T885: a key whose socket has just gone, for KEY_GRACE_MS more: it stamps an answer sent as the page closes, or held
+  // across a switch to another project, and does nothing else (a model, a verdict and the feedback need a live one)
+  const gone = new Map();
+  const ofPage = (req, root, answer) => { const key = String(req.headers["x-board-key"] ?? ""); return (keys.get(key) ?? (answer ? gone.get(key) : undefined)) === root; };
   const watchers = new Map(); // root -> { close() }
   let actual = port;
 
@@ -482,9 +489,13 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         let body = "";
         req.on("data", (d) => { body += d; if (body.length > 1e6) req.destroy(); });
         req.on("end", () => {
-          let error;
-          const designer = keys.get(String(req.headers["x-board-key"] ?? "")) === proj.root;
-          try { error = apply(proj.root, JSON.parse(body), { designer }); } catch (e) { error = `bad action: ${e.message}`; }
+          let a, error;
+          try { a = JSON.parse(body); } catch (e) { error = `bad action: ${e.message}`; }
+          const live = ofPage(req, proj.root), designer = ofPage(req, proj.root, a?.kind === "answer" || a?.kind === "answers");
+          // T885: the page's link dropped, or this server is new, and the page asks to be told: nothing is done, and it
+          // sends the action again with the key its next socket brings. Anything else is taken as it is, unstamped
+          if (!live && req.headers["x-board-key-wait"]) return json(res, 409, { ok: false, error: "the page's key is out of date" });
+          if (!error) try { error = apply(proj.root, a, { designer, live }); } catch (e) { error = `bad action: ${e.message}`; }
           const state = read(proj.root);
           json(res, error ? 400 : 200, error ? { ok: false, error, state } : { ok: true, state });
         });
@@ -568,7 +579,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     pages.set(c, { project: proj.name, v: url.searchParams.get("v") });
     const key = crypto.randomBytes(24).toString("base64url");
     keys.set(key, proj.root);
-    c.onClose(() => { clients.get(proj.root)?.delete(c); pages.delete(c); keys.delete(key); });
+    c.onClose(() => { clients.get(proj.root)?.delete(c); pages.delete(c); keys.delete(key); gone.set(key, proj.root); setTimeout(() => gone.delete(key), KEY_GRACE_MS).unref(); });
     watch(proj.root);
     try { c.send(JSON.stringify({ type: "key", key })); } catch {}
     try { c.send(JSON.stringify({ type: "state", state: read(proj.root) })); } catch {}

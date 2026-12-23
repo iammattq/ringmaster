@@ -98,7 +98,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ANSWERS, BOARD, CLAUDE_PROJECTS, CONFIG, DISMISSED, HANDOFF, HARNESS, INBOX, MACHINE, PM_NAME, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths, treeAt } from "./paths.mjs";
-import { notDismissed, readJson, runKey, writeJson, localIso } from "./queue-lib.mjs";
+import { notDismissed, readJson, sameDismissal, writeJson, localIso } from "./queue-lib.mjs";
 import { endedCard, freeMerged, heldSlots, jobs, line as pcLine, longSlots, notePc, pastRuns, pcDownItem, probePc } from "./heavy.mjs";
 import { estimateSecs } from "./board/waiting.mjs";
 import { busyLabels } from "./busy.mjs";
@@ -599,7 +599,7 @@ const ids = new Set();
 const all = runs.filter(r => !ids.has(r.id) && ids.add(r.id));
 const dismissed = readJson(DISMISSED, []);
 // blind: a Not now on an alarm it carried without showing (dismissed) stays, so none is forgotten
-const still = !SEES ? dismissed : dismissed.filter(d => [...all, ...contextRuns(STATE)].some(r => r.id === d.id && runKey(r).title === d.title));
+const still = !SEES ? dismissed : dismissed.filter(d => [...all, ...contextRuns(STATE)].some(r => sameDismissal(d, r)));
 if (still.length !== dismissed.length && !dry) writeJson(DISMISSED, still);
 
 // Incidents (T180, above): the stuck PM's and the members' alarms, each once per raise, and the board's restarts

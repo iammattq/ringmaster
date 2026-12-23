@@ -15,6 +15,7 @@
 // right pile's top the last of them), none under a pile; in the pile, its top card; spread out, the cards at least half
 // in the window (an IntersectionObserver: one never scrolled to isn't); none once the stack leaves the page.
 import { motion as motionFor, tiltSpring } from '@levain/tokens';
+import { useOpener } from '../items';
 import { afterGone, heldOrder, unreadFirst, useUnread } from './unread';
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, type MotionValue, type PanInfo } from 'framer-motion';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -103,7 +104,8 @@ export function CardStack<T>(p: CardStackProps<T>) {
   return <InlineStack {...p} />;
 }
 
-function InlineStack<T>(p: CardStackProps<T>) {
+function InlineStack<T>({ onOpen, ...rest }: CardStackProps<T>) {
+  const p: CardStackProps<T> = { ...rest, onOpen: useOpener(onOpen) };
   const [expanded, setExpanded] = useState(false);
   const n = p.items.length;
   const toggle = () => { setExpanded(e => !e); p.onEvent?.(expanded ? 'stacked' : 'shown all'); };
@@ -461,6 +463,8 @@ function FloatingStack<T>(p: CardStackProps<T>) {
     p.onClose?.();
     bar.current?.focus({ preventScroll: true });
   };
+  // a prototype's look opens its idea (T872): the stack is out of its way first
+  const openCard = useOpener(p.onOpen, close);
   const [move, setMove] = useState({ away: '', rising: '' });
   const step = (delta: number) => {
     if (!active || n < 2) return;
@@ -513,7 +517,7 @@ function FloatingStack<T>(p: CardStackProps<T>) {
         if (e.key === 'Escape') close();
         else if (e.key === 'ArrowDown') step(1);
         else if (e.key === 'ArrowUp') step(-1);
-        else if ((e.key === 'Enter' || e.key === ' ') && e.target === deck.current) p.onOpen?.(top!);
+        else if ((e.key === 'Enter' || e.key === ' ') && e.target === deck.current) openCard(top!);
         else if (e.key === 'Tab') {
           const stops = [bar.current!, deck.current!, ...deck.current!.querySelectorAll<HTMLElement>('[data-depth="0"] button')];
           stops[(stops.indexOf(e.target as HTMLElement) + (e.shiftKey ? -1 : 1) + stops.length) % stops.length]!.focus();
@@ -576,7 +580,7 @@ function FloatingStack<T>(p: CardStackProps<T>) {
               onClick={e => {
                 if (moved.current && e.detail) return;
                 if (depth) step(depth);
-                else p.onOpen?.(key);
+                else openCard(key);
               }}>
               {p.openKey !== key && <motion.div data-stack-card={key} inert={depth !== 0}
                 layoutId={open && !depth ? p.layoutId?.(key) : undefined} transition={motionFor('collapse', reduce)}

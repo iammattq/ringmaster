@@ -172,7 +172,17 @@ body {
 .rm-docs-about { font-size:1.25rem }
 .rm-doc-section h3 + .md { margin-top:calc(var(--spacing-3xs) - var(--spacing-sm)) }
 .rm-doc-section ul { display:flex; flex-direction:column; gap:var(--spacing-sm); margin:0; padding:0; list-style:none }
-.rm-doc-section li { display:flex; flex-direction:column; gap:var(--spacing-3xs) }
+.rm-doc-section li { display:flex; flex-direction:column; gap:var(--spacing-3xs); outline:none }
+/* sending from a rule (T874): what was sent, under its section; on a touch screen the bar and the box, at the reader's foot,
+   which on a phone is the screen's, over the + and For you, above the keyboard as the chat's is (chat.css) */
+.rm-doc-sent { display:flex; flex-direction:column; gap:var(--spacing-3xs); padding-block:var(--spacing-3xs) var(--spacing-2xs) }
+.rm-doc-foot { flex:none; padding:var(--spacing-xs) var(--spacing-lg); border-top:1px solid var(--color-border-subtle) }
+.rm-doc-foot[data-phone] { position:fixed; right:0; bottom:var(--rm-keyboard,0px); left:0; z-index:32; padding:var(--spacing-xs) var(--spacing-sm) calc(var(--spacing-xs) + max(0px, env(safe-area-inset-bottom,0px) - var(--rm-keyboard,0px))); background:var(--color-surface-canvas) }
+.rmb:has(.rm-doc-foot[data-phone]) :is([data-fab-menu], .fy-floating[data-open='false']) { visibility:hidden; pointer-events:none }
+.rm-doc-quote { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; margin:0; padding-left:var(--spacing-2xs); border-left:2px solid var(--color-border-default); color:var(--color-text-muted) }
+/* the rule something was sent from, in its card and its chat */
+.rm-from-rule { display:flex; flex-direction:column; align-items:flex-start; gap:var(--spacing-3xs); padding-left:var(--spacing-2xs); border-left:2px solid var(--color-border-default); color:var(--color-text-muted); overflow-wrap:anywhere }
+.rm-from-rule p { margin:0 }
 /* a thumb's height for the reader's own controls, which are drawn smaller */
 .rm-doc[data-phone] .rm-doc-head > :first-child { min-height:44px }
 .rm-doc[data-phone] :is([data-doc-back], [data-doc-tabs] [role='tab']) { position:relative }

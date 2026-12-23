@@ -86,7 +86,6 @@ const PHONE = [{ width: 402, height: 874 }];
 const bChat = id => async p => { await bIdea(id)(p); await p.waitForSelector(`[data-pane="chat"][data-idea="${id}"]`); };
 const bNew = async p => { await bView('idea')(p); await p.click('[data-new-idea]'); await p.waitForSelector('[data-pane="chat"][data-chat="new"]'); };
 const bType = text => async p => { const box = p.locator('[data-chat-composer] textarea'); await box.fill(text); await box.press('Enter'); };
-const bPark = id => async p => { await bChat(id)(p); await p.click('[data-park]'); await p.waitForSelector('[data-park-dialog]'); };
 const bJobs = id => async p => { await bChat(id)(p); await p.click('[data-start-job]'); await p.waitForSelector('[data-job]'); };
 const then = seq;
 // a state of the chat on the ideas-chat fixture: the board only (the prototype has none)
@@ -168,7 +167,6 @@ export const FRAMES = [
     } },
   { name: 'phone-metrics', noBefore: true, board: async p => { await p.click('[data-menu-button]'); await pause(700); await p.click('[data-menu-row="metrics"]'); await pause(WIPE); }, sizes: PHONE },
   // the dialogs: the board's side is each pane card's to fill in
-  { name: 'dialog-park', prototype: pDialog('park', 'Q712'), phone: ppIdeaCol('Chat'), board: bPark('Q712') },
   // left over from an earlier round of the prototype (T538's brief): the board has no Dismiss dialog
   { name: 'dialog-dismiss', prototype: pDialog('dismiss', 'Q712'), by: 'nobody: not in step two' },
   { name: 'dialog-look', prototype: pDialog('look'), phone: ppView('idea'), board: bStack('L-T520') },
@@ -230,16 +228,10 @@ export const FRAMES = [
   state('chat-done-shipped', bChat('Q909')),
   state('chat-done-dropped', bChat('Q908')),
   state('chat-none', bView('idea'), 'ideas-empty'),
-  state('chat-park-drop', then(bPark('Q925'), async p => { await p.locator('[data-park-dialog]').getByText('No (Done, dropped)').click(); await p.fill('[data-park-dialog] input[type="text"], [data-park-why]', 'too fiddly to tune'); })),
-  // T541 (D-T541homes2): what the old board did, now in the idea's chat. (a) Park's Decided
-  // (Done) with the conclusion prefilled; (b) a study's bar, open and decided, Needs work's box; (c) Drop on a Parked idea's bar, opening Park's No alone
-  state('homes-a-decided', then(bPark('Q925'), async p => { await p.locator('[data-park-dialog]').getByText('Decided (Done)').click(); await pause(400); })),
+  // T541 (D-T541homes2): a study's chat, open and decided, and a Parked idea's. The prototype's card and its verdicts are t872.mjs's
   state('homes-b-study-open', bChat('study:wire-colours')),
-  state('homes-b-study-needs-work', then(bChat('study:wire-colours'), async p => { await p.click('[data-study-outcome="needs-work"]'); await p.locator('[data-study-box] textarea').fill('Palette C too, and B a shade warmer'); })),
-  state('homes-b-study-drop', then(bChat('study:wire-colours'), async p => { await p.click('[data-study-outcome="drop"]'); await p.waitForSelector('[data-park-dialog="drop"]'); await pause(500); })),
   state('homes-b-study-decided', bChat('study:pool-shapes')),
   state('homes-c-parked', bChat('Q910')),
-  state('homes-c-drop', then(bChat('Q910'), async p => { await p.click('[data-drop]'); await p.waitForSelector('[data-park-dialog="drop"]'); await p.fill('[data-park-why]', 'netcode is years off'); await pause(400); })),
   // T541 (D-T464): a card's category in its dialog's markers, its menu open (the kanban's face leaves it to the dialog)
   { name: 'dialog-category', noBefore: true, scale: 2, board: async p => { await bView('project')(p); await pause(600); await p.locator('[data-id="T518"]').first().click(); await dialogUp(p); await pause(900); await p.click('[data-dialog-category] button'); await pause(500); } },
   // T539: the track on each sample idea (the phone's side is its column), and its states the prototype has none of
@@ -296,11 +288,6 @@ export const RECORDINGS = [
   { name: 'chat-answer-402-light-board', fixture: 'ideas-chat', size: PHONE[0], fn: sendAndAnswer },
   // a second idea picked, and a third
   { name: 'chat-pick-1440-light-board', fn: async p => { await bChat('Q712')(p); await pause(900); await bChat('Q715')(p); await pause(900); await bChat('Q718')(p); await pause(900); } },
-  // Park through to the row in Parked
-  { name: 'chat-park-1440-light-board', fn: async p => {
-    await bPark('Q715')(p); await pause(700); await p.locator('[data-park-dialog] input').first().pressSequentially('waits for the mixer art', { delay: 25 }); await pause(400);
-    await p.click('[data-park-go]'); await pause(2000);
-  } },
   // the phone: Ideas → Chat → Where it is, the composer travelling with its column
   { name: 'chat-swipe-402-light-board', size: PHONE[0], fn: async p => {
     await bChat('Q712')(p); await pause(500);

@@ -103,7 +103,7 @@ describe("the look gate as the board asks it", () => {
   it("a caller changing what it was given doesn't change the next answer", () => {
     const p = projectPaths(repo), queue = { look: [{ id: "L-T2", branch: "feature/look" }] };
     delete gateFor(p, queue)["L-T2"];
-    expect(gateFor(p, queue)["L-T2"]).toBe("no verifiedAt");
+    expect(gateFor(p, queue)["L-T2"]).toBe("no verifiedAt; no screenshot; no target");
   });
 });
 

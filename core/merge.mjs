@@ -131,6 +131,7 @@ import { inMain, mainMergedIn, memberBranches, rebaseNotices } from "./notices.m
 import { approves, lookApproves, stackOf } from "./stack.mjs";
 import { gate, landed, namesAt, readPrs } from "./pr.mjs";
 import { branchTier, briefOf, commentOnlyAt, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
+import { inferArea } from "./fix-area.mjs";
 import { checkSecurityReview } from "./security-review.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { cardCodes, chain, codesOf, dropHeld, fingerprint, gateOf, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld, readLanding, uncodedWords } from "./suite.mjs";
@@ -374,20 +375,22 @@ export function kindFor(flag, item, pair) {
 }
 
 /**
- * A fix's area and what it repairs (T180): the flags', else the decide's `area` and `fixes` (or its paired look's).
+ * A fix's area and what it repairs (T180): the flags', else the decide's `area` and `fixes` (or its paired look's), else
+ * the area `infer` reads from the branch's changes (T887, fix-area.mjs), its words in `inferred`.
  * Throws a Stop when a fix has no area (or one that isn't harness, board or project), or a feature or breaking merge is given the
  * flags. Returns { area, fixes } for a fix, {} for the rest.
  */
-export function areaFor(kind, tags, item, pair) {
+export function areaFor(kind, tags, item, pair, infer = () => null) {
   if (kind !== "fix") {
     const wrong = areaWrong(kind, tags);
     if (wrong) throw new Stop(`guard: ${wrong}. ${NO_KIND}`);
     return {};
   }
-  const area = tags.area ?? item?.area ?? pair?.area, fixes = tags.fixes ?? item?.fixes ?? pair?.fixes;
+  const said = tags.area ?? item?.area ?? pair?.area, read = said === undefined ? infer() : null;
+  const area = said ?? read?.area, fixes = tags.fixes ?? item?.fixes ?? pair?.fixes;
   if (!area) throw new Stop(`guard: ${areaWrong("fix", {})}, or post the decide (or look) with "area". ${NO_KIND}`);
   if (!AREAS.includes(area)) throw new Stop(`guard: ${item?.id ?? "the merge"}'s area is ${AREA_WORDS}, not ${JSON.stringify(area)}. ${NO_KIND}`);
-  return { area, ...(fixes ? { fixes: String(fixes) } : {}) };
+  return { area, ...(fixes ? { fixes: String(fixes) } : {}), ...(read ? { inferred: read.why } : {}) };
 }
 /** What a queued card's done line needs from its decide or look (T684), kept in its landing entry: the landing still has
  *  it if the item leaves the queue before the card lands. Its title, and its kind, area and fixes (else its paired look's);
@@ -658,7 +661,8 @@ export function merge(argv, say = console.log, carriedHead = null) {
   // the done line's kind (T163), and its words agreeing with it, before anything is merged
   const kind = isBumpBranch(branch) ? undefined : kindFor(flagKind, item, pair);
   if (kind) try { doneLine(item, branch, undefined, words, kind); } catch (e) { throw new Stop(`guard: ${e.message}. ${NO_KIND}`); }
-  const repair = kind ? areaFor(kind, tags, item, pair) : {};
+  const repair = kind ? areaFor(kind, tags, item, pair, () => inferArea(branch)) : {};
+  if (repair.inferred) say(`${repair.inferred}; --area overrides it`);
   let pr = null;
   if (mode === "landed") pr = readPrs()[branch]?.number ? readPrs()[branch] : null;
   else try { pr = prGate(branch, full, carriedHead); }
@@ -773,7 +777,8 @@ function small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, 
   // T163: an S merge has no decide or look to carry the kind, so the flag gives it (one kind for every fix in a batch)
   if (!flagKind) throw new Stop(`guard: an S merge needs its done line's kind: give --fix, --feature or --breaking (one for every fix in the branch). ${NO_KIND}`);
   // T180: a fix's area from its flag (one for every fix in the branch)
-  const repair = areaFor(flagKind, tags);
+  const repair = areaFor(flagKind, tags, undefined, undefined, () => inferArea(branch));
+  if (repair.inferred) say(`${repair.inferred}; --area overrides it`);
   let pr = null;
   if (mode === "landed") pr = readPrs()[branch]?.number ? readPrs()[branch] : null;
   else try { pr = prGate(branch, sha, carriedHead); }
