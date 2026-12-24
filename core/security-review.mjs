@@ -3,6 +3,9 @@
 // The PM's reviewer reads the whole report. Heading counts and --fixed are statistics only.
 // After three rounds that each found something new, another waits for the designer's "One more round" (T904), unless the
 // last round counts as clear (T916, clearRound). A point already ruled on that Codex tags as such isn't new (T920, REPEAT).
+// A round whose every finding the PM accepted (--accept) or, on a minor one, the designer dismissed is none of the three (T935, roundsOf).
+// Minor points (disputed, recommending a dismissal) are settled by the merge question's own Merge press (T924, minorRuling).
+// --status prints a card's round, how many count toward the three and the verdict at its newest head, and writes nothing (T935).
 // --tally includes historical Claude reports. Codex CLI reports no dollar charge here.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -11,7 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DATA, TAKEN, TASKS, PROJECT, STATE, LEDGER, QUEUE, ANSWERS, memberMarked, needProject } from "./paths.mjs";
 import { answerOption, cardCode, isLookNote, isUnknown, readLedger } from "./ledger.mjs";
-import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { isMain, readJson, stateFile, writeJson, writeState } from "./queue-lib.mjs";
 import { assignedCodes, takenCard } from "./tiers.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { readEvents } from "./metrics-events.mjs";
@@ -21,6 +24,8 @@ import { limitRefusal, usageFile } from "./codex-member.mjs";
 import { baseOf, inMain } from "./notices.mjs";
 import { recOption } from "./board/rec.mjs";
 import { approves } from "./stack.mjs";
+import { stampOf } from "./merge-heads.mjs";
+import { questionDigest } from "./knowledge-docs.mjs";
 
 /** Under this many reviewed cards the tally says nothing yet. */
 export const MIN_CARDS = 10;
@@ -192,28 +197,53 @@ export function sortFindings(text, { cwd, branch, head, base }) {
   return { base: from, inside, outside };
 }
 
+/** The findings outside the change that the verdict `v` disputes, each marked `minor` when it has minor points too (T924). */
+const outsideOf = v => v.verdict === "disputed" ? (v.outside ?? []).map(p => v.minor ? { ...p, minor: true } : p) : [];
 /** The disputed findings outside `branch`'s change at `head`, which its merge question lists (T898). */
-export function outsideFindings(branch, head) {
-  const v = readJson(verdictFile({ branch, head }), {});
-  return v.verdict === "disputed" ? v.outside ?? [] : [];
-}
+export const outsideFindings = (branch, head) => outsideOf(readJson(verdictFile({ branch, head }), {}));
 
 const WITH_LISTED = "with the points outside this change listed";
+/** The words the board shows of these items, as `names` reads them: a link shows its words, not its address; a code fence's
+ *  own line isn't shown. */
+const shownWords = (...parts) => plainLines(parts.filter(x => typeof x === "string").join("\n")
+  .replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1").replace(/^\s*(?:```|~~~).*$/gm, "").replaceAll("`", ""));
+const names = (words, at) => new RegExp(`(?<![\\w./@+-])${esc(at)}(?![\\w/@+]|[.:-]\\w|,\\d)`).test(words);
 /** Why a merge question ({ decide, look }: either, or a look and its decide) can't go up with `points` outside the change
  *  open, or "": the words the board shows name each location, and what it recommends isn't a bare approval. */
 export function outsideRefusal(points, { decide, look }) {
   if (!points.length) return "";
-  const words = plainLines([decide?.q, look?.what, ...[decide, look].flatMap(i => [i?.title, i?.rec, ...[].concat(i?.options ?? [])])].filter(x => typeof x === "string").join("\n")
-    .replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1").replace(/^\s*(?:```|~~~).*$/gm, "").replaceAll("`", "")); // a link shows its words, not its address; a code fence's own line isn't shown
-  const named = at => new RegExp(`(?<![\\w./@+-])${esc(at)}(?![\\w/@+]|[.:-]\\w|,\\d)`).test(words);
-  const missing = [...new Set(points.flatMap(p => p.at.filter(at => !named(at)).map(at => `${at} (${p.name})`)))];
+  const words = shownWords(decide?.q, look?.what, ...[decide, look].flatMap(i => [i?.title, i?.rec, ...[].concat(i?.options ?? [])]));
+  const missing = [...new Set(points.flatMap(p => p.at.filter(at => !names(words, at)).map(at => `${at} (${p.name})`)))];
   if (missing.length) return `the safety review left points outside this change open, and it doesn't name ${missing.join(", ")}. Name each one, with what stays as it is there`;
   const listed = s => String(s ?? "").toLowerCase().includes(WITH_LISTED);
   if (decide) {
     const rec = recOption(decide.rec, decide.options?.length ? decide.options : ["Yes", "No"]);
-    return rec && (listed(rec) || !approves(rec, decide)) ? "" : `points outside this change are open, so the option it recommends says so: "Merge ${WITH_LISTED}"`;
+    return rec && (listed(rec) || !approves(rec, decide)) ? "" : `points outside this change are open, so the option it recommends says so: "${points[0].minor ? `${DISMISSING},` : "Merge"} ${WITH_LISTED}"`;
   }
   return listed(look.rec ?? look.what) ? "" : `points outside this change are open, so ${look.rec ? "the option it recommends" : "its what"} says Good merges it "${WITH_LISTED}"`;
+}
+
+const DISMISSING = "Merge, dismissing the minor points";
+/** Whether an option, or an answer that is one, says it dismisses them: those words alone or with more after a comma or a note. */
+const dismisses = option => new RegExp(`^${DISMISSING}(?:$|[,:]| \\()`, "i").test(String(option ?? "").trim());
+/** A place ask.mjs reads as one: it refuses a bare "trust.mjs" as the team's own word. */
+const PLACED = /[./][\w@+-]+:\d|\/[\w.@+-]*\.\w+$/;
+/** What a merge question must say to name the minor points (T924): each one's places, or its name where it has none to give. */
+const minorNames = points => [...new Set(points.flatMap(p => { const at = p.at.filter(a => PLACED.test(a)); return at.length ? at : [p.name]; }))];
+/** T924: why the merge question `decide` can't settle the minor `points`, or "": it names each one in its own words (its look
+ *  can be reworded later), every option that merges says it dismisses them, and one asks for the fix. */
+export function minorRefusal(points, decide, outside = false) {
+  if (!decide) return `minor points are open, which only a merge question can settle: post one (ringmaster ask, with the look as --look) with the options "${DISMISSING}" and "${RECS.fix}"`;
+  const words = shownWords(decide.q, decide.title, decide.rec, ...[].concat(decide.options ?? [])).toLowerCase(), options = [].concat(decide.options ?? []);
+  const missing = minorNames(points).filter(n => !names(words, n.toLowerCase()));
+  const bare = options.filter(o => approves(o, decide) && !dismisses(o)), full = outside ? `${DISMISSING}, ${WITH_LISTED}` : DISMISSING;
+  const wrong = [
+    missing.length && `it doesn't name ${missing.join(", ")}: say each, with what stays as it is there`,
+    !options.some(o => approves(o, decide) && dismisses(o)) && `it needs the option "${full}"`,
+    bare.length && `${bare.map(o => `"${o}"`).join(" and ")} would merge without dismissing them: start ${bare.length > 1 ? "each" : "it"} with "${full}"`,
+    !answerOption(RECS.fix, options) && `it needs the option "${RECS.fix}"`,
+  ].filter(Boolean);
+  return wrong.length ? `the review's minor points are settled by this question's own answer, and ${wrong.join("; ")}` : "";
 }
 
 /** Whether the item a merge goes on ({ decide, look }: merge.mjs has checked its answer approves) lists `points` for
@@ -287,11 +317,125 @@ function disputeRuling(id, ledger) {
   return { id: on, ruling: answer === dismiss || on !== id && /^dismiss\b/i.test(answer) ? "dismissed" : answer === RECS.fix ? "to be fixed" : "" };
 }
 
+const GAPS = "Merge with the gaps";
+/** When the queued decide or the cleared one `id` was asked, or "". */
+const askedAt = (id, events) => String((readJson(QUEUE, {}).decide ?? []).find(d => d.id === id)?.asked ?? events.findLast(e => e.kind === "answered" && e.id === id)?.asked ?? "");
+const noImages = text => String(text ?? "").replace(/\nImages: [^\n]+$/, "").trim();
+/** The last answer the board recorded to the question `id` between two times, or undefined. */
+const pressOn = (bells, id, from, to = "~") => bells.findLast(b => b.id === id && b.at >= from && b.at <= to);
+/** When the round `r` had its findings: a row from before `done` was kept (T924) says when it began and how long it took. One with no
+ *  time that reads counts as after everything: no press is known to have come after it. */
+const ended = r => r.done ?? (Number.isNaN(Date.parse(r.at)) ? "~" : new Date(Date.parse(r.at) + (Number(r.ms) || 0)).toISOString());
+/** T924: what the designer ruled on the minor points of the verdict `v`, given on the round `r`: { id, ruling } as
+ *  disputeRuling gives it. It is the newest ruling press on a merge question asked at that head since the verdict, which could
+ *  only go up naming them (minorRefusal), on the board or cleared. A dismissal counts only as the designer's own press on
+ *  the board's page, on a question that named every point in the words the page showed (T944: the question on the queue, or
+ *  as keepAsked kept it once it is cleared; one cleared from before copies were kept counts as it did), and takes back a "Require a fix" only on a question asked after it that
+ *  supersedes that very posting, itself or through the ones it replaced. One "Require a fix" not taken back rules.
+ *  `takesBack`: whether a question about to go up supersedes the one that rules.
+ *  With none, "Merge with the gaps", pressed there too, on the rounds question about that very round dismisses them, unless
+ *  one was tagged as a repeat: that question may have left it out. */
+function minorRuling(v, r, ledger = LEDGER) {
+  const events = readEvents(DATA), bells = bellAnswers(BELLS), q = readJson(QUEUE, {}), given = readJson(ANSWERS, {});
+  const here = s => s?.branch === r.branch && /^[0-9a-f]{7,}$/.test(s.head ?? "") && r.head.startsWith(s.head), since = x => String(x.asked ?? "") >= v.at;
+  const named = (d, press) => Boolean(d) && shown(press, d) && !minorRefusal(v.minor, d, Boolean(v.outside?.length));
+  const queued = (q.decide ?? []).filter(d => here(stampOf(d, q)) && since(d)).map(d => {
+    const press = pressOn(bells, d.id, d.asked), said = noImages(given[d.id]), kept = keptCopy(d), old = unkept(d, kept);
+    return { id: d.id, asked: d.asked, ...(old || kept?.supersedes === d.supersedes ? { supersedes: d.supersedes, replaces: kept?.replaces } : {}), old, named: named(d, press), at: press?.at ?? "~", said: answerOption(said, d.options ?? []), own: press?.designer === true && noImages(press.text) === said, merges: approves(said, d) };
+  });
+  const sections = readLedger(ledger), done = events.filter(e => e.kind === "answered");
+  const cleared = done.filter(e => here(e) && since(e)).map(e => {
+    const press = pressOn(bells, e.id, e.asked, e.cleared), kept = keptCopy(e), old = unkept(e, kept), pressed = noImages(press?.text);
+    // sent back in words the PM filed counts too, over a press before them: only a dismissal needs the press
+    const back = answerOption(filedAnswer(e, done, sections), [RECS.fix]), filed = back && !answerOption(pressed, [RECS.fix]);
+    return { id: e.id, asked: e.asked, cleared: e.cleared, supersedes: old ? sections.flatMap(s => s.entries).findLast(x => x.supersededBy === e.id)?.id : kept?.supersedes, replaces: kept?.replaces, old, named: old ? !press?.decideChanged : named(kept, press), at: filed ? e.cleared : press?.at ?? e.cleared, said: filed ? back : pressed, own: press?.designer === true, merges: e.approved === true };
+  });
+  const asks = [...cleared, ...queued];
+  // each step is to the posting its question replaced, which its copy names (T944), else the last one under that id asked
+  // before it, whatever it was about; one withdrawn, or about another branch or head, ends it
+  const reaches = (x, to) => {
+    for (let on = x; on?.supersedes;) {
+      const { supersedes: id, asked: by = "~", replaces } = on;
+      const at = replaces || [...done, ...q.decide ?? []].filter(a => a.id === id && a.asked < by).map(a => a.asked).sort().at(-1);
+      on = asks.find(a => a.id === id && a.asked === at);
+      if (on && id === to.id && at === to.asked) return true;
+    }
+    return false;
+  };
+  const all = asks.map(x => {
+    if (answerOption(x.said, [RECS.fix])) return { ...x, ruling: "to be fixed" };
+    if (!dismisses(x.said)) return { ...x, ruling: "" };
+    if (x.own && x.merges && x.named) return { ...x, ruling: "dismissed" };
+    // a dismissal that doesn't count leaves the "Require a fix" pressed there before it
+    const before = bells.findLast(b => b.id === x.id && b.designer === true && b.at >= x.asked && b.at <= (x.cleared ?? "~") && answerOption(noImages(b.text), [RECS.fix]));
+    return before ? { ...x, at: before.at, ruling: "to be fixed" } : { ...x, ruling: "" };
+  }).filter(x => x.ruling).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+  const dismissals = all.filter(x => x.ruling === "dismissed");
+  const ruled = all.findLast(f => f.ruling !== "dismissed" && !dismissals.some(x => x.asked > f.at && (x.old || reaches(x, f)))) ?? dismissals.at(-1);
+  if (ruled) return { id: ruled.id, ruling: ruled.ruling, takesBack: d => reaches({ supersedes: d?.supersedes }, ruled) };
+  if (v.minor.some(m => (r.places ?? []).some(p => p.repeat && sameFinding(p, m)))) return { id: "", ruling: "" };
+  const ids = r.ids ?? [r.id], card = readLines().filter(x => "costUsd" in x && (x.ids ?? [x.id]).some(id => ids.includes(id)));
+  for (const id of ids) for (const first of roundsIds(id, card.length)) {
+    const { id: on, answer } = answerTo(first, ledger, true, roundsIds(id, Math.max(...card.map(x => x.count ?? 0))));
+    if (!answerOption(answer, [GAPS]) || !standing(pressOn(bells, on, askedAt(on, events)), events)) continue;
+    // a question that replaced it is about the round the first one was: none may have ended in between
+    if ([first, on].every(q => { const asked = askedAt(q, events); return asked && card.findLast(x => ended(x) <= asked)?.digest === r.digest; })) return { id: on, ruling: "dismissed" };
+  }
+  return { id: "", ruling: "" };
+}
+
+const ASKED = path.join(STATE, "security-asked"), SINCE = "since.json";
+const askedName = ({ id, asked }) => digest(`${id}:${asked}`) + ".json";
+/** T944: keeps a question, about to go up, as it is asked: the event its clearing logs has none of its words, its feature,
+ *  nor what it replaced (`replaces`: when that posting was asked). By its id and time, so another one under that id is not
+ *  it. The first one kept says since when. Written by stateFile's rules: it throws with nothing written through a link. */
+export function keepAsked(item) {
+  if (!fs.existsSync(stateFile(ASKED, SINCE))) writeState(ASKED, SINCE, { since: item.asked });
+  writeState(ASKED, askedName(item), { ...item, ...(item.supersedes ? { replaces: askedAt(item.supersedes, readEvents(DATA)) } : {}) });
+}
+/** The question `d` (queued, or a cleared one's event) as keepAsked kept it, or null. */
+const keptCopy = d => readJson(stateFile(ASKED, askedName(d)), null);
+/** Whether `d`, with no copy `kept`, was asked before copies were kept: its answer counts as it did then. */
+function unkept(d, kept) {
+  const file = stateFile(ASKED, SINCE);
+  return !kept && (!fs.existsSync(file) || String(d.asked ?? "") < String(readJson(file, {})?.since ?? ""));
+}
+/** What the ledger has as the answer of the cleared posting `e`, one of the events `done`, without its images. The ledger
+ *  has a line for each time an id was cleared, in order within a feature: this one's is as far from the last there as its
+ *  event is. One with no feature is filed under General, unless the PM named another; with no copy, any line may be its. */
+function filedAnswer(e, done, sections) {
+  const of = x => { const kept = keptCopy(x); return kept && String(kept.feature ?? "General").toLowerCase(); }, feature = of(e);
+  const lines = list => list.flatMap(s => s.entries).filter(x => x.id === e.id), own = lines(sections.filter(s => s.feature.toLowerCase() === feature));
+  const later = done.filter(x => x.id === e.id && x.cleared > e.cleared && (!own.length || of(x) === feature)).length;
+  return (own.length ? own : lines(sections)).at(-1 - later)?.answer?.split(" · Images: ", 1)[0] ?? "";
+}
+/** Whether the board's press `b` was on the question `d` in the words it has. A page from before T885 says no words. */
+const shown = (b, d) => !b?.decideChanged && (!b?.question || b.question === questionDigest(d));
+
+/** T944: whether the press `b` is on the last posting of its question, while that was up and in the words it was asked in. One
+ *  cleared from before keepAsked has none to compare. */
+function standing(b, events) {
+  if (!b || b.decideChanged) return false;
+  const open = (readJson(QUEUE, {}).decide ?? []).find(d => d.id === b.id), log = events.findLast(e => e.kind === "answered" && e.id === b.id);
+  const d = open ?? (log && keptCopy(log));
+  return !(b.at < askedAt(b.id, events)) && (Boolean(open) || !(b.at > log?.cleared)) && (!d || shown(b, d));
+}
+/** T944: every question that replaced `id`, one after another: by the queue, the ledger, and the questions as they were asked, for one
+ *  answered and cleared while `id` is still up. Not through one in `others` (answerTo's). */
+function replacements(id, ledger, events, others = []) {
+  const links = [...(readJson(QUEUE, {}).decide ?? []).map(d => [d.supersedes, d.id]), ...readLedger(ledger).flatMap(s => s.entries).map(e => [e.id, e.supersededBy]),
+    ...events.filter(e => e.kind === "answered").map(e => [keptCopy(e)?.supersedes, e.id])];
+  const all = new Set([id]);
+  for (const x of all) for (const [was, by] of links) if (was === x && by && !others.includes(by)) all.add(by);
+  return [...all].slice(1);
+}
+
 const sameFinding = (a, b) => a.name === b.name && String((a.refs ?? []).map(r => r.at)) === String(b.at);
 const samePoint = (p, q) => p.digest === q.digest && p.finding === q.finding;
 const settled = p => ["accepted", "dismissed"].includes(p.ruling);
-/** The PM's verdict on the very report `r` recorded, or {}: one refused halfway ("pending") rules nothing. */
-const verdictOn = r => { const v = readJson(verdictFile(r), {}); return v.digest === r.digest && v.verdict !== "pending" ? v : {}; };
+/** The PM's verdict on the very report `r` recorded, or {}: one refused halfway ("pending") rules nothing. A head read again
+ *  has one file for all its reports, the earlier ones' verdicts under `was` (T935). */
+const verdictOn = r => { const top = readJson(verdictFile(r), {}), v = [top, ...top.was ?? []].find(x => x.digest === r.digest); return v && v.verdict !== "pending" ? v : {}; };
 /** Whether the PM's `accepted` of round `r` stands beside its verdict `v`: a confirmed round keeps a finding to be fixed.
  *  One left out as a repeat is none, and one it reopened always is, though it was accepted before (T927). */
 const acceptable = (r, v, accepted) => v.verdict !== "confirmed" || r.places.some((p, i) => {
@@ -299,19 +443,20 @@ const acceptable = (r, v, accepted) => v.verdict !== "confirmed" || r.places.som
   return v.reopen?.some(mine) || !accepted[numberOf(p.name, i)] && !v.again?.some(mine);
 });
 /** T920: the points `rounds` raised, those whose words were kept: [{ round, finding, head, digest, at, said, ruling, follows?, reopened?, reopenedBy? }].
- *  A ruling is the designer's where the round's dispute question covered the point (none while it is open), else the PM's
+ *  A ruling is the designer's where the round's dispute question, or for a minor point its merge question (T924), covered it (none while it is open), else the PM's
  *  --accept of that point, else the PM's verdict on the whole round: clear accepts it, confirmed wants it fixed. A repeat
  *  goes by the ruling, as it stands now, of the point it repeats (`follows`) only where the PM's verdict left it out as one
  *  (`again`), or before there is a verdict. A clear one given again after the point was reopened or its ruling taken back
  *  lets that head merge, but the finding stays tied to the point (`tied`, T927). One the verdict reopened is to be fixed,
  *  whatever was accepted, and so is the point it repeats: `reopened` is the newest round whose verdict did that (T927),
  *  `reopenedBy` that round's report and head, and when the verdict was given. A report read twice, word for word, is one
- *  set of points: the copy's go by the first's (T931). */
+ *  set of points: the copy's go by the first's (T931). `ruled` (T935): the ruling is on the point itself, an
+ *  --accept or the designer's on one the PM called minor (--rec dismiss), or on the point it repeats: not a clear verdict on its whole round. */
 export function earlierPoints(rounds, ledger = LEDGER) {
   const points = [], root = p => p.of ? root(p.of) : p;
   for (const [n, r] of rounds.entries()) {
     const v = verdictOn(r), accepted = readJson(acceptFile(r), {}), places = r.places ?? [];
-    const asked = v.decide ? disputeRuling(v.decide, ledger).ruling : null;
+    const asked = v.decide ? disputeRuling(v.decide, ledger).ruling : v.minor ? minorRuling(v, r, ledger).ruling : null;
     for (const [i, p] of places.entries()) {
       const finding = numberOf(p.name, i), mine = x => x.finding === finding;
       const kin = v.again?.find(mine) ?? (v.verdict === "clear" ? v.tied?.find(mine) : null);
@@ -323,12 +468,12 @@ export function earlierPoints(rounds, ledger = LEDGER) {
         if (was) Object.assign(root(was), reopened);
       }
       if (!p.said) continue; // no point of its own, but what it reopened stays reopened (T931)
-      const own = link ? "" : asked !== null && !(v.outside ?? []).some(o => sameFinding(p, o)) ? asked
-        : accepted[finding] && acceptable(r, v, accepted) ? "accepted" : { clear: "accepted", confirmed: "to be fixed" }[v.verdict] ?? "";
-      points.push({ round: n + 1, finding, head: r.head, digest: r.digest, at: (p.refs ?? []).map(x => x.at), said: p.said, ruling: own, ...(back ? reopened : {}), ...(of ? { of } : {}) });
+      const designers = asked !== null && !(v.outside ?? []).some(o => sameFinding(p, o)), taken = !designers && Boolean(accepted[finding]) && acceptable(r, v, accepted);
+      const own = link ? "" : designers ? asked : taken ? "accepted" : { clear: "accepted", confirmed: "to be fixed" }[v.verdict] ?? "";
+      points.push({ round: n + 1, finding, head: r.head, digest: r.digest, at: (p.refs ?? []).map(x => x.at), said: p.said, ruling: own, ruled: !link && (taken || designers && Boolean(v.minor)), ...(back ? reopened : {}), ...(of ? { of } : {}) });
     }
   }
-  return points.map(({ of, ...p }) => of ? { ...p, ruling: root(of).ruling, reopened: root(of).reopened, reopenedBy: root(of).reopenedBy, follows: { round: root(of).round, finding: root(of).finding, digest: root(of).digest } } : p);
+  return points.map(({ of, ...p }) => of ? { ...p, ruling: root(of).ruling, ruled: root(of).ruled || root(of).digest !== p.digest, reopened: root(of).reopened, reopenedBy: root(of).reopenedBy, follows: { round: root(of).round, finding: root(of).finding, digest: root(of).digest } } : p);
 }
 
 /** The findings of `text` that countFindings counts, each with its number. */
@@ -408,7 +553,9 @@ export function newFindings(text, { cwd, head, rounds, points = [] }) {
  *  one reopened in a round of another card has no round number here in `reopened`, only `reopenedBy`, T931), and how many had new findings; one
  *  from before T904 names only its own card, and counts when it had any. A finding left out as a repeat, at lines no earlier
  *  round had (`fresh`), makes its round count once no dismissed or accepted point covers it any more (T920). The count never
- *  falls below the one a round was written with, so an answered "One more round" isn't used twice. */
+ *  falls below the one a round was written with, so an answered "One more round" isn't used twice. `left` (T935) is the count
+ *  the cap goes by: without the rounds in `ruled`, whose every finding is ruled on, one by one. `newest` is the last round it
+ *  counts, and `number` the count at that round, which its rounds question is named by. */
 function roundsOf(ids, lines, ledger = LEDGER) {
   const rounds = lines.filter(r => (r.ids ?? [r.id]).some(id => ids.includes(id)) && "costUsd" in r), back = reopenedPoints(ids, lines, ledger);
   const points = earlierPoints(rounds, ledger).map(p => {
@@ -417,28 +564,54 @@ function roundsOf(ids, lines, ledger = LEDGER) {
   });
   const uncovered = (r, p, i) => p.repeat && p.repeat.fresh !== false && !points.some(q => samePoint(q, { digest: r.digest, finding: numberOf(p.name, i) }) && q.follows && settled(q));
   const isNew = r => (r.new ?? r.findings) > 0 || (r.places ?? []).some((p, i) => uncovered(r, p, i));
-  return { rounds, points, count: rounds.reduce((n, r) => Math.max(n + (isNew(r) ? 1 : 0), r.count ?? 0), 0) };
+  const isRuled = r => r.places?.length > 0 && r.places.length >= r.findings && r.places.every((p, i) => {
+    const its = points.filter(q => samePoint(q, { digest: r.digest, finding: numberOf(p.name, i) }));
+    return its.length > 0 && its.every(q => q.ruled && settled(q));
+  });
+  const ruled = [];
+  let count = 0, number = 0, newest;
+  for (const r of rounds) {
+    const fresh = isNew(r);
+    count = Math.max(count + (fresh ? 1 : 0), r.count ?? 0);
+    if (fresh && isRuled(r)) ruled.push(r);
+    else if (fresh) { newest = r; number = count; }
+  }
+  return { rounds, points, newest, number, count, ruled, left: count - ruled.length };
 }
 
 /** The designer's answer to the decide `id`, or to the newest one that replaced it (T921), on the board or filed, without
- *  its images: { id, open, answer }, `id` the one read. Decides that replace each other in a loop have no answer. On a
+ *  its images: { id, open, answer, ids }, `id` the one read, `ids` every one on the way to it. Decides that replace each other in a loop have no answer. On a
  *  replacement only the designer's own words from the board page count: the PM can file its own words there, since
- *  answer.mjs keeps only the rounds question's first id for the designer. */
-function answerTo(id, ledger = LEDGER) {
+ *  answer.mjs keeps only the rounds question's first id for the designer. With `own` (T924) that holds for the first id too.
+ *  A question in `others` replaced it for a later round, so it isn't followed there (T935). */
+function answerTo(id, ledger = LEDGER, own = false, others = []) {
   const queued = readJson(QUEUE, {}).decide ?? [], entries = readLedger(ledger).flatMap(s => s.entries), seen = new Set();
   for (;;) {
     const open = queued.some(d => d.id === id), filed = entries.filter(e => e.id === id);
     const entry = filed.find(e => !e.supersededBy) ?? filed.at(-1);
     // the ledger marks a line replaced only once the new decide's answer is filed: until then the queue says so
-    const next = queued.findLast(d => d.supersedes === id && d.id !== id)?.id ?? (open ? undefined : entry?.supersededBy);
+    const next = queued.findLast(d => d.supersedes === id && d.id !== id && !others.includes(d.id))?.id ?? (open || others.includes(entry?.supersededBy) ? undefined : entry?.supersededBy);
     if (next && !seen.has(id)) { seen.add(id); id = next; continue; }
     const said = next ? "" : open ? readJson(ANSWERS, {})[id] : entry?.answer;
     const answer = typeof said === "string" ? said.split(" · Images: ", 1)[0] : "";
-    if (!answer || !seen.size) return { id, open, answer };
+    if (!answer || !seen.size && !own) return { id, open, answer, ids: [...seen, id] };
     // the same words, as the ledger keeps them (one line, images apart): an older press on a reused id doesn't count
     const words = t => String(t ?? "").replace(/\nImages: [^\n]+$/, "").replace(/\s+/g, " ").trim(), last = bellAnswers(BELLS).findLast(b => b.id === id);
-    return { id, open, answer: last?.designer === true && words(last.text) === words(answer) ? answer : "" };
+    return { id, open, ids: [...seen, id], answer: last?.designer === true && words(last.text) === words(answer) ? answer : "" };
   }
+}
+
+/** The ids capRounds gives the rounds questions of the card `id`, up to the count `n`. */
+const roundsIds = (id, n) => Array.from({ length: Math.max(0, n - MAX_ROUNDS + 1) }, (_, i) => `D-${id}rounds${MAX_ROUNDS + i}`);
+/** T935: the rounds question ("D-T1rounds3") that the new one `id` replaces, or undefined: the same card's other one asked last,
+ *  on the board or in the ledger. */
+export function roundsBefore(id, ledger = LEDGER) {
+  const card = s => /^D-([a-z]+\d+[a-z]?)rounds/i.exec(String(s ?? ""))?.[1].toUpperCase(), mine = card(id);
+  if (!mine) return undefined;
+  const events = readEvents(DATA), others = list => list.filter(d => d.id !== id && card(d.id) === mine)
+    .map(d => ({ ...d, when: askedAt(d.id, events) || String(d.date ?? "") })).sort((a, b) => a.when < b.when ? -1 : a.when > b.when ? 1 : 0);
+  const filed = readLedger(ledger).flatMap(s => s.entries);
+  return (others([...filed.filter(e => !e.supersededBy), ...readJson(QUEUE, {}).decide ?? []]).at(-1) ?? others(filed).at(-1))?.id;
 }
 
 /** T916: why `last`, a card's newest round, asks the designer nothing, or "": the PM's verdict on that very report is clear
@@ -456,42 +629,126 @@ export function clearRound(last, { cwd, tasks = TASKS, data = DATA, ledger = LED
   } catch { return ""; }
 }
 
-/** T904: throws when `id`'s cards have had their rounds and the designer hasn't answered "One more round" to the question
- *  at this count, which it puts on the board the first time. Another round with new findings raises the count, so it needs
- *  another answer; a failed run or one with nothing new uses none. Returns why it asked nothing when the last round counts
- *  as clear (T916); an answer the designer gave stands before that. */
-function capRounds(id, { ids, head }, { cwd, data, tasks, ledger }) {
+/** T924: the safety question of one of the cards `ids` (its id names the card), not a merge question, that the designer answered "One more round"
+ *  on the board page after `since`, on a question asked after the newest round ended (`from`), while it was up and in the words it was asked in (T944), or "": the go for the next round, as the rounds question's would be. */
+function goOn(ids, from, since, ledger) {
+  const q = readJson(QUEUE, {}), queued = q.decide ?? [], given = readJson(ANSWERS, {}), filed = readLedger(ledger).flatMap(s => s.entries);
+  const events = readEvents(DATA).filter(e => e.kind === "answered"), bells = bellAnswers(BELLS);
+  return bells.findLast(b => {
+    // the last press on that question, and still its answer
+    if (b.designer !== true || !(b.at > since) || !(askedAt(b.id, events) > from) || pressOn(bells, b.id, "") !== b || !answerOption(noImages(b.text), [MORE])) return false;
+    const open = queued.find(d => d.id === b.id), entry = filed.findLast(e => e.id === b.id), title = String((open ?? entry)?.title ?? "");
+    const now = open ? given[b.id] : entry?.answer?.split(" · Images: ", 1)[0];
+    const log = events.findLast(e => e.id === b.id), one = t => noImages(t).replace(/\s+/g, " ");
+    if (!standing(b, events) || one(now) !== one(b.text)) return false;
+    // refused since on a question that replaced it, though this one is still up
+    if (replacements(b.id, ledger, events).some(x => refusals(x, ledger).some(r => !(r.at < b.at)))) return false;
+    if (!open && entry.supersededBy || queued.some(d => d.supersedes === b.id)) return false;
+    // a merge question's own is about the merge: by its branch or its look's, or the log's word once it is cleared
+    const merge = open ? open.branch || open.kind || stampOf(open, q) : !log || log.branch || log.merge;
+    return !merge && !/^merge\b/i.test(title) && /\b(?:safety|security)\b/i.test(title) && ids.some(c => cardCode(b.id) === c.toUpperCase());
+  })?.id ?? "";
+}
+
+/** The branch's own commits since the round `last` that touch the files its findings name (T924), merges and what they
+ *  brought in left out; every own commit when a finding's place can't be read. Throws when that commit is gone. */
+function ownCommits(cwd, last, head) {
+  const files = new Set([last.head, head].flatMap(at => git(cwd, "ls-tree", "-r", "--full-tree", "--name-only", "-z", at).split("\0")).filter(Boolean));
+  const cited = (last.places ?? []).map(p => (p.refs ?? []).flatMap(({ file }) => [...files].filter(f => f === file || f.endsWith("/" + file))));
+  const paths = cited.length && cited.every(c => c.length) ? ["--", ...new Set(cited.flat())].map((f, i) => i ? `:(top,literal)${f}` : f) : [];
+  return Number(git(cwd, "rev-list", "--count", "--first-parent", "--no-merges", `${last.head}..${head}`, "^main", ...paths));
+}
+
+/** The jsonl's lines, to count `id`'s rounds by: throws when the file is there and doesn't read. */
+function roundLines(id, data = DATA) {
   const lines = readLines(data);
   if (!lines.length && fs.statSync(file(data), { throwIfNoEntry: false })?.size)
     throw new Error(`${id}'s rounds can't be counted: ${file(data)} doesn't read as JSON lines. Tell the PM (report.sh blocked)`);
-  const { rounds, count } = roundsOf(ids, lines, ledger);
+  return lines;
+}
+
+/** T944: every answer other than "One more round" to the question `id`, on each posting of it, { id, said, at, open, closes }:
+ *  the designer's presses, one pressed over since too (whether that later press counts is the caller's to say), and what the board or
+ *  the ledger has. `at` is "" for one whose time isn't known; `closes`: it is a button, not own words on a question that
+ *  was asked again ("What's going on here?"), which close nothing. */
+function refusals(id, ledger) {
+  const up = (readJson(QUEUE, {}).decide ?? []).find(d => d.id === id), open = Boolean(up), one = t => noImages(t).replace(/\s+/g, " "), sections = readLedger(ledger);
+  const bells = bellAnswers(BELLS).filter(b => b.id === id), done = readEvents(DATA).filter(e => e.kind === "answered" && e.id === id);
+  const lines = done.length ? done.map(e => [filedAnswer(e, done, sections), e.cleared, e.asked]) : sections.flatMap(s => s.entries).filter(e => e.id === id).map(e => [e.answer?.split(" · Images: ", 1)[0], ""]);
+  const filed = [...lines, ...(open ? [[readJson(ANSWERS, {})[id], "", up.asked]] : [])]
+    // its time is its press's, never that of the same words on an earlier posting
+    .map(([said, by, since]) => ({ said: one(said), at: bells.findLast(b => one(b.text) === one(said) && b.at >= (since ?? "") && (!by || b.at <= by))?.at ?? by }));
+  return [...bells.filter(b => b.designer === true).map(b => ({ said: one(b.text), at: b.at })), ...filed]
+    .filter(x => x.said && !answerOption(x.said, [MORE])).map(x => ({ id, ...x, open, closes: Boolean(answerOption(x.said, ["Stop", GAPS])) }));
+}
+
+/** T904: throws when `id`'s cards have had their rounds and the designer hasn't answered "One more round" to the question
+ *  at this count, which it puts on the board the first time. Another round with new findings raises the count, so it needs
+ *  another answer; a failed run or one with nothing new uses none. Returns why it asked nothing when the last round counts
+ *  as clear (T916); an answer the designer gave stands before that. A round ruled on in full (T935, roundsOf's `left`) is none
+ *  of theirs: it leaves the answer about the round before it standing, and asks nothing itself. A "Stop", or any other
+ *  answer than another round, stands on whichever of the questions that replaced each other it was given, until a later
+ *  press of the designer's for another round (T944). */
+function capRounds(id, { ids, head }, { cwd, data, tasks, ledger }) {
+  const { rounds, count, left, ruled, newest, number } = roundsOf(ids, roundLines(id, data), ledger);
   if (count < MAX_ROUNDS) return;
-  const last = rounds.at(-1), q = `D-${ids[0]}rounds${count}`, { id: on, open, answer: said } = answerTo(q, ledger), answer = said.trim(); // ids[0]: one question whichever card a round ran under
-  if (answerOption(answer, [MORE])) return; // the button, alone or with a note
+  // ids[0]: one question whichever card a round ran under
+  const last = rounds.at(-1), qs = roundsIds(ids[0], count), q = qs.at(-1), asks = qs.map(x => answerTo(x, ledger, false, qs)).reverse(), { open, id: up } = asks[0];
+  // the question at this count, or the last answered one since the newest round that counts; one from before it only when the
+  // designer pressed something else than another round after that round had ended
+  const stands = ({ id, answer }, i) => answer.trim() && (count - i >= number || !answerOption(answer.trim(), [MORE]) && bellAnswers(BELLS).findLast(b => b.id === id)?.at > ended(newest));
+  const { id: on, answer: said } = asks.find(stands) ?? asks[0], events = readEvents(DATA), press = bellAnswers(BELLS).findLast(b => b.id === on);
+  // a "One more round" pressed on an earlier posting of it, on other words than it has, or on a later question of its id
+  // that replaced none of these, is no answer (T944)
+  const now = (readJson(QUEUE, {}).decide ?? []).find(d => d.id === on) ?? events.filter(e => e.kind === "answered" && e.id === on).map(keptCopy).at(-1);
+  const strays = Boolean(now) && !qs.includes(on) && !asks.some(a => a.ids.includes(now.supersedes));
+  const answer = answerOption(said.trim(), [MORE]) && (strays || press?.designer === true && !standing(press, events)) ? "" : said.trim();
+  const unneeded = [...new Set(asks.filter(a => a.open && !a.answer.trim()).map(a => a.id))].map(x => ` ${x} isn't needed any more: the PM takes it off the board (ringmaster withdraw ${x} "<why>").`).join("");
+  const from = newest ? ended(newest) : "", when = x => bellAnswers(BELLS).findLast(b => b.id === x)?.at ?? "";
+  const more = answerOption(answer, [MORE]), pressed = press?.designer === true ? press.at : undefined;
+  // the refusals since the newest round that counts, on any question on the way to the ones read, that no later press for
+  // another round lifts; one with no time stands, but for own words filed on a question that was then asked again
+  const held = asks.flatMap((a, i) => [...new Set([...a.ids, ...a.ids.flatMap(x => replacements(x, ledger, events, qs))])].flatMap(x => refusals(x, ledger)).filter(x => x.at ? x.at > from : count - i >= number))
+    .filter(x => !(more && (x.at ? pressed > x.at : !x.open && !x.closes))).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+  if (more && !held.length) { // the button, alone or with a note
+    if (unneeded) console.log(`The designer's "${MORE}" on ${on} still stands: every finding since is ruled on.${unneeded}`);
+    return;
+  }
+  // after the round it is about, and after any answer here ("Stop"), whose time must be known
+  const told = when(on), no = answer && !more ? { id: on, said: answer } : held.findLast(x => x.closes) ?? (more ? held.at(-1) : undefined);
+  const go = answer && !told || held.some(x => !x.at) ? "" : goOn(ids, from, [from, told, ...held.map(x => x.at)].sort().at(-1), ledger);
+  if (go) {
+    console.log(`The designer's "${MORE}" on ${go} is the go for this round.${unneeded}`);
+    return;
+  }
   const stop = "Stop here: don't run it again, write what is still open in your report";
-  if (answer) throw new Error(`${id} gets no more rounds: the designer answered "${answer}" on ${on}. ${stop} and leave the card to the PM`);
-  const why = clearRound(last, { cwd, tasks, data, ledger });
-  if (why) return `No rounds question for the designer: ${why}.${open ? ` ${on} isn't needed any more: the PM takes it off the board (ringmaster withdraw ${on} "<why>").` : ""}`;
+  if (no) throw new Error(`${id} gets no more rounds: the designer answered "${no.said}" on ${no.id}. ${stop} and leave the card to the PM`);
+  // own words close nothing (refusals), but only an answer goes past them
+  if (!held.length && left < MAX_ROUNDS) {
+    console.log(`No rounds question for the designer: ${count - left} of the ${count} rounds with new findings ${count - left === 1 ? "is" : "are"} ruled on in full.${unneeded}`);
+    return;
+  }
+  const why = held.length ? "" : ruled.includes(last) ? `every finding of the last round, at ${last.head.slice(0, 10)}, is ruled on` : clearRound(last, { cwd, tasks, data, ledger });
+  if (why) return `No rounds question for the designer: ${why}.${unneeded}`;
   if (!open) {
-    let since = 0;
-    try { since = Number(git(cwd, "rev-list", "--count", `${last.head}..${head}`)); } catch { /* that commit is gone: nothing to count from */ }
+    let since = 0, own;
+    try { since = Number(git(cwd, "rev-list", "--count", `${last.head}..${head}`)); own = ownCommits(cwd, last, head); } catch { /* that commit is gone: nothing to count from */ }
     const later = `${since} commit${since === 1 ? "" : "s"} made since`;
-    // only a place ask.mjs reads as one: it refuses a bare "trust.mjs" as the team's own word
-    const placed = p => (p.refs ?? []).map(r => r.at).filter(at => /[./][\w@+-]+:\d|\/[\w.@+-]*\.\w+$/.test(at)).join(", ");
+    const placed = p => (p.refs ?? []).map(r => r.at).filter(at => PLACED.test(at)).join(", ");
     let again = [];
     try { const text = fs.readFileSync(report(tasks, last.id), "utf8"); if (digest(text) === last.digest) again = leftOut(last, text, { data, ledger }); } catch { /* a report that is gone: every finding is named */ }
     const others = last.places?.filter(p => !again.some(a => a.name === p.name));
     const found = (others?.length ? others : last.places)?.map(p => p.name + (placed(p) ? ` at ${placed(p)}` : "")) ?? [`${last.findings} finding${last.findings === 1 ? "" : "s"}`];
-    const md = report(tasks, last.id);
+    const md = report(tasks, last.id), before = roundsBefore(q, ledger);
     const item = { id: q, feature: `${ids[0]} safety rounds`, title: `The safety review keeps finding something new: what next? (${ids[0]})`,
-      q: `${count} rounds of the safety review each found something new. The last one: ${found.join("; ") || "nothing"}.${since ? ` The ${later} ${since === 1 ? "hasn't" : "haven't"} been checked.` : ""}\n\n`
+      q: `${left} rounds of the safety review each found something new. The last one: ${found.join("; ") || "nothing"}.${since ? ` The ${later} ${since === 1 ? "hasn't" : "haven't"} been checked.` : ""}\n\n`
         + `Merge with the gaps merges the code that round read, with these points open${since ? `, without the ${later}` : ""}. One more round checks the code as it is now, and asks you again if that finds something new. Stop closes the card.`,
-      options: ["Merge with the gaps", MORE, "Stop"], ...(since ? { rec: `${MORE}: the ${later} may fix these points` } : {}), wake: true,
-      noBranch: "The PM asks its own merge question on the answer", newBecause: `Round ${count} found something new.`, ...(fs.existsSync(md) ? { link: md } : {}) };
+      options: [GAPS, MORE, "Stop"], ...(own === undefined ? {} : { rec: own ? `${MORE}: ${own} commit${own === 1 ? "" : "s"} of this card's own made since may fix these points` : `${GAPS}: no commit of this card's own touches those files since` }), wake: true,
+      noBranch: "The PM asks its own merge question on the answer", newBecause: `Round ${count} found something new.`, ...(before ? { supersedes: before } : {}), ...(fs.existsSync(md) ? { link: md } : {}) };
     const asked = spawnSync(process.execPath, [fileURLToPath(new URL("./ask.mjs", import.meta.url)), JSON.stringify(item)], { cwd, encoding: "utf8" });
-    if (asked.status !== 0) throw new Error(`${id} has had ${count} rounds with new findings, and the designer's choice couldn't be put on the board: ${failWords(asked.stderr)}. ${stop} and tell the PM (report.sh blocked)`);
+    if (asked.status !== 0) throw new Error(`${id} has had ${left} rounds with new findings, and the designer's choice couldn't be put on the board: ${failWords(asked.stderr)}. ${stop} and tell the PM (report.sh blocked)`);
   }
-  throw new Error(`${id} has had ${count} rounds with new findings: another needs the designer's "${MORE}" on ${open ? on : q}, ${open ? "still open" : "now"} on the board. ${stop}, then report.sh blocked with ${open ? on : q}`);
+  throw new Error(`${id} has had ${left} rounds with new findings: another needs the designer's "${MORE}" on ${open ? on : q}, ${open ? "still open" : "now"} on the board. ${stop}, then report.sh blocked with ${open ? on : q}`);
 }
 
 const BELLS = [path.join(DATA, "bell.jsonl"), path.join(STATE, "bell.jsonl")];
@@ -676,15 +933,16 @@ export function review(id, { cwd = process.cwd(), data = DATA, tasks = TASKS, ta
     fs.writeFileSync(report(tasks, id), md);
     // by the line rule alone, and the ones tagged as a settled point
     const fresh = newFindings(text, { cwd, head, rounds }).map(f => f.finding), repeats = repeatsOf(text, points);
-    const row = { id, ids: target.ids, branch, head, base, author, provider, ...(chose ? { ...(model ? { model } : {}), decide: chose.decide, designerAnswer: chose.words, defaultProvider: target.provider } : {}), digest: digest(md), at: now.toISOString(), costUsd, ms: duration, findings: countFindings(text),
+    const row = { id, ids: target.ids, branch, head, base, author, provider, ...(chose ? { ...(model ? { model } : {}), decide: chose.decide, designerAnswer: chose.words, defaultProvider: target.provider } : {}), digest: digest(md), at: now.toISOString(), done: new Date().toISOString(), costUsd, ms: duration, findings: countFindings(text),
       new: fresh.filter(n => !repeats.some(p => p.finding === n)).length, places: numbered(text).map(({ name, text: own, refs, finding }) => {
         const p = repeats.find(x => x.finding === finding)?.repeat;
         return { name, refs, said: wordsOf(own), ...(p ? { repeat: { round: p.round, finding: p.finding, head: p.head, digest: p.digest, ruling: p.ruling, fresh: fresh.includes(finding) } } : {}) };
       }) };
-    row.count = roundsOf(target.ids, [...readLines(data), row], ledger).count;
+    const { count, left } = roundsOf(target.ids, [...readLines(data), row], ledger);
+    row.count = count;
     fs.mkdirSync(data, { recursive: true });
     fs.appendFileSync(file(data), JSON.stringify(row) + "\n");
-    return { ...row, rounds: row.count };
+    return { ...row, rounds: left };
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 
@@ -730,7 +988,17 @@ export function checkSecurityReview(branch, head, items, merging = false) {
   if (v.digest !== row.digest || !["clear", "disputed"].includes(v.verdict))
     throw new Error(`${row.id} needs the PM reviewer's verdict: ringmaster security-review ${row.id} --verdict ${head} clear|confirmed|disputed "<reason>"`);
   // T898: a dispute only about code outside the change asked nothing: the merge question lists it (below)
-  if (v.verdict === "disputed" && (v.decide || !v.outside?.length)) {
+  if (v.verdict === "disputed" && v.minor) {
+    const { id: on, ruling, takesBack } = minorRuling(v, row), at = minorNames(v.minor).join("; "), decide = items?.decide;
+    // sent back at this head: only a question that replaces that one asks again
+    if (ruling === "to be fixed" && (merging || !takesBack(decide)))
+      throw new Error(`${row.id} security dispute: the designer answered "${RECS.fix}" on ${on} (${at}): it needs a fix, or a new question that supersedes ${on}`);
+    // dismissed already, a question that offers it again must still name them: its own answer could be the one left (T944)
+    if (ruling !== "dismissed" || !merging && [].concat(decide?.options ?? []).some(dismisses)) {
+      const why = merging ? `no answer from the designer dismisses the minor points (${at}). Ask a merge question that names each, with the options "${DISMISSING}" and "${RECS.fix}", and merge on that one` : minorRefusal(v.minor, decide, Boolean(v.outside?.length));
+      if (why) throw new Error(`${row.id} security dispute: ${why}`);
+    }
+  } else if (v.verdict === "disputed" && (v.decide || !v.outside?.length)) {
     const { id: on, ruling } = disputeRuling(v.decide);
     if (ruling !== "dismissed") throw new Error(`${row.id} security dispute: the designer must dismiss the finding on ${on} or the defect needs a fix`);
   }
@@ -740,7 +1008,7 @@ export function checkSecurityReview(branch, head, items, merging = false) {
   const since = reopenedSince(v, row);
   if (since.length)
     throw new Error(`${row.id}: the PM's verdict on the round at ${since[0].reopenedBy.head.slice(0, 10)} reopened finding ${[...new Set(since.map(p => p.finding))].join(", ")} after this head's verdict: it needs a fix${v.verdict === "clear" ? " or the PM's verdict again" : ", and a review of the new head"}`);
-  const outside = v.verdict === "disputed" ? v.outside ?? [] : [];
+  const outside = outsideOf(v);
   // sorted again as things stand: a base that landed another way, was rewritten or is no longer the one it is stacked on
   // can make a place left out part of what this merge brings in
   if (outside.length) {
@@ -805,8 +1073,11 @@ function recordVerdict(id, head, verdict, ...rest) {
   if (["confirmed", "disputed"].includes(previous.verdict))
     throw new Error(`${id} already has a ${previous.verdict} finding at this head`);
   // left out before as a repeat of a point no longer settled: clearing this head doesn't settle it for later rounds (T927)
-  const tied = previous.digest === row.digest ? [...previous.again ?? [], ...previous.tied ?? []].filter(a => !again.some(p => p.finding === a.finding)) : [];
-  const v = { id, head, digest: row.digest, verdict, reason, at: new Date().toISOString(), ...(tied.length ? { tied } : {}), ...(again.length ? { again: kept(again) } : {}), ...(reopened.length ? { reopen: back } : {}) };
+  const { was: earlier = [], ...top } = previous, given = [...earlier, ...(top.verdict === "clear" ? [top] : [])], same = [...earlier, top].findLast(x => x.digest === row.digest); // a refused one ("pending") carries its ties too
+  const tied = [...same?.again ?? [], ...same?.tied ?? []].filter(a => !again.some(p => p.finding === a.finding));
+  // another report's at this same head still rules its points: without it a repeat of one has nothing to go by (T935)
+  const was = given.filter(x => x.digest !== row.digest);
+  const v = { id, head, digest: row.digest, verdict, reason, at: new Date().toISOString(), ...(tied.length ? { tied } : {}), ...(again.length ? { again: kept(again) } : {}), ...(reopened.length ? { reopen: back } : {}), ...(was.length ? { was } : {}) };
   // A dispute that can't be sorted or asked, or a confirmed sent back for its reason, must never leave an earlier clear verdict in force.
   const slight = verdict === "confirmed" && !sure && SLIGHT.exec(reason)?.[0];
   if (verdict === "disputed" || slight) writeJson(file, { ...v, verdict: "pending" });
@@ -822,22 +1093,30 @@ function recordVerdict(id, head, verdict, ...rest) {
     throw new Error(`nothing to ask the designer: ${again.map(repeatWords).join("; ")}. Record it with --verdict ${head} clear "<why>", or confirmed if it must be fixed after all. If a tag is wrong, add --not-repeat <finding number>`);
   if (verdict === "disputed" && (asks.length || !outside.length)) {
     if (!Object.hasOwn(RECS, pick ?? "")) throw new Error("a dispute about this change's own code needs --rec fix|dismiss: the button you recommend");
-    const own = asks.map(f => f.name), which = own.length > 1 ? `${own.slice(0, -1).join(", ")} and ${own.at(-1)} are` : own.length ? `${own[0]} is` : "The review is";
-    v.decide = `D-${id}security${head.slice(0, 10)}`;
-    const item = { id: v.decide, feature: `${id} safety review`, title: `Should we require a safety fix? (${id})`,
-      q: `Dismiss lets it merge; Require a fix sends it back.\n\n${reason}\n\n${which} ${own.length ? "in" : "about"} this change (${against}).`,
-      options: [RECS.fix, dismiss], rec: RECS[pick], wake: true,
-      newBecause: "The reviewers disagree about this change." };
-    const ask = fileURLToPath(new URL("./ask.mjs", import.meta.url));
-    const result = spawnSync(process.execPath, [ask, JSON.stringify(item)], { stdio: "inherit" });
-    if (result.status !== 0) throw new Error("could not post the dispute. Correct the question and retry");
+    if (pick === "dismiss") v.minor = asks.length ? asks : [{ name: "The safety review", at: [] }]; // T924: its merge question settles it
+    else {
+      const own = asks.map(f => f.name), which = own.length > 1 ? `${own.slice(0, -1).join(", ")} and ${own.at(-1)} are` : own.length ? `${own[0]} is` : "The review is";
+      v.decide = `D-${id}security${head.slice(0, 10)}`;
+      const item = { id: v.decide, feature: `${id} safety review`, title: `Should we require a safety fix? (${id})`,
+        q: `Dismiss lets it merge; Require a fix sends it back.\n\n${reason}\n\n${which} ${own.length ? "in" : "about"} this change (${against}).`,
+        options: [RECS.fix, dismiss], rec: RECS.fix, wake: true,
+        newBecause: "The reviewers disagree about this change." };
+      const ask = fileURLToPath(new URL("./ask.mjs", import.meta.url));
+      const result = spawnSync(process.execPath, [ask, JSON.stringify(item)], { stdio: "inherit" });
+      if (result.status !== 0) throw new Error("could not post the dispute. Correct the question and retry");
+    }
   }
   writeJson(file, v);
   console.log(`${id} security review: ${verdict} ${v.decide ?? ""}`);
-  if (flag && !v.decide) console.log(`--rec wasn't used: every finding is outside this change${inside.length ? " or already ruled on" : ""}, so there is no question to recommend on.`);
+  if (v.minor) {
+    const { id: on, ruling } = minorRuling(v, row), full = outside.length ? `${DISMISSING}, ${WITH_LISTED}` : DISMISSING;
+    console.log(ruling === "dismissed" ? `No question for the designer: their "${GAPS}" on ${on} settles these points, so the merge question needs nothing about them.`
+      : `No separate question: the merge question settles these points. Name ${minorNames(v.minor).join(", ")} in it, with the options "${full}" and "${RECS.fix}", and no other option that merges.`);
+  }
+  if (flag && !v.decide && !v.minor) console.log(`--rec wasn't used: every finding is outside this change${inside.length ? " or already ruled on" : ""}, so there is no question to recommend on.`);
   if (again.length) console.log(`${verdict === "disputed" ? "Not asked again" : "Left out as repeats"}: ${again.map(repeatWords).join("; ")}.`);
   if (reopened.length) console.log(`To be fixed after all, with the point each repeats: ${reopened.map(p => p.name).join(", ")}.`);
-  if (outside.length) console.log(`Outside this change (${against}), so ${v.decide ? "not in that question" : "no question for the designer"}: ${outside.map(f => `${f.name} at ${f.at.join(", ")}`).join("; ")}. Name each location in the merge question or look, and recommend "Merge ${WITH_LISTED}".`);
+  if (outside.length) console.log(`Outside this change (${against}), so ${v.decide ? "not in that question" : "no question for the designer"}: ${outside.map(f => `${f.name} at ${f.at.join(", ")}`).join("; ")}. Name each location in the merge question or look, and recommend "${v.minor ? DISMISSING + "," : "Merge"} ${WITH_LISTED}".`);
 }
 
 /** T920: the PM accepts one point of an earlier round, so a later round's repeat of it isn't new. It clears no merge: that
@@ -858,15 +1137,29 @@ function acceptPoint(id, args) {
   const file = acceptFile(row), accepted = { ...readJson(file, {}), [Number(number)]: { id, head: row.head, why: why.trim(), at: new Date().toISOString() } };
   if (!acceptable(row, v, accepted)) throw new Error(`the round at ${at} is confirmed, and accepting finding ${number} would leave nothing in it to fix`);
   if (v.decide && !(v.outside ?? []).some(o => sameFinding(found[0], o))) throw new Error(`finding ${number} at ${at} is the designer's to rule on, on ${v.decide}`);
+  if (v.minor?.some(m => sameFinding(found[0], m))) throw new Error(`finding ${number} at ${at} is the designer's to rule on, on the merge question at that head`);
   writeJson(file, accepted);
   console.log(`${id}: finding ${number} of the round at ${row.head.slice(0, 10)} accepted ("${found[0].said.slice(0, 120)}"). A later round's repeat of it isn't new; the merge still needs its own verdict.`);
+}
+
+/** T935: `id`'s round, how many of the cap its rounds used, and the verdict at its branch's head (the last round's, once that
+ *  branch is gone). Reads only. */
+function statusText(id) {
+  const lines = roundLines(id), last = roundsOf([id], lines).rounds.at(-1);
+  if (!last) return `${id}: no safety round yet, 0 counted toward the cap of ${MAX_ROUNDS}`;
+  const { rounds, left } = roundsOf(last.ids ?? [id], lines);
+  const tip = spawnSync("git", ["-C", PROJECT, "rev-parse", "-q", "--verify", `refs/heads/${last.branch}`], { encoding: "utf8" }), head = tip.status === 0 ? tip.stdout.trim() : last.head;
+  const said = r => { const v = verdictOn(r); return v.verdict ? `${v.verdict} at ${r.head.slice(0, 10)}: ${v.reason}${v.decide ? ` (asked on ${v.decide})` : ""}` : `no verdict at ${r.head.slice(0, 10)}`; };
+  const at = rounds.findLast(r => r.head === head && r.branch === last.branch);
+  return `${id}: round ${rounds.length}, ${left} counted toward the cap of ${MAX_ROUNDS}. The last read ${last.head.slice(0, 10)}: ${last.findings} finding${last.findings === 1 ? "" : "s"}, ${last.new ?? last.findings} new.\n`
+    + (at ? said(at) : `no verdict at ${head.slice(0, 10)}, which no round has read. The last round: ${said(last)}`);
 }
 
 function main(argv) {
   needProject();
   if (argv[0] === "--tally") { console.log(tally(readLines())); return 0; }
   const id = argv[0];
-  if (!id || id.startsWith("-")) { console.error('usage: ringmaster security-review <ID> [--fixed <n> | --verdict <head> clear|confirmed|disputed [--rec fix|dismiss | --confirm-minor] [--not-repeat <n>] [--reopen <n>] "<reason>" | --accept <round head> <finding number> "<why>" | --reviewer claude|codex[:<model>] --decide <D-id>] | --tally'); return 2; }
+  if (!id || id.startsWith("-")) { console.error('usage: ringmaster security-review <ID> [--fixed <n> | --verdict <head> clear|confirmed|disputed [--rec fix|dismiss | --confirm-minor] [--not-repeat <n>] [--reopen <n>] "<reason>" | --accept <round head> <finding number> "<why>" | --reviewer claude|codex[:<model>] --decide <D-id> | --status] | --tally'); return 2; }
   if (!takenCard(id, readJson(TAKEN, []))) { console.error(`${id} isn't a card taken on this board`); return 1; }
   if (argv[1] === "--fixed") {
     const n = Number(argv[2]);
@@ -877,6 +1170,7 @@ function main(argv) {
   }
   try {
     if (argv[1] === "--verdict") { recordVerdict(id, ...argv.slice(2)); return 0; }
+    if (argv[1] === "--status" && argv.length === 2) { console.log(statusText(id)); return 0; }
     if (argv[1] === "--accept") { acceptPoint(id, argv.slice(2)); return 0; }
     let named = null;
     if (argv.includes("--reviewer") || argv.includes("--decide")) {
@@ -893,7 +1187,7 @@ function main(argv) {
     if (r.goesOn) { console.log(r.goesOn); return 0; }
     console.log(`${id} ${r.provider} at ${r.head}: ${r.findings} finding${r.findings === 1 ? "" : "s"} (${r.new} new), ${r.costUsd == null ? "cost unavailable" : usd(r.costUsd)}, ${Math.round(r.ms / 1000)}s; text in ${path.join(TASKS, "reports", id + "-security.md")}`);
     for (const p of r.places) if (p.repeat) console.log(`${repeatWords(p)}: not counted as new.`);
-    if (r.new && r.rounds >= MAX_ROUNDS) console.log(`That is ${r.rounds} rounds with new findings, so the next run waits for the designer, unless the PM's verdict on this one is clear or every finding is outside this change: run it only when a fix has to be checked.`);
+    if (r.new && r.rounds >= MAX_ROUNDS) console.log(`That is ${r.rounds} rounds with new findings, so the next run waits for the designer, unless the PM accepts every finding of one, the PM's verdict on this one is clear or every finding is outside this change: run it only when a fix has to be checked.`);
     return 0;
   } catch (e) { console.error(`ringmaster security-review: ${e.message}`); return 1; }
 }

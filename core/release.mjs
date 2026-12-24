@@ -67,7 +67,7 @@ import os from "node:os";
 import path from "node:path";
 import { completedFor, gitFor } from "./board/completed.mjs";
 import { finalCodes } from "./board/progress.mjs";
-import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { isMain, readJson, stateFile, writeJson, writeState } from "./queue-lib.mjs";
 import { dropPrepBranch, holdsMac, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, startMacRun } from "./publish.mjs";
 import { devOf, releaseReview } from "./pr.mjs";
 import { macDown, releasingWords } from "./board/release-words.mjs";
@@ -715,11 +715,13 @@ export function releaseWarning(state, asked = null) {
   };
 }
 
+/** Writes the state file `name` (never through a link, T932), or removes it when `v` has no keys left. */
+const saveOrDrop = (state, name, v) => { if (Object.keys(v).length) writeState(state, name, v); else fs.rmSync(stateFile(state, name), { force: true }); };
 const prepFile = (state) => `${state}/release-prep.json`;
 /** The "Prep next release" ask (T61), as written; askedFor says whether it still stands. */
 export const readAsked = (state) => readJson(prepFile(state), null);
 /** Records the ask: `prep` (prepOf) at the unreleased count and latest tag of release state `s`. */
-export const askPrep = (state, s, prep) => writeJson(prepFile(state), { version: prep.version, lines: prep.count, count: s.count, latest: s.latest, at: new Date().toISOString() });
+export const askPrep = (state, s, prep) => writeState(state, "release-prep.json", { version: prep.version, lines: prep.count, count: s.count, latest: s.latest, at: new Date().toISOString() });
 
 export const readPlan = (file) => { const p = readJson(file, []); return Array.isArray(p) ? p : []; };
 /** A project's plan file (paths from projectPaths). */
@@ -758,7 +760,7 @@ export function placedLines(lines, git, log = git.mainLog?.() ?? []) {
  * already going at that commit (found, under MAC_STALL_MIN) refuses a second, unless `join` (the board's Release waits
  * on it); `replace` (new items, T286) starts one whatever is there. A record with no run found, a stalled one, one
  * gh can't read past MAC_STALL_MIN or one at another commit is superseded. Mutates `v` (the caller writes the plan). Throws in plain words (gh failing, gh not
- * signed in, no dev repo, the run going).
+ * signed in, no dev repo, the run going; mac-runs.json a link leading outside, T932: before a run starts).
  */
 export function macCheck({ p, v, lines, log = [], state, replace = false, join = false, gh = process.env.RINGMASTER_GH || "gh", start = startMacRun, now = Date.now() }) {
   if (p.config?.macCheck === false) { delete v.mac; return { sha: null }; }
@@ -766,10 +768,8 @@ export function macCheck({ p, v, lines, log = [], state, replace = false, join =
   const sha = shaFor(p.project, v, lines, log);
   if (!holdsMac(p.project, sha)) return { sha: null };
   if (v.mac?.state === "passed" && v.mac.sha === sha) return { sha };
-  const file = `${state}/${MAC_RUNS}`, runs = readJson(file, {}) ?? {}, old = runs[v.version];
-  const save = () => {
-    if (Object.keys(runs).length) { fs.mkdirSync(state, { recursive: true }); writeJson(file, runs); } else fs.rmSync(file, { force: true });
-  };
+  const runs = readJson(stateFile(state, MAC_RUNS), {}) ?? {}, old = runs[v.version];
+  const save = () => saveOrDrop(state, MAC_RUNS, runs);
   if (old && !replace) {
     let r;
     // one gh can't read past MAC_STALL_MIN (deleted, or gh failing all along) is superseded (CodeRabbit on #137)
@@ -907,6 +907,7 @@ async function main() {
     // tagged: only once the tag is really there
     try { execFileSync("git", ["-C", p.project, "rev-parse", "-q", "--verify", `refs/tags/${v.version}`], { stdio: "ignore" }); }
     catch { throw new Error(`there's no tag ${v.version} yet: the designer says go first`); }
+    stateFile(STATE, MAC_RUNS); // written last: refused here (T932), nothing has changed
     // stamped with the tag's own date, so a version marked late still windows from its tag (T344, D-lateTag)
     v.status = "tagged"; v.at = tagAt(tags, v.version) ?? new Date().toISOString();
     // A leading code can be work in progress. Only the merge's closing codes
@@ -943,7 +944,7 @@ async function main() {
       }
     });
     // a Mac run still waited on (T511) has nothing left to post
-    { const mf = `${STATE}/mac-runs.json`, mr = readJson(mf, null); if (mr?.[v.version]) { dropPrepBranch(process.env.RINGMASTER_GH || "gh", mr[v.version]); delete mr[v.version]; if (Object.keys(mr).length) writeJson(mf, mr); else fs.rmSync(mf, { force: true }); } }
+    { const mr = readJson(`${STATE}/${MAC_RUNS}`, null); if (mr?.[v.version]) { dropPrepBranch(process.env.RINGMASTER_GH || "gh", mr[v.version]); delete mr[v.version]; saveOrDrop(STATE, MAC_RUNS, mr); } }
     logPm(`Released ${v.version}`, "released", { file: pmLogFile(p.data) });
     // its notes in the knowledge base (T536), from the lines as the board places them now (its release line is in):
     // a failure prints, never throws (the tag stands; `ringmaster release notes <v>` writes them again)
@@ -1071,6 +1072,7 @@ async function main() {
     let notes = "";
     try { notes = execFileSync("git", ["-C", p.project, "for-each-ref", `refs/tags/${v}`, "--format=%(contents:body)"], { encoding: "utf8" }).trim(); } catch {}
     if (!notes) { const pv = find(v); notes = pv ? notesOf(pv, c.lines) : v; }
+    if (!dry) stateFile(STATE, "publishing.json"); // written once it's public: refused before (T932)
     const r = pub.publish({ root: p.project, tag: v, repo, author, notes, names, work: `${SCRATCH}/publish-${v}`, gh: process.env.RINGMASTER_GH || "gh",
       title: `${p.name} ${v}`, dry, finish, log: (s) => console.log(s) });
     if (r.hits.length) {
@@ -1081,7 +1083,7 @@ async function main() {
     // the open release PRs the check-in watches (T309): { <v>: { repo, pr, url, at, required } }; `required`, the checks
     // publish waits for (T398: the Mac install's too), so the check-in never rings "passed" before publish would merge
     if (!dry) {
-      const watch = `${STATE}/publishing.json`, open = readJson(watch, {}) ?? {};
+      const open = readJson(`${STATE}/publishing.json`, {}) ?? {};
       // A replacement can already be open when publish resumes. Retire older
       // versions even if this invocation didn't close their PRs itself.
       for (const [tag, record] of Object.entries(open)) {
@@ -1095,7 +1097,7 @@ async function main() {
         if (r.checks) record.reported = { ...pub.publicResult(r.checks), at };
         open[v] = record;
       }
-      if (Object.keys(open).length) writeJson(watch, open); else fs.rmSync(watch, { force: true });
+      saveOrDrop(STATE, "publishing.json", open);
     }
     if (r.stage === "opened") console.log(`${v}: its checks run on GitHub now; the check-in tells you when they finish, then \`ringmaster release publish ${v} --finish\` merges, tags and releases it`);
     if (r.stage === "pending") console.log(`${v}: PR #${r.pr.number}'s checks haven't passed yet (waiting on ${r.checks.pending.join(", ")}); the check-in tells you when they finish`);

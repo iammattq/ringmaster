@@ -72,7 +72,7 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("a disputed finding in the change's own code", () => {
-  for (const [rec, button] of [["dismiss", "Dismiss the finding"], ["fix", "Require a fix"]]) {
+  for (const [rec, button] of [["fix", "Require a fix"]]) { // --rec dismiss asks nothing of its own (T924, its test)
     it(`asks with the PM's --rec ${rec}, both buttons' effects first, and waits for Dismiss`, () => {
       const r = reviewed(finding(1, "`core/permission.mjs:8–10`"), "disputed", "--rec", rec, "The reviewers disagree about file access.");
       expect(r.status, r.stderr).toBe(0);
@@ -117,7 +117,7 @@ describe("a dispute question that another one replaced", () => {
   const DISMISS = "Dismiss it, and make a card so a point already ruled on stops coming back";
   let first: string;
   beforeEach(() => {
-    const r = reviewed(finding(1, "`core/permission.mjs:10`"), "disputed", "--rec", "dismiss", "The reviewers disagree.");
+    const r = reviewed(finding(1, "`core/permission.mjs:10`"), "disputed", "--rec", "fix", "The reviewers disagree.");
     expect(r.status, r.stderr).toBe(0);
     first = questions()[0].id;
     put("decisions.json", { decide: [], look: [] });
@@ -407,7 +407,7 @@ describe("a disputed finding outside the change", () => {
   });
 
   it("asks only about the change's own findings when a report has both, and still lists the others", () => {
-    const r = reviewed(finding(1, "`core/permission.mjs:12`") + finding(2, "`core/next.mjs:5`"), "disputed", "--rec", "dismiss", "Finding 1 can't happen.");
+    const r = reviewed(finding(1, "`core/permission.mjs:12`") + finding(2, "`core/next.mjs:5`"), "disputed", "--rec", "fix", "Finding 1 can't happen.");
     expect(r.status, r.stderr).toBe(0);
     const [q] = questions();
     expect(q.q).toContain("Finding 1 is in this change");
@@ -452,7 +452,7 @@ describe("which commit the change is compared with", () => {
     const base = stack().slice(0, 8);
     git("branch", "-m", "t0-base", "t0-tool-guard");
     git("config", "branch.t1-card.ringmasterBase", "t0-tool-guard");
-    const r = reviewed(report, "disputed", "--rec", "dismiss", "The reviewers disagree.");
+    const r = reviewed(report, "disputed", "--rec", "fix", "The reviewers disagree.");
     expect(r.status, r.stderr).toBe(0);
     expect(questions()[0].q).toContain(`Finding 1 and Finding 2 are in this change (compared with T0 at ${base}, which it builds on).`);
     expect(r.stdout).toContain(`Outside this change (compared with T0 at ${base}, which it builds on), so not in that question: Finding 3 at core/next.mjs:5-8,30-33; Finding 4 at core/next.mjs:15-35.`);

@@ -34,10 +34,14 @@ export type Card = {
   rule?: boolean;
   /** T852: reviewed and built outside the pool: its session has it, so Review's word, time and tone leave it out */
   outside?: boolean;
+  /** T942: built outside the pool, at any stage: it keeps its look from before T942 (Trains.tsx) */
+  outsider?: boolean;
+  /** T942: how far its member has got, "step 2 of 5": once a step is reported, and only where its brief lists its steps */
+  steps?: string;
 };
-/** T834: what places a card on its lane: when it came there (ms), the stage's usual minutes, how far its reported steps put
- *  it, and the least it has already shown (`carry`). */
-export type Ride = { since: number; usual: number; step?: number; floor?: number };
+/** T834: what places a card on its lane: when it came there (ms), the stage's usual minutes, and the least it has already
+ *  shown (`carry`). */
+export type Ride = { since: number; usual: number; floor?: number };
 /** The cards a station shows as chips, in their order. T847: in Queued, those held on a card and the queued ones they wait on
  *  come first, so a chain has its chips however long the queue is; its details keep the queue's own order. */
 export function chipsOf(cards: Card[], station: number) {
@@ -101,25 +105,18 @@ export function elapsed(n: number) {
   return Math.floor(n / 1440) + 'd ' + Math.floor(n / 60 % 24) + 'h';
 }
 
-/** T809: how far along the Building line its reported steps put a card. Its start until the member's first step report, then
- *  step / steps (a brief with no `## Steps` list: step / (step + 1), each report a move right), held short of the far
- *  end until the member reports done and the card leaves Building. Never its age: that pinned cards at the end. */
-export function building(step?: number, steps?: number) {
-  if (!step) return 0;
-  return Math.min(.9, steps ? step / steps : step / (step + 1));
-}
-
 /**
  * T834: how far along its lane a card is, 0 to .95. By time: 85% at the stage's usual time, slowing on the way there, then
- * creeping to 95%, so time alone never brings it to the next station. A reported step moves it on, never back.
+ * creeping to 95%, so time alone never brings it to the next station. T942: by nothing else: a reported step moves no card,
+ * its chip says it (`steps`).
  */
-export function placeAt({ since, usual, step = 0, floor = 0 }: Ride, now: number) {
+export function placeAt({ since, usual, floor = 0 }: Ride, now: number) {
   const x = Math.max(0, (now - since) / 60000 / usual) || 0;
   const byTime = x <= 1 ? 1.2 * x - .35 * x * x : .85 + .1 * (1 - Math.exp(-5 * (x - 1)));
-  return Math.max(byTime, step, floor);
+  return Math.max(byTime, floor);
 }
-/** Half as long again as its stage usually takes. */
-export const overdue = ({ since, usual }: Ride, now: number) => now - since > 1.5 * usual * 60000;
+/** Longer than its stage usually takes (T942), or than `times` that. */
+export const overdue = ({ since, usual }: Ride, now: number, times = 1) => now - since > times * usual * 60000;
 
 type Stops = ReturnType<typeof stations>;
 /**
@@ -172,7 +169,7 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
   /** Its clock at station `i`; Landing CI's is its round's (T834). */
   function rideOf(id: string, i: number, t: Partial<Todo> & { tier?: string }): Ride | undefined {
     const s = stages[id], f = facts?.[id];
-    if (i === 1) return { since: Date.parse(s?.since ?? t.at ?? ''), usual: usual.tiers[t.tier ?? ''] ?? usual.building, step: building(s?.step, s?.steps) };
+    if (i === 1) return { since: Date.parse(s?.since ?? t.at ?? ''), usual: usual.tiers[t.tier ?? ''] ?? usual.building };
     if (i === 4) return round?.cards.includes(id) ? { since: Date.parse(round.at), usual: round.about ? round.about / 60 : usual.landing } : undefined;
     // with none on record (its holder's time may be the day it was taken) it waits at the lane's start, never overdue
     const since = Date.parse(f?.since ?? f?.doneAt ?? f?.at ?? f?.item?.at ?? '');
@@ -200,7 +197,8 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     const outside = (i === 2 && s?.stage === 'review' && s.outside && h?.kind !== 'pm' && !stop) || undefined;
     add(i, { id, title: t.text || id, member, who, outside, age: age(stop ? stop.at : at), history, held: !!t.hold,
       context: context ? signalFor(context) ?? { station:i, label:context, kind:worker?.lost || worker?.limit ? 'Stop' : worker?.parked ? 'Wait' : 'Info' } : undefined,
-      ride: rideOf(id, i, t),
+      ride: rideOf(id, i, t), outsider: s?.outside || undefined,
+      steps: i === 1 && s?.step && s.steps ? `step ${s.step} of ${s.steps}` : undefined,
       wait: t.hold?.reason || waiting?.text || h?.lead || reason, failed: !!stop, waitsOn, rule: !!rule || undefined, reason: stop?.reason ?? rule?.text ?? (waitsOn && 'Waits for ' + waitsOn.join(', ')) });
   }
   state.next.forEach(t => active(t, 0));

@@ -156,8 +156,13 @@ html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }
 .flow-map .ticket .who rect { fill:var(--ground); stroke:none }
 /* a card's time beside its chip (T823, T843), as wide as layout.ts timeWidth says; a click opens the card as the chip's does */
 .rm-flow .flow-map .member > text { fill:var(--ink); font-size:4.8px; font-weight:400; letter-spacing:0 }
-/* T834: well past its stage's usual time */
+/* T942: past its stage's usual time the whole card is yellow: its car by its tone, its chip filled, its time beside it. Not on its
+   way back to Building, which is red, nor an outside builder's, whose time alone turns */
 .rm-flow .flow-map .member > [data-overdue] { fill:var(--late) }
+.flow-map [data-over] .ticket:not(.returning *) {
+  & > rect { fill:currentColor }
+  & > text { fill:var(--ground) }
+}
 .flow-map .member { pointer-events:none }
 .flow-map[data-level="2"] .member { pointer-events:auto; cursor:pointer }
 .rm-flow .flow-map .ticket .who > text { fill:var(--muted); font-size:5.25px; font-weight:400; letter-spacing:0 }

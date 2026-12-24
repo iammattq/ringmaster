@@ -151,6 +151,25 @@ body {
    the Ideas view's panes (--rm-pane-h, shape/shell.css). The text is 42rem at most, about 75 characters a line. */
 .rm-docs { display:grid; grid-template-columns:clamp(15rem,26vw,20rem) minmax(0,1fr); gap:var(--spacing-sm) }
 .rm-docs-list { display:flex; flex-direction:column; gap:var(--spacing-2xs); margin:0; padding:0; list-style:none }
+/* the documents in their domains' containers (T948, KnowledgeDomains.tsx): each on the column's surface, its cards on it as a
+   column's are; an empty one has no surface, its icon and words grey */
+.rm-domains { display:flex; flex-direction:column; gap:var(--spacing-2xs); min-width:0 }
+.rm-docs .rm-domains { height:var(--rm-pane-h); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin }
+.rm-domains > * { flex:none }
+.rm-domain { border-radius:calc(var(--radius-lg) + 0.25rem); background:var(--color-border-subtle) }
+html.dark .rm-domain { background:var(--color-surface-section) }
+.rm-domain h2 { margin:0; font-size:0.875rem; line-height:1.5; font-weight:500 }
+.rm-domain-head { display:flex; align-items:center; gap:var(--spacing-xs); width:100%; min-height:2.75rem; padding:var(--spacing-3xs) var(--spacing-xs); border-radius:inherit; color:var(--color-text-default); text-align:left }
+.rm-domain h2 { border-radius:inherit }
+button.rm-domain-head:focus-visible { outline:2px solid var(--color-border-focus); outline-offset:-2px }
+@media (hover:hover) { button.rm-domain-head:hover { background:var(--rm-hover) } }
+.rm-domain-icon { display:grid; flex:none; place-items:center; width:1.75rem; height:1.75rem; border-radius:var(--radius-md); color:var(--rm-domain); background:color-mix(in srgb, var(--rm-domain) 12%, var(--rm-card)) }
+.rm-domain-name { min-width:0; overflow-wrap:anywhere }
+.rm-domain-chevron { flex:none; margin-left:auto; color:var(--color-text-muted) }
+.rm-domain-docs { padding:var(--spacing-3xs) var(--spacing-xs) var(--spacing-xs) }
+html .rm-domain[data-empty] { background:none }
+.rm-domain[data-empty] :is(.rm-domain-head, .rm-domain-icon) { color:var(--color-text-faint) }
+.rm-domain[data-empty] .rm-domain-icon { background:none }
 .rm-doc:not([data-phone]) { display:flex; flex-direction:column; min-width:0; height:var(--rm-pane-h); overflow:hidden; border-radius:calc(var(--radius-lg) + 0.25rem); background:var(--rm-card); box-shadow:var(--rm-edge) }
 .rm-doc:not([data-phone]) .rm-doc-head { flex:none; padding:var(--spacing-xs) var(--spacing-sm) var(--spacing-xs) var(--spacing-lg); border-bottom:1px solid var(--color-border-subtle) }
 .rm-doc:not([data-phone]) .rm-doc-body { display:grid; flex:1 1 0; min-height:0; grid-template-columns:minmax(0,1fr) }

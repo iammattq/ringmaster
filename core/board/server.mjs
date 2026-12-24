@@ -72,7 +72,7 @@ import zlib from "node:zlib";
 import { FEEDBACK, HARNESS, MACHINE, PROJECT, lookAt, projectPaths, stateFor } from "../paths.mjs";
 import { recentSteps } from "./worker.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
-import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, applyOnce, imageFile, imageKind, isPlainText, isText, pressedBefore, saveImage, saveText, tooBig, videoKind } from "./actions.mjs";
+import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, WENT_WRONG, applyOnce, imageFile, imageKind, isPlainText, isText, pageWords, pressedBefore, saveImage, saveText, tooBig, videoKind } from "./actions.mjs";
 import { pulse } from "./pulse.mjs";
 import { check as notifyCheck, checkRepeats, silence, silenceUntil, workItems } from "./notify.mjs";
 import { desktopOn, desktopSender } from "./desktop.mjs";
@@ -627,7 +627,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         let body = "";
         req.on("data", (d) => { body += d; if (body.length > 1e6) req.destroy(); });
         // whatever an action holds, taking it never ends the server: what is thrown here nothing else would catch
-        req.on("end", () => { try { take(); } catch (e) { if (!res.headersSent) json(res, 400, { ok: false, error: `bad action: ${e.message}` }); else res.destroy(); } });
+        req.on("end", () => { try { take(); } catch (e) { if (!res.headersSent) json(res, 400, { ok: false, error: `bad action: ${pageWords(e, WENT_WRONG)}` }); else res.destroy(); } });
         const take = () => {
           let a, error;
           try { a = JSON.parse(body); } catch (e) { error = `bad action: ${e.message}`; }
@@ -717,8 +717,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     req.on("end", () => {
       let v;
       try { v = JSON.parse(body); } catch { return json(res, 400, { ok: false, error: "bad request" }); }
-      if (kind === "unsubscribe") { unsubscribe(pushDir(), String(v?.endpoint ?? "")); return json(res, 200, { ok: true }); }
-      const error = subscribe(pushDir(), v?.subscription);
+      const error = kind === "unsubscribe" ? unsubscribe(pushDir(), String(v?.endpoint ?? "")) : subscribe(pushDir(), v?.subscription);
       json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true });
     });
   }

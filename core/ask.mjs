@@ -23,6 +23,9 @@
 // on the queue (T373): `ringmaster merge` would stop there (core/stack.mjs, the rule its guard applies), naming the base
 // and its state: unmerged, sent back, or no merge on the queue.
 //
+// A card's rounds question (`D-<card>rounds…`) is refused when an earlier one for that card is on the queue or in the
+// ledger and its `supersedes` doesn't name the newest (T935).
+//
 // A decide with a `feature` also prints that feature's open Needs-work notes from looks (T195).
 // When a settled decision it prints is on the same feature and the designer answered it against the PM's rec (another
 // option, None, Stop or another round), the item is refused without `"meets": "D-xxx: <how this differs from what was
@@ -79,7 +82,7 @@ import { stackRefusal } from "./stack.mjs";
 import { logPm } from "./pm-log.mjs";
 import { inferArea } from "./fix-area.mjs";
 import { Refused, checkPostingReview, collector, commitsSince, jsonFromFile, prepareLook, saveLook } from "./looks.mjs";
-import { outsideFindings, outsideRefusal } from "./security-review.mjs";
+import { keepAsked, outsideFindings, outsideRefusal, roundsBefore } from "./security-review.mjs";
 import { fullHead } from "./reviewed.mjs";
 import { headOf } from "./merge-heads.mjs";
 import { keepChange, ruleChange, ruleWords } from "./knowledge-docs.mjs";
@@ -257,6 +260,10 @@ const show = n => `  [${n.feature}] ${formatEntry(n.entry).slice(2)}`;
 // (T202: under "General", only its own lineage's: its code's and its branch's)
 const notes = notesFor(item);
 if (notes.length) console.log(`Needs-work notes on ${[...new Set(notes.map(n => n.by))].join(" and ")}, still open:\n` + notes.map(n => `  ${formatEntry(n.entry).slice(2)}`).join("\n"));
+// T935: a card's rounds question asked again under a new id says which one it replaces: the safety review follows that chain
+// to the answer, so one naming anything else could be answered and never read, or pass over a later Stop
+const before = roundsBefore(item.id);
+if (before && item.supersedes !== before) bad(`${item.id} not added: ${before} already asked about this card's rounds${item.supersedes ? `, after ${item.supersedes} or apart from it` : ""}. If its answer settles this, use that. Otherwise use "supersedes": "${before}", so the answer here counts in its place.`);
 if (!item.supersedes && !String(item.newBecause ?? "").trim()) {
   // the list only when it is the reason (T887): it is what the missing line answers
   console.log(near.length ? "Nearest settled decisions:\n" + near.map(show).join("\n") : `No settled decision near it in ${rel(LEDGER)}.`);
@@ -334,10 +341,14 @@ if (flags.look) {
   });
   if (problems.length > own) problems.push(`${item.id} not added either: a decide and its look go up together or not at all. Fix the look and ask again.`);
   refuseAll();
+  attempt(() => keepAsked(item));
+  refuseAll();
   saveLook(prepared, withDecide);
 } else {
   refuseAll();
   if (item.branch !== undefined) { const w = boardWarning(item); if (w) console.log(w); }
+  attempt(() => keepAsked(item));
+  refuseAll();
   writeJson(QUEUE, tidyLooks(withDecide));
 }
 // T865: the rule change is kept only once its question is up, so a refused one leaves nothing behind

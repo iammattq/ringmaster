@@ -4,8 +4,8 @@ import { randomUUID } from "node:crypto";
 import { withAnswerLock } from "../answer-lock.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { HARNESS, MACHINE_FILE, projectPaths, stateFor } from "../paths.mjs";
-import { QueueBusy, localIso, readJson, runKey, updateJson, withQueueLock, writeJson } from "../queue-lib.mjs";
+import { HARNESS, MACHINE_FILE, badName, projectPaths, stateFor } from "../paths.mjs";
+import { QueueBusy, appendState, copyState, localIso, readJson, runKey, stateFile, updateJson, withQueueLock, writeJson, writeState } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
 import { actionOf, workerOf } from "./options.mjs";
 import { categoryNamed, guessCategory, readCategories } from "../categories.mjs";
@@ -29,7 +29,7 @@ import { codeOf, offBoard } from "../answer.mjs";
 import { summaryOf, summaryText } from "../idea-summary.mjs";
 import { doneWord } from "./park-rule.mjs";
 import { CARD_ID, MAX_MESSAGE, cardJob, onBoard, send } from "../card-chat.mjs";
-import { sendNote, stopMember, wakeNotes } from "../card-note.mjs";
+import { runReply, sendNote, stopMember, wakeNotes } from "../card-note.mjs";
 import { archiveStudy, noteOf, previewUrl, readArchived, readOutcomes, restoreStudy, studyDecided, studyRound } from "../previews.mjs";
 import { readState, studiesOf } from "./state.mjs";
 import { cardCode } from "./progress.mjs";
@@ -45,18 +45,59 @@ export const BELL_VERSION = 1;
 /** Where a project's bell lines go: its data folder once it is registered (its PM runs `ringmaster pm`, with the
  *  doorbell); before that (a switch-over's step 3, the PM still on its old harness) the project's state folder, so no
  *  untracked file appears in its checkout and nothing rings. Read fresh, so registering takes effect at once. */
-export function bellFile(p) {
-  const registered = (readJson(MACHINE_FILE, {}).projects ?? []).some(r => path.resolve(r) === path.resolve(p.project));
-  return registered ? p.bell : `${stateFor(p.name)}/bell.jsonl`;
-}
+export const bellFile = (p) => (registered(p) ? p.bell : `${stateFor(p.name)}/bell.jsonl`);
+const registered = (p) => (readJson(MACHINE_FILE, {}).projects ?? []).some(r => path.resolve(r) === path.resolve(p.project));
 /** The lines about a queued or To do card: each names the project's folder, since unregistered projects of one folder name
  *  share a state folder's bell, and their cards share numbers (T896, `ringmaster next unqueue`). */
 const CARD_LINES = new Set(["next", "start", "cancel", "move", "edit", "nudge"]);
 /** Appends bell lines in one write, so the doorbell reads them in one poll and rings once with them all. */
 export function bell(p, ...lines) {
-  const f = bellFile(p), at = new Date().toISOString();
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.appendFileSync(f, lines.map(line => JSON.stringify({ v: BELL_VERSION, at, ...(CARD_LINES.has(line.kind) ? { project: path.resolve(p.project) } : {}), ...line }) + "\n").join(""));
+  const at = new Date().toISOString();
+  const text = lines.map(line => JSON.stringify({ v: BELL_VERSION, at, ...(CARD_LINES.has(line.kind) ? { project: path.resolve(p.project) } : {}), ...line }) + "\n").join("");
+  if (!registered(p)) return appendState(stateFor(p.name), "bell.jsonl", text); // never through a link (T932)
+  fs.mkdirSync(path.dirname(p.bell), { recursive: true });
+  fs.appendFileSync(p.bell, text);
+}
+/** What the page hears of a failure `e` (T945): a sentence of ours (an Error we threw, or a string) as it is. Else
+ *  `said`, with the system's error code when it has one, and the detail goes to the board's log: a file system's error,
+ *  a failed command's and a crash's can name whole paths, accounts and temporary files. So can a sentence of ours, so one
+ *  with a whole path in it goes the same way. */
+export function pageWords(e, said, log = console.error) {
+  const text = String(e instanceof Error ? e.message : e ?? "");
+  const ours = !(e instanceof Error) || (e.name === "Error" && e.code === undefined && e.status === undefined);
+  if (ours && !WHOLE_PATH.test(text)) return text;
+  log(`board: ${said}: ${logLine(text)}`);
+  if (LINK_OUT.test(text)) return `${said}: a state file is a link that leads outside its folder, and the board's log says which`;
+  return `${said}${/^E[A-Z0-9]{2,15}$/.test(e?.code) ? ` (${e.code})` : ""}: the board's log says why`;
+}
+// from the root, however short or spaced, or a Windows one; not a web address's slashes, nor and/or's
+const WHOLE_PATH = /file:\/\/|(?<![\w./~-])\/(?![/\s])|(?<!\w)[a-z]:[\\/](?!\/)|\\\\\w/i;
+const LINK_OUT = / is a link that leads outside the state folder$/; // stateFile's (queue-lib.mjs)
+/** `text` as one line of the log, with no terminal codes. */
+const logLine = (text) => text.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").slice(0, 2000);
+/** badName's words for the page: not where the project is, nor a name that is a path itself. */
+const badNameSaid = (root, name = projectPaths(root).name) => (badName(root, name)
+  ? `${WHOLE_PATH.test(name) ? "A path" : JSON.stringify(name)} can't be the project's name: a name is one folder's, with no slash. Give it another "name" in its .ringmaster/config.json` : "");
+/** `ringmaster reply` for the card chat: when it fails, the first line of what it says itself goes to the page: whether the
+ *  notes were recorded, so they aren't sent twice. The lines under it (another command's output, how to go on by hand), a
+ *  crash, and a first line with a whole path go only to the board's log (T945). */
+export const replyFor = (p, run = runReply, log = console.error) => (args) => {
+  const r = run(p, args);
+  if (r.ok) return r;
+  const first = r.out.split("\n")[0].trim(), says = /^(ringmaster reply|Recorded in)\b/.test(first) && !WHOLE_PATH.test(first);
+  if (says && first === r.out) return r;
+  log(`board: ringmaster reply failed: ${logLine(r.out)}`);
+  return { ...r, out: !says ? "the board's log says why" : first.endsWith(":") ? `${first} the board's log has the rest` : `${first} (the board's log has the rest)` };
+};
+/** Why no action can be applied to the project (T932), or "": a name stateFor refuses, or a state file an action writes
+ *  after its others that is a link leading outside, so it would stop with half of it done. Changes nothing. */
+function stateRefusal(root) {
+  const bad = badNameSaid(root);
+  if (bad) return `${bad}. Nothing was done`;
+  const p = projectPaths(root), state = stateFor(p.name);
+  try { for (const f of ["bell-cleared.json", "parked-answers.json", "pm-restart.json", "release-prep.json", "mac-runs.json", ...(registered(p) ? [] : ["bell.jsonl"])]) stateFile(state, f); }
+  catch (e) { return `${pageWords(e, "the board can't use its state folder")}, so nothing was done. Put that right, then try again`; }
+  return "";
 }
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const AGY_EFFORTS = ["low", "medium", "high", "xhigh"];
@@ -296,7 +337,7 @@ function fromRule(p, a, text) {
   try {
     const passage = passageAt(p, { doc, rule });
     return { text: `${text}\n\n${passageText(passage)}`, passage: { passage } };
-  } catch (e) { return { error: e.message }; }
+  } catch (e) { return { error: pageWords(e, "the board couldn't read the rule's document") }; }
 }
 
 /* ---------------- a task made from a rule, sorted (T873) ---------------- */
@@ -704,15 +745,17 @@ export function readViewed(name) {
 /** Whether `item` (a queue item) is viewed as it is now. */
 export const isViewed = (viewed, item) => viewed.get(item?.id) === itemStamp(item);
 /** Drops the viewed items no longer on `queue` (read by state.mjs forYou each poll), so an item that leaves and comes
- *  back word for word is unviewed again. Writes only when one is dropped; returns the kept map. */
+ *  back word for word is unviewed again. Writes only when one is dropped; returns the kept map, written or not (T932: a
+ *  file that can't be written doesn't stop the poll). */
 export function pruneViewed(p, queue) {
   const had = readViewed(p.name);
   if (!had.size) return had;
   const on = new Set(["decide", "look", "run"].flatMap(k => (Array.isArray(queue?.[k]) ? queue[k] : [])).map(x => x?.id));
   const kept = new Map([...had].filter(([id]) => on.has(id)));
-  if (kept.size < had.size) writeJson(viewedFile(p.name), { items: [...kept].map(([id, stamp]) => ({ id, stamp })) });
+  if (kept.size < had.size) try { saveViewed(p, kept); } catch {}
   return kept;
 }
+const saveViewed = (p, items) => writeState(stateFor(p.name), "viewed.json", { items: [...items].map(([id, stamp]) => ({ id, stamp })) });
 /** Marks Your work items viewed (the board's "viewed" action), stamped as the queue has them now. Kept only while the
  *  same item is on the queue, so the file holds the open items and never grows; an id that isn't on it is left out.
  *  Returns "" or why not. */
@@ -723,8 +766,7 @@ export function markViewed(p, ids) {
   const had = readViewed(p.name), next = new Map([...had].filter(([id, st]) => open.get(id) === st));
   for (const id of ids) if (open.has(id)) next.set(id, open.get(id));
   if (next.size === had.size && [...next].every(([id, st]) => had.get(id) === st)) return "";
-  fs.mkdirSync(stateFor(p.name), { recursive: true });
-  writeJson(viewedFile(p.name), { items: [...next].map(([id, stamp]) => ({ id, stamp })) });
+  try { saveViewed(p, next); } catch (e) { return `can't save it: ${pageWords(e, "the board can't write in its state folder")}`; }
   return "";
 }
 
@@ -1232,7 +1274,7 @@ function ideaChange(p, id, reviewed) {
   writeJson(p.queue, { ...q, look: again(q.look, v.decide ? v.look : alone), decide: again(q.decide, v.decide) });
   // a new answer to them rings again
   const quiet = readJson(`${state}/bell-cleared.json`, []);
-  writeJson(`${state}/bell-cleared.json`, (Array.isArray(quiet) ? quiet : []).filter(x => x !== v.look.id && x !== v.decide?.id));
+  writeState(state, "bell-cleared.json", (Array.isArray(quiet) ? quiet : []).filter(x => x !== v.look.id && x !== v.decide?.id));
   // each card before the first one that came after it, as Queued was at the press
   const queued = list(p.next);
   for (const c of [...back].reverse()) {
@@ -1277,9 +1319,11 @@ const onReport = (root, p, a, designer) => feedbackAct(root, p, a, {
  *  the three: it's here so that its check for a verdict and its write over one are in the hold a verdict is given in. */
 const QUEUE_KINDS = new Set(["brainstorm-close", "todo", "task", "drop", "start", "queue", "edit", "unqueue", "nudge", "category", "move", "idea-park", "idea-option", "idea-pickup", "question-idea", "idea-model"]);
 
-/** Applies one action (applyOne) and returns its refusal, or "" when done; a queue held too long is one, with nothing
- *  written. */
+/** Applies one action (applyOne) and returns its refusal, or "" when done; a queue held too long is one, and a state folder
+ *  that can't be used (stateRefusal), with nothing written. */
 export function apply(root, a, how = {}) {
+  const no = stateRefusal(root);
+  if (no) return no;
   const run = () => applyOne(root, a, how);
   try { return QUEUE_KINDS.has(a?.kind) ? withQueueLock(projectPaths(root).data, run) : run(); }
   catch (e) { if (e instanceof QueueBusy) return e.message; throw e; }
@@ -1294,6 +1338,8 @@ export const pressesFile = (name) => stateFor(name) + "/presses.json";
 const PRESSES_KEPT = 200, MOST_REFUSAL = 500, UNSURE_MS = 60_000, PRESS_ID = /^[\w-]{8,64}$/;
 const CUT_OFF = "The board stopped while it was taking this, so it may have gone through: check the board before you send it again";
 const NOT_SURE = "The board couldn't read which presses it has taken, so it did nothing with this one: check the board, and send it again in a minute if it isn't there";
+/** pageWords' `said` for an action that threw: some of it may be done. */
+export const WENT_WRONG = "the board couldn't finish it";
 const ANOTHER = "This was sent with another press's ID, so nothing was done: send it again";
 /** The presses file; no presses when there is none yet. Throws for one that can't be read or isn't a list of presses. */
 function readPresses(name) {
@@ -1306,17 +1352,22 @@ function readPresses(name) {
 
 /** How the press `a` with this ID came out when it was applied: its refusal, "" when done; null for one never seen (or no
  *  ID). An ID seen with another action is refused. So is a press when the kept ones can't be read, and for UNSURE_MS
- *  after, since it may be one of them: that file is copied aside and a new one started. */
+ *  after, since it may be one of them: that file is copied aside and a new one started. A project whose name stateFor
+ *  refuses keeps none, and every press on it is refused (T932). */
 export function pressedBefore(root, id, a) {
   if (!PRESS_ID.test(id ?? "")) return null;
-  const { name } = projectPaths(root);
+  const { name } = projectPaths(root), bad = badNameSaid(root, name);
+  if (bad) return `${bad}. Nothing was done`;
   let kept;
   try { kept = readPresses(name); }
   catch (e) {
-    console.error(`board: the kept presses can't be read (${e.code ?? "not the board's JSON"}): copied to presses.json.unreadable, and presses are refused for a minute`);
-    try { fs.copyFileSync(pressesFile(name), pressesFile(name) + ".unreadable"); } catch {}
-    // when this fails the old file stays, and each press is refused until it can be read or replaced
-    try { writeJson(pressesFile(name), { presses: [], unsure: new Date().toISOString() }); } catch {}
+    const why = `board: the kept presses can't be read (${e.code ?? "not the board's JSON"})`;
+    // when either fails the old file stays, and each press is refused until it can be read or replaced
+    try {
+      copyState(stateFor(name), "presses.json", "presses.json.unreadable");
+      writeState(stateFor(name), "presses.json", { presses: [], unsure: new Date().toISOString() });
+      console.error(`${why}: copied to presses.json.unreadable, and presses are refused for a minute`);
+    } catch (no) { console.error(`${why}, nor set aside, so every press is refused: ${no.message}`); }
     return NOT_SURE;
   }
   const seen = kept.presses.find(x => x.id === id);
@@ -1329,13 +1380,16 @@ export function pressedBefore(root, id, a) {
  *  one that isn't an ID, it only applies it. What `apply` throws comes back as a refusal. A press whose ID can't be kept
  *  isn't applied: sent again, it would be twice. */
 export function applyOnce(root, a, how, id) {
-  const go = () => { try { return apply(root, a, how); } catch (e) { return `bad action: ${e.message}`; } };
+  const go = () => { try { return apply(root, a, how); } catch (e) { return `bad action: ${pageWords(e, WENT_WRONG)}`; } };
   if (!PRESS_ID.test(id ?? "")) return go();
   const before = pressedBefore(root, id, a);
   if (before !== null) return before;
   const { name } = projectPaths(root), of = itemStamp(a);
-  const keep = (more) => writeJson(pressesFile(name), { presses: [...readPresses(name).presses.filter(x => x.id !== id), { id, of, at: new Date().toISOString(), ...more }].slice(-PRESSES_KEPT) });
-  try { keep({}); } catch (e) { return `The board couldn't save in its state folder (${e.code ?? "error"}), so nothing was done`; }
+  const keep = (more) => writeState(stateFor(name), "presses.json", { presses: [...readPresses(name).presses.filter(x => x.id !== id), { id, of, at: new Date().toISOString(), ...more }].slice(-PRESSES_KEPT) });
+  try { keep({}); } catch (e) {
+    console.error(`board: a press wasn't kept, so it wasn't applied: ${e.message}`);
+    return `The board couldn't save in its state folder (${e.code ?? "refused: its log says why"}), so nothing was done`;
+  }
   const error = go();
   // not kept: sent again, it is told to check the board (CUT_OFF)
   try { keep({ error: String(error || "").slice(0, MOST_REFUSAL) }); } catch (e) { console.error(`board: how a press came out wasn't kept: ${e.code ?? "error"}`); }
@@ -1535,14 +1589,14 @@ function applyOne(root, a, { designer = false, live = designer } = {}) {
           return `${a.version} changed since you opened it (${now.lines.length} lines now, ${a.lines.length} shown): look again, then Release`;
       }
       let g;
-      try { g = goPlan(lines, tags, plan, String(a.version ?? ""), p.project, undefined, log); } catch (e) { return e.message; }
+      try { g = goPlan(lines, tags, plan, String(a.version ?? ""), p.project, undefined, log); } catch (e) { return pageWords(e, "the board couldn't plan this release"); }
       if (g.again) return "";
       // T511 r1: no tag until a Mac run passed at the commit being tagged. None yet starts one (or joins the one going),
       // and the PM is told to wait: the check-in rings the tag command when it passes. A run that can't start refuses
       // the go, with nothing written
       const v = g.plan.find(x => x.version === g.version);
       let m;
-      try { m = macCheck({ p, v, lines, log, state: stateFor(p.name), join: true }); } catch (e) { return e instanceof Error ? e.message : String(e); }
+      try { m = macCheck({ p, v, lines, log, state: stateFor(p.name), join: true }); } catch (e) { return pageWords(e, "the board couldn't check this release's Mac run"); }
       const command = m.mac ? "" : cutRun(v, lines, p.project, log, undefined, m.sha ?? undefined).commands[0];
       writeJson(planFile(p), g.plan);
       withAnswerLock(p.queue, () => {
@@ -1564,7 +1618,7 @@ function applyOne(root, a, { designer = false, live = designer } = {}) {
       // for it) until the designer releases it from Releases. No bell: nothing for the PM to do
       const git = gitFor(p.project), lines = completedFor(p, git, readJson(p.ids, {}).done ?? {}).lines;
       let h;
-      try { h = holdPlan(lines, git.tags(), readPlan(planFile(p)), String(a.version ?? "")); } catch (e) { return e.message; }
+      try { h = holdPlan(lines, git.tags(), readPlan(planFile(p)), String(a.version ?? "")); } catch (e) { return pageWords(e, "the board couldn't hold this release open"); }
       if (h.again) return "";
       writeJson(planFile(p), h.plan);
       withAnswerLock(p.queue, () => {
@@ -1739,10 +1793,10 @@ function applyOne(root, a, { designer = false, live = designer } = {}) {
       const text = String(a.text ?? "").trim();
       const long = tooLong("This note", text, MAX_MESSAGE);
       if (long) return long;
-      return sendNote(p, String(a.id ?? ""), text, { ...(typeof a.scope === "boolean" ? { scope: a.scope } : {}), ring: (line) => bell(p, line) });
+      return sendNote(p, String(a.id ?? ""), text, { ...(typeof a.scope === "boolean" ? { scope: a.scope } : {}), ring: (line) => bell(p, line), reply: replyFor(p) });
     }
-    case "card-wake": return wakeNotes(p, String(a.id ?? ""));
-    case "card-stop": return stopMember(p, String(a.id ?? ""), typeof a.words === "string" ? a.words : "");
+    case "card-wake": return wakeNotes(p, String(a.id ?? ""), { reply: replyFor(p) });
+    case "card-stop": return stopMember(p, String(a.id ?? ""), typeof a.words === "string" ? a.words : "", { reply: replyFor(p) });
     case "question-done": return questionDone(p, String(a.id ?? ""));
     // an Ask answer opened (T406 step 3): it leaves Your work and folds to a line; no bell
     case "question-read": return questionRead(p, String(a.id ?? ""));

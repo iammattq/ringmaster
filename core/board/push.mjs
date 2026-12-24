@@ -2,10 +2,9 @@
 // the browser's own push service takes it). The server's VAPID keys are made once, into the machine's state
 // (<state root>/.push/vapid.json, never in a repo); the board's pages subscribe through /api/push/subscribe and those
 // subscriptions are kept beside the keys. A subscription the push service says is gone (404, 410) is dropped.
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readJson, writeJson } from "../queue-lib.mjs";
+import { readJson, writeState } from "../queue-lib.mjs";
 import { SILENCES } from "./notify.mjs";
 
 /** The machine's push folder: one for the whole board, whichever project a page shows. */
@@ -15,8 +14,8 @@ export const MAX_SUBS = 20;
 
 const keysFile = (dir) => dir + "/vapid.json";
 const subsFile = (dir) => dir + "/subscriptions.json";
-// the keys are a secret: the folder and the files are the user's alone
-const save = (file, v) => { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); writeJson(file, v); fs.chmodSync(file, 0o600); };
+// the keys are a secret: the folder and the files are the user's alone, and never written through a link (T932)
+const save = (file, v) => writeState(path.dirname(file), path.basename(file), v, { mode: 0o600, dirMode: 0o700 });
 
 /** The server's VAPID keys ({ publicKey, privateKey }, base64url): read, or made once with `generate`. */
 export function vapidKeys(dir, generate) {
@@ -39,18 +38,25 @@ function valid(s) {
   try { return new URL(s.endpoint).protocol === "https:" && s.endpoint.length <= 2000 && b64(s.keys?.p256dh) && b64(s.keys?.auth); } catch { return false; }
 }
 
+/** What a page is told when the subscriptions can't be written. The reason, which names folders, goes to the log alone. */
+function notSaved(what, e) { console.error(`board: a push subscription wasn't ${what}: ${e.message}`); return `the board couldn't save that (${e.code ?? "refused"}): its log says why`; }
+
 /** Keeps a subscription (one per endpoint). Returns "" or why not. */
 export function subscribe(dir, sub) {
   if (!valid(sub)) return "not a push subscription";
   const s = { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, at: new Date().toISOString() };
-  save(subsFile(dir), [...subscriptions(dir).filter(x => x.endpoint !== s.endpoint), s].slice(-MAX_SUBS));
+  try { save(subsFile(dir), [...subscriptions(dir).filter(x => x.endpoint !== s.endpoint), s].slice(-MAX_SUBS)); }
+  catch (e) { return notSaved("kept", e); }
   return "";
 }
 
-/** Drops the subscription at `endpoint` (when there is one). */
+/** Drops the subscription at `endpoint` (when there is one). Returns "" or why not. Never throws: nothing around it in the server catches. */
 export function unsubscribe(dir, endpoint) {
   const l = subscriptions(dir);
-  if (l.some(x => x.endpoint === endpoint)) save(subsFile(dir), l.filter(x => x.endpoint !== endpoint));
+  if (!l.some(x => x.endpoint === endpoint)) return "";
+  try { save(subsFile(dir), l.filter(x => x.endpoint !== endpoint)); }
+  catch (e) { return notSaved("dropped", e); }
+  return "";
 }
 
 /** The VAPID subject: the board's tailnet address (Apple's push service refuses a localhost one), else a placeholder. */

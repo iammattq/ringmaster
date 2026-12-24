@@ -55,7 +55,7 @@ const merges = () => spawnSync("node", ["--input-type=module", "-e", `const { ch
 /** Round 1 finds the point at line 20 and the designer dismisses it; a commit follows. */
 function dismissed() {
   round([at(20)]);
-  const r = verdict("disputed", "--rec", "dismiss", "Real but minor.");
+  const r = verdict("disputed", "--rec", "fix", "Real but minor.");
   expect(r.status, r.stderr).toBe(0);
   put("decisions-answers.json", { [questions()[0].id]: "Dismiss the finding" });
   fix(20);
@@ -194,7 +194,7 @@ describe("a finding that was no repeat, reopened by a later round", () => {
 
   it("holds the merge at a head whose dispute the designer dismissed before, and names the way out", () => {
     round([at(20)]);
-    ok(verdict("disputed", "--rec", "dismiss", "Real but minor."));
+    ok(verdict("disputed", "--rec", "fix", "Real but minor."));
     answered(questions()[0].id, "Dismiss the finding");
     expect(merges()).toBe("ok");
     first = mark();

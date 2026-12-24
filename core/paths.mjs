@@ -130,6 +130,22 @@ export function stateFor(name) {
   if (typeof name !== "string" || !name.trim() || name === "." || name === ".." || /[/\\\0]/.test(name)) throw new Error(`not a project name for a state folder: ${JSON.stringify(name)}`);
   return name === NAME ? STATE : `${stateRoot()}/${name}`;
 }
+/** Why the project at `root` can't be worked with under its name, for the designer, or "" (T932): `name` is its config's
+ *  (projectPaths), and stateFor refuses it. */
+export function badName(root, name = projectPaths(root).name) {
+  try { stateFor(name); return ""; } catch { return `${JSON.stringify(name)} can't be the name of the project at ${root}: a name is one folder's, with no slash. Give it another "name" in its .ringmaster/config.json`; }
+}
+const told = new Set();
+/** Whether the registered project { name, root } has a name to work with; one that hasn't is said once (stderr) and is for
+ *  the caller to skip, so it stops none of the others (T932). */
+export function wellNamed({ name, root }) {
+  const why = badName(root, name);
+  if (why && !told.has(root)) { told.add(root); console.error(`ringmaster: skipped a project: ${why}`); }
+  return !why;
+}
+/** The project folders `roots` without the badly named (wellNamed). Not for the checks that guard private names or rules:
+ *  they read the whole registry (private-check.mjs, pre-push.mjs, rule-guard.mjs). */
+export const namedRoots = (roots) => roots.filter(root => wellNamed({ name: projectPaths(root).name, root }));
 export const MACHINE_FILE = process.env.RINGMASTER_CONFIG || os.homedir() + "/.config/ringmaster/config.json";
 /** The machine's settings: { designer, terminal, workspace, source, projects }. */
 export const MACHINE = readJson(MACHINE_FILE, {});

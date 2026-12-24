@@ -23,7 +23,7 @@
 //   node core/flaky.mjs --dry-run   every registered project: what it would raise now, writing nothing
 import fs from "node:fs";
 import path from "node:path";
-import { MACHINE, projectPaths, stateFor } from "./paths.mjs";
+import { MACHINE, namedRoots, projectPaths, stateFor } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 
 export const DAYS = 7;
@@ -265,10 +265,10 @@ function takeLock(file) {
   return false;
 }
 
-/** The dry run's table over `projects` (roots): one row per project. */
+/** The dry run's table over `projects` (roots): one row per project, the badly named left out (namedRoots). */
 export async function dryRun(projects = MACHINE.projects ?? [], now = Date.now()) {
   const rows = [];
-  for (const root of projects) {
+  for (const root of namedRoots(projects)) {
     if (!fs.existsSync(root)) { rows.push({ name: path.basename(root), missing: true }); continue; }
     const r = await run(root, { dry: true, now });
     const fails = r.trees.flatMap((t) => t.fails);

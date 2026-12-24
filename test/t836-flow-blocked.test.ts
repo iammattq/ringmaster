@@ -140,6 +140,7 @@ it('an opened card says why it stopped, unless its member\'s own box does', () =
 });
 
 it('its chip and car are red and name the reason, its label is its time alone; a healthy one beside it is not red', async () => {
+  vi.useFakeTimers({ now, toFake: ['Date'] });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   Object.assign(SVGElement.prototype, { getTotalLength: () => 100, getPointAtLength: (x: number) => ({ x, y: 0 }) });
   const state = board([{ stage: 'building', wait: { kind: 'blocked', text: 'the PC is down', at: ago(12) } }, { stage: 'building' }, { stage: 'checks', checks: 'failed', fact: { at: ago(9) } }]);
@@ -157,6 +158,7 @@ it('its chip and car are red and name the reason, its label is its time alone; a
   const words = (id: string) => chip(id).parentElement!.querySelector('.member > text')?.textContent;
   expect(['T1', 'T2', 'T3'].map(words)).toEqual(['12m', '5m', '9m']);
   await act(async () => root.unmount());
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 

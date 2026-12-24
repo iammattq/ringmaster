@@ -28,8 +28,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { memberLimits } from "../transcript.mjs";
 import { ownerOf } from "../load.mjs";
-import { CLAUDE_TMP, TMP, stateFor } from "../paths.mjs";
-import { readJson, writeJson } from "../queue-lib.mjs";
+import { CLAUDE_TMP, TMP, stateFor, wellNamed } from "../paths.mjs";
+import { readJson, stateFile, writeState, writeStateText } from "../queue-lib.mjs";
 import { HANDOVER, PRICES_AT, briefId, briefPathId, replyCost, transcriptDir, userText } from "../stats.mjs";
 import { agyBrain, claudeDir, codexEvent, timeOf, codexRoots, jsonlFiles, localDate, machine, readLines, usageDaysDir } from "./usage-collect.mjs";
 
@@ -90,10 +90,10 @@ export function geminiReply(line, fallbackMs) {
 
 // ---------------------------------------------------------------- owners
 
-/** The registry's recorded sessions, every project's: session id → { project, member, task, agent }. */
+/** The registry's recorded sessions, every well-named project's (wellNamed): session id → { project, member, task, agent }. */
 export function registrySessions(projects, stateOf = stateFor) {
   const out = new Map();
-  for (const p of projects) {
+  for (const p of projects.filter(wellNamed)) {
     const history = readJson(path.join(stateOf(p.name), "sessions.json"), {})?.history ?? {};
     for (const [member, list] of Object.entries(history)) {
       if (Array.isArray(list)) for (const h of list) if (h?.session) out.set(String(h.session), { project: p.name, member, task: h.task ?? null, agent: h.agent ?? "claude" });
@@ -152,6 +152,7 @@ const mergeCount = (into, c) => {
   for (const [b, k] of Object.entries(c.ctx)) into.ctx[b] = (into.ctx[b] ?? 0) + k;
 };
 const MODEL_NONE = ""; // a reply with no model is keyed under this in `counts`; its row's model is null
+const DAY = /^\d{4}-\d\d-\d\d$/; // a day's key, before a path is made from it (T945)
 const sorted = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => Number(a[0]) - Number(b[0])));
 
 /**
@@ -159,7 +160,10 @@ const sorted = (o) => Object.fromEntries(Object.entries(o).sort((a, b) => Number
  * last scan (this process's, or one before it: the cursor is read from `dir`/cursor.json). `projects` is the registered
  * projects ([{ name, root }], or a function giving them at each scan); `stateOf(name)` the project's state folder, where
  * its registry (sessions.json) is. A file that can't be read, and a day file that can't be parsed, are logged and left
- * alone: the file is read again next scan, the day file never overwritten.
+ * alone: the file is read again next scan, the day file never overwritten. A day file that is a link leading outside `dir`
+ * isn't looked for, read or written (T932, T945). The rows of a day that wasn't written wait in the cursor (`owed`) for the
+ * next scan; those of a day in the cursor that isn't a date are logged and dropped. When `dir` itself or the cursor is such
+ * a link, the scan throws before it reads or writes anything.
  */
 export function rowsScanner({ projects = [], m = machine(), dir = usageDaysDir(), stateOf = stateFor, tmp = TMP, claudeTmp = CLAUDE_TMP, maxAgeDays = MAX_AGE_DAYS,
   log = (s) => console.error(s) } = {}) {
@@ -170,12 +174,13 @@ export function rowsScanner({ projects = [], m = machine(), dir = usageDaysDir()
     { agent: "gemini", roots: [agyBrain(m)], only: "transcript_full.jsonl" },
   ];
   const cursorFile = path.join(dir, "cursor.json");
-  let files = null, cursorText = "";
+  let files = null, owed = {}, cursorText = ""; // owed: day → [[row key, row | null]] not written yet
 
   const load = () => {
     if (files) return;
-    try { cursorText = fs.readFileSync(cursorFile, "utf8"); files = JSON.parse(cursorText)?.files ?? {}; } catch { files = {}; cursorText = ""; }
+    try { cursorText = fs.readFileSync(cursorFile, "utf8"); ({ files, owed } = JSON.parse(cursorText)); } catch { files = {}; owed = {}; cursorText = ""; }
     if (!files || typeof files !== "object") files = {};
+    owed = Object.fromEntries(Object.entries(owed ?? {}).filter(([day, l]) => DAY.test(day) && Array.isArray(l) && l.every(Array.isArray)));
   };
   const sessionKey = (f) => `${f.agent}\t${f.session}`;
   const ownerKey = (f) => JSON.stringify([f.project, f.member, f.card]);
@@ -256,8 +261,9 @@ export function rowsScanner({ projects = [], m = machine(), dir = usageDaysDir()
   return {
     /** One scan: { read: files read, wrote: day files written }. */
     async scan(now = Date.now()) {
+      stateFile(dir, "cursor.json");
       load();
-      const list = typeof projects === "function" ? projects() : projects;
+      const list = (typeof projects === "function" ? projects() : projects).filter(wellNamed);
       const reg = registrySessions(list, stateOf);
       const cutoff = now - maxAgeDays * DAY_MS;
       const touched = new Map(); // session key → Set(`${day}\t${model}`)
@@ -358,7 +364,7 @@ export function rowsScanner({ projects = [], m = machine(), dir = usageDaysDir()
         }
         for (const f of group) touch(f, allKeys(f));
       }
-      const byDay = new Map(); // day → Map(row key → row | null)
+      const byDay = new Map(Object.entries(owed).map(([day, l]) => [day, new Map(l)])); // day → Map(row key → row | null)
       for (const [sk, keys] of touched) {
         const [agent, session] = sk.split("\t");
         const owner = lead(byS, sk);
@@ -376,28 +382,29 @@ export function rowsScanner({ projects = [], m = machine(), dir = usageDaysDir()
         }
       }
       const today = localDate(now);
-      if (!byDay.has(today) && !fs.existsSync(path.join(dir, `${today}.json`))) byDay.set(today, new Map());
+      const there = (day) => { try { return fs.existsSync(stateFile(dir, `${day}.json`)); } catch { return false; } }; // refused: the loop says so
+      if (!byDay.has(today) && !there(today)) byDay.set(today, new Map());
       let wrote = 0;
+      owed = {};
       for (const [day, changes] of byDay) {
-        const file = path.join(dir, `${day}.json`);
-        let had = null;
+        if (!DAY.test(day)) { log(`board: usage daily rows: ${JSON.stringify(day)} in the cursor isn't a date; left out`); continue; }
+        const later = (why) => { log(`board: usage daily rows: ${why}`); owed[day] = [...changes]; };
+        let had = null, file;
+        try { file = stateFile(dir, `${day}.json`); } catch (e) { later(`${day} not written: ${e?.message ?? e}`); continue; }
         if (fs.existsSync(file)) {
           had = readJson(file, null);
-          if (!Array.isArray(had?.rows)) { log(`board: usage daily rows: ${file} can't be read; left as it is`); continue; }
+          if (!Array.isArray(had?.rows)) { later(`${file} can't be read; left as it is`); continue; }
         }
         const rows = new Map((had?.rows ?? []).map(r => [`${r.agent}\t${r.session}\t${r.model ?? MODEL_NONE}`, r]));
         for (const [k, row] of changes) { if (row) rows.set(k, row); else rows.delete(k); }
         const out = { v: V, rows: [...rows].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([, r]) => r) };
         if (had && JSON.stringify(had) === JSON.stringify(out)) continue;
-        writeJson(file, out);
+        try { writeState(dir, `${day}.json`, out); } catch (e) { later(`${day} not written: ${e?.message ?? e}`); continue; }
         wrote++;
       }
-      const text = JSON.stringify({ files });
+      const text = JSON.stringify(Object.keys(owed).length ? { files, owed } : { files });
       if (text !== cursorText) {
-        fs.mkdirSync(dir, { recursive: true });
-        const tmpFile = `${cursorFile}.${process.pid}.tmp`;
-        fs.writeFileSync(tmpFile, text);
-        fs.renameSync(tmpFile, cursorFile);
+        writeStateText(dir, "cursor.json", text);
         cursorText = text;
       }
       return { read: readCount, wrote };

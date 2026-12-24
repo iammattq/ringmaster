@@ -134,7 +134,7 @@ describe("2: one refusal names every point outside the change", () => {
     expect(words.err).not.toContain("doesn't name");
   });
   it("beside a dispute the designer hasn't ruled on, not after it", () => {
-    reviewed(finding(1, "`core/permission.mjs:10`") + "\n" + finding(2, "`core/tool-guard.mjs:7`"), "--rec", "dismiss");
+    reviewed(finding(1, "`core/permission.mjs:10`") + "\n" + finding(2, "`core/tool-guard.mjs:7`"), "--rec", "fix");
     const r = ask();
     expect(r.err).toContain("must dismiss the finding");
     expect(r.err).toContain("doesn't name core/tool-guard.mjs:7 (Finding 2)");

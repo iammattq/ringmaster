@@ -86,7 +86,7 @@ const watch = (p, ids) => p.evaluate(ids => {
       const chip = svg.querySelector(`.lane-chip [data-chip="${id}"], .train [data-chip="${id}"]`);
       if (!chip) continue;
       const b = chip.querySelector('rect').getBoundingClientRect(), at = new DOMPoint(b.x + b.width / 2, b.y + b.height / 2).matrixTransform(world);
-      cards[id] = { x: at.x, y: at.y, w: b.width * world.a, h: b.height * world.d, over: !!chip.parentElement.querySelector('[data-overdue]') };
+      cards[id] = { x: at.x, y: at.y, w: b.width * world.a, h: b.height * world.d, over: chip.closest('.lane-chip, .train').dataset.tone === 'late' };
     }
     window.__seen.push({ t, cards, caption: svg.querySelector('[data-station="4"] .caption').textContent });
     if (window.__watch) requestAnimationFrame(read);
@@ -96,7 +96,7 @@ const watch = (p, ids) => p.evaluate(ids => {
 const stop = p => p.evaluate(() => { window.__watch = false; return window.__seen; });
 
 /** Every chip only ever goes forward, a little at a time, and none is ever over another. */
-function glides(what, seen, phone, { pushed = [], still = [] } = {}) {
+function glides(what, seen, phone, { still = [] } = {}) {
   const ways = {};
   for (const id of Object.keys(seen[0].cards)) {
     const way = !phone && ['T785', 'T786'].includes(id) ? -1 : 1, at = seen.map(f => f.cards[id][phone ? 'y' : 'x'] * way);
@@ -104,7 +104,7 @@ function glides(what, seen, phone, { pushed = [], still = [] } = {}) {
     for (let k = 1; k < at.length; k++) { back = Math.max(back, at[k - 1] - at[k]); step = Math.max(step, at[k] - at[k - 1]); }
     ways[id] = +(at.at(-1) - at[0]).toFixed(1);
     assert.ok(back < .2, `${what}: ${id} goes back ${back}`);
-    if (!pushed.includes(id)) assert.ok(step < 4 * RATE / 10, `${what}: ${id} jumps ${step}`);
+    assert.ok(step < 4 * RATE / 10, `${what}: ${id} jumps ${step}`);
     if (still.includes(id)) assert.ok(ways[id] < .2, `${what}: ${id} waits at the start, but went ${ways[id]}`);
   }
   for (const f of seen) {
@@ -143,16 +143,16 @@ async function minute(width) {
   for (let k = 0; k <= 6; k++) {
     await p.waitForTimeout(Math.max(0, t0 + k * every - Date.now()));
     if (!check) shots.push(await p.screenshot({ clip }));
-    // the server says T779 finished three steps of four: further on than its time
+    // the server says T779 finished three steps of four: it doesn't move for it (T942)
     if (k === 2) await push('T779', { stage: 'building', who: 'eng1', step: 3, steps: 4 });
   }
   if (!before) {
-    const seen = await stop(p), ways = glides(`minute-${width}`, seen, phone, { pushed: ['T779'], still: ['T786'] });
+    const seen = await stop(p), ways = glides(`minute-${width}`, seen, phone, { still: ['T786'] });
     for (const id of IDS.slice(0, -1)) assert.ok(ways[id] > 3, `minute-${width}: ${id} went only ${ways[id]}`);
     assert.match(seen[0].caption, /^Running · about [78] min left · 2 queued$/);
     assert.match(seen.at(-1).caption, /^Running · [123] min over · 2 queued$/);
     const over = IDS.filter(id => seen.at(-1).cards[id].over);
-    assert.deepEqual(over, ['T781', 'T784'], `minute-${width}: overdue`);
+    assert.deepEqual(over, ['T780', 'T781', 'T783', 'T784', 'T785'], `minute-${width}: overdue`);
     assert.ok(!seen[0].cards.T784.over);
   }
   await p.close();
@@ -165,7 +165,7 @@ async function minute(width) {
   await sheet.close();
 }
 
-/** PR checks up close, its card past one and a half times the usual. */
+/** PR checks up close, one of its cards past the usual time. */
 async function zoomed(width) {
   const state = sample([['building', 6, 'eng1', undefined, 'V'], ['review', 4, 'eng4', 'pm'], ['checks', 12, 'eng6'], ['checks', 2, 'eng5']]);
   const { p } = await open(state, width);

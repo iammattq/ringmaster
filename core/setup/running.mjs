@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { boardPort, boardVersion } from '../doctor.mjs';
 import { UNRUNG_MIN, unrungAnswers } from '../doorbell-check.mjs';
 import { agentsDir, label as agentLabel, status as agentStatus } from '../launchd.mjs';
-import { projectPaths, stateFor } from '../paths.mjs';
+import { badName, projectPaths, stateFor } from '../paths.mjs';
 import { localIso } from '../queue-lib.mjs';
 import { run } from './checks.mjs';
 
@@ -93,6 +93,8 @@ export function runningChecks(io = {}) {
     return {
       id: `doorbell:${name}`, label: `${name}'s doorbell`,
       async run() {
+        const bad = badName(root, name);
+        if (bad) return { state: 'fail', found: "its name can't be used", why: `${bad}. Until then the board, doctor and the usage rows skip it.`, steps: [] };
         const p = (io.paths ?? projectPaths)(root), state = (io.stateFor ?? stateFor)(name);
         const running = json(`${state}/doorbell.json`);
         if (!running) return { state: 'warn', found: 'no PM seen yet' };

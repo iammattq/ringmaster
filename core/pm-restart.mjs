@@ -16,11 +16,13 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { isMain, readJson, writeState } from "./queue-lib.mjs";
 import { HARNESS } from "./paths.mjs";
 import { proc } from "./proc.mjs";
 
 const file = (state) => `${state}/pm-restart.json`;
+/** Writes the restart's record; throws when it is a link leading outside (T932), before the PM is touched. */
+const save = (state, rec) => writeState(state, "pm-restart.json", rec);
 const RUNNING = new Set(["asked", "waiting", "handoff", "restarting", "ending", "opening"]);
 /** A running step not written again in this long is nobody's: no doorbell, an old one, or one reloaded mid-restart. */
 export const PICKUP_MS = 60_000;
@@ -48,7 +50,7 @@ export function restartRunning(r, now = Date.now()) {
 /** The press: a fresh record, `asked`. */
 export function askRestart(state, now = Date.now()) {
   const at = new Date(now).toISOString();
-  writeJson(file(state), { at, updated: at, step: "asked" });
+  save(state, { at, updated: at, step: "asked" });
 }
 
 /**
@@ -74,9 +76,8 @@ export const pmFile = (state) => `${state}/pm.json`;
 /** Records the PM's process: `pid` (ringmaster pm's shell, which execs claude or pm-agy in place), its start time and PATH,
  *  its harness ("claude" | "agy"), and its tmux session when it has one. */
 export function recordPm(state, pid, pathVar, p = proc, tmux = null, extra = {}) {
-  fs.mkdirSync(state, { recursive: true });
   const harness = extra?.harness || "claude";
-  writeJson(pmFile(state), {
+  writeState(state, "pm.json", {
     pid, start: p.start(pid), path: pathVar, harness,
     ...(extra?.model ? { model: extra.model } : {}),
     ...(tmux ? { tmux } : {}),
@@ -175,7 +176,7 @@ export async function forceRestart(o, w = realWorld) {
 /** Ends the newest forced restart as `stopped` with what went wrong (T172 review). */
 export function forceStopped(state, e, now = Date.now()) {
   const r = readRestart(state) ?? { at: new Date(now).toISOString(), forced: true };
-  writeJson(file(state), { ...r, step: "stopped", why: `The restart failed: ${e?.message ?? e}`, updated: new Date(now).toISOString() });
+  save(state, { ...r, step: "stopped", why: `The restart failed: ${e?.message ?? e}`, updated: new Date(now).toISOString() });
 }
 /** The fresh PM's systemd unit (where systemd-run is): `<project>-pm-<seconds>`, the project's name kept to what a unit name takes, so
  *  systemd-run never refuses it after the PM is already ended. */
@@ -186,7 +187,7 @@ async function steps(o, w, rec) {
     if (step) rec.step = step;
     if (why) rec.why = why;
     rec.updated = new Date(w.now()).toISOString();
-    writeJson(file(o.state), rec);
+    save(o.state, rec);
   };
   /** Looks every TICK_MS for up to `ms` until `f` holds, writing the record each time (its `updated`). */
   const until = async (ms, f) => {
@@ -222,7 +223,7 @@ export const healHandoffPrompt = (rel) => `Your doorbell isn't ringing the desig
  *  so from this moment the board's Restart PM is refused and no second restart starts. */
 export function healStarted(state, handoff, now = Date.now()) {
   const at = new Date(now).toISOString();
-  writeJson(file(state), { at, updated: at, step: handoff ? "handoff" : "ending", forced: true, by: "watchdog" });
+  save(state, { at, updated: at, step: handoff ? "handoff" : "ending", forced: true, by: "watchdog" });
 }
 
 /**
@@ -241,14 +242,14 @@ export async function healRestart(o, w) {
     if (!o.gone && o.tmux) {
       const at = new Date(w.now()).toISOString(), start = w.now(), before = w.mtime(o.handoff);
       const rec = { at, updated: at, step: "handoff", forced: true, by: "watchdog" };
-      writeJson(file(o.state), rec);
+      save(o.state, rec);
       if (!(await w.paste(o.tmux, healHandoffPrompt(o.handoffRel ?? "PM-HANDOFF.md")))) extra.handoff = "the prompt couldn't be sent to its window";
       else {
         const written = () => w.mtime(o.handoff) > Math.max(before, start - 1);
         while (!written() && w.now() - start < HEAL_HANDOFF_MS) {
           await w.sleep(TICK_MS);
           rec.updated = new Date(w.now()).toISOString();
-          writeJson(file(o.state), rec);
+          save(o.state, rec);
         }
         extra.handoff = written() ? "written" : `not written within ${HEAL_HANDOFF_MS / 60_000} min, so the restart went on without it`;
       }

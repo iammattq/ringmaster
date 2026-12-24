@@ -26,19 +26,69 @@ function leadsOut(at, folder) {
   try { return !realPath(at).startsWith(path.join(folder, path.sep)); } catch { return true; }
 }
 
-/** writeJson for the file `name` directly in a project's state folder `state` (stateFor), never through a link (T911):
- *  throws, with nothing written, when the folder is a link leading outside the one it is in, or the file a link leading
- *  outside the folder. The temporary file is always made new, so a link put in its place isn't followed either. */
-export function writeState(state, name, value) {
+/** Where the file `name` directly in a project's state folder `state` (stateFor) is really written: its path in the real
+ *  folder. Throws when the folder is a link leading outside the one it is in, or the file a link leading outside the
+ *  folder (T911), or `name` isn't one file's name. Changes nothing, so an action that writes one last can ask before it writes anything (T932). `top`:
+ *  `state` is the state root itself, which the user may keep elsewhere through a link. */
+export function stateFile(state, name, { top = false } = {}) {
+  if (!name || name === "." || name === ".." || name !== path.basename(name)) throw new Error(`not a state file's name: ${JSON.stringify(name)}`);
   const refuse = (at) => { throw new Error(`${at} is a link that leads outside the state folder`); };
-  fs.mkdirSync(path.dirname(state), { recursive: true });
-  if (leadsOut(state, realPath(path.dirname(state)))) refuse(state);
-  fs.mkdirSync(state, { recursive: true });
-  const folder = realPath(state), file = path.join(folder, name), tmp = `${file}.${process.pid}.tmp`;
+  /** `at`'s real path, or null when it isn't there yet. */
+  const real = (at) => { try { return realPath(at); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
+  const parent = top ? null : real(path.dirname(state));
+  if (parent && leadsOut(state, parent)) refuse(state);
+  const folder = real(state);
+  if (!folder) return path.join(state, name);
+  const file = path.join(folder, name);
   if (leadsOut(file, folder)) refuse(path.join(state, name));
+  return file;
+}
+
+/** stateFile, its folder made when missing (`dirMode`: its permissions then, and those of any folder made above it). */
+function stateFileMade(state, name, { top = false, dirMode } = {}) {
+  stateFile(state, name, { top });
+  if (!top) fs.mkdirSync(path.dirname(state), { recursive: true, mode: dirMode });
+  fs.mkdirSync(state, { recursive: true, mode: dirMode });
+  return stateFile(state, name, { top });
+}
+
+/** Writes `text` as the state file `name`, never through a link (stateFile's rules, T911): it throws with nothing
+ *  written. The temporary file is always made new, so a link put in its place isn't followed either. `mode`: the file's
+ *  permissions from the start (a secret's). */
+export function writeStateText(state, name, text, { mode, ...how } = {}) {
+  const file = stateFileMade(state, name, how), tmp = `${file}.${process.pid}.tmp`;
   fs.rmSync(tmp, { force: true });
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", { flag: "wx" });
+  fs.writeFileSync(tmp, text, { flag: "wx", mode });
   fs.renameSync(tmp, file);
+}
+/** writeJson for the state file `name`, by writeStateText. */
+export const writeState = (state, name, value, how) => writeStateText(state, name, JSON.stringify(value, null, 2) + "\n", how);
+
+/** The file stateFile's `at` leads to, through a link that stays in its folder: opened with O_NOFOLLOW, a link put there
+ *  since isn't followed. */
+function followed(at) {
+  let file = at;
+  try { file = realPath(at); } catch (e) { if (e.code !== "ENOENT") throw e; }
+  if (!file.startsWith(path.join(path.dirname(at), path.sep))) throw new Error(`${at} is a link that leads outside the state folder`);
+  return file;
+}
+
+/** Adds `text` at the end of the state file `name`, by stateFile's rules (T932). A link put there after the check isn't
+ *  followed. */
+export function appendState(state, name, text, how) {
+  const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = fs.constants;
+  fs.appendFileSync(followed(stateFileMade(state, name, how)), text, { flag: O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW });
+}
+
+/** Copies the state file `name` to `to` beside it, with its permissions, both by stateFile's rules (T932): an older copy is
+ *  replaced. */
+export function copyState(state, name, to) {
+  const from = fs.openSync(followed(stateFile(state, name)), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const file = stateFileMade(state, to);
+    fs.rmSync(file, { force: true });
+    fs.writeFileSync(file, fs.readFileSync(from), { flag: "wx", mode: fs.fstatSync(from).mode & 0o777 });
+  } finally { fs.closeSync(from); }
 }
 
 /** A file's text, or null when it is missing. */

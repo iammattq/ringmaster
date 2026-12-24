@@ -54,7 +54,7 @@ const merges = () => spawnSync("node", ["--input-type=module", "-e", `const { ch
 /** Round 1 finds the point at line 20 and the designer dismisses it; a commit follows. */
 function dismissed() {
   round([at(20)]);
-  const r = verdict("disputed", "--rec", "dismiss", "Real but minor.");
+  const r = verdict("disputed", "--rec", "fix", "Real but minor.");
   expect(r.status, r.stderr).toBe(0);
   put("decisions-answers.json", { [questions()[0].id]: "Dismiss the finding" });
   fix(20);
@@ -184,7 +184,7 @@ describe("the dispute question", () => {
 
   it("isn't asked again for a repeat: the PM is told to record clear, which then goes through", () => {
     round([at(60), "round 1, finding 1"]);
-    const r = verdict("disputed", "--rec", "dismiss", "Same point.");
+    const r = verdict("disputed", "--rec", "fix", "Same point.");
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("Finding 1 is round 1's finding 1");
     expect(questions()).toHaveLength(1);

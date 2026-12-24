@@ -205,7 +205,7 @@ describe("--verdict confirmed on a point called minor", () => {
 describe("ringmaster reviewed", () => {
   it("names the card's open safety dispute before its next step, until it is answered", () => {
     round(at(10));
-    expect(verdict("disputed", "--rec", "dismiss", "The reviewers disagree.").status).toBe(0);
+    expect(verdict("disputed", "--rec", "fix", "The reviewers disagree.").status).toBe(0);
     const id = questions()[0].id;
     put("decisions.json", { decide: [...questions(), { ...questions()[0], id: "D-T12securityabc" }], look: [] });
     const said = () => cmd("reviewed", ["t1-card", head()]).stdout;
