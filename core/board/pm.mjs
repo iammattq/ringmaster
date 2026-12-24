@@ -14,7 +14,8 @@
 //   one not yet live): state `down`, so its steps still show;
 // - cost (D303): the conversation so far, its transcript and its sub-agents', every reply once, priced by T40's
 //   replyCost (core/stats.mjs: by model, cache tokens and fast mode included). A model it can't price leaves the cost
-//   null, never a guess. Read incrementally: each file only from where the last pulse stopped.
+//   null, never a guess. Read incrementally: each file only from where the last pulse stopped; a lot at once (the first
+//   read after the board starts) in pieces in the background, the last cost standing meanwhile (T912).
 // Anything missing (no PM running, a file unreadable, a status it doesn't know) gives null: the header shows nothing
 // rather than a wrong number. Tokens alone may be null while the rest is known.
 import fs from "node:fs";
@@ -46,7 +47,8 @@ function tokens(file) {
 /** Each transcript's replies so far (message id -> { model, usage }), and how far it has been read. A reply's usage
  *  repeats on each of its content blocks' lines: the last one read is the final count. */
 const reads = new Map();
-function replies(file) {
+/** A file's replies, after reading on from where it had got to, `most` bytes at the most. */
+function replies(file, most = Infinity) {
   let size;
   try { size = fs.statSync(file).size; } catch { reads.delete(file); return null; }
   let r = reads.get(file);
@@ -55,29 +57,65 @@ function replies(file) {
     let buf;
     try {
       const fd = fs.openSync(file, "r");
-      buf = Buffer.alloc(size - r.offset);
-      fs.readSync(fd, buf, 0, buf.length, r.offset);
-      fs.closeSync(fd);
+      try {
+        buf = Buffer.alloc(Math.min(size - r.offset, most));
+        buf = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, r.offset));
+      } finally { fs.closeSync(fd); }
     } catch { return null; }
     const all = Buffer.concat([r.rest, buf]), end = all.lastIndexOf(0x0a);
-    // a line still being written waits for the next read
-    for (const line of all.subarray(0, end + 1).toString("utf8").split("\n")) {
-      if (!line.includes('"usage"')) continue;
+    // a line still being written waits for the next read; only the lines with a usage are decoded: most of a transcript
+    // is what tools answered (T912)
+    for (let at = 0, i; (i = all.indexOf('"usage"', at)) >= 0 && i < end;) {
+      const stop = all.indexOf(0x0a, i);
       try {
-        const j = JSON.parse(line), m = j.message;
+        const j = JSON.parse(all.toString("utf8", all.lastIndexOf(0x0a, i) + 1, stop)), m = j.message;
         if (j.type === "assistant" && m?.usage && m.model && m.model !== "<synthetic>") r.replies.set(m.id ?? j.uuid, { model: m.model, usage: m.usage });
       } catch {}
+      at = stop + 1;
     }
     r.rest = Buffer.from(all.subarray(end + 1));
-    r.offset = size;
+    r.offset += buf.length;
   }
   reads.set(file, r);
   return r.replies;
 }
+/** How much of a file is still to be read. */
+function unread(file) {
+  try { const { size } = fs.statSync(file), at = reads.get(file)?.offset ?? 0; return size < at ? size : size - at; } catch { return 0; }
+}
+
+/** More than this unread is read in the background, this much between two turns of the loop. */
+const PIECE = 1024 * 1024;
+const running = new Map(); // a conversation's main transcript -> its background read
+const costs = new Map(); // and its last cost
+/** Reads a conversation's transcripts to their ends, a piece at a time with the loop free in between, then its cost. */
+async function readOn(files) {
+  for (const f of files) {
+    for (let left = unread(f); left > 0;) {
+      await new Promise(go => setImmediate(go));
+      replies(f, PIECE);
+      const now = unread(f);
+      if (now >= left) break; // it can't be read, or grows as fast: the next read goes on from here
+      left = now;
+    }
+  }
+  return total(files);
+}
+/** Settles once the background reads now running are done. */
+export const costsRead = () => Promise.all(running.values());
 
 /** The $ cost of a conversation's transcripts (the main one first; sub-agents' after), or null when the main one can't be
- *  read or any reply's model has no price. */
+ *  read or any reply's model has no price. With a lot unread it is the last cost (null at first) until the rest is read:
+ *  the next pulse has the new one. */
 export function conversationCost(files) {
+  const main = files[0];
+  if (!running.has(main)) {
+    if (files.reduce((n, f) => n + unread(f), 0) <= PIECE) { const cost = total(files); costs.set(main, cost); return cost; }
+    running.set(main, readOn(files).then(cost => { costs.set(main, cost); }).catch(() => {}).then(() => { running.delete(main); }));
+  }
+  return costs.get(main) ?? null;
+}
+function total(files) {
   let cost = 0;
   for (const [i, f] of files.entries()) {
     const rs = replies(f);
@@ -156,9 +194,10 @@ export function pmSession(p) {
 /**
  * The PM's vitals for a project, or null when its PM isn't running or can't be read.
  * @param {{ pmName: string, name: string }} p a project's paths (paths.mjs, projectPaths)
+ * @param {{ usage?: boolean }} [o] usage false: without its tokens and cost, which take reading its transcripts
  * @returns {import("../types").PmVitals | null}
  */
-export function pmVitals(p) {
+export function pmVitals(p, { usage = true } = {}) {
   const s = pmSession(p), restart = readRestart(stateFor(p.name)), now = Date.now();
   if (!s) {
     if (!restart?.forced || !(restartRunning(restart, now) || now - Date.parse(restart.updated) < DOWN_MS)) return null;
@@ -172,7 +211,7 @@ export function pmVitals(p) {
       state, since,
       harness: s.harness,
       ...(s.model ? { model: s.model } : {}),
-      tokens: s.transcriptPath ? tokens(s.transcriptPath) : null,
+      tokens: usage && s.transcriptPath ? tokens(s.transcriptPath) : null,
       cost: null,
       compactions: compactionsOf(stateFor(p.name), s.sessionId),
       restart,
@@ -185,7 +224,7 @@ export function pmVitals(p) {
   if (!state || !(since > 0)) return null;
   const stuck = stuckOf(promptOf(s, file, waitingSince), restart, now);
   return {
-    state, since, harness: "claude", tokens: file ? tokens(file) : null, cost: file ? conversationCost(transcripts(file)) : null, compactions: compactionsOf(stateFor(p.name), s.sessionId), restart,
+    state, since, harness: "claude", tokens: usage && file ? tokens(file) : null, cost: usage && file ? conversationCost(transcripts(file)) : null, compactions: compactionsOf(stateFor(p.name), s.sessionId), restart,
     ...(stuck ? { stuck: { ...stuck, handoffAt: mtime(p.handoff) } } : {}),
   };
 }

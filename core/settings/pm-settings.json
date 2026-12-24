@@ -16,7 +16,7 @@
       { "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/session-context.mjs\"" }] }
     ],
     "PreToolUse": [
-      { "matcher": "Agent|SendMessage|Bash|Monitor|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit|AskUserQuestion", "hooks": [{ "type": "command", "command": "RINGMASTER_HOOK=1 node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\"" }] }
+      { "matcher": "Agent|SendMessage|Bash|Monitor|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit|Skill|AskUserQuestion", "hooks": [{ "type": "command", "command": "RINGMASTER_HOOK=1 node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/tool-guard.mjs\"" }] }
     ],
     "PermissionRequest": [
       { "matcher": ".*", "hooks": [{ "type": "command", "command": "node \"${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/permission.mjs\" --pm", "timeout": 660 }] }

@@ -43,9 +43,11 @@ export const checkFiles = (config = CONFIG) => (Array.isArray(config?.checkFiles
 export const DRYALL_LINE = "- This check can refuse work, so D-dryall applies: dry-run it on every project the board knows and report a table per project: briefs or commits checked, would refuse, false refusals.";
 
 /** The Touches entries that name a check file: a file, or a glob or folder inside one of the check paths, or a glob that
- *  covers a check file (`core/*.mjs`). A bare parent folder (`core/`) doesn't count. */
+ *  covers a check file (`core/*.mjs`). A bare parent folder (`core/`) doesn't count. Every Touches in the
+ *  brief counts here, one in a sentence too (T897): a second one can't hide a check file, and reading more only asks for
+ *  the dry run. */
 export function checkTouches(text, files = checkFiles()) {
-  return parseTouches(text).filter(t => files.some(c => matches(c, t.split("*")[0]) || matches(c, t) || (t.includes("*") && matches(t, c))));
+  return parseTouches(text, { every: true }).filter(t => files.some(c => matches(c, t.split("*")[0]) || matches(c, t) || (t.includes("*") && matches(t, c))));
 }
 
 /** A brief's `Done =` section: its line and what follows, up to the next field (Steps, Stop if:, Settled:, …). */

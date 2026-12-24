@@ -87,12 +87,15 @@ async function main() {
   if (cmd !== "launch") { console.error("usage: node core/stamps.mjs launch <json>"); return; }
   const o = JSON.parse(json ?? "");
   const { DATA } = await import("./paths.mjs");
-  // the codes as teamPick reads them (core/tiers.mjs): each task's own, else the branch's
-  const { readTask } = await import("./tiers.mjs");
+  // the codes as teamPick reads them (core/tiers.mjs): each task's own, else the branch's. A resume's task that names none
+  // keeps the cards of the branch's launch before it (T923): its brief may be gone from the branch, and the branch's name
+  // can hold another card, an S one that merges with no decide or look
+  const { assignedCodes, readTask } = await import("./tiers.mjs");
   const { branchCodes } = await import("./board/origins.mjs");
   const tasks = (o.tasks ?? []).filter(t => t && t !== "-");
-  const codes = tasks.flatMap(t => { const r = readTask(t); return r.codes.length ? r.codes : branchCodes(o.branch); });
+  const other = (o.resume && assignedCodes(o.branch)) || branchCodes(o.branch);
+  const codes = tasks.flatMap(t => { const r = readTask(t, o.branch); return r.codes.length ? r.codes : other; });
   const { append } = await import("./metrics-events.mjs");
-  append(DATA, launchEvent({ ...o, codes: codes.length ? codes : branchCodes(o.branch) }));
+  append(DATA, launchEvent({ ...o, codes: codes.length ? codes : other }));
 }
 if (isMain(import.meta.url)) main().catch(e => { try { console.error(`ringmaster team: warning: the launch wasn't stamped (${e?.message ?? e})`); } catch {} }).finally(() => { process.exitCode = 0; });

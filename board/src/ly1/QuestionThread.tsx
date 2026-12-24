@@ -11,7 +11,8 @@ import { Button, ChatInput, TextArea, TextInput } from '@levain/ui-react';
 import { ArrowDown, ArrowUp, ExternalLink } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { BoardConcept, BoardQuestion, BoardReview, IdeaEvent, OptionPick } from '../../../core/types';
-import { knowledgeUrl } from '../api';
+import { knowledgeUrl, project } from '../api';
+import { CARD_DELTA, type CardDelta } from '../connection';
 import { DialogBody } from '../dialog';
 import { Markdown } from '../markdown';
 import { settles } from '../../../core/board/options.mjs';
@@ -19,6 +20,7 @@ import { AnswerOptions, parseOptions, type ActKind, type MakeKind, type OptionAc
 import { lastOf } from '../apply.mjs';
 import { FromRule, passageOf, type Passage } from '../passage';
 import { day } from '../time';
+import { modelLabel } from './modelLabel';
 import { kindWord } from './pageTitle';
 import { ThinkingMark } from './ThinkingMark';
 import { fits, ImageField, Thumbs } from './TodoDialog';
@@ -28,6 +30,7 @@ import './shape/chat.css';
  *  any, the words streamed so far: T453). `label` names the left side when it isn't the PM (a card chat's "Host"). */
 export type Message = { key: string; from: 'you' | 'pm' | 'review' | 'concept' | 'event'; at: string; text: string; images?: string[]; waiting?: boolean; label?: string
   /** something that happened to an idea (T538), drawn by the thread's host (ThreadList's `line`), never as a bubble */ event?: IdeaEvent
+  /** a waiting turn the asker answers (T899): its question's id, the model on it, and what that was doing when the board was read */ turn?: { id: string; model: string; activity?: string }
   /** the question's Knowledge rule (T874) */ passage?: Passage
   /** a waiting turn whose answerer has asked the PM and waits on the reply (T444) */ asking?: boolean
   /** an answer's question (the thread's first, or the response it answers) */ of?: BoardQuestion
@@ -60,14 +63,22 @@ const reviewMessages = (q: BoardQuestion): Message[] => (q.reviews ?? []).map(r 
  *  was asked). */
 const conceptMessages = (q: BoardQuestion): Message[] => (q.concepts ?? []).map(c => ({ key: c.id, from: 'concept', at: c.draft?.at ?? c.at, text: c.draft?.text ?? '', concept: c, ...(c.writing ? { waiting: true } : {}) }));
 
+// New in Features and older brainstorms have no saved choice.
+export const ANSWERER = 'Opus';
+/** The model that answers a thread; with `turn`, the one that message was asked of (T900: an idea's model can be picked
+ *  as it goes, and a turn asked before a pick keeps its own). */
+export const answererOf = (q?: BoardQuestion, turn?: BoardQuestion) =>
+  turn?.model ? modelLabel({ model: turn.model }) : q?.featurePick ? modelLabel(q.featurePick) : q && !q.brainstorm ? 'Sonnet' : ANSWERER;
+
 /** The thread, oldest first: the question, its answer (or the wait for it), then each response and its answer. */
 /** The options picked on answer `id` to make a card (T646), as a message's field. */
 const picksOn = (q: BoardQuestion, id: string) => { const picks = q.picks?.filter(p => p.on === id); return picks?.length ? { picks } : {}; };
 
 export function messagesOf(q: BoardQuestion): Message[] {
+  const answering = [q, ...(q.thread ?? [])].find(t => !t.answer)?.id; // turns are answered in order: the PM is asked for this one
   const turns = [q, ...(q.thread ?? [])].flatMap((t): Message[] => [
     { key: t.id, from: 'you', at: t.at, text: t.text, ...(t.images?.length ? { images: t.images } : {}), ...(passageOf(t) ? { passage: passageOf(t) } : {}) },
-    t.answer ? { key: t.id + '-answer', from: 'pm', at: t.answer.at, text: t.answer.text, of: t, ...picksOn(q, t.id) } : { key: t.id + '-waiting', from: 'pm', at: t.at, text: '', waiting: true },
+    t.answer ? { key: t.id + '-answer', from: 'pm', at: t.answer.at, text: t.answer.text, of: t, ...picksOn(q, t.id) } : { key: t.id + '-waiting', from: 'pm', at: t.at, text: '', waiting: true, ...(q.asking && t.id === answering ? { asking: true } : {}), turn: { id: t.id, model: answererOf(q, t), ...(t.activity ? { activity: t.activity } : {}) } },
   ]);
   // a review (T507) or a concept (T508) goes in before the first turn that came after it; a turn still waiting stays last
   return [...reviewMessages(q), ...conceptMessages(q)].reduce((l, r) => {
@@ -200,6 +211,42 @@ function ConceptLine({ m, save }: { m: Message; save?: SaveConcept }) {
 /** The waiting line: a role takes "the" (the PM, the Host); a model is named plainly ("Waiting for Opus…"). */
 export const waitingFor = (label = 'PM') => (/^(PM|Host)$/.test(label) ? `Waiting for the ${label}` : `Waiting for ${label}…`);
 
+/** What the model is doing (T899), as the waiting line says it: "Opus is reading core/asker.mjs", "Opus is writing…". */
+export const doingLine = (model: string, activity: string) => `${model} is ${activity}${/\s/.test(activity) ? '' : '…'}`;
+
+// What the socket last said each turn's model is doing, kept while no thread shows it: a chat closed and opened again
+// mid-turn has the newest line, not the board's state from before it. Two projects may each have a Q3.
+const hearing = (id: string) => `${project()} ${id}`;
+const heard = new Map<string, string>();
+if (typeof window !== 'undefined') window.addEventListener(CARD_DELTA, e => { const d = (e as CustomEvent<CardDelta>).detail; if (/^Q\d+$/.test(d?.id ?? '')) heard.set(hearing(d.id), d.text); });
+
+/** What the model is doing on `turn` now: the newer of the board's state and what the socket said since ("" for nothing). */
+function useActivity(turn?: Message['turn']) {
+  const id = turn?.id, known = turn?.activity ?? '', key = id ? hearing(id) : '', was = useRef({ key, known });
+  const [now, setNow] = useState(heard.get(key) ?? known);
+  useEffect(() => {
+    const same = was.current.key === key, news = same && was.current.known !== known;
+    was.current = { key, known };
+    if (news && key) heard.set(key, known);
+    if (news || !same) setNow(heard.get(key) ?? known);
+  }, [key, known]);
+  useEffect(() => {
+    if (!id) return;
+    const on = (e: Event) => { const d = (e as CustomEvent<CardDelta>).detail; if (d?.id === id) setNow(d.text); };
+    window.addEventListener(CARD_DELTA, on);
+    return () => window.removeEventListener(CARD_DELTA, on);
+  }, [id]);
+  return now;
+}
+
+/** A turn with no words yet: the thinking mark and one line, cut to the thread's width, saying what the model is doing
+ *  (T899), or who is waited for until its first event. */
+export function WaitingLine({ m }: { m: Message }) {
+  const doing = useActivity(m.turn);
+  const line = m.asking ? 'Asking the PM' : m.turn && doing ? doingLine(m.turn.model, doing) : waitingFor(m.label);
+  return <p className="type-body-sm m-0 truncate text-[var(--color-text-muted)]" title={doing && !m.asking ? line : undefined} data-waiting-line><ThinkingMark />{line}</p>;
+}
+
 /** Selectable text in a thread (T628): the phone's page turns selection off (Shape.tsx, so a hold on a button selects
  *  nothing); a message's words turn it back on, with iOS's copy menu. `TEXT_MD`: only the Markdown inside (an answer's
  *  option buttons stay unselectable). */
@@ -230,7 +277,7 @@ export function Bubble({ m, respond, makes, acts, saveConcept }: { m: Message; r
       </p>
       {/* a waiting turn shows the thinking mark until its first words arrive, then the words as they grow (T453) */}
       {m.waiting && !m.text
-        ? <p className="type-body-sm m-0 text-[var(--color-text-muted)]"><ThinkingMark />{m.asking ? 'Asking the PM' : waitingFor(m.label)}</p>
+        ? <WaitingLine m={m} />
         : <div data-streaming={m.waiting || undefined} className={TEXT_MD}><Answer text={m.text} respond={m.waiting ? undefined : respond} acts={acts} picks={m.picks} /></div>}
       {!m.waiting && makes?.(m)}
     </div>
@@ -552,16 +599,19 @@ export function sendResponse(text: string, respond: (text: string, images?: stri
  * and Enter sends nothing (T742); typing goes on, and no send is queued for when it lands. A pasted image is the box's
  * only while focus is in it (`data-paste-focused`), so another field on the page never takes it too.
  */
-export function ResponseInput({ id, boxRef, text, setText, placeholder, off, respond, setSending, kept }: {
+export function ResponseInput({ id, boxRef, text, setText, placeholder, off, holdSend, respond, setSending, kept, tools }: {
   id: string; boxRef?: RefObject<HTMLTextAreaElement | null>; text: string; setText: (t: string) => void; placeholder: string; off: boolean
+  /** nothing can be sent just now, though typing goes on (T900: a model's pick on its way) */ holdSend?: boolean
   respond: (text: string, images?: string[]) => Promise<boolean>; setSending: (on: boolean) => void
   /** the images kept with the words by the caller (T868: an idea's draft); without it they're the box's own. `stored`: the
    *  draft as it's kept now, for a send that fails after this box has gone: more may have been typed in another since */
   kept?: { images: string[]; setImages: (images: string[]) => void; stored: () => { text: string; images: string[] } }
+  /** beside Add image, and there while the box is off too (T900: an idea's model picker) */
+  tools?: ReactNode
 }) {
   const own = useState<string[]>([]);
   const images = kept ? kept.images : own[0], setImagesNow = kept ? kept.setImages : own[1];
-  const [busy, setBusy] = useState(false);
+  const [uploading, setBusy] = useState(false), busy = uploading || !!holdSend;
   const now = useRef(text), shown = useRef(images);
   now.current = text; shown.current = images;
   const gone = useRef(false);
@@ -570,6 +620,7 @@ export function ResponseInput({ id, boxRef, text, setText, placeholder, off, res
   const setImages = (f: (im: string[]) => string[]) => setImagesNow(f(latest().images));
   const chipsOnly = !text.trim() && images.length > 0;
   const send = () => { if (!off && !busy) sendResponse(text, respond, f => setText(f(latest().text)), setSending, { images, setImages }); };
+  const addImage = !off && <ImageField images={images} onImages={setImagesNow} onBusy={setBusy} holds="A response" />;
   return (
     <div className="flex flex-col gap-2xs" data-response-input data-paste-focused>
       <ChatInput ref={boxRef} id={id} aria-label="Response" submitLabel="Send" data-reply-box placeholder={placeholder}
@@ -577,7 +628,7 @@ export function ResponseInput({ id, boxRef, text, setText, placeholder, off, res
         onKeyDown={e => { if (chipsOnly && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
         error={fits(text) ? undefined : `This response is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
       {/* off (sending, waiting, writing): no Add image, as the new-chat box once sent; the chips live here, not in it */}
-      {!off && <ImageField images={images} onImages={setImagesNow} onBusy={setBusy} holds="A response" />}
+      {tools ? <div className="chat-under">{addImage}{tools}</div> : addImage}
       {chipsOnly && !off && <Button size="sm" variant="primary" className="self-end" disabled={busy} onClick={send} data-send-chips>Send</Button>}
     </div>
   );

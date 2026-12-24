@@ -58,7 +58,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONFIG, DATA, HARNESS, MACHINE, PROJECT, STATE, TASKS, harnessEnv, needProject } from "./paths.mjs";
+import { ANSWERS, CONFIG, DATA, HARNESS, MACHINE, PROJECT, STATE, TASKS, harnessEnv, needProject } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { handoffs } from "./board/progress.mjs";
 import { branchCodes } from "./board/origins.mjs";
@@ -69,6 +69,7 @@ import { append, refused } from "./metrics-events.mjs";
 import { failedFiles } from "./flaky.mjs";
 import { conceptDiff, notesDiff, saveAt } from "./knowledge.mjs";
 import { pcDown, runHeavy } from "./heavy.mjs";
+import { liveBase } from "./notices.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = "ringmaster pr open <branch> [--codes T1,T2] [--title '<words>'] | review <branch> <file> | close <branch> [--why '<words>'] | status [<branch>]";
@@ -953,8 +954,11 @@ export const STUCK_MIN = 30;
  *  go is given and the harness lands it.
  *  Not while the work is back with its member (T428; two false alarms on 2026-12-04): a branch whose card reads Building
  *  (`building`, sentBackBranches), or one sent back (`backAt`: the branch's latest send-back, ms) at or after its passed
- *  head was made (`headAt(sha)`: the commit's time in ms, or null when unknown). */
-export function stuckPrItems(prs, queue, now = Date.now(), { building = new Set(), backAt = {}, headAt = () => null, landing = new Set(), answered = [] } = {}) {
+ *  head was made (`headAt(sha)`: the commit's time in ms, or null when unknown).
+ *  Not for a card stacked on an unmerged one that waits on the designer (T917, D-rev067: 6 wait-only questions in a day):
+ *  its base (`stackedOn(branch)`, liveBase: "" once merged) has a decide or look on the queue with no answer yet
+ *  (`given`, the designer's answers by id). Only its direct base counts. */
+export function stuckPrItems(prs, queue, now = Date.now(), { building = new Set(), backAt = {}, headAt = () => null, landing = new Set(), answered = [], stackedOn = (b) => liveBase(b), given = readJson(ANSWERS, {}) ?? {}, known = prs } = {}) {
   const items = [...(Array.isArray(queue?.decide) ? queue.decide : []), ...(Array.isArray(queue?.look) ? queue.look : [])];
   const asks = items.map(i => JSON.stringify(i ?? {}));
   // the card-code fields of each item (D-prsbfollow): only id, title and for, never q/what text; an item with its own other branch is about another PR
@@ -975,6 +979,8 @@ export function stuckPrItems(prs, queue, now = Date.now(), { building = new Set(
     if (heldByAnswer(answered, branch, codes, since, c.head, headAt)) continue;
     const made = headAt(c.head);
     if (Number.isFinite(backAt[branch]) && Number.isFinite(made) && backAt[branch] >= made) continue;
+    const base = stackedOn(branch);
+    if (base && items.some(i => !String(given[i?.id] ?? "").trim() && asksAbout(i, base, known?.[base]?.codes ?? branchCodes(base)))) continue;
     const card = (Array.isArray(r.codes) && r.codes[0]) || branch;
     const mins = Math.floor((now - since) / 60_000);
     out.push({
@@ -990,6 +996,17 @@ export function stuckPrItems(prs, queue, now = Date.now(), { building = new Set(
     });
   }
   return out;
+}
+
+/** Whether a decide or look is about the card on `branch` (T917): its own `branch`, or with none, a card code of `codes` in
+ *  its id or `for`; its title counts only when those name no card, so "T899 waits for T873" (D-T899wait) isn't T873's. */
+function asksAbout(item, branch, codes) {
+  if (item?.branch) return item.branch === branch;
+  const mine = (Array.isArray(codes) ? codes : []).filter(c => /^[A-Za-z]+\d+[a-z]?$/i.test(c));
+  const names = (t, code) => new RegExp(`(?<![A-Za-z0-9])${code}(?!\\d)`, "i").test(t);
+  const own = `${item?.id ?? ""} ${item?.for ?? ""}`, letters = (c) => c.replace(/\d.*/, "");
+  if (mine.some(c => names(own, c))) return true;
+  return !mine.some(c => names(own, `${letters(c)}\\d+`)) && mine.some(c => names(String(item?.title ?? ""), c));
 }
 
 /** Whether the designer answered, since this head passed (`since`, ms), a decide or look about the branch without
@@ -1014,7 +1031,7 @@ export function heldByAnswer(answered, branch, codes, since, head = "", headAt =
 export function standingPrAlarms(alarms, prs, queue, now = Date.now(), opts = {}) {
   const mine = {};
   for (const a of Array.isArray(alarms) ? alarms : []) if (a?.branch && prs?.[a.branch]) mine[a.branch] = prs[a.branch];
-  return stuckPrItems(mine, queue, now, opts);
+  return stuckPrItems(mine, queue, now, { known: prs, ...opts }); // the base's record too, alarmed or not (T917)
 }
 
 /** The Stop guard's words for the standing alarms (T571), or "". */

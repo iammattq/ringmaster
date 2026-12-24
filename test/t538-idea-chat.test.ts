@@ -9,9 +9,9 @@ import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { draftKey } from "../core/board/reload.mjs";
 import { ShapeContext, type ShapeValue, type Started } from "../board/src/ly1/shape/context";
-import { ANSWERER, answererOf, chatLines, draftId, IdeaChat, landingTop, madeBy, paneMessages, restLine } from "../board/src/ly1/shape/IdeaChat";
+import { chatLines, draftId, IdeaChat, landingTop, madeBy, paneMessages, restLine } from "../board/src/ly1/shape/IdeaChat";
 import { apply } from "../board/src/apply.mjs";
-import { atNewest, follows, waitingFor, type Message } from "../board/src/ly1/QuestionThread";
+import { ANSWERER, answererOf, atNewest, follows, waitingFor, type Message } from "../board/src/ly1/QuestionThread";
 import { jobRows } from "../board/src/ly1/QuestionActions";
 import { TABS, tabOf } from "../board/src/ly1/AddMenu";
 import sample from "../board/e2e/fixture/ideas.json";
@@ -148,14 +148,14 @@ describe("the follow rule", () => {
 });
 
 describe("the composer", () => {
-  it("an Active idea: Respond… and nothing under it; This idea and … in the head (T868)", async () => {
+  it("an Active idea: Respond… and its model under it; New chat, This idea and … in the head (T868, T900)", async () => {
     await draw(value(chat, "Q925"));
     expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe("active");
     expect($("[data-chat-label]")!.textContent).toBe("Feature · Q925");
     expect($("[data-chat-title]")!.textContent).toBe("Is the fade rule sound?");
     expect(box()!.placeholder).toBe("Respond…");
     expect(box()!.disabled).toBe(false);
-    expect([...$("[data-chat-head]")!.querySelectorAll("button")].map(b => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["This idea", "More"]);
+    expect([...$("[data-chat-head]")!.querySelectorAll("button")].map(b => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["New chat", "This idea", "More"]);
   });
   it("waiting on the first answer: the box is off and there is no … menu yet", async () => {
     await draw(value(chat, "Q930"));

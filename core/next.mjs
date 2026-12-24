@@ -47,6 +47,13 @@
 //                                it as the designer's pick (agentBy: designer, pickDecide: <D-id>), so ringmaster team
 //                                starts it on that worker with no AGENT= while the decide holds and the card's text is
 //                                what it was when the designer pressed it. Fable stays New task's
+//   ringmaster next queue <todo-id> --decide <D-id>   move a parked To do card the designer approved in a decide into the
+//                                queue (T772), as the board's Queue does: its number, words and images kept, the decide on
+//                                it (queueDecide). Refused unless the designer answered that decide on the board with Yes,
+//                                Start or its rec, and it says to start this card by its number ("Start T5 and T6?"): in
+//                                the answer, else the title, else the question (kept only until ringmaster answer clears
+//                                it, so queue the card first). Wording that leaves it unclear is refused; a condition it
+//                                gives ("T5 once T6 lands") comes along as the card's hold
 //   ringmaster next close <id> "<why>"       finish a taken card without a merge (PM-only work, a review): its taken.json
 //                                entry keeps {closed: {why, at}} and the board stops listing it as started (T72). It writes
 //                                no done or ledger line: add a done line yourself when the work is a feature or a fix.
@@ -60,7 +67,9 @@
 //                                the card (asker.mjs answerCard; the board's settle pass writes it)
 //   ringmaster next sweep [--dry]            one-off (T114): mark finished every taken card a board done line names in its
 //                                final parenthetical and no merge on main does, as progression used to infer; a card a
-//                                member still carries is skipped and said. --dry lists and writes nothing
+//                                member still carries is skipped and said. --dry lists and writes nothing.
+//                                Both also list an unfinished card a landed card's request names, "maybe finished by
+//                                T803" (T784), for the PM to close; it never closes one
 //
 // Every run first brings the automatic holds up to date (T104, core/tiers.mjs refreshHolds): a queued card whose brief's
 // Touches overlap a running branch's diff or brief is held after it ("after T87, same board/src/ly1/Board.tsx"), and the
@@ -73,18 +82,22 @@
 // metrics-events.mjs holdOn): the designer (its reason names a decide or look), a release (a version), or other work;
 // the take ends it. Ask to main leaves the designer's and the release's spans out of a card's wait.
 import { realpathSync } from "node:fs";
-import { BOARD, DATA, LEDGER, NEXT, PROJECT, STATE, TAKEN, needProject, projectPaths } from "./paths.mjs";
+import path from "node:path";
+import { ANSWERS, BOARD, DATA, LEDGER, NEXT, PROJECT, QUEUE, STATE, TAKEN, needProject, projectPaths } from "./paths.mjs";
 import { addCategory, categoryNamed, namesOf, readCategories } from "./categories.mjs";
 import { numberAll } from "./board/ids.mjs";
 import { QueueBusy, readJson, updateJson, withQueueLock, writeJson } from "./queue-lib.mjs";
-import { bellLines, cardDigest, decideSources, freshWorker, workerDecide } from "./pm-config.mjs";
-import { readLedger } from "./ledger.mjs";
-import { formatPick, parsePick, unhold } from "./board/actions.mjs";
+import { AnswerLockTimeout, withAnswerLock } from "./answer-lock.mjs";
+import { questionDigest } from "./knowledge-docs.mjs";
+import { bellLines, boardBell, cardDigest, decideSources, freshWorker, workerDecide } from "./pm-config.mjs";
+import { cardCode as idCode, isMergeLine, isUnknown, readLedger } from "./ledger.mjs";
+import { recOption } from "./board/rec.mjs";
+import { formatPick, parsePick, queueTodo, unhold } from "./board/actions.mjs";
 import { H_MAX, TIERS, blockerWords, briefOf, cardNow, harnessRoom, holdFacts, mainMerges, harnessHold, outsideReason, holdDrift, knownCodes, lookalikes, parseAfter, resolveCodes, queueGone, readyHolds, refreshNext, startWords } from "./tiers.mjs";
 import { append, holdOn } from "./metrics-events.mjs";
 import { finishTaken } from "./done.mjs";
 import { dropMergedNotes } from "./card-note.mjs";
-import { cardCode, finalCodes, progression } from "./board/progress.mjs";
+import { cardCode, finalCodes, maybeFinished, progressFor, progression } from "./board/progress.mjs";
 import { logPm } from "./pm-log.mjs";
 import { closeAsks } from "./pool.mjs";
 import { branchCodes } from "./board/origins.mjs";
@@ -96,7 +109,8 @@ const priorAnswer = (lines, card, bells) => [...lines].reverse().find(l => l?.ki
   && l.text === String(card.text ?? "") && !bells.some(b => b?.kind === "edit" && b.id === card.id && !(Date.parse(b.at) < Date.parse(l.at)))) ?? null;
 
 const PICK_USAGE = "usage: ringmaster next pick <id> --agent agy|codex|claude [--model <m>] [--effort <e>] --decide <D-id>";
-const USAGE = 'usage: ringmaster next [sweep [--dry] | pick <id> --agent agy|codex|claude [--model <m>] [--effort <e>] --decide <D-id> | add \'<text>\' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--idea <Q#|study:name>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
+const QUEUE_USAGE = "usage: ringmaster next queue <todo-id> --decide <D-id>";
+const USAGE = 'usage: ringmaster next [sweep [--dry] | queue <todo-id> --decide <D-id> | pick <id> --agent agy|codex|claude [--model <m>] [--effort <e>] --decide <D-id> | add \'<text>\' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--idea <Q#|study:name>] [--hold "<reason>" [--after <ids> [--merged]]] | category [<n|id> <name> | --new <name> "<meaning>"] | take <n|id> [--as <ID>] [--tier S|V|L|H] | hold <n|id> "<reason>" [--after <ids> [--merged]] | hold <n|id> --after harness | unhold <n|id> | close <id> "<why>" | unqueue <n|id> "<why>" [--answer "<text>"]]';
 const ADD_USAGE = 'usage: ringmaster next add \'<text>\' [--category <name>] [--agent agy|codex|claude] [--model <m>] [--effort <e>] [--from <ID>] [--idea <Q#|study:name>] [--hold "<reason>" [--after <ids> [--merged]]]';
 // --help or -h, as any argument: the usage, and nothing written (T465: `next add --help` queued a card named "--help")
 if (process.argv.slice(2).some(a => a === "--help" || a === "-h")) { console.log(process.argv[2] === "add" ? ADD_USAGE : USAGE); process.exit(0); }
@@ -138,7 +152,7 @@ let fromGiven = fromAt >= 0 ? String(args.splice(fromAt, 2)[1] ?? "").trim() : u
 // --idea (T867): the idea a plan's card is for
 const ideaAt = args.indexOf("--idea");
 const ideaGiven = ideaAt >= 0 ? String(args.splice(ideaAt, 2)[1] ?? "").trim() : undefined;
-// --decide (T782): the answered decide a worker pick comes from
+// --decide: the answered decide a worker pick (T782) or a to-do's place in the queue (T772) comes from
 const decideAt = args.indexOf("--decide");
 const decideGiven = decideAt >= 0 ? String(args.splice(decideAt, 2)[1] ?? "").trim() : undefined;
 const answerAt = args.indexOf("--answer");
@@ -146,7 +160,7 @@ const answer = answerAt >= 0 ? String(args.splice(answerAt, 2)[1] ?? "") : undef
 const [cmd, n, reason] = args;
 if (fromAt >= 0 && cmd !== "add") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --from goes only on next add (the card a follow-up came from)`); process.exit(2); }
 if (ideaAt >= 0 && cmd !== "add") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --idea goes only on next add (the idea the card is for)`); process.exit(2); }
-if (decideAt >= 0 && cmd !== "pick") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --decide goes only on next pick (the decide the designer chose the worker in)`); process.exit(2); }
+if (decideAt >= 0 && cmd !== "pick" && cmd !== "queue") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --decide goes only on next pick (the decide the designer chose the worker in) and next queue (the one they approved the card in)`); process.exit(2); }
 if (merged && cmd !== "hold" && cmd !== "add") { console.error(`ringmaster next${cmd ? ` ${cmd}` : ""}: --merged goes only on a hold (next hold or next add --hold)`); process.exit(2); }
 // by its card number (T12), or by its place in the list as it stands now; -1 if neither
 const at = list.findIndex(x => x.id && x.id === n);
@@ -247,7 +261,7 @@ if (!cmd) {
     if (ideaAt < 0) return "";
     const i = (readState(PROJECT, { readOnly: true }).ideas ?? []).find(x => x.id === ideaGiven && x.from !== "todo");
     // set aside by the designer; a loose study nobody has answered is listed as parked too, and isn't
-    const aside = i?.dropped ? "dropped" : i?.prototype?.verdict?.how === "park" || (i?.state === "parked" && i.from !== "study") ? "parked" : "";
+    const aside = i?.dropped || i?.prototype?.verdict?.how === "drop" ? "dropped" : i?.prototype?.verdict?.how === "park" || (i?.state === "parked" && i.from !== "study") ? "parked" : "";
     if (aside) return `the designer ${aside} ${ideaGiven}: no card goes on it until they ${ideaGiven.startsWith("study:") ? "start a New brainstorm from its card" : "pick it up"}`;
     return i ? "" : `${ideaGiven || "--idea"} isn't an idea on this board (--idea Q12, or --idea study:<name>)`;
   };
@@ -404,7 +418,7 @@ if (!cmd) {
     // taken under another code (--as), a pick a decide set (`next pick --decide`) stays behind: that decide is about the old
     // card, so the renamed one starts on the board default (T782 review)
     if (as && item.pickDecide && item.id !== as) for (const k of ["agent", "agentBy", "model", "modelBy", "effort", "pickDecide"]) delete item[k];
-    if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tierNow ? { tier: tierNow } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.agent && item.agentBy === "designer" ? { agentBy: "designer" } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.agent && item.pickDecide ? { pickDecide: item.pickDecide } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}), ...(item.idea ? { idea: item.idea } : {}), ...(item.from ? { from: item.from } : {}) }]);
+    if (id) writeJson(TAKEN, [...readJson(TAKEN, []).filter(t => t.id !== id), { id, text: item.text, at: new Date().toISOString(), category: item.category, ...(as && item.id && item.id !== as ? { was: item.id } : {}), ...(tierNow ? { tier: tierNow } : {}), ...(item.agent ? { agent: item.agent } : {}), ...(item.agent && item.agentBy === "designer" ? { agentBy: "designer" } : {}), ...(item.model ? { model: item.model } : {}), ...(item.model && item.modelBy ? { modelBy: item.modelBy } : {}), ...(item.agent && item.pickDecide ? { pickDecide: item.pickDecide } : {}), ...(item.effort ? { effort: item.effort } : {}), ...(item.queueDecide ? { queueDecide: item.queueDecide } : {}), ...(item.images?.length ? { images: item.images } : {}), ...(item.question ? { question: item.question } : {}), ...(item.study ? { study: item.study } : {}), ...(item.idea ? { idea: item.idea } : {}), ...(item.from ? { from: item.from } : {}) }]);
     return item;
   }) ?? gone(list[index]);
   if (block) {
@@ -448,6 +462,8 @@ if (!cmd) {
   console.log(`Unheld: ${list[index].id ?? list[index].text}`);
 } else if (cmd === "pick") {
   pickWorker();
+} else if (cmd === "queue") {
+  queueApproved();
 } else if ((cmd === "hold" || cmd === "unhold") && index < 0 && readJson(TAKEN, []).some(t => t.id && t.id.toUpperCase() === String(n).toUpperCase())) {
   // a taken card has no hold (T435): another project's T251 was taken, then its hold was refused with the usage, unread
   console.error(`ringmaster next ${cmd}: ${String(n).toUpperCase()} is taken already (off the queue): a hold is only on a queued card. ${cmd === "hold" ? "Start it when its blocker is done, or close it (ringmaster next close)." : "Nothing to lift."}`);
@@ -509,6 +525,123 @@ function pickWorker() {
   console.log(`${card.id} (${inTaken ? "taken" : "queued"}) starts on ${formatPick(checked) || checked.agent}: the designer's pick in ${ok.entry.id} ("${ok.option}"). ringmaster team starts it with no AGENT=; a member already on it keeps its worker until a fresh start.`);
 }
 
+/** `next queue` (T772): a parked To do card into the queue, from the decide the designer approved it in. The check and the
+ *  move are one hold of the answers' lock and the queue's (in that order, queue-lib.mjs), on the files as they are then. */
+function queueApproved() {
+  if (!n || args.length !== 2 || !decideGiven) { console.error(QUEUE_USAGE); process.exit(2); }
+  const p = projectPaths(PROJECT), want = String(n).toUpperCase(), mine = x => String(x?.id ?? "").toUpperCase() === want;
+  const cards = f => [].concat(readJson(f, []) ?? []);
+  let card, by, hold;
+  const move = () => locked(() => {
+    card = cards(p.todo).find(mine);
+    if (cards(NEXT).some(mine)) return `${n} is queued already`;
+    if (cards(TAKEN).some(mine)) return `${n} is taken already`;
+    if (!card) return `${n} isn't a card in To do`;
+    by = approvedIn(decideGiven, card);
+    if (by.error) return by.error;
+    // the designer's condition holds it, linked to the cards it names as any hold is (linksFor)
+    if (by.when) {
+      const reason = `${by.id}: ${by.when}`, after = holdDrift({ reason, after: [] }, knownCodes({ list }), card.id);
+      hold = { reason, at: new Date().toISOString(), ...(after.length ? { after } : {}) };
+    }
+    return queueTodo(p, card, { decide: by.id, hold });
+  });
+  let no;
+  try { no = withAnswerLock(QUEUE, move); }
+  catch (e) {
+    if (!(e instanceof AnswerLockTimeout)) throw e;
+    no = "the designer's answers are being written: try again";
+  }
+  if (no) { console.error(`ringmaster next queue: ${no}. Nothing was queued.`); process.exit(2); }
+  if (hold) append(DATA, { kind: "held", code: card.id, on: holdOn(hold.reason) });
+  logPm(`Queued ${card.id} from To do: the designer approved it in ${by.id}`, "other");
+  console.log(`Queued: ${card.id} ${card.text}\nThe designer approved it in ${by.id} ("${by.words}").${hold ? `\nHeld on their condition: ${hold.reason}${afterWords(hold)}. Lift it when that is met: ringmaster next unhold ${card.id}` : ""}`);
+}
+
+/** The card codes `s` names. */
+function codesIn(s) { return (String(s ?? "").match(/(?<![A-Za-z0-9])T\d+[a-z]?(?![A-Za-z0-9])/gi) ?? []).map(c => c.toUpperCase()); }
+/** The cards `s` says to start, each with its condition ("once T9 lands") or "": those listed right after a Start, Build
+ *  or Queue that opens a clause ("Start all five: T5, T6 and T7 now, T8 once T9 lands" starts T5 to T8). A card counts only
+ *  where the words plainly start it: one with other words after it ("T6 must wait", "T6 later"), one joined to such a card
+ *  by "and", and one named anywhere else don't, nor does one in a question about starting it ("If we start T5, …"). A
+ *  sentence offering an "or" starts none unless the answer itself says Start (`chosen`): a Yes to it doesn't say which. */
+function startsIn(s, chosen) {
+  const out = new Map();
+  for (const part of String(s ?? "").split(/[.;?!\n]+/)) {
+    if (!chosen && /\bor\b/i.test(part)) continue;
+    for (const m of part.matchAll(/(?:^|[,:(]|\b(?:and|then|yes|please|now)\s)\s*(?:(?:can|could|should|shall) we\s+)?(?:start|build|queue)\b(?:[\s:,]|\b(?:all|both|the|these|those|parked|cards?|now|two|three|four|five|six|seven|eight|nine|ten|\d+)\b)*(?=T\d)/gi)) {
+      // a question about starting it, or a no, isn't a go ("If we start T5, will …")
+      if (/\b(?:if|whether|unless|would|will|what|how|why|not|never|no|without|before|until)\b|n['’]t\b/i.test(part.slice(0, m.index))) continue;
+      let rest = part.slice(m.index + m[0].length), run = [], c;
+      const eat = (re) => { const x = re.exec(rest); if (x) rest = rest.slice(x[0].length); return x; };
+      while ((c = eat(/^(T\d+[a-z]?)(?![A-Za-z0-9])\s*/i))) {
+        run.push(c[1].toUpperCase());
+        eat(/^(?:(?:now|first|next|today)\b\s*)+/i);
+        if (eat(/^(?:,\s*)?(?:and|&|\+)\s*(?:then\s+)?(?=T\d)/i)) continue;
+        if (rest && !/^(?:[,:()\u2013\u2014-]|(?:once|after|before|when|while|as|on(?! hold)|with|in|to|for|from|and|or(?!\s+T\d))\b)/i.test(rest)) break;
+        const when = /^,?\s*((?:once|after|when|as soon as)\b[^,;:()]*)/i.exec(rest)?.[1].trim() ?? "";
+        run.forEach(x => out.set(x, when));
+        run = [];
+        if (!eat(/^,\s*(?:then\s+)?(?=T\d)/i)) break;
+      }
+    }
+  }
+  return out;
+}
+/** Decide `id` as the designer's go for to-do `card` (T772): { id, words }, or { error }. Their newest answer to it on the
+ *  board's bell (decideSources, as `next pick` reads it), the one on record, is Yes, Start or the rec, and the decide names
+ *  the card. workerDecide's own rule ties a decide to one card by its id alone; a go may name several. */
+function approvedIn(id, card) {
+  const key = id.toLowerCase(), is = x => String(x?.id ?? "").toLowerCase() === key, flat = s => String(s ?? "").replace(/\s+/g, " ").trim();
+  const src = decideSources();
+  if (src.error) return { error: src.error };
+  const queue = readJson(QUEUE, {}) ?? {};
+  const asked = (Array.isArray(queue.decide) ? queue.decide : []).filter(is), kept = src.sections.flatMap(s => s.entries).filter(is);
+  if (!asked.length && !kept.length) return { error: `${id} isn't a decide on the board or in the ledger (decided.md)` };
+  if (asked.length + kept.length > 1) return { error: `${id} was asked more than once, so its answer can't be tied to one of them` };
+  const d = asked[0] ?? kept[0], given = readJson(ANSWERS, {})?.[d.id];
+  if (d.supersededBy) return { error: `${d.id} is superseded by ${d.supersededBy}: name the decide that holds now` };
+  if (d.look || /^b-/i.test(d.id) || (kept[0] && isUnknown(d))) return { error: `${d.id} isn't a decide the designer answered` };
+  if (d.branch || isMergeLine(d)) return { error: `${d.id} is a merge decide: it approves a branch, not a start` };
+  const recorded = flat(asked[0] ? given?.text ?? given : d.answer).replace(/ · Images: .*$/, "");
+  if (!recorded) return { error: `${d.id} isn't answered yet` };
+  const here = path.resolve(PROJECT), at = src.bells.findLastIndex(b => b?.kind === "answer" && is(b) && (b.project == null || b.project === here));
+  const last = src.bells[at], words = flat(last?.text), code = String(card.id).toUpperCase();
+  if (!words || last.designer !== true) return { error: `${d.id} has no answer the designer gave on the board page` };
+  if (words !== recorded) return { error: `${d.id}'s answer on record ("${recorded}") isn't the designer's newest on the board ("${words}")` };
+  // unregistered checkouts of one folder name share the state folder's bell: there an answer has to name this project
+  if (last.project == null && path.resolve(boardBell()) !== path.resolve(DATA, "bell.jsonl")) return { error: `${d.id}'s answer doesn't say which project's board it was given on` };
+  if (last.decideChanged || (asked[0] && last.question && last.question !== questionDigest(d))) return { error: `${d.id} changed after the designer opened it: ask again` };
+  const option = flat(last.option);
+  if (option && option !== words) return { error: `${d.id}'s answer has notes ("${words}"), which may change it: ask again` };
+  // the rec: its own words, or the option it names (the ledger's bucket keeps that one)
+  const rec = words === flat(d.rec) || (!!option && (asked[0] ? flat(recOption(d.rec ?? "", d.options ?? [])) === option : d.bucket === "with"));
+  // Yes or Start with nothing that narrows it ("Yes, start them all now"); a pressed option that starts cards by number; or
+  // the rec, when it does that or opens as a go with no condition ("Build it first", never "Maybe later" or "Blue")
+  const said = words.replace(/^[A-Z]:\s+/, ""); // (an option's letter, "A: Start T5", aside)
+  const bare = /^(?:yes|start)(?:[\s,]+(?:yes|start|it|them|all|both|now|today|please|go|ahead|the|these|cards?|two|three|four|five|six|seven|eight|nine|ten|\d+))*[.!]?$/i.test(said);
+  const starts = startsIn(words, true), wait = /\bnot (?:yet|now)\b|^(?:no|not|none|neither|nothing|don['’]?t|do not|never|hold|wait|later|leave|keep|park|skip|drop|cancel|close|stop|pause|defer|delay|postpone|shelve|abandon)\b/i.test(said);
+  const goes = /^(?:yes|start|build|queue|begin|go)(?=$|[.,:;!]|\s+(?:ahead|it|them|all|both|now|this|these|today|first|on)\b)/i.test(said) && !/\b(?:if|unless|once|after|until|when|before|but|or|instead)\b/i.test(said);
+  if (wait || !(bare || ((option || rec) && starts.size) || (rec && goes))) return { error: `${d.id} was answered "${words}": only Yes, Start, an option that starts ${card.id} by its number, or a rec to go ahead queues it` };
+  // which cards: the answer's own; else, when it says nothing of this one, the title's; else the question's. An id that
+  // names the card stands in for a title that starts "it" and names none
+  const chosen = /^(?:yes,?\s+)?start\b/i.test(said), inTitle = codesIn(d.title), own = codesIn(idCode(d.id));
+  const from = starts.size ? starts : startsIn(inTitle.length ? d.title : d.q, chosen);
+  const named = starts.has(code) || (!starts.size && !codesIn(words).includes(code) && (
+    inTitle.length ? from.has(code)
+    : own.length ? own.includes(code) && /^(?:(?:can|should|shall) we\s+)?(?:start|build|queue)\b/i.test(d.title ?? "") && (chosen || !/\bor\b/i.test(d.title))
+    : from.has(code)));
+  if (!named) return { error: `${d.id} doesn't say to start ${card.id} (name it after Start: "Start ${card.id} and …?")${kept[0] ? "; a decide's question isn't kept once it's cleared, only its title and answer" : ""}` };
+  // the go was for the card as it was then, as a worker pick's is (workerDecide)
+  if (src.bells.slice(at + 1).some(b => b?.kind === "edit" && String(b.id ?? "").toUpperCase() === code && (b.project == null || b.project === here)) || (last.card === card.id && last.cardDigest && last.cardDigest !== cardDigest(card)))
+    return { error: `${card.id}'s text or images changed since the designer answered ${d.id}: ask again` };
+  // sent back to To do, or unqueued, since the press: that go is spent
+  const pressed = Date.parse(last.at) || 0;
+  if (src.bells.slice(at + 1).some(b => b?.kind === "cancel" && String(b.id ?? "").toUpperCase() === code && (b.project == null || b.project === here)) || src.unqueued.some(u => String(u?.id ?? "").toUpperCase() === code && (Date.parse(u.unqueued?.at) || Infinity) >= pressed))
+    return { error: `${card.id} came off the queue after the designer answered ${d.id}: ask again` };
+  return { id: d.id, words, when: from.get(code) ?? "" };
+}
+
 /** The one-off sweep (T114): the old inference from done lines, written onto the cards as `finished: {by: "sweep"}`. */
 function sweep(dry) {
   const taken = readJson(TAKEN, []), board = readJson(BOARD, { people: [] });
@@ -534,5 +667,14 @@ function sweep(dry) {
     marks.push(t.id);
   }
   if (!dry && marks.length) locked(() => finishTaken(marks, "sweep"));
-  console.log([...said, dry ? `${marks.length} to finish, ${skipped} skipped (dry run: nothing written)` : `${marks.length} finished, ${skipped} skipped`].join("\n"));
+  // only a card the board has at Queued with nobody on it: one in review, with the designer or landing isn't left over
+  const list = readJson(NEXT, []), { stages } = progressFor(projectPaths(PROJECT), {
+    held: [].concat(readJson(STATE + "/held-merges.json", []) ?? []), landing: readJson(STATE + "/landing.json", null), work: board, git: {},
+    queue: readJson(QUEUE, {}), answers: readJson(ANSWERS, {}), next: list, taken, registry: readJson(STATE + "/sessions.json", {}).members ?? [],
+  });
+  const busy = (id) => !["queued", "briefed"].includes(stages[id]?.stage ?? "queued") || !!stages[id]?.who || list.some(x => x.id === id);
+  const maybe = maybeFinished({ taken, done, merges: mainMerges(), busy, brief: briefOf });
+  said.push(...maybe.map(({ card, by }) => `maybe finished by ${by}: ${card.id} (${card.text}): if it is, ringmaster next close ${/\s/.test(card.id) ? JSON.stringify(card.id) : card.id} "finished by ${by}"`));
+  const more = maybe.length ? `, ${maybe.length} maybe finished` : "";
+  console.log([...said, dry ? `${marks.length} to finish, ${skipped} skipped${more} (dry run: nothing written)` : `${marks.length} finished, ${skipped} skipped${more}`].join("\n"));
 }

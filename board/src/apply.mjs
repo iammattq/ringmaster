@@ -4,7 +4,7 @@
 import { actionOf, letterOf, parseOptions, pickedIn, settles } from '../../core/board/options.mjs';
 import { releasingWords } from '../../core/board/release-words.mjs';
 import { doneWord, parkRefusal } from '../../core/board/park-rule.mjs';
-import { dropSide, keepLine, openSide, saySide, unkeepLine, VERDICTS } from '../../core/board/idea-extras.mjs';
+import { buildWords, canReview, dropSide, isBuilt, keepLine, openSide, sameBuild, saySide, unkeepLine, VERDICTS } from '../../core/board/idea-extras.mjs';
 /** The turn at which an Ask thread becomes a brainstorm (T406 step 3): as core/board/questions.mjs BRAINSTORM_TURN. */
 export const BRAINSTORM_TURN = 3;
 /** What was sent from a Knowledge document's rule keeps it (T873): `{doc, rule}`; the server adds the rule's words. */
@@ -264,13 +264,13 @@ export function apply(state, a, now = new Date().toISOString()) {
         if (text.length > 2000) return { error: 'This question is too long (2,000 characters at most)' };
         if (images.length > 4) return { error: 'A response holds 4 images at most' };
         // an Ask thread's third turn makes it a brainstorm (T406 step 3), as questions.mjs addFollowUp
-        if (!root.brainstorm && (reopens || 1 + (root.thread ?? []).length + 1 >= BRAINSTORM_TURN)) root.brainstorm = true;
+        if (!root.brainstorm && (reopens || 1 + (root.thread ?? []).length + 1 >= BRAINSTORM_TURN)) { root.brainstorm = true; root.chatModel ??= 'sonnet'; }
         if (reopens) { delete root.archived; delete root.closed; }
         // a brainstorm's pick (T406 step 2), as questions.mjs addFollowUp: a response picking an option is its conclusion
         // (never a Park, Drop or Decided one, T858: only its press does that)
         const picked = root.brainstorm ? pickedIn(parseOptions(lastOf(root).answer.text).options, text) : null;
         s.ids.last.Q++;
-        root.thread = [...(root.thread ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...(images.length ? { images } : {}), followUp: root.id }];
+        root.thread = [...(root.thread ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...(images.length ? { images } : {}), followUp: root.id, ...(root.chatModel ? { model: root.chatModel } : {}) }];
         if (picked && !settles(actionOf(picked.option).kind)) root.conclusion = { text: picked.line, at: now, from: 'Q' + s.ids.last.Q };
         delete root.done; delete root.unarchived; delete root.read;
         break;
@@ -409,12 +409,20 @@ export function apply(state, a, now = new Date().toISOString()) {
       const refused = parkRefusal({ id: i.id, dropped: !!i.dropped && !(opt && i.state === 'active'), parked: i.state === 'parked', done }, a.how);
       if (refused) return { error: refused };
       if (opt) opt.q.picks = [...(opt.q.picks ?? []), opt.pick];
-      const { badge: _b, you: _y, dropped: _d, ...rest } = i;
+      const { badge: _b, you: _y, dropped: _d, build: _w, ...rest } = i;
       const queued = (s.next ?? []).filter(t => t.id && i.cards.includes(t.id));
       s.next = (s.next ?? []).filter(t => !queued.includes(t));
       const shelved = [...(i.shelved ?? []), ...queued.map(t => ({ id: t.id, text: t.text }))];
       s.ideas = s.ideas.map(x => (x !== i ? x : { ...rest, state: a.how === 'no' ? 'done' : 'parked', ...(a.how === 'no' ? { dropped: true } : {}), reason, at: now, ...(shelved.length ? { shelved } : {}),
         events: [...i.events, { at: now, text: `${a.how === 'no' ? 'Dropped' : 'Parked'}: ${reason}` }] }));
+      break;
+    }
+    // the model picked in an idea's chat (T900), as actions.mjs idea-model
+    case 'idea-model': {
+      const q = (s.questions ?? []).find(x => x.id === a.id);
+      if (!['opus', 'sonnet', 'fable'].includes(a.model)) return { error: "an idea's model is opus, sonnet or fable" };
+      if (!q || !(s.ideas ?? []).some(x => x.id === a.id)) return { error: `no idea ${a.id} on this board` };
+      q.chatModel = a.model;
       break;
     }
     case 'idea-keep': case 'idea-unkeep': {
@@ -479,12 +487,16 @@ export function apply(state, a, now = new Date().toISOString()) {
       const queued = aside ? (s.next ?? []).filter(t => t.id && i.cards.includes(t.id)) : [];
       if (queued.length) s.next = s.next.filter(t => !queued.includes(t));
       const shelved = [...(i.shelved ?? []), ...queued.map(t => ({ id: t.id, text: t.text }))];
-      const { badge: _b, you: _y, dropped: _d, reason: was, ...rest } = i;
-      const reason = how === 'proceed' ? 'in Build and Deploy' : aside ? words : i.from === 'study' ? was : '';
+      const { badge: _b, you: _y, dropped: _d, reason: was, build: _w, ...rest } = i;
+      const reason = aside ? words : i.from === 'study' ? was : '';
       // a dropped idea is Active while a card of it is still being built (ideas.mjs settle)
       const building = how === 'drop' && !!(i.track?.Build?.length || i.track?.['In review']?.length);
-      s.ideas = s.ideas.map(x => (x !== i ? x : { ...rest, state: building ? 'active' : how === 'proceed' || how === 'drop' ? 'done' : how === 'park' || i.from === 'study' ? 'parked' : 'active',
-        ...(building ? { badge: 'Fix open' } : {}), ...(how === 'drop' ? { dropped: true } : {}), ...(reason ? { reason } : {}), at: now, ...(shelved.length ? { shelved } : {}),
+      // a Proceed keeps it Active while it's built (T909): its queued cards so far, with those of a build nobody has Reviewed,
+      // which any other verdict leaves as it is but for the cards it took out of Queued
+      const its = [...new Set([...(i.build?.cards ?? []), ...(how === 'proceed' ? i.cards.filter(c => (s.next ?? []).some(t => t.id === c)) : [])])].filter(c => !queued.some(t => t.id === c));
+      const build = how === 'proceed' || its.length ? { landed: i.build?.landed ?? 0, total: its.length, cards: its } : null;
+      s.ideas = s.ideas.map(x => (x !== i ? x : { ...rest, state: building || build ? 'active' : how === 'drop' ? 'done' : how === 'park' || i.from === 'study' ? 'parked' : 'active',
+        ...(build ? { build, badge: buildWords(build), ...(isBuilt(build) ? { you: true } : {}) } : { ...(building ? { badge: 'Fix open' } : {}), ...(how === 'drop' ? { dropped: true } : {}), ...(reason ? { reason } : {}) }), at: now, ...(shelved.length ? { shelved } : {}),
         prototype: { study, title, url, verdict: { how, at: now, ...(words ? { words } : {}), ...(aside && !words ? { asks: 'why' } : {}) } } }));
       break;
     }
@@ -496,13 +508,37 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (!why) return { error: 'Say why, in a line' };
       if (why.length > 200) return { error: `A reason is one line of at most 200 characters (this one is ${why.length})` };
       delete v.asks;
-      v.words = i.reason = why;
+      v.words = why;
+      if (!i.build) i.reason = why;
+      break;
+    }
+    // Reviewed on what a Proceed built (T909), as the server's ideaReviewed; the idea as it was is kept for Change
+    case 'idea-reviewed': {
+      const i = (s.ideas ?? []).find(x => x.id === a.id);
+      if (!i) return { error: `no idea ${a.id} on this board` };
+      if (i.prototype?.verdict?.reviewed) return { error: `${i.id} is reviewed already` };
+      if (!i.build) return { error: `Nothing is being built for ${i.id}` };
+      if (!canReview(i)) return { error: `${i.id} isn't built yet: ${i.build.total ? `${i.build.landed} of ${i.build.total} landed` : 'it has no cards'}` };
+      if (!sameBuild(a.build, i)) return { error: `${i.id}'s build has changed since: ${i.build.total} landed now, look again` };
+      s.reviewedWas = { ...s.reviewedWas, [i.id]: structuredClone(i) };
+      const { badge: _b, you: _y, unread: _u, build: _w, ...rest } = i, { locked: _l, ...verdict } = i.prototype.verdict;
+      const none = !i.build.total, why = verdict.words ? { reason: verdict.words } : {};
+      // where its latest verdict leaves it (ideas.mjs settle): a Refine's or a Park's idea isn't finished
+      const to = verdict.how === 'proceed' ? { state: 'done', reason: none ? 'reviewed' : 'built and reviewed' } : verdict.how === 'drop' ? { state: 'done', dropped: true, ...why }
+        : verdict.how === 'park' ? { state: 'parked', ...why } : i.from === 'study' ? { state: 'parked' } : { state: 'active', badge: 'Talking' };
+      s.ideas = s.ideas.map(x => (x !== i ? x : { ...rest, ...to, at: now, prototype: { ...i.prototype, verdict: { ...verdict, reviewed: { at: now, key: a.key, ...(none ? { none: true } : {}) } } } }));
       break;
     }
     case 'idea-change': {
       const i = (s.ideas ?? []).find(x => x.id === a.id), v = i?.prototype?.verdict, was = s.verdictWas?.[a.id];
       if (!i) return { error: `no idea ${a.id} on this board` };
       if (!v) return { error: `${i.id} has no verdict to change` };
+      if (a.reviewed !== v.reviewed?.key) return { error: `${i.id} has changed since: look again` };
+      if (v.reviewed) {
+        const back = s.reviewedWas?.[i.id];
+        if (back) { s.ideas = s.ideas.map(x => (x === i ? back : x)); delete s.reviewedWas[i.id]; }
+        break;
+      }
       if (v.locked) return { error: v.locked };
       if (!was) break;
       s.ideas = s.ideas.map(x => (x === i ? was.ideas : x));

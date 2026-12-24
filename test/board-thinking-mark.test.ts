@@ -88,7 +88,7 @@ describe("where the board waits on the PM (T140)", () => {
     // the label is the PM's unless a card chat names its host (T453); while the asker's ask is open, Asking the PM (T444)
     // (T538 review 1: a model is named plainly, "Waiting for Opus…"; the PM and a host keep "Waiting for the …")
     const thread = read("ly1/QuestionThread.tsx");
-    expect(thread).toContain("<ThinkingMark />{m.asking ? 'Asking the PM' : waitingFor(m.label)}</p>");
+    expect(thread).toContain("<ThinkingMark />{line}</p>");
     expect(thread).toContain("export const waitingFor = (label = 'PM') => (/^(PM|Host)$/.test(label) ? `Waiting for the ${label}` : `Waiting for ${label}…`);");
   });
   it("Restart PM: the mark beside Waiting… / Waiting for the PM…, the spinner still for the restart's own steps", () => {

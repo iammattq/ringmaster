@@ -239,7 +239,7 @@ describe.skipIf(!hasTmux)("the board: the PM in the state's hidden, its screen t
     put(dir + "/state/proj/pm.json", { pid: sleeper.pid, start: proc.start(sleeper.pid!), path: "/x", tmux: { server, session: "pm-proj" }, at: "x" });
     await new Promise<void>((resolve, reject) => {
       child = spawn("node", [ROOT + "/core/board/server.mjs"], {
-        env: { ...clean(), RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_HARNESS: dir + "/h", RINGMASTER_STATE: dir + "/state", RINGMASTER_STATE_ROOT: dir + "/state", RINGMASTER_BOARD_PORT: "0", RINGMASTER_BOARD_DIST: dir + "/dist", RINGMASTER_NOTIFY: "off" },
+        env: { ...clean(), RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_HARNESS: dir + "/h", RINGMASTER_STATE: dir + "/state", RINGMASTER_STATE_ROOT: dir + "/state", RINGMASTER_BOARD_PORT: "0", RINGMASTER_BOARD_SHARE_MS: "0", RINGMASTER_BOARD_DIST: dir + "/dist", RINGMASTER_NOTIFY: "off" },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let out = "";

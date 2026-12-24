@@ -12,6 +12,9 @@
 // are reverted on the branch, in the worktree that has it checked out (it must be clean), the new head is the one
 // recorded, and its card goes back to Queued, held ("dropped from <branch> by the review"), for the PM to send again.
 // The PM only (RINGMASTER_PM=1): a member can't record its own pass.
+//
+// It also says what the next step would refuse (T905), recording the review all the same: the card's captures
+// `looks add` would refuse as too old, by name, and a safety review missing at that head, with its commands.
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { NEXT, PROJECT, STATE, TAKEN, needProject } from "./paths.mjs";
@@ -20,7 +23,7 @@ import { QueueBusy, isMain, readJson, withQueueLock, writeJson } from "./queue-l
 /** The full sha a branch is at, or "" (the review records it whole: merge merges exactly that commit). */
 export const fullHead = (branch) => { try { return execFileSync("git", ["-C", PROJECT, "rev-parse", "--verify", "--quiet", `${branch}^{commit}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
 import { leadingCodes } from "./board/progress.mjs";
-import { verdictSteps } from "./security-review.mjs";
+import { openDisputes, verdictSteps } from "./security-review.mjs";
 import { branchTier, fixCodes } from "./tiers.mjs";
 
 export const REVIEWED = () => `${STATE}/reviewed.json`;
@@ -107,14 +110,40 @@ export function reviewed(argv) {
   writeJson(REVIEWED(), all);
   if (busy) throw new Error(`the queue was busy: ${drop.join(", ")} reverted on ${branch} and the review recorded at ${sha.slice(0, 10)}, but ${drop.length > 1 ? "they aren't" : "it isn't"} back in Queued: queue ${drop.length > 1 ? "them" : "it"} again with ringmaster next add (it gets a new number). Don't run this again`);
   const then = tier === "S" ? `merge it with ringmaster merge ${branch}` : `open its PR (ringmaster pr open ${branch}), then its look or merge decide`;
-  // an H card's safety review is a second record, made in its worktree on the whole sha (T887): the commands, ready to run
+  // a safety dispute the designer hasn't answered holds the merge, so it comes before the merge question (T916)
+  const open = openDisputes(branch), first = open.length ? `first the designer answers ${open.join(" and ")}, the safety dispute still open on the board; then ` : "";
+  // an H card's safety review is a second record, made in its worktree on the whole sha (T887): the commands, ready to run,
+  // under what is missing at this head (T905)
   const steps = verdictSteps(branch, sha, treeOf(branch));
-  return [...said, `reviewed: ${branch} at ${sha.slice(0, 10)}${drop.length ? " (after the reverts)" : ""}; ${then}`,
-    ...(steps.length ? ["its safety review comes first:", ...steps.map(s => `  ${s}`)] : [])];
+  const missing = steps.length > 1 ? `no safety review is recorded at ${sha.slice(0, 10)}` : "it ran, but your verdict on it isn't recorded";
+  return [...said, `reviewed: ${branch} at ${sha.slice(0, 10)}${drop.length ? " (after the reverts)" : ""}; ${first}${then}`,
+    ...(steps.length ? [`its safety review comes first: ${missing}`, ...steps.map(s => `  ${s}`)] : [])];
+}
+
+/** The captures of the branch's own card (a stacked branch's commits carry its base's codes too) that `looks add` would refuse
+ *  as too old for the reviewed head, by its own check (olderThan; T905): a line per reason, naming them. None for an S batch,
+ *  which merges with no look. A warning only: the review is recorded by then. */
+async function captureWarnings(branch) {
+  // imported here only: self-review.mjs waits on looks.mjs, which imports this file
+  if (branchTier(branch) === "S") return [];
+  const { captureFiles, doneCard, tasksDirs } = await import("./self-review.mjs"), { olderThan } = await import("./looks.mjs");
+  const tree = treeOf(branch), sha = reviewOf(branch)?.head, id = doneCard(branch, "") ?? fixCodes(branch, sha)[0];
+  if (!id) return [];
+  const dirs = tasksDirs(tree), files = captureFiles(id, dirs, tree), old = new Map();
+  for (const f of files) {
+    const why = olderThan({ branch }, sha, f, null, tree || PROJECT);
+    if (why) old.set(why, [...(old.get(why) ?? []), f]);
+  }
+  const name = f => path.relative(dirs.map(d => path.join(d, "reports", id)).find(d => f.startsWith(d + path.sep)) ?? path.dirname(f), f);
+  return [...old].map(([why, fs]) => `before its look: ${fs.length} of ${id}'s captures (${path.dirname(fs[0])}) would be refused: ${why}. Retake: ${fs.map(name).join(", ")}.`);
 }
 
 if (isMain(import.meta.url)) {
   needProject();
-  try { for (const l of reviewed(process.argv.slice(2))) console.log(l); }
-  catch (e) { console.error(`ringmaster reviewed: ${e.message}`); process.exit(e.message.startsWith("usage") ? 2 : 1); }
+  const args = process.argv.slice(2);
+  try {
+    for (const l of reviewed(args)) console.log(l);
+    // not awaited here: the check imports looks.mjs, which imports this file, and a top-level await would wait on itself
+    captureWarnings(args.filter((a, i) => a !== "--drop" && args[i - 1] !== "--drop")[0]).then(ls => ls.forEach(l => console.log(l)), e => console.log(`its captures weren't checked: ${e.message}`));
+  } catch (e) { console.error(`ringmaster reviewed: ${e.message}`); process.exit(e.message.startsWith("usage") ? 2 : 1); }
 }

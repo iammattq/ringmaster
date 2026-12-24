@@ -313,11 +313,10 @@ describe("streaming (step 4)", () => {
     expect(writes).toContain("Hello there.");
     expect(JSON.parse(fs.readFileSync(streamFile(p, "T7"), "utf8"))).toMatchObject({ id: "T7", text: "Hello there." });
   });
-  it("question calls don't change: JSON out, ASKER.md", () => {
+  it("question calls keep ASKER.md; they stream too (T899: what the model is doing)", () => {
     const a = claudeArgs({ session: "u1", model: "sonnet", prompt: "why?" });
-    expect(a.join(" ")).toContain("--output-format json");
+    expect(a.join(" ")).toContain("--output-format stream-json --verbose --include-partial-messages");
     expect(a).toContain(PROMPT_FILE);
-    expect(a).not.toContain("stream-json");
   });
   it("a stream with no result is a failure", async () => {
     const f = fakeClaude([delta("Hel")]);

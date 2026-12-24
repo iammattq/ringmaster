@@ -25,8 +25,8 @@ const json = (rel: string) => JSON.parse(fs.readFileSync(data(rel), "utf8"));
 const put = (rel: string, v: unknown) => fs.writeFileSync(data(rel), JSON.stringify(v));
 const rounds = () => fs.readFileSync(data("security-reviews.jsonl"), "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l));
 const questions = () => json("decisions.json").decide;
-/** 200 numbered lines, those in `changed` marked. */
-const lines = (...changed: number[]) => Array.from({ length: 200 }, (_, i) => `line ${i + 1}${changed.includes(i + 1) ? " changed" : ""}`).join("\n") + "\n";
+/** 200 numbered lines, those in `changed` marked once for each time they are named. */
+const lines = (...changed: number[]) => Array.from({ length: 200 }, (_, i) => `line ${i + 1}${" changed".repeat(changed.filter(n => n === i + 1).length)}`).join("\n") + "\n";
 let work: number[];
 /** A commit that changes the lines given in the card's file. */
 function fix(...at: number[]) {
@@ -63,7 +63,7 @@ beforeEach(() => {
   fs.writeFileSync(repo + "/core/permission.mjs", lines());
   git("init", "-q", "-b", "main"); git("add", "."); git("commit", "-qm", "init");
   git("checkout", "-qb", "t1-card");
-  fix(10);
+  fix(10, 20, 40, 60, 80); // the places the rounds below find something at: a last round outside the change asks nothing (T916)
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -145,7 +145,7 @@ describe("a round with no new findings doesn't count", () => {
   it("one that repeats an earlier finding, though a fix above it moved its lines; one that reaches past them is new", () => {
     round("core/permission.mjs:99-101", at(20));
     // two lines more above them: the same code is now at 101-103
-    fs.writeFileSync(repo + "/core/permission.mjs", "a\nb\n" + lines(10));
+    fs.writeFileSync(repo + "/core/permission.mjs", "a\nb\n" + lines(...work));
     git("add", "."); git("commit", "-qm", "T1 two lines above");
     round("core/permission.mjs:101-103");
     round("core/permission.mjs:103-130");

@@ -143,7 +143,7 @@ load_brief() {
   case "$task" in /*) cands=("$task") ;; *) cands=("$repo/$task" "$data/$task") ;; esac
   for c in "${cands[@]}"; do [ -f "$c" ] && { on_disk="$(readlink -f "$c")"; break; }; done
   if [ -n "$on_disk" ]; then brief="$(cat "$on_disk")"; task_ref="$on_disk"
-  else brief="$(git -C "$repo" show "main:$task" 2>/dev/null || git -C "$repo" show "$branch:$task" 2>/dev/null || true)"; fi
+  else brief="$(git -C "$repo" show --end-of-options "main:$task" 2>/dev/null || git -C "$repo" show --end-of-options "$branch:$task" 2>/dev/null || true)"; fi
 }
 
 # The agent, model and effort with no overrides (T407, T408): a resume (CONTINUE=1, RESUME=<id>) carries on in the
@@ -156,7 +156,11 @@ if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ] && [ "$task" != - ]; then
   card_pick="$(node "$here/tiers.mjs" pick "$branch" "${given[@]}")" || exit 1
   { IFS= read -r card_agent || true; IFS= read -r card_model || true; IFS= read -r card_effort || true; IFS= read -r card_model_by || true;
     IFS= read -r card_agent_by || true; IFS= read -r card_ids || true; } <<<"$card_pick"
-  if [ "${WAIT:-}" != 1 ]; then fresh=1; fi
+  if [ "${WAIT:-}" != 1 ]; then
+    fresh=1
+    # A card still in Queued isn't started (T897): untaken, it runs outside the harness line and every overlap check
+    node "$here/tiers.mjs" untaken "$branch" "${given[@]}" || exit 1
+  fi
 fi
 if [ -z "$agent_from" ] || [ -n "$fresh" ]; then
   if [ -n "${RESUME:-}" ] || [ "${CONTINUE:-}" = 1 ]; then
@@ -492,13 +496,14 @@ if [ -n "$fresh" ]; then
   node "$here/commit-hook.mjs" start "$member" "$task" <<<"${brief:-}" || echo "ringmaster team: WARNING: $member's board line wasn't set; set it with ringmaster status" >&2
 fi
 
-# Builds at once: Claude sessions already running in other team worktrees (core/proc.mjs claudes: "<pid>\t<cwd>"). A
-# fourth slows every one of them.
+# Builds at once: Claude sessions already running in other team worktrees (core/proc.mjs claudes: "<pid>\t<cwd>"). As
+# many as the designer's pool are expected (D-pool5); one past it is worth a check (T897).
 builds="$(node "$here/proc.mjs" claudes 2>/dev/null | while IFS=$'\t' read -r _ cwd; do
   case "$cwd" in "$team"/*) rest="${cwd#"$team"/}"; [ "${rest%%/*}" = "$member" ] || echo "${rest%%/*}" ;; esac
 done | sort -u | wc -l | tr -d ' ')"
-if [ "$builds" -ge 3 ]; then
-  echo "ringmaster team: WARNING: $builds team sessions are running already; $member makes $((builds + 1)). Check with the designer before running a fourth build at once." >&2
+pool="$(node "$here/pool.mjs" size 2>/dev/null)" || pool=4
+if [ "$builds" -ge "$pool" ]; then
+  echo "ringmaster team: WARNING: $builds team sessions are running already; $member makes $((builds + 1)), past the pool of $pool. Check with the designer before running more than the pool." >&2
 fi
 
 report="$harness/current/core/report.sh"

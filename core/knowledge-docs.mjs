@@ -49,8 +49,13 @@
 // may change, and so may a new rule or document be added. A rule that is gone (renamed, or its document deleted) counts
 // as changed, else a rename would get round it; one moved whole into another document doesn't. What passes: wording the
 // designer approved, while its change is kept and, once written, from the state folder's rule-live.json
-// ({ "<doc>/<rule>": { digest, decision } }, the last wording landRules wrote and the committed words it is for), as the
-// document may be committed later.
+// ({ "<doc>/<rule>": Live }, the last wording landRules wrote and the committed words it is for), as the document may be
+// committed later.
+//
+// Both kept approvals, a change waiting for its card and rule-live.json's, are files any program can write. What stands
+// behind them is the designer's press: the board puts a digest of the document, the rule and its old and new words on its
+// bell line (T895, pressDigest), and an approval counts only for the words its press has. A press with no digest, an
+// ordinary merge's say, approves no rule change.
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -278,10 +283,11 @@ const changesFile = (p) => path.join(p.data, "rule-changes.json");
 const askedFile = (p) => path.join(stateFor(p.name), "rule-asked.json");
 /** What an approval written there is for: these words of this rule becoming those, in this project. */
 const liveDigest = (p, ...parts) => digestOf(fs.realpathSync(p.project), ...parts);
-/** The wording landRules last wrote of each rule (T886), in the state folder too: { "<doc>/<rule>": { digest, decision } },
- *  `digest` also of the words its repo's HEAD had then, so it approves nothing for another rule of that name later. Any
- *  program can write that folder, so it approves nothing by itself: `decision` must be a question the designer approved
- *  on the board (liveUnproven, T891). */
+/** The wording landRules last wrote of each rule (T886), in the state folder too: { "<doc>/<rule>": Live }, a Live being
+ *  { digest, decision, earlier? }. `digest` is also of the words its repo's HEAD had then, so it approves nothing for
+ *  another rule of that name later. `earlier`, [{ decision, wording }]: the changes written since HEAD before this one,
+ *  oldest first, when the document wasn't committed in between (T895). Any program can write that folder, so it approves
+ *  nothing by itself: each decision must be a question the designer approved on the board, for those words (liveUnproven). */
 const liveFile = (p) => path.join(stateFor(p.name), "rule-live.json");
 const digestOf = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 /** A change's digest: all that ask kept of it. */
@@ -292,6 +298,17 @@ export const questionDigest = ({ title, q, rec, options, rule }) => digestOf(tit
 /** Whether change `a` replaces `b`: it says so, and both are to the same rule. */
 const replaces = (a, b) => a.supersedes === b.decision && a.doc === b.doc && a.id === b.id;
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+/** What a press on a rule change approves: these words of this rule becoming those (T895). */
+const wordsDigest = (doc, id, was, now) => digestOf("rule words", doc, id, oneLine(was), oneLine(now));
+/** The new and the old words, as a rule change's question ends with them. */
+const bothWords = ({ wording, was }) => `New wording: ${wording}\nIt reads now: ${was}`;
+/** wordsDigest for the designer's press of `option` on decide `item`, for its bell line (core/board/actions.mjs pressed);
+ *  "" for a question on no rule, an option that isn't a Merge or Yes, or a kept change that isn't the one `item` shows. */
+export function pressDigest(p, item, option) {
+  if (!item?.rule || !says(option)) return "";
+  const c = readChanges(p).find(x => x.decision === item.id);
+  return c && c.doc === item.rule.doc && c.id === item.rule.id && oneLine(c.wording) === oneLine(item.rule.wording) && String(item.q ?? "").endsWith(`\n${bothWords(c)}`) ? wordsDigest(c.doc, c.id, c.was, c.wording) : "";
+}
 /** A rule's words whole, as they stand after its name: an end date is part of them. */
 const wordsOf = (r) => (r.ends ? `**Ends ${r.ends}.** ${r.text}` : r.text);
 
@@ -370,40 +387,50 @@ function presses(p) {
  *  Merge or Yes (`option`, core/board/actions.mjs pressed: whole, or with notes after ": "), for this project, on a page
  *  that showed `question`, the digest of the question as it was asked (T885: the press's own `question`, there only when
  *  the page sent one), which hadn't changed by the press (`decideChanged`). `question` null: its record is gone (a rule
- *  already written), so any version the page named counts, by the card's digest too for a press from before T885. */
-function unapproved(p, b, question) {
+ *  already written), so any version the page named counts.
+ *  `words`: the wordsDigest of the change it must approve, which the press has to carry (T895). */
+function unapproved(p, b, question, words) {
   if (!b?.text) return "it has no answer from the board";
   if (b.designer !== true) return "its answer has no stamp from the board page, so it may not be the designer's";
   if (typeof b.option !== "string" || !b.option) return `"${oneLine(b.text).slice(0, 120)}" is the designer's own words, not one of the question's options`;
   if (b.project !== path.resolve(p.project)) return "its answer doesn't say it is for this project";
   if (b.decideChanged) return "the question changed after the page showed it to the designer";
-  if (!b.question && !(question === null && b.cardDigest)) return "its answer doesn't say which version of the question the page showed (the page is from before an update)";
+  if (!b.question) return "its answer doesn't say which version of the question the page showed (the page is from before an update)";
   if (question !== null && b.question !== question) return "the page showed the designer another version of the question than the one that was asked";
-  return says(b.option) ? "" : `the designer pressed "${oneLine(b.option)}"`;
+  if (!says(b.option)) return `the designer pressed "${oneLine(b.option)}"`;
+  if (!b.ruleDigest) return "the designer's answer doesn't say it changes a rule's words";
+  return b.ruleDigest === words ? "" : "the designer's answer was to other words, or to another rule (or to this one when it read otherwise)";
 }
 
 /** The designer's answer to question `id`, on the queue (`item`) or off it with ledger line `e`: { answer, press, unread, why }.
- *  `why`: what keeps it from approving, "" when it does: the newest press since `since` must be a yes to `question` (unapproved), and
- *  the queue or the ledger must have the same. `unread`: the board's answers can't be read whole. */
-function approval(p, id, { item, e, since = -Infinity, question }, { answers, pressed }) {
+ *  `why`: what keeps it from approving, "" when it does: the newest press since `since` must be a yes to `question` and to
+ *  `words` (unapproved), and the queue or the ledger must have the same. `unread`: the board's answers can't be read whole. */
+function approval(p, id, { item, e, since = -Infinity, question, words }, { answers, pressed }) {
   const answer = String((item ? answers?.[id] : e.answer) ?? "").trim();
   let press = null, unread = "";
   try { press = pressed().filter(b => b.id === id && b.at >= since).reduce((a, b) => (!a || b.at >= a.at ? b : a), null); }
   catch (err) { unread = `the board's answers can't be read whole (${err.message})`; }
-  const why = unread || unapproved(p, press, question) || (item && answer !== press.text ? "the answer on the queue isn't the one last pressed on the board" : "")
+  const why = unread || unapproved(p, press, question, words) || (item && answer !== press.text ? "the answer on the queue isn't the one last pressed on the board" : "")
     || (!item && !says(answer) ? `the ledger has its answer as "${oneLine(answer).slice(0, 120)}"` : "");
   return { answer, press, unread, why };
 }
 
-/** Why `decision`, the one rule-live.json names for words a merge wrote, doesn't stand behind them; "" when it does: a
- *  question the designer approved on the board (approval), on the queue or in the ledger. One superseded since still
- *  counts: its words were live by then, and what replaces it writes its own. As with a kept change, the board's records
- *  don't hold the words themselves, so an entry written by hand that names a real approval of something else passes. */
-function liveUnproven(p, decision, at) {
-  const item = [].concat(at.queue?.decide ?? []).find(d => d?.id === decision);
-  const e = item ? null : at.ledger().filter(x => x.id === decision).pop();
-  if (!decision || (!item && (!e || e.look))) return "it is no question on the queue or in the ledger";
-  return approval(p, decision, { item, e, question: null }, at).why;
+/** Why `live`, rule-live.json's for rule `id`'s words in `doc` going from `was` to `now`, doesn't count; "" when it does: each
+ *  decision it names is a question the designer approved on the board for the words it changed (approval), on the queue or
+ *  in the ledger, each pressed after the one before it. One superseded since still counts: its words were live by then, and what replaces it writes its own. */
+function liveUnproven(p, live, { doc, id, was, now }, at) {
+  let from = was, last = -Infinity;
+  for (const { decision, wording } of [...[].concat(live.earlier ?? []).map(x => x ?? {}), { decision: live.decision, wording: now }]) {
+    const item = [].concat(at.queue?.decide ?? []).find(d => d?.id === decision);
+    const e = item ? null : at.ledger().filter(x => x.id === decision).pop();
+    const { why, press } = !decision || (!item && (!e || e.look)) ? { why: "it is no question on the queue or in the ledger" }
+      : approval(p, decision, { item, e, question: null, words: wordsDigest(doc, id, from, wording) }, at);
+    if (why) return `the approval of ${oneLine(decision) || "no question"} kept for it doesn't count: ${why}`;
+    if (press.at <= last) return `the approval of ${oneLine(decision)} kept for it doesn't count: the designer gave it before the one it follows`;
+    from = wording;
+    last = press.at;
+  }
+  return "";
 }
 
 /** Where kept change `c`'s question stands: { state, answer, why, no, altered, unread }. "asked": on the queue with no
@@ -425,7 +452,7 @@ function stateOf(p, c, at) {
   if (!c.asked || (item && item.asked !== c.asked)) return over;
   if (item && asked[c.decision].question !== questionDigest(item)) return altered("the question on the queue isn't as it was asked");
   if (item && !String(at.answers?.[c.decision] ?? "").trim()) return { state: "asked", answer: "" };
-  const { answer, press, unread, why } = approval(p, c.decision, { item, e, since: Date.parse(c.asked), question: asked[c.decision].question ?? "" }, at);
+  const { answer, press, unread, why } = approval(p, c.decision, { item, e, since: Date.parse(c.asked), question: asked[c.decision].question ?? "", words: wordsDigest(c.doc, c.id, c.was, c.wording) }, at);
   if (unread && (item || says(answer))) return { state: "asked", answer, unread: true, why: unread };
   if (!why) return { state: "decided", answer: press.text };
   return { state: item ? "asked" : "", answer, why, no: press?.designer === true && !!press.option && !says(press.option) };
@@ -478,7 +505,7 @@ export function ruleChange(p, item) {
 /** What the question says of `change`, for the designer to read. */
 export function ruleWords(p, change) {
   const { subject } = parseDoc(docText(p, change.doc), change.doc);
-  return `This changes a rule in “${subject}”.\nNew wording: ${change.wording}\nIt reads now: ${change.was}`;
+  return `This changes a rule in “${subject}”.\n${bothWords(change)}`;
 }
 
 /** Keeps `change` for decide `item`, once it's on the queue: under its id, with its `asked`, so only an answer to this very
@@ -554,7 +581,7 @@ export function rulesChanged(before, after) {
 }
 
 /** Why project `p`'s documents can't go from `before` to `after` (rulesChanged's): a line for each rule whose words change
- *  with no approved question for exactly those words, naming the rule and the question it needs; [] when they can. */
+ *  with no approved question for exactly those words, old and new, naming the rule and the question it needs; [] when they can. */
 export function ruleRefusals(p, before, after) {
   const { words, broken } = rulesChanged(before, after);
   const out = broken.map(b => `the document ${b.doc} couldn't be read after this (${b.error}), so none of its rules would be shown: fix it`);
@@ -563,10 +590,13 @@ export function ruleRefusals(p, before, after) {
   for (const { doc, id, was, now } of words) {
     const mine = kept.filter(c => c.doc === doc && c.id === id);
     const wrote = now && live[`${doc}/${id}`]?.digest === liveDigest(p, doc, id, was, now) ? live[`${doc}/${id}`] : null;
-    const unproven = wrote && liveUnproven(p, wrote.decision, records(p));
-    if (now && (mine.some(c => c.state === "decided" && c.wording === now) || unproven === "")) continue;
-    const open = mine.at(-1);
-    const why = !open ? `no answered question changes it${unproven ? ` (the approval of ${oneLine(wrote.decision) || "no question"} kept for it doesn't count: ${unproven})` : ""}`
+    const unproven = wrote && liveUnproven(p, wrote, { doc, id, was, now }, records(p));
+    // an approval of these new words made when the rule read otherwise isn't one of this change (T895)
+    const same = mine.filter(c => c.state === "decided" && c.wording === now), stale = same.find(c => oneLine(c.was) !== was);
+    if (now && (same.some(c => oneLine(c.was) === was) || unproven === "")) continue;
+    const open = stale ? null : mine.at(-1);
+    const why = stale ? `${stale.decision} approved these words when the rule read "${oneLine(stale.was)}"`
+      : !open ? `no answered question changes it${unproven ? ` (${unproven})` : ""}`
       : open.state === "decided" ? `${open.decision} approved other words: "${open.wording}"`
       : open.wording !== now ? `${open.decision}, not approved yet, asks for other words: "${open.wording}"`
       : `${open.decision} asks for it and isn't approved${open.why ? `: ${open.why}` : " yet"}`;
@@ -777,9 +807,20 @@ function landHeld(p, { id = "", only = false, wrote = [], codes = [], at = "", d
 
 const hash = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
+/** File `rel` as the HEAD of the repo at `top` has it, "" when it has none (or there is no repo, or no commit yet). Throws
+ *  when git can't say, so that no answer never reads as no document (T895). */
+function committedText(top, rel) {
+  if (!top || git(top, "rev-parse", "-q", "--verify", "HEAD") === null) return "";
+  const there = git(top, "--literal-pathspecs", "ls-tree", "HEAD", "--", rel);
+  if (there === "") return "";
+  try { return execFileSync("git", ["-C", top, "show", `HEAD:${rel}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20 }); }
+  catch (e) { throw new Error(`git can't read what is committed of ${rel} (${String(e.stderr || e.message).trim().split("\n").pop()})`); }
+}
+
 /** Writes one decided change; an error thrown once the document was written carries its hash (`wrote`), when nothing else
  *  waited in it, so the next try knows the file as its own and commits it. One with `over` won't be tried again: a wording
- *  fix of a rule that has changed since it was asked, whose words would undo that change; its kept change is dropped. */
+ *  fix of a rule that has changed since it was asked, whose words would undo that change, or any change to a rule whose
+ *  committed words are others since, which the designer's press doesn't cover; its kept change is dropped. */
 function landRule(p, c, { codes, at, date }) {
   const out = [], file = path.join(docsDir(p), `${c.doc}.md`), text = docText(p, c.doc);
   const rule = parseDoc(text, c.doc).rules.find(r => r.name === c.id);
@@ -792,12 +833,26 @@ function landRule(p, c, { codes, at, date }) {
   const clean = (!!top && git(top, "cat-file", "-e", `HEAD:${rel}`) !== null && git(top, "diff", "--quiet", "HEAD", "--", rel) !== null)
     || (there && !!c.wrote && hash(file) === c.wrote);
   const over = [c.decision, ...readChanges(p).filter(x => replaces(c, x)).map(x => x.decision)];
-  const drop = (f, ids = over) => updateJson(f, {}, (all) => Object.fromEntries(Object.entries(all ?? {}).filter(([k]) => !ids.includes(k))));
-  if (!there && c.wordingOnly && (!rule || wordsOf(rule) !== c.was)) {
-    const r = drop(changesFile(p), [c.decision]);
+  const drop = (f) => updateJson(f, {}, (all) => Object.fromEntries(Object.entries(all ?? {}).filter(([k]) => !over.includes(k))));
+  const head = committedText(top, rel), had = head && parseDoc(head, c.doc, { loose: true }).rules.find(r => r.name === c.id);
+  const key = `${c.doc}/${c.id}`, committed = had ? oneLine(wordsOf(had)) : "";
+  // the approvals that lead from the committed words to these (rule-live.json's Live, T895): this one alone, when those are
+  // its old words, or its new ones already; else with the changes written before it and never committed
+  const kept = readJson(liveFile(p), null)?.[key], leadsTo = (words) => kept?.digest === liveDigest(p, c.doc, c.id, committed, oneLine(words));
+  const alone = !had || [oneLine(c.was), oneLine(c.wording)].includes(committed);
+  const chain = alone ? { decision: c.decision }
+    : kept?.decision === c.decision && leadsTo(c.wording) ? { decision: c.decision, earlier: kept.earlier } // an earlier try kept it
+    : leadsTo(c.was) ? { decision: c.decision, earlier: [...[].concat(kept.earlier ?? []), { decision: kept.decision, wording: c.was }] } : null;
+  // none does: the check on that commit would refuse it (ruleRefusals), so it is neither written nor committed by a retry
+  const gone = !alone && (!chain || !!liveUnproven(p, chain, { doc: c.doc, id: c.id, was: committed, now: oneLine(c.wording) }, records(p)));
+  const moved = !!rule && wordsOf(rule) !== c.was;
+  if (gone || (!there && c.wordingOnly && (!rule || moved))) {
+    // with the ones it replaced: the designer chose it over them, so they mustn't come back
+    const r = drop(changesFile(p));
     if (r.error) throw new Error(r.error);
-    try { drop(askedFile(p), [c.decision]); } catch { /* a record with no change approves nothing */ }
-    throw Object.assign(new Error(`${rule ? "it has changed" : "it was taken out of the document"} since ${c.decision} was asked, and the new words were made from the old ones. Ask again if they should still change`), { over: true });
+    try { drop(askedFile(p)); } catch { /* a record with no change approves nothing */ }
+    const why = !rule ? `it was taken out of the document since ${c.decision} was asked` : moved && !there ? `it has changed since ${c.decision} was asked` : `the words ${c.decision} was asked to change aren't the committed ones (put the document back as it is committed first)`;
+    throw Object.assign(new Error(`${why}, and the new words were made from the old ones. Ask again if they should still change`), { over: true });
   }
   if (!there) {
     const next = withWording(text, c.doc, c), card = c.codes.find(x => codes.includes(x)) ?? c.codes[0];
@@ -805,14 +860,13 @@ function landRule(p, c, { codes, at, date }) {
     fs.writeFileSync(tmp, appendChange(next, changeLine(date, card, `${c.id}: new wording (${c.decision})${c.wordingOnly && rule ? `. ${leaks(p, wordsOf(rule)) ? "Its old words named a private project, so they are left out here" : `It read: ${wordsOf(rule)}`}` : ""}`)), { flag: "wx", mode: 0o600 });
     fs.chmodSync(tmp, fs.statSync(file).mode & 0o777);
     fs.renameSync(tmp, file);
-    if (rule && wordsOf(rule) !== c.was) out.push(`rules: warning: ${c.id} had changed since ${c.decision} was asked; it now has the wording the designer approved. It read: ${wordsOf(rule)}`);
+    if (moved) out.push(`rules: warning: ${c.id} had changed since ${c.decision} was asked; it now has the wording the designer approved. It read: ${wordsOf(rule)}`);
   }
-  const head = top && git(top, "show", `HEAD:${rel}`), had = head && parseDoc(head, c.doc, { loose: true }).rules.find(r => r.name === c.id);
   let where;
   try { where = commitDoc(p, file, `Rule ${c.id} (${c.doc}): the wording of ${c.decision}`, { clean, at }); }
   catch (e) { throw Object.assign(e, clean && { wrote: hash(file) }); }
   // the document may be committed later, by the PM: its kept change is gone by then, so this says the words are approved
-  const live = updateJson(liveFile(p), {}, (all) => ({ ...all, [`${c.doc}/${c.id}`]: { digest: liveDigest(p, c.doc, c.id, had ? oneLine(wordsOf(had)) : "", c.wording), decision: c.decision } }));
+  const live = updateJson(liveFile(p), {}, (all) => ({ ...all, [key]: { digest: liveDigest(p, c.doc, c.id, committed, c.wording), ...chain } }));
   if (live.error) throw new Error(live.error);
   const r = drop(changesFile(p));
   if (r.error) throw new Error(r.error);

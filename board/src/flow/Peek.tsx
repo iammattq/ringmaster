@@ -5,16 +5,19 @@ import { KanbanCard, kanbanCardOf } from '../ly1/shape/Kanban';
 import { useShapeContext } from '../ly1/shape/context';
 import { TrackOpenContext } from '../ly1/shape/Track';
 import { holderWords } from '../../../core/board/holder.mjs';
+import { ruleHold, statusLine } from '../../../core/board/status-line.mjs';
 import type { BoardState } from '../../../core/types';
 
 const look = 'w-[18rem] max-w-[calc(100vw-1rem)] bg-transparent p-0 shadow-[var(--elevation-3)]';
 /** `reason` (T836): why a failed card stopped, in full, under the face, whose own line of it gives way (flow.css). T902: it is
- *  said once: not again where the holder's line is the same words, and in its place, with its age, where that line cuts a block short. */
+ *  said once: not again where the holder's line is the same words, and in its place, with its age, where that line cuts a block short.
+ *  T914: a team rule's hold is said in full here, with its age, in the hold's blue, in place of the face's own line of it. */
 function face(state: BoardState, id: string, reason?: string) {
   const h = state.holders?.[id], same = !!reason && reason === h?.lead, whole = !same && !!h && !!reason?.startsWith(h.who + ' blocked · ');
-  const age = whole && holderWords(h)!.age;
-  return <div inert className="flow-peek-card" data-reason={reason ? whole ? 'whole' : 'also' : undefined}><KanbanCard id={id} />
-    {reason && !same && <p className="flow-reason">{reason}{age && ` · ${age}`}</p>}</div>;
+  const rule = !!reason && reason === ruleHold(state.next.find(t => t.id === id)?.hold)?.text;
+  const age = whole ? holderWords(h)!.age : rule && statusLine({ code: id }, state)?.age;
+  return <div inert className="flow-peek-card" data-reason={reason ? rule ? 'rule' : whole ? 'whole' : 'also' : undefined}><KanbanCard id={id} />
+    {reason && !same && <p className="flow-reason" data-rule={rule || undefined}>{reason}{age && ` · ${age}`}</p>}</div>;
 }
 
 /** T797: a card's kanban face over its chip or row, beside it and kept on screen. None while the map moves or a

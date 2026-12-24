@@ -112,7 +112,7 @@ describe("ringmaster team gives a pool member's tasks to its one slot window (T1
     put(`${dir}/release-${runs()[3].pid}`, "");
     await until(() => json(`${slots}/eng1.state.json`)?.state === "free", "the slot to read free");
     // a branch with no conversation recorded, and a done that names none: refused, nothing resumed, the line kept
-    const no = reply("--branch", "feature/zzz", "eng1", "fix zzz");
+    const no = reply("--branch", "feature/zzz", "--card", "T9", "eng1", "fix zzz");
     expect([no.status, no.stderr]).toEqual([1, expect.stringContaining("not resumed: eng1's Claude has exited, and no conversation of eng1's is recorded for feature/zzz")]);
     // the exact line that resumes it by hand (T428)
     expect(no.stderr).toContain("RESUME=<session id> ringmaster team eng1 feature/zzz -");

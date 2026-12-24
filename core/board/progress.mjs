@@ -44,7 +44,10 @@ import { branchCodes } from "./origins.mjs";
 import { REQUIRED } from "../publish.mjs";
 
 export const STAGES = ["queued", "briefed", "building", "review", "checks", "you", "landing", "merged"];
+/** How long a taken card may wait with nobody on it before it stops reading as under way (T784). */
+export const NOBODY_MIN = 30;
 const CODE = String.raw`[A-Z]{1,4}\d+[a-z]?`;
+const ANY_CODE = new RegExp(String.raw`(?<![A-Za-z0-9])${CODE}(?![A-Za-z0-9])`, "g");
 const word = memo(code => new RegExp(String.raw`(^|[^A-Za-z0-9])${code}(?![A-Za-z0-9])`));
 const notTask = (id) => /^(D|F|Q)\d+$/.test(id);
 
@@ -79,6 +82,33 @@ export const finalCodes = memo(line => {
   const m = /\(([^()]*)\)[\s.]*$/.exec(line);
   return m ? taskIds(m[1]) : [];
 });
+
+/** The shortest card text that counts as its words in another card's brief (T784): "Fix the board" is in many. */
+const WORDS_MIN = 20;
+/**
+ * The taken, unfinished cards a landed card's request names (T784: T803 made T802's covers, and T802 stayed taken), for the
+ * PM to close: `{card, by}`, never closed here. A landed card is one a done line or a merge on main names in its final
+ * parenthetical, or marked finished. It names another by the code, in its done line, its merge or its own words, or by
+ * the other's words, in those or in its brief. A code in its brief alone doesn't count (a brief names many), nor
+ * does a card under way (`busy`) or one taken after the other was finished. A card goes by its real code (cardCode).
+ */
+export function maybeFinished({ taken = [], done = [], merges = [], busy = () => false, brief = () => "" }) {
+  const flat = (s) => String(s ?? "").toLowerCase().replace(/[\s>*_`"“”]+/g, " ").trim();
+  const landing = [...done, ...merges].map(line => ({ line, codes: finalCodes(line) }));
+  const landed = new Set(landing.flatMap(l => l.codes));
+  const own = (t) => cardCode(t) ?? t.id;
+  const by = taken.filter(t => t.id && (landed.has(own(t)) || (t.finished && !t.closed))).map(t => {
+    const said = [...landing.filter(l => l.codes.includes(own(t))).map(l => l.line), t.text ?? ""].join("\n");
+    return { t, said, words: flat(`${said}\n${brief(own(t)) ?? ""}`) };
+  });
+  return taken.flatMap(card => {
+    if (!card.id || card.closed || card.finished || landed.has(own(card)) || busy(own(card))) return [];
+    const text = flat(card.text), code = new RegExp(`\\b${own(card).replace(/[^\w]/g, "\\$&")}\\b`);
+    const l = by.find(({ t, said, words }) => !(Date.parse(t.finished?.at) < Date.parse(card.at)) &&
+      (code.test(said) || (text.length >= WORDS_MIN && words.includes(text))));
+    return l ? [{ card, by: own(l.t) }] : [];
+  });
+}
 
 /** Marks the taken cards `codes` names finished (`finished: {by, at}`, T114): `ringmaster merge` and `ringmaster done`
  *  write it, and progression reads it. A card is named by its id or its real code (cardCode, T581: one taken under a
@@ -192,6 +222,13 @@ export function outsideName(...texts) {
 // Inboxes that aren't a builder's: the harness's own notes about the PM's reviewer, led by the card's code.
 const NOT_BUILDERS = ["reviewer"];
 
+/** The branches a card's own records name: `told`, its PRs' and its brief's `Target:`; `own`, the ones named for it. */
+function cardBranches(f, code, brief) {
+  const target = /^Target:\s+`?([\w.-]+(?:\/[\w.-]*[\w-])+)/m.exec(brief ?? "")?.[1];
+  const prs = Object.entries(f.prs ?? {}).filter(([, r]) => (r?.codes ?? []).includes(code)).map(([b]) => b);
+  return { told: [...prs, target].filter(Boolean), own: (f.branches?.() ?? []).filter(b => branchCodes(b).includes(code)) };
+}
+
 /** A card's branch built outside the pool (T852), from the facts `f`: of its PRs' branches and its brief's `Target:`, else
  *  the branches named for it, the one with the newest commit of its own: { branch, last: {text, at}, reviewed? } (when
  *  its head now was recorded as reviewed); null when none is ahead of main, or a member has or had it. */
@@ -200,9 +237,8 @@ function outsideBranch(f, code, brief) {
   const newest = (names) => [...new Set(names)].filter(b => b && !members.has(b))
     .flatMap(branch => { const last = f.ahead?.(branch); return last ? [{ branch, last }] : []; })
     .sort((a, b) => Date.parse(b.last.at) - Date.parse(a.last.at))[0];
-  const target = /^Target:\s+`?([\w.-]+(?:\/[\w.-]*[\w-])+)/m.exec(brief ?? "")?.[1];
-  const prs = Object.entries(f.prs ?? {}).filter(([, r]) => (r?.codes ?? []).includes(code)).map(([b]) => b);
-  const found = newest([...prs, target]) ?? newest((f.branches?.() ?? []).filter(b => branchCodes(b).includes(code)));
+  const { told, own } = cardBranches(f, code, brief);
+  const found = newest(told) ?? newest(own);
   if (!found) return null;
   const pass = f.reviewed?.[found.branch];
   return { ...found, ...(pass?.head && pass.head === f.heads?.(found.branch) ? { reviewed: pass.at } : {}) };
@@ -238,10 +274,12 @@ export function checksOf(r) {
  *   ahead?: (branch: string) => {text: string, at: string} | null, branches?: () => string[],
  *   reviewed?: Record<string, {head: string, at: string}>, past?: string[],
  *   reviews?: Record<string, {round: number, at: string}[]> | ((code: string) => {round: number, at: string}[]),
+ *   now?: number,
  * }} f   `briefs`: each brief's text by its code (or a function giving it, null for none); `merges`: main's merge commit
  *        subjects; `prs`: STATE/prs.json by branch; `heads`: a branch's head commit now (null when it's gone); `ahead`:
  *        a branch's newest commit of its own not on main (null for none), `branches`: every branch, `reviewed`:
- *        STATE/reviewed.json by branch, `past`: earlier members' branches (T852); `reviews`: each card's review files (round, written at).
+ *        STATE/reviewed.json by branch, `past`: earlier members' branches (T852); `reviews`: each card's review files (round, written at);
+ *        `now`: the time in ms, for the cards nobody is on (T784; without it none is marked).
  *        Returns `facts` too: each card's status facts (factsOf, T510)
  */
 export function progression(f) {
@@ -283,7 +321,7 @@ export function progression(f) {
   }
   const ledBy = (code) => index.get(code) ?? [];
   // only the unanswered ones (T522): an answered item still in the queue (parked, say) no longer waits on the designer
-  const items = openItems(f.queue ?? {}, f.answers ?? {}).filter(x => x.kind !== "Run");
+  const asked = openItems(f.queue ?? {}, f.answers ?? {}), items = asked.filter(x => x.kind !== "Run");
   // the open PR carrying `code` at its branch's head now, with no send-back to `by` since it reached that head (T494)
   const prOf = (code, by) => {
     for (const [branch, r] of Object.entries(f.prs ?? {})) {
@@ -309,6 +347,12 @@ export function progression(f) {
   const queued = new Set((f.next ?? []).map(x => x.id));
   const notDone = (f.taken ?? []).filter(t => t.id && !t.closed && !t.finished && !queued.has(t.id));
   const underway = new Set(notDone.map(t => t.id));
+  // taken NOBODY_MIN minutes ago or more, and no one's now or brief names it, a registered session's too, nor the PM's now
+  // anywhere in it ("Running: eng1 T808"), nor an open run item for the designer (T784)
+  const named = new Set([...(f.people ?? []).flatMap(p => (String(p.who).split(" ")[0] === "PM" ? String(p.now ?? "").match(ANY_CODE) ?? [] : leadingCodes(p.now ?? ""))), ...(f.registry ?? []).flatMap(r => [...briefCodes(r.task, ""), ...branchCodes(r.branch)])]);
+  const waited = new Set(notDone.filter(t => f.now - Date.parse(t.at) >= NOBODY_MIN * 60_000 && !named.has(t.id) && !asked.some(it => namesCode(it, t.id))).map(t => t.id));
+  // work of its own on a branch, an earlier member's too (outsideBranch leaves those out)
+  const begun = (code, brief) => { const { told, own } = cardBranches(f, code, brief); return [...told, ...own].some(b => f.ahead?.(b)); };
   const stages = {}, facts = {};
   for (const code of codes) {
     const led = ledBy(code);
@@ -345,6 +389,8 @@ export function progression(f) {
     if (merged) stage = "merged";
     const s = { stage };
     if (by) s.who = by;
+    // not a stage of its own: the Flow map and Ideas place a card by its stage, and this one is still at Queued
+    else if ((stage === "queued" || stage === "briefed") && waited.has(code) && !begun(code, brief)) s.nobody = true;
     if (outside) Object.assign(s, { who: outsideName(brief, (f.taken ?? []).find(t => t.id === code)?.text), outside: true });
     if (stage === "checks") s.checks = { ...checksOf(pr), ...(pr.number ? { pr: pr.number } : {}) };
     if (stage === "building") {
@@ -484,9 +530,9 @@ const aheadIn = (root) => { let main; return (branch) => aheadOf(`${root} ${bran
 /** Progression for a project: `p` from projectPaths, its board, queue, next and taken as read, and git (gitFor); its
  *  PRs, recorded reviews and earlier members' branches from its state folder's prs.json (core/pr.mjs), reviewed.json
  *  (core/reviewed.mjs) and sessions.json (core/sessions.mjs). */
-export function progressFor(p, { held, landing, work, queue, answers = {}, next, taken, registry, git, prs = recordsIn(stateFor(p.name), "prs.json"), reviewed = recordsIn(stateFor(p.name), "reviewed.json"), sessions = recordsIn(stateFor(p.name), "sessions.json") }) {
+export function progressFor(p, { held, landing, work, queue, answers = {}, next, taken, registry, git, prs = recordsIn(stateFor(p.name), "prs.json"), reviewed = recordsIn(stateFor(p.name), "reviewed.json"), sessions = recordsIn(stateFor(p.name), "sessions.json"), now = Date.now() }) {
   return progression({
-    held, landing, next, taken, people: work.people, registry, queue, answers,
+    now, held, landing, next, taken, people: work.people, registry, queue, answers,
     inbox: inboxAll(p.inbox), briefs: briefsIn(p.tasks), merges: git.merges?.() ?? [],
     prs, heads: git.head ?? headIn(p.project), reviewed, past: [...Object.values(sessions.history ?? {}).flat(), ...Object.values(sessions.last ?? {})].map(r => r?.branch), ahead: aheadIn(p.project), branches: branchesIn(p.project),
     reviews: reviewsIn(path.join(p.tasks, "reports")),

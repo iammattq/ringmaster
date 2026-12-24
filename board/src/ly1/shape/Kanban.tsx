@@ -9,7 +9,8 @@
 //   Queued       today's sections and order (New, Briefed, the held ones last) and today's drag on a computer: Board.tsx
 //                builds it (its cards, its dialogs and its drag are there) and hands it over in KanbanParts.
 //   In progress  the PM's strip, without the landing line; then one card per card being built (Q7: a member on two
-//                cards is two cards), the exceptions first; a tap opens the member's dialog.
+//                cards is two cards), the exceptions first; a tap opens the member's dialog. Last, under "Taken, nobody
+//                on it", the cards taken over 30 min ago that no one has started (T784), not counted as in progress.
 //   In review    the landing queue's line (Q8), then every card past its member's done and not merged
 //                (state.inReview), the ones waiting on the designer first, amber, their line a button that opens the
 //                look or decide itself.
@@ -18,8 +19,8 @@
 //                lines no version holds, the last shipped version (folded; its notes; Deploy), "Older releases".
 // Shape.tsx (S2's) calls kanbanColumns(state) and draws each column on the grid or the phone's strip; what Board.tsx
 // alone can build reaches the columns through KanbanParts, a context Board.tsx provides round the shape.
-import { createContext, useContext, useEffect, useState, type ComponentType, type ReactNode } from 'react';
-import { Button, morphId, Tooltip } from '@levain/ui-react';
+import { createContext, useContext, useEffect, useId, useState, type ComponentType, type ReactNode } from 'react';
+import { Button, morphId, RelativeTime, Tooltip } from '@levain/ui-react';
 import { Eye } from 'lucide-react';
 import type { BoardState, DoneGroup, DoneLine, InReviewCard, Releases } from '../../../../core/types';
 import { holderWords } from '../../../../core/board/holder.mjs';
@@ -90,6 +91,9 @@ export const building = (state: BoardState) => {
   const review = new Set((state.inReview ?? []).map(c => c.id));
   return (state.progress?.started ?? []).filter(c => !review.has(c.id)).map(c => ({ ...c, who: state.progress?.stages?.[c.id]?.who }));
 };
+
+/** A taken card nobody has been on for 30 min (T784, core/board/progress.mjs): Not started, under its own heading. */
+const isNobody = (state: Pick<BoardState, 'progress'>, id: string) => !!state.progress?.stages?.[id]?.nobody;
 
 /** In review's cards, the ones waiting on the designer first; each group in the state's order. */
 export const reviewOrder = (state: Pick<BoardState, 'inReview'>): InReviewCard[] => {
@@ -185,10 +189,23 @@ function Queued() {
   return <>{useParts().queued}</>;
 }
 
+/** A card nobody is on (T784): the column's, and the Flow preview's (KanbanCard). */
+function NobodyFace({ c }: { c: { id: string; text: string; at: string } }) {
+  const { target } = useParts();
+  return (
+    <KanbanFace status="queued" word="Not started" number={c.id} chip={<IdeaChip id={c.id} />} version={target(c.id)} title={c.text}>
+      <CardLine kind="nobody" text="Not started: taken, and nobody is on it" lead={<>Not started · taken <RelativeTime at={c.at} /> ago</>} />
+    </KanbanFace>
+  );
+}
+
 function InProgress() {
   const { state, open } = useShapeContext();
   const { strip, agents, openAgent, setOpenAgent, watch, watchCard, target, TapCard } = useParts();
-  const cards = progressCards(state, agents);
+  const headId = useId();
+  const all = progressCards(state, agents);
+  const waits = (c: ProgressCard) => c.kind === 'card' && !c.a && isNobody(state, c.card.id);
+  const cards = all.filter(c => !waits(c)), nobody = all.flatMap(c => (c.kind === 'card' && waits(c) ? [c.card] : []));
   return (
     <>
       <WorkerList state={state} />
@@ -216,6 +233,21 @@ function InProgress() {
         );
       })}
       {cards.length === 0 && !state.poolSlots?.busy && <Empty>{EMPTY.progress}</Empty>}
+      {nobody.length > 0 && (
+        // Queued's hairline and label (columns.tsx QueuedSections)
+        <section className="border-t border-[var(--color-border-subtle)] pt-md" aria-labelledby={headId} data-nobody="">
+          <h3 id={headId} className="type-caption m-0 pb-2xs text-[var(--color-text-muted)]">Taken, nobody on it</h3>
+          <div className={cardsBox}>
+            {nobody.map((c, i) => (
+              <div key={c.id} data-alone={c.id}>
+                <TapCard id={c.id} i={cards.length + i} open={false} onOpen={() => open({ kind: 'card', id: c.id })} label={`${c.id}, not started: ${c.text}`}>
+                  <NobodyFace c={c} />
+                </TapCard>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </>
   );
 }
@@ -455,7 +487,7 @@ export function KanbanCard({ id }: { id: string }) {
     face = <ReviewFace c={of.card} />;
   } else if (of.kind === 'progress') {
     const c = of.card, a = agents.find(x => x.who === c.who || x.codes.includes(c.id));
-    face = <><StartedFace t={c} state={state} chip={<IdeaChip id={c.id} />} member={a && { a }} version={target(c.id)} /><HolderLine code={c.id} /></>;
+    face = !a && isNobody(state, c.id) ? <NobodyFace c={c} /> : <><StartedFace t={c} state={state} chip={<IdeaChip id={c.id} />} member={a && { a }} version={target(c.id)} /><HolderLine code={c.id} /></>;
   } else if (of.kind === 'queued') {
     face = <TicketFace t={of.card} version={target(of.card.id)} chip={<IdeaChip id={of.card.id} />} first={of.card.id === m.ready[0]?.id} state={state} />;
   } else {
@@ -471,7 +503,7 @@ export function KanbanCard({ id }: { id: string }) {
  * cards not released yet.
  */
 export function kanbanColumns(state: BoardState): (ColumnSpec & { body: ReactNode })[] {
-  const review = state.inReview ?? [], work = building(state), you = review.some(c => c.you);
+  const review = state.inReview ?? [], work = building(state).filter(c => !isNobody(state, c.id)), you = review.some(c => c.you);
   // the ring turns while a member on a card being built is active (the watchdog's word; the cards' own rings also read
   // the live pulse)
   const who = new Set(work.map(c => c.who));

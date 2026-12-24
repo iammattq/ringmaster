@@ -236,7 +236,7 @@ describe("built outside the pool (T852)", () => {
       git("checkout", "-q", "-b", "feature/delta"); git("commit", "-q", "--allow-empty", "-m", "First part"); git("checkout", "-q", "main");
       process.env.RINGMASTER_STATE_ROOT = path.join(data, "state");
       const read = () => progressFor({ name: "t852proj", project: repo, inbox: path.join(data, "inbox"), tasks: path.join(data, "tasks") }, {
-        work: { people: [] }, queue: { decide: [], look: [] }, next: [], taken: [take("T863"), take("T864")], registry: [], git: { merges: () => [] },
+        work: { people: [] }, queue: { decide: [], look: [] }, next: [], taken: [take("T863"), take("T864")], registry: [], git: { merges: () => [] }, now: Date.parse(at),
       });
       expect(read().stages).toEqual({ T863: { stage: "building", who: "night session", outside: true, steps: 2 }, T864: { stage: "queued" } });
       expect(read().facts.T863.last.text).toBe("First part");

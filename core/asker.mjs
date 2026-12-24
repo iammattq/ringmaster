@@ -39,6 +39,11 @@
 // <state>/asker/stream/<ID>.json at most every STREAM_MS, which the board pushes to the card's page. Its reply goes to
 // <data>/card-chats/<ID>.jsonl with its cost, time and time to first words; its session is kept under the card's id.
 //
+// What the model is doing (T899): every thread call streams too. A question's turn writes one line of plain words
+// ("reading core/asker.mjs", "writing") to the same stream file, under its own id (<state>/asker/stream/Q3.json), so it
+// reaches the board as a card's words do, and the thread's waiting line says it. A path in the project shows from its
+// root; any other (the data folder, the home folder) as its file name alone.
+//
 // A Fable review (T507, `kind: "review"`): a Brainstorm's background job, started from its thread (Start a job). One
 // fresh call on Fable with the asker's tools and guard and a spending cap (`--max-budget-usd`, its `cap`: the cap stops
 // a run between turns, so it can pass it by one turn's cost), streamed so a run its cap stops keeps what it wrote. Its
@@ -92,6 +97,8 @@ export function attachmentLines(list) {
   return (stills.length ? `\n\nImages: ${stills.join(", ")}` : "") + (texts.length ? `\n\nPasted text (the designer's words, read it whole): ${texts.join(", ")}` : "");
 }
 export const MODEL = { question: "sonnet", brainstorm: "opus" };
+/** The models an idea's chat can be set to (T900, the board's `idea-model`); with none set, MODEL.brainstorm. */
+export const CHAT_MODELS = ["opus", "sonnet", "fable"];
 /** A failed or empty answer runs once more, this long after. */
 export const RERING_MS = 60_000;
 /** How long one claude call may run. */
@@ -133,12 +140,13 @@ export function harnessDir(env = process.env, home = os.homedir()) {
  *  the asker's own folder (askerCwd), the project, its data folder and the previews folder added (--add-dir); a fresh
  *  thread is told where they are. `git` (gitContext) and `studies` (studiesContext, T399) lead every turn's prompt, so a
  *  Respond sees what landed and what was published since. */
-/** A card call (T451, `card` set): CARD-HOST.md in place of ASKER.md, the card's sheet (`sheet`) first in the prompt, and
- *  the reply streamed (stream-json with its partial messages). */
+/** A card call (T451, `card` set): CARD-HOST.md in place of ASKER.md, and the card's sheet (`sheet`) first in the prompt. */
+/** Every call's reply is streamed (stream-json with its partial messages): a card's words show as they come (T451), a
+ *  question's turn says what the model is doing (T899). Its last event is what `--output-format json` prints alone. */
 /** `harness` (T442): Ringmaster's own code, added and named on every turn (a fresh thread's `where` line, a resumed one's
  *  first line, since a sync moves it), except the bare Ask the PM round. */
-/** `budget` (T507, a Fable review): its spending cap in dollars, `--max-budget-usd`; the reply streamed as a card's is, so
- *  a run its cap stops still has what it wrote. */
+/** `budget` (T507, a Fable review): its spending cap in dollars, `--max-budget-usd`; streamed, a run its cap stops still
+ *  has what it wrote. */
 export function claudeArgs({ session, resume, model, effort, prompt, project = "", data = "", previews = "", harness = "", git = "", studies = "", card = "", sheet = "", bare = false, budget = 0 }) {
   const dirs = [...new Set([project, data, previews, harness].filter(Boolean))];
   const home = harness ? `Ringmaster's own code (the harness this board runs on: core/, bin/, playbook/) is at ${harness}.` : "";
@@ -146,7 +154,7 @@ export function claudeArgs({ session, resume, model, effort, prompt, project = "
     : home && resume && !bare ? `${home}\n\n` : "";
   return ["-p", ...(resume ? ["--resume", resume] : ["--session-id", session]), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(budget > 0 ? ["--max-budget-usd", String(budget)] : []),
     "--settings", SETTINGS, "--append-system-prompt-file", card ? CARD_PROMPT_FILE : PROMPT_FILE, "--tools", TOOLS, "--strict-mcp-config",
-    ...dirs.flatMap(d => ["--add-dir", d]), ...(card || budget > 0 ? ["--output-format", "stream-json", "--verbose", "--include-partial-messages"] : ["--output-format", "json"]),
+    ...dirs.flatMap(d => ["--add-dir", d]), "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--", where + (sheet ? sheet + "\n\n" : "") + (git ? git + "\n\n" : "") + (studies ? studies + "\n\n" : "") + prompt];
 }
 /** The studies index for the prompt (T399): every project's study pages (previews.mjs studiesIndex, titled by the
@@ -190,23 +198,71 @@ export function askerEnv(p, env = process.env, previews = previewsDir(), harness
   return { ...kept, RINGMASTER_ASKER: "1", RINGMASTER_PROJECT: p.project, RINGMASTER_ASKER_ROOTS: [p.project, p.data, previews, harness].filter(Boolean).join("\n") };
 }
 
+/** A question's id: the only one its stream file is written, emptied or removed under. */
+const QUESTION = /^Q\d+$/;
+/** The longest activity line kept; the board cuts it to the chat's width. */
+const ACTIVITY_MAX = 200;
+/** A path (or a glob) as the waiting line shows it: from the project's root inside the project, else its last part alone,
+ *  so neither the home folder nor the data folder is ever on the board. `from` is what a relative one is relative to. */
+function shownPath(p, file, from = p.project) {
+  const project = p.project ? path.resolve(p.project) : "", data = p.data ? path.resolve(p.data) : "";
+  const full = path.resolve(from || project || "/", file), inside = (dir) => !!dir && (full === dir || full.startsWith(dir + path.sep));
+  if (file.startsWith("~") || !inside(project) || (data !== project && inside(data))) return path.basename(full);
+  return path.relative(project, full) || "the project";
+}
+const ON_DISK = /(^|\W)\/|\b(home|Users|root)\//;
+/** A search's words, or "" when they may name a place on this machine: a home folder, any absolute path, the data folder.
+ *  Anything with a slash that isn't inside a relative path counts, spaces or not: hiding a harmless search costs a word,
+ *  showing a private one can't be taken back. An escape (\s, \040) and the letters
+ *  on it are a break, so a path right after is seen; an escaped sign (\/) is the sign; a coded character (\x2f) may be
+ *  anything, so it hides the words. A ** is a folder's stand-in inside a relative path (src/**\/x.ts) or
+ *  before a lone name (**\/*.md); before anything longer (**\/opt/client) it is a break too. */
+function shownWords(p, words) {
+  const plain = words.replace(/\\+(\w+|[^\\]?)/g, (_, c) => (/^\w/.test(c) ? " " : c)).replace(/(?<=\/)\*\*|\*\*(?=\/[^/]*$)/g, "x").replaceAll("**", " "), data = p.data ? path.resolve(p.data) : "", rel = data && p.project ? path.relative(path.resolve(p.project), data) : "";
+  return ON_DISK.test(plain) || /\\[xu]/i.test(words) || (data && plain.includes(data)) || (rel && !rel.startsWith("..") && plain.includes(rel + "/")) ? "" : words;
+}
+/** What a tool call is doing, in a few plain words (T899): "reading core/asker.mjs", "searching for “feat”". `input` is
+ *  empty until the call is written out: then without its object. */
+export function activityOf(p, tool, input = {}) {
+  // a path is checked with its own spaces inside it; only the finished line has them tidied
+  const word = (k) => (typeof input?.[k] === "string" ? input[k].trim() : "");
+  const file = word("file_path"), glob = word("pattern"), query = shownWords(p, word("query"));
+  const pattern = tool === "Glob" ? glob && shownWords(p, shownPath(p, glob, word("path"))) : shownWords(p, glob);
+  let line;
+  if (tool === "Read") line = file ? `reading ${shownPath(p, file)}` : "reading a file";
+  else if (tool === "Glob" || tool === "Grep") line = pattern ? `searching for “${pattern}”` : "searching the project";
+  else if (tool === "WebFetch" || tool === "WebSearch") {
+    let host = ""; try { host = new URL(word("url")).host; } catch {}
+    line = host || query ? `looking up ${host || query}` : "looking something up";
+  } else line = `using ${tool}`;
+  line = line.replace(/\s+/g, " ");
+  return line.length > ACTIVITY_MAX ? `${line.slice(0, ACTIVITY_MAX - 1).trimEnd()}…` : line;
+}
+
 /** Reads claude's stream-json output (T451) as it comes: `push` each chunk, `end` once it closes. Lines are split on
  *  newlines, so a chunk may end mid-line; a line that isn't JSON (one cut off as the call ended) is skipped. Each text
- *  delta calls `onText` with the reply so far (a later message's text after a blank line). `end` gives { text, result,
+ *  delta calls `onText` with the reply so far (a later message's text after a blank line). `onActivity` (T899) is called
+ *  each time what the model is doing changes: "thinking", "writing", or `p`'s activityOf for a tool. `end` gives { text, result,
  *  session }: `result` the result event ({ result, session_id, total_cost_usd, duration_ms, is_error }), or null. */
-export function streamParser({ onText = (_t) => {} } = {}) {
-  let buf = "", text = "", result = null, session = "", fresh = false;
+export function streamParser({ onText = (_t) => {}, onActivity = (_a) => {}, p = {} } = {}) {
+  let buf = "", text = "", result = null, session = "", fresh = false, doing = "";
+  const does = (a) => { if (a !== doing) onActivity(doing = a); };
+  const tool = (b, input) => { if (b?.type === "tool_use" && typeof b.name === "string") does(activityOf(p, b.name, input)); };
   const line = (l) => {
     if (!l.trim()) return;
     let j; try { j = JSON.parse(l); } catch { return; }
     if (typeof j?.session_id === "string" && j.session_id) session = j.session_id;
     if (j?.type === "result") { result = j; return; }
+    // a message's block, whole: a tool call with its input
+    if (j?.type === "assistant") { if (Array.isArray(j.message?.content)) for (const b of j.message.content) tool(b, b?.input); return; }
     if (j?.type !== "stream_event") return;
     const e = j.event;
     if (e?.type === "message_start") fresh = !!text;
+    else if (e?.type === "content_block_start") { if (e.content_block?.type === "thinking") does("thinking"); else tool(e.content_block, {}); }
     else if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && typeof e.delta.text === "string") {
       if (fresh) { text += "\n\n"; fresh = false; }
       text += e.delta.text;
+      does("writing");
       onText(text);
     }
   };
@@ -230,16 +286,21 @@ function throttle(fn, ms) {
  *  total: answer takes the call's own from it), the whole call and the time to its first words. A card call's prompt
  *  leads with the sheet and the git context in full on a fresh session, and on a resumed one with only the parts that
  *  changed since the session was last sent them (nothing when none did); `a.bare` (the Ask the PM round) sends none.
+ *  A question's call (`a.turn`, its id) writes what the model is doing to that turn's stream file instead (T899): emptied
+ *  as the call starts and if it fails; the last line stays until the saved answer takes the file.
  *  `spawn` is node's (the tests stub it). */
 export function callClaude(p, a, { spawn = nodeSpawn, env = process.env, bin = findClaude(env), timeoutMs = CALL_MS, previews = previewsDir(), harness = harnessDir(env), sheet = cardSheet, streamMs = STREAM_MS } = {}) {
   return new Promise(resolve => {
-    let out = "", err = "", done = false, first = 0;
-    const card = a.card ? String(a.card) : "", t0 = Date.now();
+    let err = "", done = false, first = 0;
+    const card = a.card ? String(a.card) : "", id = card || (QUESTION.test(a.turn ?? "") ? a.turn : ""), t0 = Date.now();
     // nothing written once the call has ended: late output after a timeout would bring back a stream file saveHost took
-    const write = card ? throttle((text) => { if (done) return; try { fs.mkdirSync(path.dirname(streamFile(p, card)), { recursive: true }); writeJson(streamFile(p, card), { id: card, text, at: new Date().toISOString() }); } catch {} }, streamMs) : null;
-    const parser = card ? streamParser({ onText: (t) => { if (!first) first = Date.now() - t0; write(t); } }) : null;
-    const end = (r) => { if (!done) { done = true; clearTimeout(timer); write?.cancel(); resolve(card ? { ...r, cost: r.cost ?? 0, ms: Date.now() - t0, first } : r); } };
+    const put = (text) => { try { fs.mkdirSync(path.dirname(streamFile(p, id)), { recursive: true }); writeJson(streamFile(p, id), { id, text, at: new Date().toISOString() }); } catch {} };
+    const write = throttle((text) => { if (!done && id) put(text); }, streamMs);
+    const clear = () => { if (id && !card) quietStream(p, id); };
+    const parser = streamParser(card ? { onText: (t) => { if (!first) first = Date.now() - t0; write(t); } } : { p, onActivity: write });
+    const end = (r) => { if (!done) { done = true; clearTimeout(timer); write.cancel(); if (!r.ok) clear(); resolve(card ? { ...r, cost: r.cost ?? 0, ms: Date.now() - t0, first } : r); } };
     let child, parts = null;
+    clear();
     try {
       fs.mkdirSync(askerCwd(p), { recursive: true });
       let extra;
@@ -254,18 +315,17 @@ export function callClaude(p, a, { spawn = nodeSpawn, env = process.env, bin = f
     }
     catch (e) { return resolve({ ok: false, text: "", error: String(e.message ?? e) }); }
     const timer = setTimeout(() => { try { child.kill("SIGTERM"); } catch {} end({ ok: false, text: "", error: "timed out" }); }, timeoutMs);
-    child.stdout?.on("data", d => { if (done) return; if (parser) parser.push(String(d)); else out += d; });
+    child.stdout?.setEncoding?.("utf8"); // a chunk may end mid-character: the decoder holds it for the next
+    child.stdout?.on("data", d => { if (!done) parser.push(String(d)); });
     child.stderr?.on("data", d => { err += d; });
     child.on("error", e => end({ ok: false, text: "", error: String(e.message ?? e) }));
     child.on("close", code => {
-      let r = null, streamed = "";
-      if (parser) ({ result: r, session: streamed } = parser.end());
-      else try { r = JSON.parse(out); } catch {}
+      const { result: r, session: streamed } = parser.end();
       const text = typeof r?.result === "string" ? r.result.trim() : "";
       const ok = code === 0 && !!r && !r.is_error && !!text;
       const session = typeof r?.session_id === "string" ? r.session_id : streamed;
       if (ok && parts) keepSent(p, card, session || a.resume || a.session, parts);
-      end({ ok, text, session, error: ok ? "" : (r?.is_error ? String(r.result ?? r.subtype ?? "error") : err.trim().split("\n").at(-1) || (parser && code === 0 ? "no result in the stream" : `exit ${code}`)),
+      end({ ok, text, session, error: ok ? "" : (r?.is_error ? String(r.result ?? r.subtype ?? "error") : err.trim().split("\n").at(-1) || (code === 0 ? "no result in the stream" : `exit ${code}`)),
         ...(card ? { cost: Number(r?.total_cost_usd) || 0 } : Number(r?.total_cost_usd) > 0 ? { cost: Number(r.total_cost_usd) } : {}) });
     });
   });
@@ -467,14 +527,18 @@ function keepSession(p, job, session, model, at, extra = {}) {
 /** `extra`: the reply's `kind` (T376), and the idea's `name` and `stand` (T864), when it had them. */
 function saveAnswer(p, job, text, session, at, extra = {}) {
   withLock(p, () => { if (!sideGone(p, job)) writeJson(p.questionAnswers, { ...record(p.questionAnswers), [job.id]: { at, text, ...(session ? { session } : {}), ...extra } }); });
+  if (QUESTION.test(job.id)) dropStream(p, job.id); // what its turn was doing (T899), gone once the answer is in
 }
+/** A turn's line taken back (T899): emptied, not removed, since the board tells its open pages only what a file says. */
+const quietStream = (p, id) => { try { if (QUESTION.test(id) && fs.existsSync(streamFile(p, id))) writeJson(streamFile(p, id), { id, text: "", at: new Date().toISOString() }); } catch {} };
+const dropStream = (p, id) => { try { fs.rmSync(streamFile(p, id), { force: true }); } catch {} };
 
 /** A card turn's spend for its thread line: cost in dollars (to a hundredth of a cent), ms, first, fresh. */
 const money = (s) => ({ cost: Math.round(s.cost * 10_000) / 10_000, ms: s.ms, first: s.first, ...(s.fresh ? { fresh: true } : {}) });
 /** The host's line on a card's thread, its stream file gone with it. */
 function saveHost(p, card, line) {
   appendLine(p, card, line);
-  try { fs.rmSync(streamFile(p, card), { force: true }); } catch {}
+  dropStream(p, card);
 }
 
 /** The asks file's lines. */
@@ -644,11 +708,16 @@ export async function answer(p, job, deps = {}) {
   // still running then; this turn starts fresh from `full` instead of resuming it
   if (kept && job.since && !(String(kept.at) > String(job.since))) kept = null;
   const card = job.card ? String(job.card) : "";
-  const featurePick = !card && (kept?.featurePick ?? job.featurePick);
+  // the model picked in the idea's chat (T900) answers in place of the session's own and of a Feature's; the session is
+  // the same one (Claude resumes it on another model), and a Codex Feature's stays as it was started
+  const chosen = !card && CHAT_MODELS.includes(job.chatModel) ? job.chatModel : "";
+  const started = !card && (kept?.featurePick ?? job.featurePick);
+  const featurePick = chosen && started?.agent === "claude" ? { ...started, model: chosen } : started;
   if (featurePick && !["claude", "codex"].includes(featurePick.agent)) throw new Error("Unsupported Feature provider");
-  const model = featurePick ? featurePick.model : card ? MODEL.question : kept?.model ?? (job.brainstorm ? MODEL.brainstorm : MODEL.question);
+  const model = featurePick ? featurePick.model : card ? MODEL.question : chosen || (kept?.model ?? (job.brainstorm ? MODEL.brainstorm : MODEL.question));
   const selected = featurePick ? { featurePick } : {};
   const call = deps.call ?? (a => {
+    a = { ...a, turn: job.id }; // (its stream file's, T899)
     if (!featurePick) return callClaude(p, a);
     const env = { ...process.env, PATH: augmentedPath() };
     if (featurePick.agent === "claude")
@@ -688,6 +757,12 @@ export async function answer(p, job, deps = {}) {
           kept = { session, model, at: card ? now() : began, ...extra };
           keepSession(p, job, session, model, kept.at, extra);
         }
+        // the same session on another model (T900): its record follows, begun when it was and its total kept
+        else if (kept.model !== model) {
+          const { session: _s, model: _m, at, ...rest } = kept;
+          kept = { ...rest, ...selected, session, model, at };
+          keepSession(p, job, session, model, at, { ...rest, ...selected });
+        }
         // a question's session keeps its running total too (T442 round 1): a card it moves to counts only its own spend
         if (!card && Number(r.cost) > 0 && kept.total !== Number(r.cost)) { kept = { ...kept, total: Number(r.cost) }; keepSession(p, job, kept.session, model, kept.at, { ...selected, total: kept.total }); }
         return r.text;
@@ -699,7 +774,7 @@ export async function answer(p, job, deps = {}) {
   };
   // a side thread's message (T869) is its answer alone: it names no idea, makes no task and has no kind
   const tag = !card && !job.side && designers(p, job.id), ask = tag ? KIND_ASK : "";
-  const failed = () => { if (card) settle(p, card, { model, ...money(spent) }, now()); return ""; };
+  const failed = () => { if (card) settle(p, card, { model, ...money(spent) }, now()); else quietStream(p, job.id); return ""; };
   // The first turn already saved its session and PM question. Resume the
   // original wait (including a reply received while the worker was down).
   const pending = job.retry && kept && asks(p).findLast(l => l.kind === "ask" && l.id === job.id);

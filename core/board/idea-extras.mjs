@@ -87,6 +87,12 @@ export function dropSide(mark, id, back, at) {
 // at the press, `moved` the queued ones it took out of Queued, as they were, `order` Queued's IDs then; `before` the mark's
 // earlier fields (an earlier verdict too); `outcome` and `archived` the study's, `left` the two as the verdict left them;
 // `closed` the ledger lines a Proceed superseded.
+//
+// What a Proceed set going (T909): its idea stays in Ideas until every card of that build has landed and the designer
+// presses Reviewed. `own`, on a Proceed given since T909: the cards it had that weren't queued, the prototype's own; such an
+// idea stays before it has a card, an earlier one with none is out of Ideas, as it was. `reviewed`, on the verdict that stood at
+// the press, whatever it is: { at, key, none?, id, date, title, answer, feature }, the press (`key` its own ID, which Change
+// names; `none`: no card was built) and its ledger line whole, which Change takes back first.
 
 /** Each verdict's word. */
 export const VERDICTS = { proceed: "Proceed", refine: "Refine", park: "Park", drop: "Drop" };
@@ -111,6 +117,31 @@ export function giveVerdict(mark, v, cards = []) {
   };
 }
 
+/** The Proceeds nobody has Reviewed, `v` (an idea's latest verdict) and those before it, newest first. */
+const unreviewed = (v) => { const all = []; for (let x = v; x && !x.reviewed; x = x.before?.verdict) if (x.how === "proceed") all.push(x); return all; };
+/** The newest of them: what an idea keeps when the Park or Drop given over its build is lifted. */
+export const standingProceed = (v) => unreviewed(v)[0];
+/** What the Proceeds up to an idea's latest verdict `v` set going, as { landed, total, cards }, or null: no Proceed, Reviewed
+ *  already, or no card and a later verdict or a Proceed from before T909. A verdict on a later look never takes a build off:
+ *  the first unreviewed Proceed's cards stay, with those since. Its cards are the idea's `cards` queued or started since the press: one already started then is the
+ *  prototype's own work, which may stay in review long after. `where` says where a card is (ideas.mjs): one dropped or
+ *  closed counts as landed ("done"); a To do note and one put aside aren't in it. */
+export function buildOf(v, cards, { where, takenAt }) {
+  const first = unreviewed(v).at(-1);
+  if (!first) return null;
+  const own = first.own ?? first.cards ?? [], since = c => (takenAt(c) ? takenAt(c) > first.at : where(c) === "queued");
+  const its = cards.filter(c => (!own.includes(c) || since(c)) && !["saved", "shelved"].includes(where(c)));
+  return its.length || v.own ? { landed: its.filter(c => where(c) === "done").length, total: its.length, cards: its } : null;
+}
+/** Whether build `b` waits only on the designer's Reviewed. */
+export const isBuilt = (b) => !!b?.total && b.landed === b.total;
+/** Whether idea `i` takes a Reviewed: its build has landed, or it's a study's with no card, which nothing else takes out of Ideas. */
+export const canReview = (i) => isBuilt(i.build) || (!!i.build && !i.build.total && i.from === "study");
+/** Whether `shown`, what a Reviewed says it was pressed on, is idea `i`'s build still: the same Proceed, the same cards. */
+export const sameBuild = (shown, i) => Array.isArray(shown?.cards) && shown.at === i.prototype?.verdict?.at && [...shown.cards].sort().join() === [...(i.build?.cards ?? [])].sort().join();
+/** Build `b` in the Ideas list's words; `needs` ("Look", "Decide"): what of the idea waits on the designer meanwhile. */
+export const buildWords = (b, needs = "") => (isBuilt(b) ? "Built: review it" : `${needs ? `${needs} needs you` : "Building"} · ${b.total ? `${b.landed} of ${b.total} landed` : "no cards yet"}`);
+
 /** `mark` with the why its Park or Drop asked for, or { error }. */
 export function whyVerdict(mark, id, why) {
   const v = mark?.verdict, field = v?.how === "park" ? "parked" : v?.how === "drop" ? "dropped" : "";
@@ -120,10 +151,11 @@ export function whyVerdict(mark, id, why) {
   return { mark: { ...mark, [field]: { ...mark[field], reason: why }, verdict: { ...rest, words: why } } };
 }
 
-/** `mark` as it was before its verdict, what was kept and the side threads opened since still there. */
+/** `mark` as it was before its verdict, what was kept, the side threads opened and the cards offered back since still there. */
 export function dropVerdict(mark) {
-  const { verdict, kept, sides } = mark;
-  return { ...verdict.before, ...(kept ? { kept } : {}), ...(sides ? { sides } : {}) };
+  const { verdict, kept, sides } = mark, { cards: had = [] } = verdict.before ?? {};
+  const since = (mark.cards ?? []).filter(c => ![...had, ...(verdict.moved ?? [])].some(x => x.id === c.id));
+  return { ...verdict.before, ...(since.length ? { cards: [...had, ...since] } : {}), ...(kept ? { kept } : {}), ...(sides ? { sides } : {}) };
 }
 
 /** Why verdict `v` can't be changed any more, or "": the PM has started on it. `cards` the idea's now, `takenAt` when each

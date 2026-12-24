@@ -31,6 +31,7 @@ import { olderThan, secondsSince } from '../time';
 import './board.css';
 import { PM_WATCH, WatchPanel } from './WatchPanel';
 import { AgentDetails, agentOf, agentStatus, agentWord, AlarmCard, categoryMarker as categoryMarkerOf, StoppedBox, WaitBox, AnswerFace, Logo, rank, SlotFace, TheirFace, TicketFace, ticketNumber, type Agent } from './faces';
+import { ruleHold } from '../../../core/board/status-line.mjs';
 import { StatusIcon, StatusLabel } from './status';
 import { QueuedSections } from './columns';
 import { Switcher } from './Switcher';
@@ -494,7 +495,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const aloneStop = shownAlone && stations(state).flatMap(s => s.cards).find(c => c.id === shownAlone.id && c.reason);
   const aloneDialog = shownAlone && (
     <StatusCardDialog id={'card-' + shownAlone.id + plainId} open={aloneHeld.open} onClose={() => setOpenAlone(null)} number={shownAlone.id}
-      kind={{ label: aloneStop ? <StatusLabel status="blocked">Stopped</StatusLabel> : <StatusLabel status="idle">{state.inReview?.some(c => c.id === shownAlone.id) ? 'In review' : 'Started'}</StatusLabel> }}
+      kind={{ label: aloneStop ? <StatusLabel status="blocked">Stopped</StatusLabel> : <StatusLabel status="idle">{state.inReview?.some(c => c.id === shownAlone.id) ? 'In review' : state.progress?.stages?.[shownAlone.id]?.nobody ? 'Not started' : 'Started'}</StatusLabel> }}
       title={shownAlone.text} markers={[cardIdeaMarker(state, [shownAlone.id]), ...categoryMarker(shownAlone.id)]}>
       <CardChat key={'chat-' + shownAlone.id} ids={[shownAlone.id]} chats={chats} act={cardAct} narrow={narrow}
         footer={aloneHeld.gone && <div data-dialog-actions><GoneNote why="This card has left In progress and In review." /></div>}>
@@ -552,6 +553,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   );
   // kept out of the alarm's dialog so it stays mounted as that dialog closes on success
   const forceConfirm = <RestartConfirm open={forcing && !!(stuckAlarm ?? pm?.stuck)} onClose={() => setForcing(false)} onConfirm={forceFromAlarm} stuck={stuckAlarm ?? pm?.stuck ?? undefined} />;
+  const rule = ruleHold(shownTicket?.hold); // T914: its words name the card it waits for
   const ticketDialog = shownTicket && (
     <StatusCardDialog id={'ticket-' + shownTicket.id + plainId} open={ticketHeld.open} onClose={() => setOpenTicket(null)} number={ticketNumber(shownTicket)} kind={{ label: <StatusLabel status="queued" /> }}
       title={shownTicket.text.split('\n')[0]} markers={[cardIdeaMarker(state, [shownTicket.id]), ...categoryMarker(shownTicket.id, shownTicket), { icon: Clock, label: <RelativeTime at={shownTicket.at} />, title: 'queued ' + formatSpan(secondsSince(shownTicket.at)) + ' ago' }]}>
@@ -561,8 +563,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         <Button size="sm" variant="primary" onClick={() => { setOpenTicket(null); void m.nudge(shownTicket.id!); }}>Nudge</Button>
         <Button size="sm" variant="outline" onClick={() => { setOpenTicket(null); void m.unqueue(shownTicket.id!); }}>Park</Button>
       </div>)}>
-      {!!shownTicket.hold?.after?.length && <p className="type-body text-[var(--color-text-secondary)]" data-waits-for>Waits for {shownTicket.hold.after.join(', ')}</p>}
-      {shownTicket.hold && <p className="type-body text-[var(--color-text-secondary)]" data-hold><span className="flag waiting">Waiting</span>: {shownTicket.hold.reason}</p>}
+      {!rule && !!shownTicket.hold?.after?.length && <p className="type-body text-[var(--color-text-secondary)]" data-waits-for>Waits for {shownTicket.hold.after.join(', ')}</p>}
+      {shownTicket.hold && <p className="type-body text-[var(--color-text-secondary)]" data-hold><span className="flag waiting">{rule?.what ?? 'Waiting'}</span>: {rule?.why ?? shownTicket.hold.reason}</p>}
       {shownTicket.text.includes('\n') && <p className="type-body whitespace-pre-wrap text-[var(--color-text-secondary)]">{shownTicket.text.split('\n').slice(1).join('\n').trim()}</p>}
       <FromRule of={shownTicket} />
       <Thumbs images={shownTicket.images} />

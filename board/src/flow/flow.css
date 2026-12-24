@@ -88,10 +88,12 @@ html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }
 /* T836: why a failed card stopped, in full: in its preview, one box with the card, and in its station's details */
 .flow-peek-card[data-reason] { background:var(--rm-card); border-radius:var(--radius-lg,.5rem); box-shadow:var(--rm-edge) }
 .flow-peek-card[data-reason] > .card { box-shadow:none; padding-bottom:8px }
-.flow-peek-card[data-reason] [data-status-line=blocked], .flow-peek-card[data-reason=whole] .kb-holder { display:none !important } /* over kanban.css's own display */
+.flow-peek-card[data-reason] [data-status-line=blocked], .flow-peek-card[data-reason=rule] [data-status-line=held], .flow-peek-card[data-reason=whole] .kb-holder { display:none !important } /* over kanban.css's own display */
 .flow-peek-card .flow-reason { margin:0; padding:0 1rem 1rem; font-size:10px; line-height:1.5; overflow-wrap:anywhere; color:var(--rm-red) }
 @media (width < 48rem) { .flow-peek-card .flow-reason { padding:0 1.5rem 1.5rem } } /* the card's own */
 .flow-panel .flow-reason { color:var(--stop) }
+/* T914: held by a team rule, not by a blocker: the hold's blue, on its chip, its line and its reason */
+.rm-flow [data-tone=rule], .flow-panel .flow-reason[data-rule], .flow-peek-card .flow-reason[data-rule] { color:var(--color-info-fg) }
 /* T800, T824: Ready's to Prod's versions, each with its count and its action */
 .flow-panel .flow-version, .flow-panel .flow-past { border-top:1px solid var(--color-border-subtle); padding-top:12px }
 .flow-panel .flow-version > :is(.flow-version-head,.flow-version-heading,small,[data-deploy]) { padding-inline:18px }

@@ -32,13 +32,14 @@ import { modelLabel } from '../modelLabel';
 import { studyText } from '../AddMenu';
 import { kindWord } from '../pageTitle';
 import { jobRows, type JobRow } from '../QuestionActions';
-import { actsOf, atNewest, boxScroller, Bubble, Jumps, messagesOf, ResponseInput, settleActs, Time, useFollow, waitingFor, type Message, type SaveConcept, type Scroller } from '../QuestionThread';
+import { actsOf, ANSWERER, answererOf, atNewest, boxScroller, Bubble, Jumps, messagesOf, ResponseInput, settleActs, Time, useFollow, WaitingLine, type Message, type SaveConcept, type Scroller } from '../QuestionThread';
 import { StatusIcon } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
 import { fits, ImageField, Thumbs } from '../TodoDialog';
 import { useShapeContext, type Started } from './context';
 import { showPlace, useJumps, useKeeping, type Place } from './Highlights';
 import { unreadOf } from './IdeasList';
+import { ModelPicker, picksModel } from './ModelPicker';
 import { ideaNumber, lookless, OpenStudyCard, PrototypeCard, studyLine, studyOf } from './PrototypeCard';
 import { closeSide, SideButtons, SideLine, useSide } from './SideThread';
 import { ABOUT, TrackOpenContext } from './Track';
@@ -61,10 +62,7 @@ export function chatLines(i: Idea, questions: BoardQuestion[]): ChatLine[] {
   return timed.map((x, n) => ({ ...x, n })).sort((a, b) => a.key.localeCompare(b.key) || a.n - b.n).map(x => x.l);
 }
 
-// New in Features and older brainstorms have no saved choice.
-export const ANSWERER = 'Opus';
-export const answererOf = (q?: BoardQuestion) =>
-  q?.featurePick ? modelLabel(q.featurePick) : q && !q.brainstorm ? 'Sonnet' : ANSWERER;
+export { answererOf }; // for IdeaSide
 
 /** The thread an idea's chat is: a Brainstorm's, or a question's the designer asked (T639); a note and a study have none. */
 export const threadOf = (i: Idea, questions: BoardQuestion[]) =>
@@ -94,7 +92,7 @@ export function paneMessages(i: Idea, q?: BoardQuestion): Message[] {
   const turns: Message[] = q
     ? messagesOf(q)
       .filter(m => (m.review ? !(m.review.answer && opens('review', m.review.id)) : m.concept ? !((m.concept.save?.saved || m.concept.save?.branch) && opens('concept', m.concept.id)) : true))
-      .map(m => (m.from === 'you' ? { ...m, label: 'You' } : m.from === 'pm' ? { ...m, label: m.label ?? answererOf(q) } : m))
+      .map(m => (m.from === 'you' ? { ...m, label: 'You' } : m.from === 'pm' ? { ...m, label: m.label ?? m.turn?.model ?? answererOf(q, m.of) } : m))
     : [{ key: i.id, from: 'you', at: i.at, text: i.title, label: 'You' }];
   const reviews = new Map((q?.reviews ?? []).map(r => [r.id, r]));
   // an event's key: its time and words, and a count when the same words come again at the same moment (T558)
@@ -188,13 +186,13 @@ function useReplied(messages: Message[]): [string, () => void] {
 
 /** An answer in the transcript: its Markdown as Prose's own elements, an `Options:` block at its end as the lettered
  *  list (T238, QuestionThread's Answer in a dialog). */
-function Reply({ m, respond, acts }: { m: Message; respond?: (text: string) => unknown; acts?: OptionActs }) {
+function Reply({ m, respond, acts, hold }: { m: Message; respond?: (text: string) => unknown; acts?: OptionActs; hold?: boolean }) {
   const { body, options, after } = parseOptions(m.text);
   if (!options.length) return <MarkdownBlocks text={m.text} prose />;
   return (
     <>
       {body && <MarkdownBlocks text={body} prose />}
-      <div className="not-prose chat-options"><AnswerOptions options={options} respond={respond} acts={acts} picks={m.picks} /></div>
+      <div className="not-prose chat-options" inert={hold}><AnswerOptions options={options} respond={respond} acts={acts} picks={m.picks} /></div>
       {after && <MarkdownBlocks text={after} prose />}
     </>
   );
@@ -205,9 +203,9 @@ function Reply({ m, respond, acts }: { m: Message; respond?: (text: string) => u
  * review, a concept draft and the idea's events between them. A turn still waiting is a message once it has words, and
  * one line until then. Each row's wrapper carries what the scroll rules find it by (useFollow) and its arrival.
  */
-function Conversation({ listRef, id, label, messages, itemClass, respond, acts, kept, saveConcept, line }: {
+function Conversation({ listRef, id, label, messages, itemClass, respond, hold, acts, kept, saveConcept, line }: {
   listRef: RefObject<HTMLDivElement | null>; id: string; label: string; messages: Message[]; itemClass?: (m: Message) => string | undefined
-  respond?: (text: string) => unknown; acts?: OptionActs; /** a message's kept lines (T870) */ kept?: (m: Message) => ReactNode; saveConcept?: SaveConcept; line?: (m: Message) => ReactNode
+  respond?: (text: string) => unknown; /** its options can't be pressed just now */ hold?: boolean; acts?: OptionActs; /** a message's kept lines (T870) */ kept?: (m: Message) => ReactNode; saveConcept?: SaveConcept; line?: (m: Message) => ReactNode
 }) {
   // the answer that takes a response: the thread's last turn
   const live = messages.filter(m => m.from === 'you' || m.from === 'pm').at(-1);
@@ -222,14 +220,14 @@ function Conversation({ listRef, id, label, messages, itemClass, respond, acts, 
           return (
             <div key={m.key} className={fresh} data-message={m.from} data-message-id={m.key} data-thread-waiting={m.waiting || undefined}>
               {m.waiting && !m.text
-                ? <p className="type-body-sm m-0 text-[var(--color-text-muted)]"><ThinkingMark />{m.asking ? 'Asking the PM' : waitingFor(m.label)}</p>
+                ? <WaitingLine m={m} />
                 : <TranscriptMessage id={`chat-${id}-${m.key}`} own={own} speaker={m.label ?? 'PM'} time={m.waiting ? undefined : <Time at={m.at} />}>
                     {own ? <>
                       {/* (a response may be a long paste's chip alone, T669: no words) */}
                       {m.text && <p className="whitespace-pre-wrap">{m.text}</p>}
                       {!!m.images?.length && <div className="not-prose"><Thumbs images={m.images} /></div>}
                       <FromRule of={m} />
-                    </> : <Reply m={m} respond={m === live && !m.waiting ? respond : undefined} acts={acts} />}
+                    </> : <Reply m={m} respond={m === live && !m.waiting ? respond : undefined} acts={acts} hold={hold} />}
                   </TranscriptMessage>}
               {!m.waiting && kept?.(m)}
             </div>
@@ -535,7 +533,7 @@ function useReply(project: string, id: string) {
 /** The composer on an idea that takes a response: one box, its words and images kept for this idea. Off while the thread
  *  waits on its answer or a card is being written from it. */
 function Composer({ idea, q, respond }: { idea: Idea; q: BoardQuestion; respond: (text: string, images?: string[]) => Promise<boolean> }) {
-  const { state } = useShapeContext();
+  const { state, m } = useShapeContext();
   const { text, setText, ...kept } = useReply(state.project.name, draftId(idea.id));
   const [sending, setSending] = useState(false);
   const waiting = !lastOf(q).answer, turns = q.thread?.length ?? 0;
@@ -547,9 +545,9 @@ function Composer({ idea, q, respond }: { idea: Idea; q: BoardQuestion; respond:
   // a send the network lost puts the words and the chips back (T173, T669, T680), unless something new is there
   return (
     <div className="chat-composer" data-chat-composer>
-      <ResponseInput id={'idea-chat-' + idea.id} text={text} setText={setText} off={off} setSending={setSending} kept={kept}
-        respond={respond}
-        placeholder={waiting || sending ? `Waiting for ${answererOf(q)}…` : writing ? `Writing the ${kindWord(writing)}…` : 'Respond…'} />
+      <ResponseInput id={'idea-chat-' + idea.id} text={text} setText={setText} off={off} holdSend={m.picking[q.id]} setSending={setSending} kept={kept}
+        respond={respond} tools={picksModel(q) && <ModelPicker q={q} onPick={model => void m.setIdeaModel(q.id, model)} />}
+        placeholder={waiting || sending ? `Waiting for ${sending && q.chatModel ? modelLabel({ model: q.chatModel }) : answererOf(q, lastOf(q))}…` : writing ? `Writing the ${kindWord(writing)}…` : 'Respond…'} />
     </div>
   );
 }
@@ -625,7 +623,7 @@ function Hold({ on, children }: { on: boolean; children: ReactNode }) {
 
 /** An idea's chat: its thread, and its composer (Active, Done by its cards, or Parked under its bar) or its bar (Done). */
 function IdeaThread({ idea }: { idea: Idea }) {
-  const { state, m, open, chatSeen, about, setAbout } = useShapeContext();
+  const { state, m, open, chatSeen, about, setAbout, newIdea } = useShapeContext();
   const q = threadOf(idea, state.questions);
   const messages = paneMessages(idea, q), side = useSide(idea, q);
   // the chat on screen marks its last answer read (T633): the Ideas row's dot goes; one that comes while it's open too
@@ -657,6 +655,8 @@ function IdeaThread({ idea }: { idea: Idea }) {
     <>
       <Frame kind={idea.state} id={idea.id} swap={idea.id} messages={messages} top={from > 0}
         head={<Head label={`Feature · ${ideaNumber(idea.id)}`} title={idea.name ?? idea.title} action={<div className="chat-head-acts">
+          {/* a new idea, the form Ideas' New opens (T900) */}
+          <Button size="sm" variant="subtle" onClick={() => newIdea()} data-new-chat>New chat</Button>
           <Button size="sm" variant="subtle" aria-expanded={!!about && !side} onClick={() => { closeSide(); setAbout(!!side || !about); }} data-this-idea>{ABOUT}</Button>
           {/* a question the designer asked (T639) has none until its third turn makes it a Brainstorm */}
           {live?.brainstorm && live.answer && !parked && !isShut(live) && <More q={live} />}
@@ -665,7 +665,7 @@ function IdeaThread({ idea }: { idea: Idea }) {
         foot={keeping.foot(<Hold on={!!side}>{parked && (live || isNote(idea)) ? <div className="chat-parked"><Rest idea={idea} />{live ? <Composer idea={idea} q={live} respond={respond!} /> : <NoteComposer idea={idea} />}</div> : live ? <Composer idea={idea} q={live} respond={respond!} /> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} />}</Hold>)}>
         {list => <>
           {from > 0 && idea.summary && <Fold summary={idea.summary} older={messages.slice(0, from)} more={from < messages.length} open={() => unfold({ key: messages.slice(0, from).findLast(x => x.from === 'you' || x.from === 'pm')?.key ?? folded! })} />}
-          <Conversation listRef={list} id={idea.id} label={`Chat about ${idea.name ?? idea.title}`} messages={from ? messages.slice(from) : messages} itemClass={arrival} respond={respond}
+          <Conversation listRef={list} id={idea.id} label={`Chat about ${idea.name ?? idea.title}`} messages={from ? messages.slice(from) : messages} itemClass={arrival} respond={respond} hold={!!live && m.picking[live.id]}
             acts={acts} kept={x => <>{keeping.line(x)}<SideButtons idea={idea} q={q} message={x.key} /></>}
             saveConcept={q ? m.saveConcept : undefined}
             line={e => { const s = q?.sides?.find(x => SIDE + x.id === e.key); return s ? <SideLine idea={idea} side={s} /> : <EventLine m={e} open={open} />; }} />

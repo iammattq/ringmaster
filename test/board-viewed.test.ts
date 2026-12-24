@@ -11,7 +11,7 @@ process.env.RINGMASTER_STATE_ROOT = dir + "/state";
 process.env.RINGMASTER_CONFIG = dir + "/machine.json";
 process.env.RINGMASTER_HARNESS = dir + "/h";
 process.env.RINGMASTER_PROJECT = dir + "/none";
-const { alerts } = await import("../core/board/state.mjs");
+const { alerts, warmUp } = await import("../core/board/state.mjs");
 const { apply, readViewed } = await import("../core/board/actions.mjs");
 const { othersOf } = await import("../board/src/others");
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -80,6 +80,30 @@ describe("the mark counts only unviewed items (T252)", () => {
     p.put("decisions.json", { decide: [], look: [] }); // cleared, no view since: viewed.json still names D1
     expect(alerts(p.root).waiting).toBe(0);
     p.put("decisions.json", { decide: [{ ...d1, q: "Merge, after the send-back?" }], look: [] });
+    expect(alerts(p.root).waiting).toBe(1);
+  });
+  it("a read-only look, and the warm-up of one, count the same and leave viewed.json as it is (T912)", async () => {
+    const p = project({ decide: [{ id: "D1", q: "x" }], look: [] }), here = project({ decide: [], look: [] });
+    fs.writeFileSync(path.join(dir, "machine.json"), JSON.stringify({ projects: [p.root, here.root] }));
+    const file = path.join(dir, "state", p.name, "viewed.json");
+    view(p.root, ["D1"]);
+    const was = fs.readFileSync(file, "utf8");
+    p.put("decisions.json", { decide: [{ id: "D2", q: "y" }], look: [] });
+    await warmUp(here.root, { readOnly: true });
+    expect(alerts(p.root, { readOnly: true }).waiting).toBe(1);
+    expect(fs.readFileSync(file, "utf8")).toBe(was);
+    p.put("decisions.json", { decide: [{ id: "D2", q: "y" }], look: [] });
+    await warmUp(here.root); // one that may write tidies it, as before
+    expect(fs.readFileSync(file, "utf8")).not.toBe(was);
+  });
+  it("a read-only look in between, an idea press's, doesn't keep the next normal one from dropping what left (T912)", () => {
+    const d1 = { id: "D1", q: "x" };
+    const p = project({ decide: [d1], look: [] });
+    view(p.root, ["D1"]);
+    p.put("decisions.json", { decide: [], look: [] });
+    expect(alerts(p.root, { readOnly: true }).waiting).toBe(0);
+    expect(alerts(p.root).waiting).toBe(0);
+    p.put("decisions.json", { decide: [d1], look: [] });
     expect(alerts(p.root).waiting).toBe(1);
   });
   it("the same item back word for word is still a new ask once it left: viewing anything in between drops the old one", () => {

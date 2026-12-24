@@ -36,6 +36,10 @@ describe("each card's state (waitingFor)", () => {
   it("a started card nobody carries is in progress; a carried one not taken is too", () => {
     expect(waitingFor(["T91", "T92"], state)).toEqual([{ id: "T91", state: "progress" }, { id: "T92", state: "progress", who: "eng5" }]);
   });
+  it("a taken card nobody has been on for 30 minutes is not started (T784)", () => {
+    const s = { ...state, progress: { ...state.progress, stages: { ...state.progress.stages, T91: { stage: "briefed" as const, nobody: true as const } } } };
+    expect(waitingFor(["T91"], s).map(waitWord)).toEqual(["not started"]);
+  });
   it("finished: off every live list (a merge the page doesn't read, a closed card); a done line naming it changes nothing (T131)", () => {
     expect(waitingFor(["T12", "T13", "T404"], state).map(w => w.state)).toEqual(["merged", "merged", "merged"]);
     const closed = { ...state, progress: { ...state.progress, started: [] } };

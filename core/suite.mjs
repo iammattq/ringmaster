@@ -71,7 +71,7 @@ import { reviewOf } from "./reviewed.mjs";
 import { baseOf, conflictFiles, inMain } from "./notices.mjs";
 import { pausedLine, pauseLine } from "./landing-line.mjs";
 import { gateFor, idCode, sureCode, waitsWords } from "./version-gate.mjs";
-import { assignedCodes, blockerWords, freeMembers, holdFacts, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
+import { assignedCodes, blockerWords, freeMembers, harnessRoom, holdFacts, queuedHarness, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -487,7 +487,8 @@ function ring(id, text) {
  * automatic holds (Touches overlaps, the harness line, the free members: tiers.mjs refreshHolds) brought up to date on a
  * copy, nothing written or logged; a card they leave with no hold has a free member of its own. Then the holds the PM
  * wrote whose --after cards are all done (readyHolds, not held again since: hold-ready's list), as many as members are
- * left. [{ id, how }]: `how` the command to take it. `free` the free members' names.
+ * left. A harness card is named only if the line has room for it beside the harness cards named before it (T897), so the
+ * PM can take every card named, in order. [{ id, how }]: `how` the command to take it. `free` the free members' names.
  */
 export function startable({ list = readJson(NEXT, []), members = () => freeMembers(), facts = () => holdFacts(), refresh = refreshHolds } = {}) {
   if (!Array.isArray(list) || !list.length) return { cards: [], free: [] };
@@ -496,9 +497,15 @@ export function startable({ list = readJson(NEXT, []), members = () => freeMembe
   const copy = structuredClone(list);
   refresh(copy, { members: () => m, log: () => {}, saveStates: () => {} });
   const name = (x) => x.id ?? JSON.stringify(x.text);
-  const open = copy.filter(x => !x.hold).map(x => ({ id: name(x), how: `start it: ringmaster next take ${x.id ?? "<n>"}, then ringmaster team …` }));
+  const free = copy.filter(x => !x.hold), ahead = free.filter(queuedHarness);
+  const open = free.map(x => ({ id: name(x), how: `start it: ringmaster next take ${x.id ?? "<n>"}, then ringmaster team …` }));
   const left = m.free.length - open.length;
-  const ready = left > 0 && copy.some(x => x.hold?.after?.length && !x.hold.auto) ? readyHolds(copy, facts()).filter(r => !r.reheld).slice(0, left) : [];
+  const ready = [];
+  for (const r of left > 0 && copy.some(x => x.hold?.after?.length && !x.hold.auto) ? readyHolds(copy, facts()).filter(r => !r.reheld) : []) {
+    if (ready.length >= left) break;
+    if (queuedHarness(r.item)) { if (harnessRoom(r.item, { ahead })) continue; ahead.push(r.item); }
+    ready.push(r);
+  }
   return { cards: [...open, ...ready.map(r => ({ id: name(r.item), how: `its blockers done (${r.blockers.map(blockerWords).join("; ")}): ${startWords(r)}` }))], free: m.free };
 }
 /** Rings the PM once for a landing of `landed` that leaves queued cards startable with a member free (T664,

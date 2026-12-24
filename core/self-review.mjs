@@ -48,9 +48,22 @@ export function selfReviewText(report) {
   return lines.slice(at + 1, end < 0 ? undefined : end).join("\n").trim();
 }
 
-/** The card's brief file in the tasks folder (<ID>-*.md), or null. */
-export function briefFile(id, tasks = TASKS) {
-  try { const f = fs.readdirSync(tasks).find(n => n.startsWith(id + "-") && n.endsWith(".md")); return f ? path.join(tasks, f) : null; }
+/** Whether `f`, a path in tasks folder `dir`, is there with no link on the way (T907: a linked tasks folder, one above it or
+ *  a linked file led outside the project): from the member's copy (`tree`) down, or from `dir` itself when it is kept
+ *  elsewhere, so the project's own tasks folder may be a link. */
+function own(f, dir, tree = "") {
+  // none there, or a link to nowhere, is no file; any other failure throws, so captures never pass unread
+  const real = (d) => { try { return fs.realpathSync(d); } catch (e) { if (/^(ENOENT|ENOTDIR|ELOOP)$/.test(e.code)) return ""; throw e; } };
+  const rel = tree ? path.relative(tree, dir) : "..", from = rel.startsWith("..") || path.isAbsolute(rel) ? dir : tree;
+  return Boolean(real(f)) && real(f) === path.join(real(from), path.relative(from, f));
+}
+
+/** The card's briefs in the tasks folder by name alone (<ID>-*.md), a link too: nothing is opened. */
+const briefNames = (id, tasks) => { try { return fs.readdirSync(tasks).filter(n => n.startsWith(id + "-") && n.endsWith(".md")); } catch { return []; } };
+
+/** The card's brief file in the tasks folder (<ID>-*.md), or null; one reached by a link isn't read (own). */
+export function briefFile(id, tasks = TASKS, tree = "") {
+  try { const f = briefNames(id, tasks).find(n => own(path.join(tasks, n), tasks, tree)); return f ? path.join(tasks, f) : null; }
   catch { return null; }
 }
 
@@ -65,18 +78,20 @@ export function tasksDirs(tree, tasks = TASKS, project = PROJECT) {
 
 /** Whether a done may go through: { ok, skip?, why }. `codes` are the branch's fix codes: a batch (more than one) goes
  *  through only when every code is an S card, so a stacked V/L/H branch (its base's codes in its commits) is still
- *  checked. `dirs`: the tasks folders, the worktree's first (tasksDirs). */
-export function gate({ id, codes = [], dirs = [TASKS], taken = readJson(TAKEN, []) }) {
+ *  checked. `dirs`: the tasks folders, the worktree's first (tasksDirs); `tree`: the worktree. A report reached by
+ *  a link isn't read (own); a brief counts by its name, so one that is a link still asks for the report (T922). */
+export function gate({ id, codes = [], dirs = [TASKS], taken = readJson(TAKEN, []), tree = "" }) {
+  const mine = (f, d) => { try { return own(f, d, tree); } catch { return false; } };
   if (!id) return { ok: true, skip: true, why: "names no card" };
   const t = Array.isArray(taken) ? taken : [];
   const all = [...new Set([id, ...codes])];
   if (all.every(c => takenCard(c, t)?.tier === "S")) return { ok: true, skip: true, why: all.length > 1 ? `a batch of S cards (${all.join(", ")})` : `${id} is an S card` };
-  if (!dirs.some(d => briefFile(id, d))) return { ok: true, skip: true, why: `${id} has no brief in the tasks folder (a paragraph brief)` };
-  const file = dirs.map(d => path.join(d, "reports", id + ".md")).find(f => fs.existsSync(f));
+  if (!dirs.some(d => briefNames(id, d).length)) return { ok: true, skip: true, why: `${id} has no brief in the tasks folder (a paragraph brief)` };
+  const report = (d) => path.join(d, "reports", id + ".md"), at = dirs.find(d => mine(report(d), d)), file = at && report(at);
   // where to write it: the first tasks folder that exists (a worktree without the folder, ringmaster's ignored private/,
   // names the main checkout's)
-  const home = dirs.find(d => fs.existsSync(d)) ?? dirs.at(-1);
-  if (!file) return { ok: false, why: `${id} has no report at ${path.join(home, "reports", id + ".md")}. ${HOW}` };
+  const home = dirs.find(d => mine(d, d)) ?? dirs.at(-1), linked = dirs.map(report).find(f => fs.existsSync(f));
+  if (!file) return { ok: false, why: `${id} has no report at ${report(home)}${linked ? ` (${linked} is reached through a link, or can't be opened, so it isn't read)` : ""}. ${HOW}` };
   const s = selfReviewText(fs.readFileSync(file, "utf8"));
   if (s === null) return { ok: false, why: `${id}'s report (${file}) has no "## Self-review" section. ${HOW}` };
   if (!s) return { ok: false, why: `${id}'s report (${file}) has an empty "## Self-review" section. ${HOW}` };
@@ -84,24 +99,22 @@ export function gate({ id, codes = [], dirs = [TASKS], taken = readJson(TAKEN, [
 }
 
 /** The card's pictures and recordings in <tasks>/reports/<ID>/, less the before frames: those show main, so they are
- *  meant to be older than the work. A folder reached by a link inside <tasks> isn't read (readdir's own recursive walk
- *  follows one). */
-export function captureFiles(id, dirs) {
-  const roots = dirs.map(d => path.join(d, "reports", id)).filter(d => fs.existsSync(d) && fs.realpathSync(d) === path.join(fs.realpathSync(path.join(d, "../..")), "reports", id));
+ *  meant to be older than the work. A folder reached by a link inside the member's copy (`tree`) isn't read, nor one by
+ *  a link inside a tasks folder kept elsewhere, the project's own (own; readdir's recursive walk follows one). */
+export function captureFiles(id, dirs, tree = "") {
+  const roots = dirs.filter(d => own(path.join(d, "reports", id), d, tree)).map(d => path.join(d, "reports", id));
   const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true })
     .flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : e.isFile() ? [path.join(dir, e.name)] : []);
   return roots.flatMap(root => walk(root)
     .filter(f => /\.(?:png|jpe?g|webp|gif|webm|mp4)$/i.test(f))
     .filter(f => !/(?:^|[-_./ ])before(?:[-_./ ]|$)/i.test(path.relative(root, f)))).sort();
 }
-/** Why the card's captures don't show the branch's last page change, or "". */
+/** Why the card's captures don't show the branch's last page change, or can't be checked for it, or "". */
 export async function staleCaptures(id, dirs, tree) {
-  const files = tree ? captureFiles(id, dirs) : [];
-  if (!files.length) return "";
   const { capturesBehind } = await import("./looks.mjs");
   let old;
-  // git failing says nothing about the captures: said, never read as "none are old", and not a refusal of its own
-  try { old = capturesBehind(tree, files); } catch (e) { console.error(`${id}'s captures were not checked against the branch's page changes: ${e.message}`); }
+  // captures that can't be checked aren't known to be fresh: refused with git's reason (T907)
+  try { old = tree ? capturesBehind(tree, captureFiles(id, dirs, tree)) : null; } catch (e) { return `${id}'s captures can't be checked against the branch's page changes: ${e.message}`; }
   if (!old) return "";
   const names = old.frames.map(f => { const d = dirs.map(d => path.join(d, "reports", id)).find(d => f.startsWith(d + path.sep)); return path.relative(d, f); });
   return `${names.length} of ${id}'s captures (${path.dirname(old.frames[0])}) are older than ${old.sha} (${old.subject}), which touches ` +
@@ -111,7 +124,7 @@ export async function staleCaptures(id, dirs, tree) {
 /** The whole check on a card's done: the Self-review section, then its captures (a card that needs no section, an S or a
  *  paragraph brief, too). */
 async function check(o, tree) {
-  const r = gate(o);
+  const r = gate({ ...o, tree });
   if (!r.ok || !o.id) return r;
   const why = await staleCaptures(o.id, o.dirs, tree);
   return why ? { ok: false, why } : r;

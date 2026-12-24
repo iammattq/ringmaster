@@ -23,7 +23,7 @@ const bells = () => { try { return fs.readFileSync(data("bell.jsonl"), "utf8").t
 function env(extra: Record<string, string> = {}) {
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_")) e[k] = v;
-  return { ...e, RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_HARNESS: dir + "/h", RINGMASTER_STATE: dir + "/state", RINGMASTER_STATE_ROOT: dir + "/state", RINGMASTER_BOARD_PORT: "0", RINGMASTER_BOARD_DIST: dir + "/dist", RINGMASTER_BOARD_PULSE_MS: "200", RINGMASTER_NOTIFY: "off", RINGMASTER_ASKER: "off", ...extra }; // the PM's route for questions (T339: test/asker-route.test.ts has the asker's)
+  return { ...e, RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_HARNESS: dir + "/h", RINGMASTER_STATE: dir + "/state", RINGMASTER_STATE_ROOT: dir + "/state", RINGMASTER_BOARD_PORT: "0", RINGMASTER_BOARD_SHARE_MS: "0", RINGMASTER_BOARD_DIST: dir + "/dist", RINGMASTER_BOARD_PULSE_MS: "200", RINGMASTER_NOTIFY: "off", RINGMASTER_ASKER: "off", ...extra }; // the PM's route for questions (T339: test/asker-route.test.ts has the asker's)
 }
 /** Starts the server; resolves once it prints its address. */
 function serve(extra: Record<string, string> = {}) {
