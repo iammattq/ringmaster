@@ -124,8 +124,12 @@ const stateRoot = () => trim(process.env.RINGMASTER_STATE_ROOT || os.homedir() +
  *  repo. Raw text: read by code and the designer only (tool-guard.mjs refuses the PM and members, rule feedback-read). */
 export const FEEDBACK = stateRoot() + "/feedback";
 export const STATE = trim(process.env.RINGMASTER_STATE || `${os.homedir()}/.local/state/ringmaster/${NAME || "_"}`);
-/** A project's state folder by its name: this process's own project's is STATE (RINGMASTER_STATE may move it). */
-export const stateFor = (name) => (name === NAME ? STATE : `${stateRoot()}/${name || "_"}`);
+/** A project's state folder by its name: this process's own project's is STATE (RINGMASTER_STATE may move it). Throws for
+ *  a name that isn't one folder's (T911): it comes from the project's own config, and "../x" would lead outside. */
+export function stateFor(name) {
+  if (typeof name !== "string" || !name.trim() || name === "." || name === ".." || /[/\\\0]/.test(name)) throw new Error(`not a project name for a state folder: ${JSON.stringify(name)}`);
+  return name === NAME ? STATE : `${stateRoot()}/${name}`;
+}
 export const MACHINE_FILE = process.env.RINGMASTER_CONFIG || os.homedir() + "/.config/ringmaster/config.json";
 /** The machine's settings: { designer, terminal, workspace, source, projects }. */
 export const MACHINE = readJson(MACHINE_FILE, {});

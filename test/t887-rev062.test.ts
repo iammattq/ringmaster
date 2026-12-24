@@ -518,7 +518,7 @@ describe("11: one harness-room check for take, hold --after harness, the automat
     expect([read(data("next.json")).length, t21()]).toEqual([1, undefined]);
     brief("T21", "doorbell/ring.sh"); queue();
     expect([node("next", "take", "T21").code, t21()]).toEqual([0, "H"]);
-    brief("T21", "core/next.mjs"); queue();
+    brief("T21", "board/src/a.tsx"); queue();
     expect([node("next", "take", "T21", "--tier", "L").code, t21()]).toEqual([0, "L"]);
   });
 });

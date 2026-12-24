@@ -281,6 +281,8 @@ const changesFile = (p) => path.join(p.data, "rule-changes.json");
  *  digest and its question's as they were asked, and what the landings mark on it (landRules). In the state folder, so an
  *  edit of rule-changes.json, which may be in the project's repo, is seen for one (stateOf) and marks nothing. */
 const askedFile = (p) => path.join(stateFor(p.name), "rule-asked.json");
+/** What it holds; {} for none, or for a project with no name, which has no state folder: nothing kept there is trusted. */
+const askedIn = (p) => (p.name ? readJson(askedFile(p), null) : null) ?? {};
 /** What an approval written there is for: these words of this rule becoming those, in this project. */
 const liveDigest = (p, ...parts) => digestOf(fs.realpathSync(p.project), ...parts);
 /** The wording landRules last wrote of each rule (T886), in the state folder too: { "<doc>/<rule>": Live }, a Live being
@@ -360,7 +362,7 @@ export function docText(p, slug) {
 /** The kept changes, each with its decide's id as `decision` and the landings' marks on it, which are the state folder's
  *  alone; [] for none or an unreadable file. */
 function readChanges(p) {
-  const all = readJson(changesFile(p), {}), asked = readJson(askedFile(p), null) ?? {};
+  const all = readJson(changesFile(p), {}), asked = askedIn(p);
   return Object.entries(all && typeof all === "object" && !Array.isArray(all) ? all : {})
     .filter(([, c]) => c && typeof c.doc === "string" && typeof c.id === "string" && typeof c.wording === "string")
     .map(([decision, c]) => {
@@ -460,7 +462,7 @@ function stateOf(p, c, at) {
 /** What a question's standing is read from; the ledger and the board's answers once each, when first asked for. */
 function records(p) {
   let entries, bell;
-  return { pressed: () => (bell ??= presses(p)), asked: readJson(askedFile(p), null) ?? {}, queue: readJson(path.join(p.data, "decisions.json"), {}), answers: readJson(path.join(p.data, "decisions-answers.json"), {}),
+  return { pressed: () => (bell ??= presses(p)), asked: askedIn(p), queue: readJson(path.join(p.data, "decisions.json"), {}), answers: readJson(path.join(p.data, "decisions-answers.json"), {}),
     ledger: () => (entries ??= readLedger(path.join(p.data, "decided.md")).flatMap(s => s.entries)) };
 }
 /** Each kept change with where it stands ({ ...Change, decision, state, answer }). */

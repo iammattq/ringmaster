@@ -895,6 +895,8 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
 .fy-more-rec { flex: none; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 600; color: #1a1408; background: var(--fy-a); }
 .fy-more-picks { display: flex; gap: 8px; }
 .fy-more-pick { padding: 6px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border-default); color: var(--color-text-default); font-size: 12px; }
+/* T928 · what a run's Done also runs, never cut short over a Done that works: one too long for the card pushes Done out of it, and the card a tap opens has both */
+.fy-more-verify { flex: none; margin: 0; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
 .fy-more-idea { color: var(--color-text-faint, var(--color-text-muted)); font-size: 12px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 /* T804, T806: the card's answers are buttons (the full card's), and a press waits with Undo in their place */
 button.fy-more-opt, button.fy-more-pick { font: inherit; text-align: left; cursor: pointer; transition: background-color var(--duration-micro, 120ms) ease, border-color var(--duration-micro, 120ms) ease; }

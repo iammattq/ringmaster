@@ -161,7 +161,7 @@ describe("an answer's options read as replies, apart from Make a task (T429)", (
   const OPTS = ["Make the task for the study now, with the reference image to be added.", "Save the paper reference first, then make the task."];
   const ANSWER = "Study contents settled.\n\nOptions:\na. " + OPTS[0] + "\nb. " + OPTS[1];
   const noop = () => {};
-  it("the live list sits under a Reply with label, its rows dashed with no surface; an older answer's stays solid, unlabelled", () => {
+  it("the live list sits under a Reply with label, its rows dashed with no surface; an older answer's has no box (T933) and no label", () => {
     const live = renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS, respond: noop }));
     expect(live).toContain("data-reply-options");
     expect(live).toContain("Reply with one of these");
@@ -171,7 +171,7 @@ describe("an answer's options read as replies, apart from Make a task (T429)", (
     const old = renderToStaticMarkup(createElement(AnswerOptions, { options: OPTS }));
     expect(old).not.toContain("data-reply-options");
     expect(old).not.toContain("border-dashed");
-    expect(old).toContain("bg-[var(--color-surface-elevated)]");
+    expect(old).not.toContain("bg-[var(--color-surface-elevated)]");
   });
   it("a decide's list keeps its surface and its Option names", () => {
     const h = renderToStaticMarkup(createElement(OptionList, { options: OPTS, onPick: noop }));

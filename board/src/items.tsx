@@ -22,7 +22,7 @@ import { LetterButtons, letterOf, OptionList, recOf } from './options';
 import { ImageField } from './ly1/TodoDialog';
 import { ShapeContext } from './ly1/shape/context';
 import { IdeaChip } from './ly1/shape/IdeaChip';
-import { toPrototype } from './ly1/shape/arriving';
+import { toPrototype, type Carried } from './ly1/shape/arriving';
 
 /** A run, with the machine its commands run on ("your Mac", T841), when the PM named one. */
 export type RunItem = Run & { where?: string };
@@ -397,7 +397,7 @@ export const lookAnswer = (l: Look, o: string) => (o === l.rec ? 'Good' : o);
 
 /** A look's what, its own options as a lettered list (T239, T238; a tap on a row is `onPick`), its pictures, the branch
  *  it was checked on, its concepts (T509: a design-intent change at the top, each diff after the pictures), its links. */
-function LookContent({ item, onPick }: { item: LookItem; onPick?: (o: string) => void }) {
+function LookContent({ item, onPick, says = 'The recommended option answers Good.' }: { item: LookItem; onPick?: (o: string) => void; /** what a press does, under the options */ says?: string }) {
   const l = item.l;
   return (
     <>
@@ -405,7 +405,7 @@ function LookContent({ item, onPick }: { item: LookItem; onPick?: (o: string) =>
       <Markdown text={l.what} />
       {l.options?.length ? <>
         <OptionList options={l.options} rec={l.rec} onPick={onPick} label="The options" />
-        {l.rec && <p className={'type-caption ' + faint}>The recommended option answers Good.</p>}
+        {(l.rec || item.prototype) && says && <p className={'type-caption ' + faint}>{says}</p>}
       </> : null}
       <Media item={item}>
         {l.study && l.link && <Button size="sm" variant="outline" Icon={ExternalLink} href={l.link} external data-study>Open the study</Button>}
@@ -588,6 +588,12 @@ function runLead(r: RunItem): string {
   return `In a terminal${where && ' on ' + where}, run ${r.commands.length === 1 ? 'this' : 'these in order'}:`;
 }
 
+/** What the board runs in the project folder once a run is answered Done (T434), said before it is (T928): null without one. */
+export function RunVerify({ r, className }: { r: RunItem; className: string }) {
+  if (typeof r.verify !== 'string' || !r.verify.trim()) return null;
+  return <p className={className} data-run-verify>Done also runs <code className="whitespace-pre-wrap font-mono [overflow-wrap:anywhere]">{r.verify}</code></p>;
+}
+
 /** An item's whole content in its dialog, with its answers. `answer` posts and reports success. Every answer (a button,
  *  an option, the box's Send) carries the images under the notes (T396), and waits while one is still uploading. */
 /** With `gone` (T292: the item left the queue while open), its words stay and the note takes the answers' place. */
@@ -647,10 +653,13 @@ export function ItemBody({ item, answer, project, gone, failed }: {
   }
   if (item.kind === 'look' && item.prototype && shape) {
     const idea = item.prototype;
+    const toCard = (carried?: Carried) => { shape.m.setOpen(null); shape.pickIdea(idea); toPrototype(idea, carried); };
     return (
       <>
-        <DialogBody><LookContent item={item} /></DialogBody>
-        {actions(<div><Button size="sm" variant="primary" onClick={() => { shape.m.setOpen(null); shape.pickIdea(idea); toPrototype(idea); }}>Go to its card</Button></div>)}
+        {/* its answer is its verdict, which its card gives: an option takes its words there (T933). Answered here, the look
+            would close and the card would go with it */}
+        <DialogBody><LookContent item={item} says={gone ? '' : 'An option takes its words to the card, for your verdict.'} onPick={gone ? undefined : o => toCard({ words: o === NEEDS_WORK ? '' : o, of: item.l.options ?? [] })} /></DialogBody>
+        {actions(<div><Button size="sm" variant="primary" onClick={() => toCard()}>Go to its card</Button></div>)}
       </>
     );
   }
@@ -693,6 +702,7 @@ export function ItemBody({ item, answer, project, gone, failed }: {
           </li>
         ))}
       </ol>
+      <RunVerify r={r} className={'type-caption ' + muted} />
       <Media item={item} />
     </DialogBody>
     {actions(<>

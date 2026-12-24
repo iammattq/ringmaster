@@ -68,8 +68,8 @@ export { parseOptions };
 /**
  * The options as rows: the letter in a round badge, the whole text beside it (it wraps, never cut off), the rec's row
  * tagged Recommended, a picked one drawn in the primary colour. With `onPick` each row is a button that picks its option;
- * without, it's read only. An option that makes a card (T646: "Task:", "Study:", "Idea:") shows its words under its
- * action's label; with `acts` holding its kind's Make it's a button that presses it, and once picked it says what it
+ * without, it's read only and has no box, so it can't pass for one to press (T933). An option that makes a card (T646:
+ * "Task:", "Study:", "Idea:") shows its words under its action's label; with `acts` holding its kind's Make it's a button that presses it, and once picked it says what it
  * made ("Made into task T12") or that it's being written, never pressable again.
  */
 export function OptionList({ options, rec, picked, onPick, label = 'Options', reply, acts, picks, show }: { options: string[]; rec?: string; picked?: string | null; onPick?: (o: string) => void; label?: string
@@ -108,6 +108,7 @@ export function OptionList({ options, rec, picked, onPick, label = 'Options', re
         );
         const box = 'flex w-full items-start gap-xs rounded-[var(--radius-md)] border px-sm py-xs '
           + (lit ? 'border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]'
+            : !(onPick && !pick) ? 'border-transparent bg-transparent'
             : reply ? 'border-dashed border-[var(--color-border-emphasis)] bg-transparent' : 'border-[var(--color-border-default)] bg-[var(--color-surface-elevated)]');
         return (
           <li key={o} data-option-row={letterOf(i)} data-rec={isRec || undefined} data-picked={on || undefined} data-makes-task={(makes && kind === 'task') || undefined} data-makes={handler ? kind : undefined} data-pick={pick ? (did ? kind : pick.card ?? 'writing') : undefined}>
@@ -146,12 +147,12 @@ const ReplyLabel = ({ children }: { children: string }) => (
 );
 
 /** A PM answer's options in the Questions thread: the list, its rows sending "b. <text>" as a follow-up (Respond) on the
- *  thread's last answer while it takes a response, dashed under a "Reply with" label (T429); read only, solid, otherwise.
+ *  thread's last answer while it takes a response, dashed under a "Reply with" label (T429); read only, no box, otherwise.
  *  An option that makes a card (T646) presses the thread's Make of its kind instead, in its own rows above the label. */
 export function AnswerOptions({ options, respond, acts, picks }: { options: string[]; respond?: (text: string) => unknown
   /** the thread's Makes (T429, T646): an option of a kind held presses it instead of replying */ acts?: OptionActs
   /** this answer's options picked to make a card (T646) */ picks?: OptionPick[] }) {
-  // an older answer's list (no respond) keeps the solid read-only rows: dashed means a reply you can still send
+  // an older answer's list (no respond) is plain lines: a box means one you can still press (T933)
   if (!respond) return <OptionList options={options} picks={picks ?? []} />;
   const pick = (o: string) => void respond(optionReply(options, options.indexOf(o)));
   // an action row: one its kind's Make takes, or one already picked

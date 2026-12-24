@@ -6,7 +6,8 @@
 //   L  product logic with no look: a merge decide.
 //   H  harness: anything under the harness paths below; the guard files are H at any size. At most H_MAX H
 //      cards being built at once (a built one waiting on review, the designer or the landing frees its place, D-effq2),
-//      never one whose Touches overlap an unmerged H card's, built or not (D-harnessLine).
+//      never one whose Touches overlap an unmerged H card's, built or not (D-harnessLine). A card of any other tier whose
+//      Touches name a harness path keeps its tier and takes its place on that line too (T934).
 // The path lists live here, in code, until a second project needs different ones (the PM, T104).
 //
 // Also here: the cards still running (taken, not closed, not finished), the paths a card touches (its brief's
@@ -101,16 +102,23 @@ function pastLabels(s, every) {
 const upToField = (s, every) => { const t = pastLabels(s, every); return t.slice(0, NEXT_FIELD.exec(t)?.index); };
 /** Whether a brief is a small fix's (a paragraph, or a short file): it has none of the template's own lines. */
 const isSmallText = (text) => !/^\s*(?:[-*]\s+)?(?:\*\*)?(?:Target|Stop if|Settled):/m.test(text);
+/** A rule quoted from a Knowledge document (knowledge-docs.mjs passageText; a test holds the two together): the line that
+ *  names it, then its words in quotes, on one line or wrapped by hand, to a line's end in the same paragraph. Its last
+ *  line break goes too: a blank line left inside a Touches list would end the list there. */
+const PASSAGE = /^[ \t]*From the rule [\w-]+ in “.*” \(knowledge\/documents\/.*\):[ \t]*\n[ \t]*“(?:.*|(?:.|\n(?![ \t]*\n))*?)”[ \t]*$\n?/gm;
+/** A brief's or a card's text without the rules it quotes (T906): a "Touches:" or "Done =" in a rule's words is the
+ *  rule's, never the brief's. */
+export const ownWords = (text) => String(text ?? "").replace(/\r\n?/g, "\n").replace(PASSAGE, "");
 /** The texts of a brief's Touches: the line that starts with it, else, in a `small` fix's, the first in a sentence (any
  *  other brief may only speak of "Touches: core/a.mjs"); with `every`, each one there is, on a line of its own or in a
- *  sentence. */
-function touchesTexts(text, { small, every }) {
-  const all = String(text ?? "").replace(/\r\n?/g, "\n");
+ *  sentence; with `own`, each on a line of its own. */
+function touchesTexts(text, { small, every, own }) {
+  const all = ownWords(text);
   const found = [...all.matchAll(/(?<=^|\s)(?:\*\*)?Touches:(?:\*\*)?/g)].map(m => ({
     own: /^\s*(?:[-*]\s+)?$/.test(all.slice(all.lastIndexOf("\n", m.index - 1) + 1, m.index)), after: all.slice(m.index + m[0].length),
   }));
   const one = found.find(f => f.own) ?? (small ? found[0] : undefined);
-  return (every ? found : one ? [one] : []).map(f => touchesText(f.after, every));
+  return (every ? found : own ? found.filter(f => f.own) : one ? [one] : []).map(f => touchesText(f.after, every));
 }
 /** One Touches' text, from what comes `after` its label: the rest of that line or, when it is empty, the lines below it,
  *  to the next blank line; each line only up to the next field (a label inside the list is no end, LIST_FIELD); of a
@@ -134,9 +142,10 @@ function touchesText(after, every) {
  *  template", "and/or", "v0.63.0") are left out, as is what follows a "not" or "nothing in"; a bare "core/heavy" among
  *  prose counts only in backticks; a web address never does. [] when there is none. `small`: whether it is a small
  *  fix's, where a Touches in a sentence counts too; from its text when the caller doesn't know. `every`: the paths of
- *  every Touches in it, for a check that a second one mustn't hide a file from. */
-export function parseTouches(text, { small = isSmallText(String(text ?? "")), every = false } = {}) {
-  return [...new Set(touchesTexts(text, { small, every }).flatMap(pathsIn))];
+ *  every Touches in it, for a check that a second one mustn't hide a file from; `own`: of those on their own lines. One
+ *  in a quoted rule never counts (ownWords). */
+export function parseTouches(text, { small = isSmallText(ownWords(text)), every = false, own = false } = {}) {
+  return [...new Set(touchesTexts(text, { small, every, own }).flatMap(pathsIn))];
 }
 /** The paths a Touches' text names (parseTouches). */
 function pathsIn(touches) {
@@ -182,14 +191,25 @@ export function briefOf(id) {
   } catch { return ""; }
 }
 
-/** The Touches of a card's brief in the data folder. Only a small fix's (tier S) may name them in a sentence alone; any
- *  other brief needs a line of its own that names a path, and then every Touches in it counts (T923: one in its Target
- *  was lost, and a card on the same file started beside it). */
+/** The Touches of a card's brief in the data folder. Only a small fix's (tier S, or a paragraph taken as anything but H,
+ *  T934) may name them in a sentence alone; any other brief needs a line of its own that names a path. Then every Touches
+ *  in it counts (T923: one in its Target was lost, and a card on the same file started beside it). */
 function cardTouches({ id, tier }) {
-  const text = id ? briefOf(id) : "", small = tier ? tier === "S" : isSmallText(text);
-  const own = parseTouches(text, { small });
-  return small || !own.length ? own : parseTouches(text, { every: true });
+  const text = id ? briefOf(id) : "", small = tier === "S" || (tier !== "H" && isSmallText(ownWords(text)));
+  return small || parseTouches(text, { own: true }).length ? parseTouches(text, { every: true }) : [];
 }
+/** A card's Touches: its own `touches` and its brief's. */
+export const allTouches = (item) => [...(Array.isArray(item.touches) ? item.touches : []), ...cardTouches(item)];
+
+/** Whether a Touches entry names a harness path; a pattern does too when a harness file in the repo matches it (T934: a
+ *  leading star over merge.mjs is core/merge.mjs, board/ then *.json is board/package.json). A whole folder ("board/")
+ *  says nothing of the one package.json in it. */
+const namesHarness = (p) => isHarness(p) || (isGlob(p) && !isFolder(p) && git("ls-files").split("\n").some(f => f && isHarness(f) && matches(p, f)));
+/** The harness paths a card's Touches name; [] when none. */
+export const harnessTouches = (item) => allTouches(item).filter(namesHarness);
+/** Whether a card is on the harness line: its tier is H or, whatever its tier, its Touches name a harness path (T934: T928,
+ *  taken as V, changed core/ask.mjs beside the line). The tier it was given stays on it. */
+export const onHarnessLine = (item) => item.tier === "H" || harnessTouches(item).length > 0;
 
 /** The files a branch changes against main (`git diff --name-only main...<branch>`). */
 export const branchFiles = (branch) => git("diff", "--name-only", `main...${branch}`).split("\n").filter(Boolean);
@@ -327,7 +347,7 @@ const H_BUILDING = `${["no", "one", "two", "three", "four", "five", "six", "seve
 /** The paths a running card touches: its member's branch's diff against main, and its brief's Touches. */
 function touchesOf(t, branches) {
   const b = branches.find(m => branchCodes(m.branch).includes(t.id));
-  return [...(b ? branchFiles(b.branch) : []), ...cardTouches(t)];
+  return [...(b ? branchFiles(b.branch) : []), ...allTouches(t)];
 }
 
 /**
@@ -358,7 +378,8 @@ export function isBuilt(t, inbox = readInboxes()) {
 }
 
 /**
- * Why H card `id` can't start now, or null if it can (D-harnessLine, D-effq2): H_MAX H cards are being built (taken,
+ * Why H card `id` can't start now, or null if it can (D-harnessLine, D-effq2); an H card here is any on the harness line
+ * (onHarnessLine), whatever tier it was taken as (T934). H_MAX H cards are being built (taken,
  * not merged or closed, and not built: isBuilt), or an unmerged one's Touches (its branch's diff, its brief's line),
  * built or not, overlap `id`'s (its brief's line, plus `touches`); a card with no Touches line, new or unmerged, can't
  * show it's separate, so it overlaps every one. A built card waiting on review, the designer or the landing no longer
@@ -372,7 +393,7 @@ export function isBuilt(t, inbox = readInboxes()) {
 export function harnessBlock(id, { touches = [], stackedOn = [], ahead = [], taken = readJson(TAKEN, []), board = readJson(BOARD, { people: [] }), inbox = readInboxes() } = {}) {
   // a card stacked on a running H card (held after it, D-T130) builds on that card's branch: it neither counts against
   // the line nor overlaps it (T245)
-  const line = runningCards(taken, finishedCodes(taken)).filter(t => t.tier === "H" && t.id !== id && !stackedOn.includes(t.id))
+  const line = runningCards(taken, finishedCodes(taken)).filter(t => t.id !== id && !stackedOn.includes(t.id) && onHarnessLine(t))
     .sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
   const queued = ahead.filter(t => t.id && t.id !== id && !stackedOn.includes(t.id)), cards = [...line, ...queued];
   if (!cards.length) return null;
@@ -380,10 +401,11 @@ export function harnessBlock(id, { touches = [], stackedOn = [], ahead = [], tak
   const block = (after, why) => ({ after, cards, building, why, reason: `after ${after.id}, ${why}` });
   if (building.length >= H_MAX) return block(building[0], now.length >= H_MAX ? H_BUILDING : `${H_BUILDING} or ahead of it in the queue`);
   const mine = [...touches, ...cardTouches({ id, tier: "H" })];
-  if (!mine.length) return block(cards[0], "no Touches line to show it's separate");
+  // no brief at all (T934): the reason names the command that writes one (the board says it in its own words, ruleHold)
+  if (!mine.length) return block(cards[0], id && !briefOf(id) ? `no brief yet, so no Touches line to show it's separate: write it with ringmaster new-task ${id} <slug> "<title>" --body <file>, then take it again` : "no Touches line to show it's separate");
   const branches = memberBranches(board);
   for (const t of cards) {
-    if (!cardTouches({ id: t.id, tier: "H" }).length) return block(t, `${t.id} has no Touches line to show it's separate`);
+    if (!cardTouches(t).length) return block(t, `${t.id} has no Touches line to show it's separate`);
     // a folder in its Touches holds it only against the files a running card touches there, not that card's own
     // folders (T245): two cards naming core/ needn't touch one file
     const theirs = touchesOf(t, branches), files = theirs.filter(p => !isFolder(p));
@@ -410,18 +432,16 @@ export const harnessHold = (block, prior) => {
  * under another code (--as).
  */
 export const harnessRoom = (item, { id = item.id, ...facts } = {}) => harnessBlock(id, {
-  touches: Array.isArray(item.touches) ? item.touches : [],
+  touches: item.tier === "H" ? (Array.isArray(item.touches) ? item.touches : []) : harnessTouches(item).length ? allTouches(item) : [],
   stackedOn: pmHold(item)?.stacked ?? [],
   ...facts,
 });
 
-/** Whether a queued card takes a place on the harness line when it starts (T897): its tier says so or, with none yet, the
- *  line's hold on it, a harness path in its Touches or, with no Touches either, its category. */
+/** Whether a queued card takes a place on the harness line when it starts (T897): its tier or a harness path in its Touches
+ *  says so (onHarnessLine), the line's hold is on it or, with no tier and no Touches, its category. */
 export function queuedHarness(item) {
-  if (item.tier) return item.tier === "H";
-  if (item.hold?.auto?.why === "H") return true;
-  const touches = [...(Array.isArray(item.touches) ? item.touches : []), ...cardTouches(item)];
-  return touches.length ? touches.some(isHarness) : item.category === "harness";
+  if (onHarnessLine(item) || item.hold?.auto?.why === "H") return true;
+  return !item.tier && !allTouches(item).length && item.category === "harness";
 }
 
 /**
@@ -514,15 +534,16 @@ export function refreshHolds(list, { taken = readJson(TAKEN, []), board = readJs
         continue;
       }
       if (item.hold) {
-        // a named card still running with no tier recorded (taken before tiers, or by hand) keeps it, as before T132
-        if (running.some(t => t.id === item.hold.auto.after && !t.tier)) continue;
+        // a named card still running with no tier recorded (taken before tiers, or by hand) keeps it, as before T132; one on
+        // the line by its Touches is in harnessRoom's answer already (T934)
+        if (running.some(t => t.id === item.hold.auto.after && !t.tier && !onHarnessLine(t))) continue;
         const was = item.hold.was;
         delete item.hold;
         // the PM's stacked hold it replaced comes back while a card it is stacked on still runs (T887)
         if (running.some(t => was?.stacked?.includes(t.id))) { item.hold = was; continue; }
       }
     }
-    const mine = [...(Array.isArray(item.touches) ? item.touches : []), ...cardTouches(item)];
+    const mine = allTouches(item);
     let hold = null;
     for (const t of mine.length ? theirs : []) {
       if (t.id === item.id) continue;
@@ -717,9 +738,9 @@ export const holdKey = (hold) => [hold.at ?? "", (hold.after ?? []).join(","), .
 /** STATE's file of the ready holds the PM guard has asked about (T887): { <card>: holdKey }. */
 export const READY_RUNG = "ready-rung.json";
 
-/** The ready holds that can start now (T887): not an H card's while the harness line has no room for it (harnessRoom), since
- *  its take would be refused. */
-export const startableHolds = (list, facts = {}, room = harnessRoom) => readyHolds(list, facts).filter(r => r.item.tier !== "H" || !room(r.item));
+/** The ready holds that can start now (T887): not one on the harness line (onHarnessLine) while the line has no room for it
+ *  (harnessRoom), since its take would be refused. */
+export const startableHolds = (list, facts = {}, room = harnessRoom) => readyHolds(list, facts).filter(r => !onHarnessLine(r.item) || !room(r.item));
 
 /** blockerDone's and readyHolds' facts as they stand now: taken.json, the finished codes, the members' inboxes, main's
  *  merge times, and each member's worktree branch. */
@@ -867,7 +888,7 @@ export function smallBriefs(branch, tasks) {
   const out = [];
   for (const t of tasks) {
     const r = readTask(t, branch);
-    const missing = [!/(^|\s)(\*\*)?Done =/m.test(r.text) && "Done =", !parseTouches(r.text, { small: true }).length && "Touches:"].filter(Boolean);
+    const missing = [!/(^|\s)(\*\*)?Done =/m.test(ownWords(r.text)) && "Done =", !parseTouches(r.text, { small: true }).length && "Touches:"].filter(Boolean);
     const id = r.codes[0] ?? (tasks.length === 1 ? branchCodes(branch)[0] : undefined);
     if (!id) throw new Error(`${r.paragraph ? `"${r.text.slice(0, 40)}…"` : t} names no card: start it with its code ("T110: …")`);
     if (missing.length) throw new Error(`${id}'s small brief is missing ${missing.join(" and ")} (what, where, Done = and Touches:)`);

@@ -530,7 +530,7 @@ const aheadIn = (root) => { let main; return (branch) => aheadOf(`${root} ${bran
 /** Progression for a project: `p` from projectPaths, its board, queue, next and taken as read, and git (gitFor); its
  *  PRs, recorded reviews and earlier members' branches from its state folder's prs.json (core/pr.mjs), reviewed.json
  *  (core/reviewed.mjs) and sessions.json (core/sessions.mjs). */
-export function progressFor(p, { held, landing, work, queue, answers = {}, next, taken, registry, git, prs = recordsIn(stateFor(p.name), "prs.json"), reviewed = recordsIn(stateFor(p.name), "reviewed.json"), sessions = recordsIn(stateFor(p.name), "sessions.json"), now = Date.now() }) {
+export function progressFor(p, { held, landing, work, queue, answers = {}, next, taken, registry, git, prs = recordsOf(p, "prs.json"), reviewed = recordsOf(p, "reviewed.json"), sessions = recordsOf(p, "sessions.json"), now = Date.now() }) {
   return progression({
     now, held, landing, next, taken, people: work.people, registry, queue, answers,
     inbox: inboxAll(p.inbox), briefs: briefsIn(p.tasks), merges: git.merges?.() ?? [],
@@ -539,7 +539,10 @@ export function progressFor(p, { held, landing, work, queue, answers = {}, next,
   });
 }
 
-/** A state file's records (prs.json, reviewed.json, sessions.json); {} for none or a broken file. */
-function recordsIn(dir, file) {
+/** Project `p`'s records in a state file (prs.json, reviewed.json, sessions.json); {} for none, a broken file, or a
+ *  project with no name, which has no state folder. Throws for a name stateFor refuses (T911). */
+function recordsOf(p, file) {
+  if (!p.name) return {};
+  const dir = stateFor(p.name);
   try { const r = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")); return r && typeof r === "object" && !Array.isArray(r) ? r : {}; } catch { return {}; }
 }

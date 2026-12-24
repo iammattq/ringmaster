@@ -17,6 +17,30 @@ export function writeJson(file, value) {
   fs.renameSync(tmp, file);
 }
 
+/** Where `at` really is, as the system follows its links (fs.realpathSync itself drops a ".." in a link's text before
+ *  following the link in front of it, so it can name another place). */
+const realPath = (at) => fs.realpathSync.native(at);
+/** Whether `at` is a link that leads out of `folder` (a real path), or to nothing. */
+function leadsOut(at, folder) {
+  try { if (!fs.lstatSync(at).isSymbolicLink()) return false; } catch (e) { if (e.code === "ENOENT") return false; throw e; }
+  try { return !realPath(at).startsWith(path.join(folder, path.sep)); } catch { return true; }
+}
+
+/** writeJson for the file `name` directly in a project's state folder `state` (stateFor), never through a link (T911):
+ *  throws, with nothing written, when the folder is a link leading outside the one it is in, or the file a link leading
+ *  outside the folder. The temporary file is always made new, so a link put in its place isn't followed either. */
+export function writeState(state, name, value) {
+  const refuse = (at) => { throw new Error(`${at} is a link that leads outside the state folder`); };
+  fs.mkdirSync(path.dirname(state), { recursive: true });
+  if (leadsOut(state, realPath(path.dirname(state)))) refuse(state);
+  fs.mkdirSync(state, { recursive: true });
+  const folder = realPath(state), file = path.join(folder, name), tmp = `${file}.${process.pid}.tmp`;
+  if (leadsOut(file, folder)) refuse(path.join(state, name));
+  fs.rmSync(tmp, { force: true });
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", { flag: "wx" });
+  fs.renameSync(tmp, file);
+}
+
 /** A file's text, or null when it is missing. */
 const readText = (file) => { try { return fs.readFileSync(file, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
 /** Changes a JSON file from a fresh read and writes it back only if the file is still as it was read (T782 round 5), so

@@ -38,6 +38,8 @@ The Stop guard refuses a last message with these in your own words (core/pm-asks
 
 Use short titles and just enough body to answer. Name the card, page or worker the designer sees. Put technical reasoning in a spec or chat. The first question about a new feature briefly explains what it does for them. For model choices include both model and setting. Base a cost estimate on comparable runs and identify it as an estimate. If there's also a spending limit, label it separately. Use local times as shown on the board. Run `ringmaster page` before telling the designer which board version they have.
 
+In a safety reason or question, call the command check "the check that runs before each of my commands", never "guard" or "hook".
+
 Give a decide and its look the feature name used in the ledger. If a new question revisits a settled choice, name the decision it supersedes or give the new reason for asking. When the designer previously turned an option down, say how this proposal answers that objection. For a look on a feature with open Needs work notes, state which change addresses each note. The next person to brief the feature should be able to recover the designer's intent in their own words.
 
 For a small visible choice, label each option with the whole choice and make the recommendation match one exactly. Good on a standalone branch look can approve the branch even when that look offers several options. A selection other than Good comes back to you. When the designer must see evidence before deciding, pair the look with the decide so they can see the work, give the verdict and choose together. Needs work on a paired look can withdraw its decide. Follow the bell's withdrawal notice.
