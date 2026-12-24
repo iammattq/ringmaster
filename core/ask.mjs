@@ -5,6 +5,7 @@
 // Everything wrong with an item (and with its --look) is said in one refusal (T887).
 //
 //   ringmaster ask '{"id":"D203","feature":"Mixer","title":"…","q":"…","rec":"…","options":["A","B"],"newBecause":"…"}'
+//   ringmaster ask --file <path>    the same, its JSON read from a file (T905: quotes in the words cost tries)
 //
 // `link` (optional) is what the designer opens to decide, shown as on a look: a file:// path or a localhost URL (a path in the
 // project that exists is turned into its file:// link, T239). A visual
@@ -56,11 +57,13 @@
 //        A run item whose commands name a session's scratch path (/tmp/claude-*, /tmp/ringmaster/…, a scratchpad) is
 //        refused: only the laptop can reach it, and the designer may be remote (another project's T262, R-T261-publish). Give
 //        `notCheckable: "<why>"` to post it anyway.
+//        One whose commands run `ringmaster install` (T917, R-T908install) calls it by the full path of a checkout's
+//        bin/ringmaster, and its `checked` names a dry run: the installed `ringmaster` refuses to install.
 //
 // A merge decide (with `branch`) whose words claim reviews passed ("two reviews passed") is read against the send-backs
 // logged for its branch (T239, finding 6): a warning when they claim more passes than the log allows, else the logged
 // rounds ("2 reviews: back, pass") to copy.
-import { DATA, LEDGER, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths, rel, tidyLooks } from "./paths.mjs";
+import { DATA, LEDGER, MACHINE, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths, rel, tidyLooks } from "./paths.mjs";
 import { offered, readAskerLines, readChoices, settle, standing } from "./choices.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { addRun, fileLink, readJson, writeJson } from "./queue-lib.mjs";
@@ -70,7 +73,7 @@ import { AREAS, AREA_QUOTED, sendBacks } from "./metrics-events.mjs";
 import { stackRefusal } from "./stack.mjs";
 import { logPm } from "./pm-log.mjs";
 import { inferArea } from "./fix-area.mjs";
-import { Refused, checkPostingReview, collector, commitsSince, prepareLook, saveLook } from "./looks.mjs";
+import { Refused, checkPostingReview, collector, commitsSince, jsonFromFile, prepareLook, saveLook } from "./looks.mjs";
 import { fullHead } from "./reviewed.mjs";
 import { headOf } from "./merge-heads.mjs";
 import { keepChange, ruleChange, ruleWords } from "./knowledge-docs.mjs";
@@ -103,8 +106,10 @@ for (const f of ["--look", "--capture", "--relook", "--sizes-differ"]) {
   flags[f.slice(2)] = v;
 }
 if (!flags.look && (flags.capture || flags.relook || flags["sizes-differ"])) { console.error("--capture, --relook and --sizes-differ go with --look '<look json>'"); process.exit(2); }
+const wrong = jsonFromFile(argv, 0);
+if (wrong) { console.error(`ringmaster ask: ${wrong}`); process.exit(2); }
 let item;
-try { item = JSON.parse(argv[0] ?? ""); } catch { console.error("usage: ask.mjs '<decide item json>' | ask.mjs '{\"kind\":\"run\",\"id\":…,\"title\":…,\"what\":…,\"commands\":[…]}'"); process.exit(2); }
+try { item = JSON.parse(argv[0] ?? ""); } catch { console.error("usage: ringmaster ask '<decide item json>' | ringmaster ask --file <json file> | ringmaster ask '{\"kind\":\"run\",\"id\":…,\"title\":…,\"what\":…,\"commands\":[…]}'"); process.exit(2); }
 // T286: topics a watch.json alarm covers: `alarm` matches the alarm (id or title), `item` the new run item's title and what.
 // The PC being down is the case that happened ("start the PC" posted beside the board's PC-down card).
 const PC = String.raw`\b(?:the |your )?PC\b`;
@@ -132,6 +137,15 @@ function scratchPath(command) {
   }
   return "";
 }
+/** How `command` calls each `ringmaster install` in it (T917): the word before `install`, quotes off ("ringmaster",
+ *  "~/Projects/ringmaster/bin/ringmaster"). */
+function installCalls(command) {
+  const call = /(?:"((?:[^"\n]*\/)?ringmaster)"|'((?:[^'\n]*\/)?ringmaster)'|(?<![^\s;&|()"'`])((?:[^\s;&|()"'`]*\/)?ringmaster))(?:[ \t]|\\\n)+["']?install(?![\w-])/g;
+  return [...String(command ?? "").matchAll(call)].map(m => m[1] ?? m[2] ?? m[3]);
+}
+/** Whether `call` is a checkout's own bin/ringmaster by its full path: not the installed copy or its link (under ~/.local),
+ *  which isn't a checkout, so its install stops at once. */
+const fromCheckout = (call) => /^\/.*\/bin\/ringmaster$/.test(call) && !call.includes("/.local/");
 // T887: every problem is collected, then all are said in one refusal
 const { problems, attempt } = collector(), bad = (why) => { problems.push(why); };
 const refuseAll = () => { if (problems.length) { console.error(new Refused(problems).message); process.exit(1); } };
@@ -153,6 +167,11 @@ if (item?.kind === "run") {
   const commands = Array.isArray(run.commands) ? run.commands.filter(c => typeof c === "string") : [];
   const scratch = run.notCheckable === undefined ? commands.map(scratchPath).find(Boolean) : "";
   if (scratch) bad(`${run.id} not added: its commands name ${scratch}, a session's scratch folder on the laptop. The designer may be remote and can't reach it, and the folder is cleared without notice. Move what it needs into the project (or publish it yourself), or add "notCheckable": "<why>" if the designer is at the laptop and the step is theirs alone`);
+  // T917 (R-T908install: `cd <checkout> && ringmaster install` went up untried and failed)
+  const installs = commands.flatMap(installCalls), wrong = installs.find(c => !fromCheckout(c));
+  const own = `${MACHINE.source || "/<path to the checkout>"}/bin/ringmaster`;
+  if (wrong) bad(`${run.id} not added: its commands run "${wrong} install", which only works from a Ringmaster checkout. Call the checkout's own by its full path: ${own} install`);
+  if (installs.length && !/(?<!\b(?:no|not|without|without a|never) )\bdry[ -]?run\b(?! (?:was |is )?(?:not|skipped|failed)\b)/i.test(run.checked)) bad(`${run.id} not added: it runs ringmaster install, so "checked" names the dry run you did first and what it showed (install has no dry-run flag: run env -i PATH="$PATH" HOME=<an empty folder> RINGMASTER_NO_TIMER=1 ${own} install)`);
   // Only a word or phrase tight against both brackets. Skip <<EOF and < file > out.
   if (run.notCheckable === undefined) {
     for (const command of commands) {

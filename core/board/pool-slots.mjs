@@ -1,5 +1,5 @@
 // Slot files and process probes use the project paths fixed at module load.
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { PROJECT, stateFor } from "../paths.mjs";
 import { isMain } from "../queue-lib.mjs";
@@ -17,32 +17,53 @@ function running(size) {
   }));
 }
 
-function readSlots(p, size, facts) {
-  if (p.project === PROJECT) return workerStatuses(size, running(size), facts);
-  const env = { ...process.env, RINGMASTER_PROJECT: p.project, RINGMASTER_STATE: stateFor(p.name) };
-  const live = JSON.parse(execFileSync(process.execPath, [fileURLToPath(import.meta.url), String(size)],
-    { env, encoding: "utf8", timeout: 2000 }));
-  // Unregistered workers are absent. Reject malformed probe results rather
-  // than presenting them as an empty pool.
-  const pool = poolNames(size);
-  if (!live || typeof live !== "object" || Array.isArray(live) ||
-      Object.entries(live).some(([who, active]) => !pool.includes(who) || typeof active !== "boolean")) return null;
-  return workerStatuses(size, live, facts);
+/** Asks a child of its own who runs in the project's pool, off the server's thread (T912): { name: boolean }, or null when
+ *  it fails or its answer is malformed, rather than presenting that as an empty pool. An unregistered worker is absent. */
+function askChild(p, size) {
+  const env = { ...process.env, RINGMASTER_PROJECT: p.project, ...(p.project === PROJECT ? {} : { RINGMASTER_STATE: stateFor(p.name) }) };
+  return new Promise(done => {
+    const read = (e, out) => {
+      if (e) return done(null);
+      let live = null;
+      try { live = JSON.parse(out); } catch {}
+      const pool = poolNames(size);
+      done(live && typeof live === "object" && !Array.isArray(live)
+        && Object.entries(live).every(([who, active]) => pool.includes(who) && typeof active === "boolean") ? live : null);
+    };
+    // a child that can't be started at all (no memory, too many files) throws here
+    try { execFile(process.execPath, [fileURLToPath(import.meta.url), String(size)], { env, encoding: "utf8", timeout: TIMEOUT_MS }, read); }
+    catch { done(null); }
+  });
 }
 
-// Cache misses and failures alike so a burst of reads can't keep spawning
-// a broken child. A pool resize takes effect on the next read.
-const cache = new Map();
-const TTL_MS = 3000;
+// Each project's last answer, a failure (null) kept like any other so a burst of reads can't keep spawning a broken
+// child: { live, size, until, want, asking, later }.
+const kept = new Map();
+const TTL_MS = 3000, TIMEOUT_MS = 10_000;
 
-export function poolSlots(p, size, facts) {
-  const hit = cache.get(p.project);
-  if (hit?.size === size && hit.until > Date.now()) return hit.slots;
-  let slots;
-  try { slots = readSlots(p, size, facts); }
-  catch { slots = null; } // The rest of the board still works without the count.
-  cache.set(p.project, { size, slots, until: Date.now() + TTL_MS });
-  return slots;
+/**
+ * The pool's slots as last known, null before the first answer or after a failed one (the rest of the board still works
+ * without the count). Never waits (T912): an answer older than TTL_MS, or for another pool size, is asked again, one child
+ * at a time, and `later` is called if the new one differs.
+ */
+export function poolSlots(p, size, facts, later) {
+  let k = kept.get(p.project);
+  if (!k) kept.set(p.project, k = { live: null, size, until: 0, want: size, asking: null, later });
+  k.want = size;
+  k.later = later ?? k.later;
+  if (!k.asking && (k.size !== size || k.until <= Date.now())) k.asking = renew(p, k);
+  return k.live && workerStatuses(size, k.live, facts);
+}
+
+/** Settles once the project's running check, if any, has answered. */
+export const poolAnswered = (p) => Promise.resolve(kept.get(p.project)?.asking);
+
+async function renew(p, k) {
+  const before = JSON.stringify(k.live);
+  do { k.size = k.want; k.live = await askChild(p, k.size); } while (k.want !== k.size); // resized meanwhile
+  k.until = Date.now() + TTL_MS;
+  k.asking = null;
+  if (JSON.stringify(k.live) !== before) try { k.later?.(); } catch (e) { console.error("board: pool slots not sent:", e); }
 }
 
 if (isMain(import.meta.url)) console.log(JSON.stringify(running(Number(process.argv[2]))));

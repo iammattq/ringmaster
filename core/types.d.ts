@@ -68,6 +68,8 @@ export type Todo = { at: string; text: string; /** Its category for the metrics 
  * and next.json; Q: lines in people's own `next` in team-status.json; F: done lines), and Q and F numbers by their text. */
 export type Ids = { last: { T: number; Q: number; F: number }; queued: Record<string, string>; done: Record<string, string> }
 
+/** A model an idea's chat can be answered by (T900). */
+export type ChatModel = 'opus' | 'sonnet' | 'fable';
 /** A question the designer asked on the board (T49): `Q<n>` from board-ids.json's Q counter; `done` when they dismissed
  *  its answer (the board shows it muted for a day, then not at all). */
 export type Question = { id: string; at: string; text: string; done?: string
@@ -90,6 +92,8 @@ export type Question = { id: string; at: string; text: string; done?: string
   evidence?: { key: string; summary: string; reports: string[]; count: number; projects: string[]; releases: string[] }
   /** The + window's Feature choice, resolved when the thread starts. */
   featurePick?: FeaturePick
+  /** The model picked in an idea's chat (T900), on its first question: it answers from the next reply on. */ chatModel?: ChatModel
+  /** The model a response was asked of, when its idea had one picked (T900); a later pick doesn't change it. */ model?: ChatModel
   /** The ideas and tasks made from this answer of a brainstorm (T339; on the thread's question it answers, the first
    *  question for its own; a brainstorm sets no `idea` or `task`; T406: `studies` the same). */ ideas?: string[]; tasks?: string[]; studies?: string[]
   /** A brainstorm's Make turn (T339): the answered question in the thread it makes the card from. */ from?: string
@@ -114,6 +118,7 @@ export type BoardReview = { id: string; at: string; cap: number; answer?: { at: 
 /** A question as the board shows it: with its answer once there is one. */
 export type BoardQuestion = Question & { answer?: { at: string; text: string; /** the idea's name and where it stands (T864) */ name?: string; stand?: string }
   /** The thread's responses (T105), oldest first, each with its answer once there is one. */ thread?: BoardQuestion[]
+  /** What the model is doing on this turn while it waits (T899): "reading core/asker.mjs", "writing". */ activity?: string
   /** A Make an idea turn on it is being written (T105): when it was asked. */ writing?: string
   /** A Make a task turn on it is being written (T251): when it was asked. */ writingTask?: string
   /** A Make a study turn on it is being written (T406): when it was asked. */ writingStudy?: string
@@ -141,8 +146,9 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   | { kind: 'answer'; id: string; text: string; images?: string[]; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string;
       /** Pressed on the open board page (T763, T782): the decide's option it is, the project, the card the decide's id
        *  names, that card's digest as the page showed it, the whole question's (T885, core/knowledge-docs.mjs
-       *  questionDigest), and whether the decide changed under the page */
-      designer?: true; option?: string; project?: string; card?: string; cardDigest?: string; question?: string; decideChanged?: true }
+       *  questionDigest), whether the decide changed under the page, and, on a Merge or Yes to a rule change's
+       *  question, the digest of the rule and its old and new words (T895, pressDigest) */
+      designer?: true; option?: string; project?: string; card?: string; cardDigest?: string; question?: string; decideChanged?: true; ruleDigest?: string }
   /** queued approved work for the PM (added to next.json); `id` is the card's number: the to-do's when it was queued from
    *  one, a New task's (T251), or a Make a task reply's (T251, with `question`) */
   | { kind: 'next'; text: string; id?: string; /** the line's images, as absolute paths, when it has any */ images?: string[]; /** the board question it was made from (T69) */ question?: string; /** worker agent chosen on the board ('agy' = Gemini, 'codex' = Codex, 'claude' = Claude) */ agent?: WorkerAgent; /** worker model chosen on the board (T408) */ model?: string; /** worker effort chosen on the board (T408) */ effort?: Effort
@@ -469,8 +475,9 @@ export type Progress = {
   /** Each work card's stage, by its code; `who` is the member that owns it (its brief, its `now`, or its inbox: T72);
    *  `step`/`steps` while Building; `since`: the first send-back (`ringmaster reply --back`) after the member's last
    *  done, when that made it Building again; `checks` at Checks: its PR's checks (T494); `outside`: a session
-   *  outside the pool builds it, `who` its name (T852). */
-  stages: Record<string, { stage: Stage; who?: string; outside?: true; step?: number; steps?: number; since?: string; checks?: StageChecks }>
+   *  outside the pool builds it, `who` its name (T852); `nobody`: taken over 30 min ago and no one is on it, so it
+   *  reads Not started (T784; its stage stays queued or briefed). */
+  stages: Record<string, { stage: Stage; who?: string; outside?: true; nobody?: true; step?: number; steps?: number; since?: string; checks?: StageChecks }>
   /** Cards taken from the queue (taken.json) and not finished yet (merged, named in a `done` line's final parenthetical,
    *  or closed with `ringmaster next close`): drawn in In progress, as their member's card or their own (T127). */
   started: { id: string; text: string; at: string; tier?: string }[]
@@ -603,8 +610,9 @@ export type SideThread = {
 export type Verdict = 'proceed' | 'refine' | 'park' | 'drop'
 /** An idea's prototype (T867): the study its newest open study look links, else the one its last verdict was on. `look`:
  *  the open look a verdict clears, absent with none open. `verdict`: the last one, with its words; `asks` "why" while a
- *  Park or Drop has none; `locked` why it can't be changed any more. */
-export type Prototype = { study: string; title: string; url: string; look?: string; verdict?: { how: Verdict; at: string; words?: string; asks?: 'why'; locked?: string } }
+ *  Park or Drop has none; `locked` why it can't be changed any more; `reviewed` the Reviewed on what a Proceed built (T909; `none`:
+ *  no card was), which Change takes back first, by its `key`. */
+export type Prototype = { study: string; title: string; url: string; look?: string; verdict?: { how: Verdict; at: string; words?: string; asks?: 'why'; locked?: string; reviewed?: { at: string; key: string; none?: true } } }
 export type Idea = {
   id: string; title: string; state: 'active' | 'parked' | 'done'; at: string; from: 'brainstorm' | 'question' | 'todo' | 'study'
   badge?: string; you?: true; reason?: string; doc?: string; release?: string; dropped?: true
@@ -618,6 +626,9 @@ export type Idea = {
   /** The chat's lines the designer kept (T864), oldest first: `on` the turn (Q#), `by` whose words. Absent with none. */
   kept?: KeptLine[]
   prototype?: Prototype
+  /** What a Proceed on it set going (T909), while that is built and until the designer's Reviewed: how many of its cards
+   *  have landed (or were dropped or closed). `total` 0 before the first is queued. */
+  build?: { landed: number; total: number; cards: string[] }
   /** Done because its cards are (T632): its Brainstorm is still open, so its chat keeps the composer, and a response
    *  (or a new card) brings it back to Active. */
   cardsDone?: true
@@ -846,7 +857,8 @@ export type MetricsSnapshot = {
 export type LedgerSplit = { with: number; against: number; own: number }
 export type MetricsCost = { usd: number; out: number; fresh: number }
 
-/** `card-chat-delta` (T451): a card host's reply so far, while it streams; the thread's line replaces it once saved. */
+/** `card-chat-delta` (T451): a card host's reply so far, while it streams; the thread's line replaces it once saved.
+ *  With a question's id (T899), what the model is doing on that turn ("" when a call starts over). */
 export type LiveMessage = { type: 'key'; key: string } | { type: 'state'; state: BoardState } | { type: 'pulse'; live: Live } | { type: 'card-chat-delta'; id: string; text: string }
 
 /** One line of a card's chat (T451, <data>/card-chats/<ID>.jsonl). A host line carries its call: the model, cost in US
@@ -1022,11 +1034,17 @@ export type BoardAction =
    *  three need the board page's key. */
   | { kind: 'idea-verdict'; id: string; look: string; verdict: Verdict; text?: string; images?: string[] }
   | { kind: 'idea-why'; id: string; text: string }
-  | { kind: 'idea-change'; id: string }
+  | { kind: 'idea-change'; id: string; reviewed?: string }
+  /** Reviewed on what idea `id`'s Proceed built (T909), once its cards have all landed (a study's idea with none, too): out of Ideas. `build`: the one shown,
+   *  its Proceed's `at` and its cards; refused when it has changed. `key`: the press's own ID; `idea-change`
+   *  with it as `reviewed` takes back that press and nothing else. Needs the board page's key, as the three above. */
+  | { kind: 'idea-reviewed'; id: string; build: { at: string; cards: string[] }; key: string }
   /** Keep a line of idea `id`'s chat (T864): `text` its words as they stand in turn `on` (the message or its answer), with
    *  a note or none; and take kept line `line` off again. */
   | { kind: 'idea-keep'; id: string; on: string; text: string; note?: string; by?: 'you' | 'answer' }
   | { kind: 'idea-unkeep'; id: string; line: string }
+  /** The model that answers idea `id`'s chat from its next reply on (T900). */
+  | { kind: 'idea-model'; id: string; model: ChatModel }
   /** A side thread on a line of idea `id`'s chat (T869): `line` its words as they stand in turn `on`, `text` the first
    *  message, if any. Then, on side thread `side`: another message; Bring back, which has the thread's own agent write its
    *  conclusion in one line for the main chat; and removing it, with or without messages (a line it brought back stays). */

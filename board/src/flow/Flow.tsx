@@ -142,8 +142,8 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
   const row = (c: Card, key: string = c.id) => <Peek key={key} id={c.id} reason={c.reason} on={peek} placement={phone ? 'bottom' : 'left'}><article tabIndex={0} data-row={c.id}>
     {(!c.plain || c.member || elapsed(c.age)) && <small>{!c.plain && <b>{c.id}</b>} {c.member} {elapsed(c.age)}</small>}
     {c.title.length > 160 ? <details className="full-title"><summary>{c.title.slice(0,150)}…</summary>{c.title}</details> : <p>{c.title}</p>}
-    {c.reason && <small className="flow-reason">{c.reason}</small>}
-    {(!c.reason || c.waitsOn) && c.wait && <small>{c.wait}</small>}
+    {c.reason && <small className="flow-reason" data-rule={c.rule}>{c.reason}</small>}
+    {(!c.reason || c.waitsOn && !c.rule) && c.wait && <small>{c.wait}</small>}
     {c.context && <SignalLine {...c.context} />}
     {c.history && !!(c.history.queue.length || c.history.backs.length || c.history.rounds.length) && <details>
       <summary>History · {c.history.backs.length} {c.history.backs.length === 1 ? 'return' : 'returns'}</summary>
@@ -230,7 +230,7 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
               {/* T802: fades once it's off the visible map (camera.ts cull) */}
               <g className="chips">{spots.map(([cx,cy],j) => { const c = chips[j];
                 return <Peek key={c.id} id={c.id} reason={c.reason} on={peek} placement="bottom">
-                  <g className="ticket parked" data-chip={c.id} data-tone={c.waitsOn && 'stop'} role="button" tabIndex={peek ? 0 : -1}
+                  <g className="ticket parked" data-chip={c.id} data-tone={c.rule ? 'rule' : c.waitsOn && 'stop'} role="button" tabIndex={peek ? 0 : -1}
                     aria-label={named(c)} {...chip(c.id, opens)} transform={`translate(${cx} ${cy})`}>
                     <rect x="-14" y="-6" width="28" height="12" rx="2" />
                     <text textAnchor="middle" dy=".35em">{c.id}</text>

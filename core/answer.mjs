@@ -6,6 +6,7 @@
 // calls clearMerged with the answers it checked. The landing also clears the branch's other answered decides and looks
 // (T773: an earlier round's "One more round" or Needs work), which this script refuses while they read as approvals.
 //   ringmaster answer <id> ["<answer>"] [--feature "<feature>"] [--expect "<answer on the board>"]
+//     (a safety rounds question, D-<card>rounds<n>, only once the designer has answered it on the board, T916)
 //   ringmaster answer --hold <id> "<why>"   park the designer's answer while the PM waits on a check of its own (T286)
 //
 // Parking (T286): an approved answer the PM can't act on yet (a browser rerun it set itself, say) goes in
@@ -48,8 +49,20 @@ import { isMain, localIso, readJson, writeJson } from "./queue-lib.mjs";
 import { codesOf, readHeld } from "./suite.mjs";
 import { answerWarning } from "./knowledge-docs.mjs";
 
+/** The safety review's rounds question (security-review.mjs capRounds): "D-T899rounds9". */
+const ROUNDS = /^D-[A-Z]+\d+[a-z]?rounds\d+$/i;
+
 /** The parked answers (T286): { id: { text, why, at, raised? } }. */
 const PARKED = `${STATE}/parked-answers.json`;
+
+const USAGE = `usage: ringmaster answer <id> ["<answer>"] [--feature "<feature>"] [--expect "<answer on the board>"]
+         takes the item off the board with its answer; a decide's answer also goes into decided.md, a line of its own.
+         <answer>    the designer's words, only when they gave them somewhere else: left out, the answer on the board is used
+         --feature   the feature decided.md files it under, when the item names none
+         --expect    does it only while the answer on the board is still exactly this
+       ringmaster answer --hold <id> "<why>"
+         clears nothing: parks an answer you can't act on yet, so the Stop check and the doorbell stay quiet about it
+An approved merge isn't cleared here: ringmaster merge does it once it has landed.`;
 
 if (isMain(import.meta.url)) {
   needProject();
@@ -57,10 +70,13 @@ if (isMain(import.meta.url)) {
   catch (e) { console.error(e.message); process.exitCode = e.status ?? 1; }
 }
 
+/** Wrong or no arguments (T905): what the command takes and clears, and nothing is changed. */
+function usage(why = "") { console.error(`${why ? `ringmaster answer: ${why}\n` : ""}${USAGE}`); process.exit(2); }
+
 function manual(args) {
   if (args[0] === "--hold") {
     const [, hid, why] = args;
-    if (!hid || !String(why ?? "").trim() || args.length > 3) { console.error('usage: ringmaster answer --hold <id> "<why>"'); process.exit(2); }
+    if (!hid || !String(why ?? "").trim() || args.length > 3) usage('--hold takes an id and why, in one pair of quotes');
     const hq = readJson(QUEUE, null) ?? {}, text = String((readJson(ANSWERS, {}) ?? {})[hid] ?? "").trim();
     if (!["decide", "look", "run"].some(k => (hq[k] ?? []).some(x => x.id === hid))) { console.error(`${hid} is not on the queue`); process.exit(1); }
     if (!text) { console.error(`${hid}: the designer hasn't answered it on the board: nothing to park`); process.exit(1); }
@@ -86,7 +102,11 @@ function manual(args) {
   const ei = args.indexOf("--expect");
   const expected = ei >= 0 ? args.splice(ei, 2)[1] : undefined;
   const [id, typed] = args;
-  if (!id) { console.error('usage: answer.mjs <id> ["<answer>"] [--feature "<feature>"]'); process.exit(2); }
+  if (!id || id === "--help") usage();
+  if ((fi >= 0 && featureArg === undefined) || (ei >= 0 && expected === undefined)) usage(`${fi >= 0 && featureArg === undefined ? "--feature" : "--expect"} needs its words`);
+  const flag = args.find(a => /^(?:-h|--[a-z][\w-]*)$/i.test(a));
+  if (flag) usage(flag === "--hold" ? "--hold comes first" : `no option ${flag}`);
+  if (args.length > 2) usage("the answer goes in one pair of quotes");
   clear(id, { typed, expected, featureArg, say: console.log });
 }
 
@@ -235,6 +255,8 @@ function clear(id, { typed, expected, featureArg, landed = false, other = false,
   // Only the merge path can retire an approval. A typed substitute cannot
   // overwrite a newer board answer, including the other half of an approved pair.
   const board = String(given[id] ?? "").trim();
+  // T916: only the designer gives a card more rounds, so the PM's words never stand in for a missing answer
+  if (kind === "decide" && !board && ROUNDS.test(id)) throw new Error(`${id}: the designer hasn't answered it, and only the designer answers a safety rounds question, on the board. Wait for their answer, or take the question off with ringmaster withdraw ${id} "<why>". Nothing was cleared`);
   const refusal = approvalRefusal({ held, landed, kind, item, pair, forDecide, given, answer });
   if (refusal === "held") throw new Error(`${id} is ${codesOf(held).join(", ")}'s approval in the landing queue (${held.branch}): the landing queue clears it when the card lands, so don't clear it yourself. Nothing was cleared`);
   if (expected !== undefined && String(given[id] ?? "").trim() !== expected) { console.error(`${id}: the designer's answer is now "${String(given[id] ?? "").trim()}", not "${expected}": not cleared`); process.exit(3); }

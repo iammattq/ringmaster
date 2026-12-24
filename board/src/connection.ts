@@ -23,6 +23,10 @@ export const LOAD_TIMEOUT_MS = 20_000;
 export const ACTION_TIMEOUT_MS = 20_000;
 /** The socket's retries, and the first load's. */
 export const SOCKET_RETRY = { base: 500, max: 5000 };
+/** How long a press no board answered is sent again for (T908), and the waits between: nothing listened for up to 2.7 s in a
+ *  hand-over when this was measured. */
+export const PRESS_AGAIN_MS = 6000;
+export const PRESS_RETRY = { base: 250, max: 1000 };
 /** The update check's retries after the new page didn't answer (update.ts). */
 export const UPDATE_RETRY = { base: 1000, max: 30_000 };
 
@@ -61,6 +65,7 @@ function what(a: BoardAction): { it: string; typed: boolean } {
       if ('makeTask' in a) return { it: `Make a task from ${a.makeTask}`, typed: false };
       if ('makeStudy' in a) return { it: `Make a study from ${a.makeStudy}`, typed: false };
       return { it: 'Your question', typed: true };
+    case 'idea-model': return { it: `Your change of model on ${a.id}`, typed: false };
     default: return { it: 'That change', typed: false };
   }
 }
@@ -101,9 +106,11 @@ export interface SocketLike {
   onopen: ((ev: Event) => void) | null;
   onmessage: ((ev: MessageEvent) => void) | null;
   onclose: ((ev: CloseEvent) => void) | null;
-  close(): void;
+  close(code?: number): void;
 }
 const CONNECTING = 0, OPEN = 1;
+/** Why the page let a socket go, as its close code (T908): the server's journal says it (core/board/ws.mjs PAGE_CLOSED). */
+const CLOSED = { silent: 4001, offline: 4002, woke: 4003 };
 
 export interface LiveOptions {
   /** The first load (GET /api/state): true when it brought a board (the socket starts), false when the reply wasn't one
@@ -132,10 +139,10 @@ export function keepLive(o: LiveOptions): () => void {
   let wait: ReturnType<typeof setTimeout> | undefined;
   const later = () => { clearTimeout(wait); if (!stopped) wait = setTimeout(go, retryAfter(++failures, SOCKET_RETRY)); };
   /** Lets go of the socket without its close asking again (the caller decides when). */
-  const drop = () => {
+  const drop = (code?: number) => {
     const w = ws;
     ws = null;
-    if (w) { w.onopen = w.onmessage = w.onclose = null; try { w.close(); } catch {} o.onConnected(false); }
+    if (w) { w.onopen = w.onmessage = w.onclose = null; try { w.close(code); } catch {} o.onConnected(false); }
   };
   const connect = () => {
     drop();
@@ -162,13 +169,13 @@ export function keepLive(o: LiveOptions): () => void {
     if (ws?.readyState === CONNECTING) return;
     failures = 0;
     clearTimeout(wait);
-    drop();
+    drop(CLOSED.woke);
     go();
   };
   // the browser knows it's offline: said now; the retries go on
-  const offline = () => { if (stopped || !ws) return; drop(); later(); };
+  const offline = () => { if (stopped || !ws) return; drop(CLOSED.offline); later(); };
   // an open socket gone silent is dead (a dropped link can leave it "open" for minutes)
-  const watchdog = setInterval(() => { if (ws?.readyState === OPEN && silent(lastHeard, Date.now())) { drop(); later(); } }, 1000);
+  const watchdog = setInterval(() => { if (ws?.readyState === OPEN && silent(lastHeard, Date.now())) { drop(CLOSED.silent); later(); } }, 1000);
   o.win.addEventListener('online', wake);
   o.win.addEventListener('offline', offline);
   o.doc.addEventListener('visibilitychange', wake);

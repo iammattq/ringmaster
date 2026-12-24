@@ -18,6 +18,10 @@
 // "Dry run: not needed: <why>") is written with a warning naming the line to add: `ringmaster team` refuses it as it is
 // (core/brief-checks.mjs).
 //
+// T897: a harness card's body (its tier H, or no tier and category harness) whose `Touches:` line is missing or names no
+// path is refused, writing nothing: the harness line can't show the card separate from another, so every take waits. On
+// another card a Touches line with no path on it gets a warning.
+//
 // T374: a harness brief (its Touches names a harness path) or a logic one (its card's tier L or H, or category harness)
 // with no `Watch: <signal>` line gets a warning naming the signals (core/metrics-events.mjs, WATCH_SIGNALS); so does a
 // Watch line with a word that names none. It only warns.
@@ -44,6 +48,10 @@ const [id, slug, title, ...features] = args;
 if (!id || !slug || !title || (bi >= 0 && !bodyFrom)) { console.error('usage: new-task.mjs <ID> <slug> "<title>" [feature…] [--body <file|->]'); process.exit(2); }
 const out = `${TASKS}/${id}-${slug}.md`;
 if (fs.existsSync(out)) { console.error(`${out} exists already`); process.exit(1); }
+// the card's own line, queued or taken: a taken one keeps only its text, which has a rule it was made from in it
+const queued0 = readJson(NEXT, []), card = [...readJson(TAKEN, []), ...(Array.isArray(queued0) ? queued0 : [])].find(t => t?.id === id);
+/** A brief's Touches; the template's own placeholder names example paths: no Touches yet. */
+const touchesIn = (text) => (/^(?:\*\*)?Touches:(?:\*\*)?\s*</m.test(text) ? [] : parseTouches(text));
 /** The body given with --body, cut above its own `Settled:` and checked for what `ringmaster team` needs; null without. */
 function givenBody() {
   if (bodyFrom === undefined) return null;
@@ -55,6 +63,13 @@ function givenBody() {
   // the same lines core/team.sh refuses a brief without (Settled: is added below)
   const missing = ["Target:", "Done =", "Stop if:"].filter(f => !new RegExp(`^(\\*\\*)?${f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "m").test(text));
   if (missing.length) { console.error(`new-task: the body is missing ${missing.join(" ")}: ringmaster team would refuse it. Nothing written.`); process.exit(1); }
+  if (!touchesIn(text).length) {
+    if (card && (card.tier ? card.tier === "H" : card.category === "harness" || card.hold?.auto?.why === "H")) {
+      console.error(`new-task: ${id} is a harness card, and its body's Touches: line ${/^(\*\*)?Touches:/m.test(text) ? "names no path" : "is missing"}: name the files or folders it will change (Touches: core/next.mjs, test/), or the harness line can't tell it from another card. Nothing written.`);
+      process.exit(1);
+    }
+    if (/^(\*\*)?Touches:/m.test(text)) console.error(`warning: ${id}'s Touches: line names no path, so no overlap with a running card is seen: name the files or folders it will change (Touches: board/src/x.ts, test/)`);
+  }
   return /^# /.test(text) ? text : `# ${id}: ${title}\n\n${text}`;
 }
 const given = givenBody();
@@ -79,8 +94,6 @@ const filled = given !== null ? `${given}\n\nSettled:${settled}\n` : template
   .replace("<ID>: <title>", `${id}: ${title}`)
   .replace(/^Settled: .*$/m, "Settled:" + settled);
 const checked = hasTypecheck() ? filled : filled.replace(/^Settled:/m, `${NO_TYPECHECK}\n\nSettled:`);
-// the card's own line, queued or taken: a taken one keeps only its text, which has the rule in it
-const queued0 = readJson(NEXT, []), card = [...readJson(TAKEN, []), ...(Array.isArray(queued0) ? queued0 : [])].find(t => t?.id === id);
 const from = passageIn(card?.text);
 const body = from && !checked.includes(from) ? checked.replace(/^(\*\*)?Settled:/m, (s) => `${from}\n\n${s}`) : checked;
 fs.mkdirSync(TASKS, { recursive: true });
@@ -92,8 +105,7 @@ if (dryall) console.error(`warning: ringmaster team will refuse ${out} as it is:
 // T374 (D-T374): a harness or logic brief names the number its change should lower; new-task warns, never refuses
 if (card?.tier !== "S") for (const why of [stepsProblem(body), portProblem(body)]) if (why) console.error(`warning: ${out}: ${why}`);
 const watch = readWatch(body);
-// the template's own Touches placeholder names example paths: no Touches yet
-const touched = /^(?:\*\*)?Touches:(?:\*\*)?\s*</m.test(body) ? [] : parseTouches(body);
+const touched = touchesIn(body);
 if (watch?.bad.length) console.error(`warning: ${out}'s Watch line names no signal in ${watch.bad.map(w => `"${w}"`).join(", ")}, left out by ringmaster merge, which keeps ${watch.signals.length ? `only ${watch.signals.join(", ")}` : "no signal, so nothing is compared"}: the signals are ${signalNames()}`);
 else if (!watch?.signals.length && (touched.some(isHarness) || ["L", "H"].includes(card?.tier) || card?.category === "harness"))
   console.error(`warning: ${out} is a harness or logic brief with no Watch line: add "Watch: <signal>" above Settled: (one or two of ${signalNames()}), so a week after the merge its number is compared before and after (D-T374)`);

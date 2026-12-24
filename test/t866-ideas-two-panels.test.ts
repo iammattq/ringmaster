@@ -95,17 +95,20 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
     await load("?tab=idea&idea=Q99999");
     expect($("[data-chat-empty]")!.textContent).toBe("This feature isn’t on the board. Pick another from the list, or press New.");
   });
-  it("a decide opened from For you shows its idea's chat behind it, from the list on a phone too", async () => {
+  // For you isn't on Ideas (T900): it's opened from Build and Deploy, and Ideas then has the decide's idea
+  it("a decide opened from For you has its idea's chat on Ideas, where For you isn't", async () => {
     await load("?tab=idea");
-    if (narrow) await act(async () => $("[data-pills] button")!.click());
-    if (narrow) expect(pillOn()).toMatch(/^Ideas/);
+    expect(chat()).toBe("new");
+    expect($(".fy-bar")).toBeNull();
+    await go("Build and Deploy", "project");
     const card = () => $('[data-stack-card="D-Q715colour"]')!.closest<HTMLElement>(".fy-deck-card")!;
     await press(".fy-bar");
     for (let i = 0; i < 9 && card().dataset.depth !== "0"; i++) await act(async () => card().click()); // one behind comes forward first
-    expect(chat()).toBe("new");
     await act(async () => card().click());
-    await settle(() => chat() !== "new");
+    await settle(() => !!$("[role=dialog]"));
+    await go("Ideas", "idea");
     expect(chat()).toBe(fixture.itemIdea["D-Q715colour"]);
+    expect($(".fy-bar")).toBeNull();
     if (narrow) expect(pillOn()).toMatch(/^Chat/);
   });
   it("Build and Deploy and back keeps the chat", async () => {

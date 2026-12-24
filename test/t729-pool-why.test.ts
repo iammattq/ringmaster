@@ -1,11 +1,19 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
+// the machine's config and state are read at paths.mjs's import: a temp folder's, set before any import, so nothing here
+// reads the real projects or writes their state
+const MACHINE = vi.hoisted(() => {
+  const d = require("node:fs").mkdtempSync(require("node:path").join(require("node:os").tmpdir(), "t729-machine-"));
+  Object.assign(process.env, { RINGMASTER_CONFIG: d + "/machine.json", RINGMASTER_STATE_ROOT: d + "/state", RINGMASTER_STATE: d + "/state/none", RINGMASTER_HARNESS: d + "/h", RINGMASTER_PROJECT: d + "/none" });
+  return d;
+});
 import { poolWhy } from "../core/board/pool-why.mjs";
 import { openItems } from "../core/queue-lib.mjs";
 import { poolLine } from "../board/src/ly1/shape/poolLine";
 
+afterAll(() => fs.rmSync(MACHINE, { recursive: true, force: true }));
 const held = (reason: string, fields = {}) => ({ id: "T1", hold: { reason, ...fields } });
 
 it("counts designer-held cards once and shows the first four distinct IDs", () => {
@@ -74,7 +82,10 @@ it("readState uses the selected project’s worker statuses, holds, questions an
     put("decisions-answers.json", { "D-test": "yes" });
     put("questions.json", [{ id: "Q7", text: "Ready?", at }]);
     put("next.json", ["D-test", "Q7"].map((reason, i) => ({ id: "T" + (i + 1), text: reason, at, hold: { reason, at } })));
-    const { readState } = await import("../core/board/state.mjs");
+    const { projects, readState } = await import("../core/board/state.mjs");
+    expect(projects()).toEqual([]); // none of the machine's own (T912)
+    // the count comes from a child of its own: the first state goes without it, and `later` says when it's there (T912)
+    await new Promise<void>(later => expect(readState(root, { readOnly: true, later }).poolSlots).toBeNull());
     const state = readState(root, { readOnly: true });
     expect(state.poolSlots).toMatchObject({ busy: 2, free: 1, rows: [{ status: "waiting" }, { status: "blocked" }, { status: "free" }] });
     expect(poolLine(state)).toEqual({ count: "2 busy · 1 free", reason: "1 card waits on you (Q7), 1 card held for another reason" });
@@ -90,16 +101,17 @@ it("readState uses the selected project’s worker statuses, holds, questions an
 const child = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", async (orig) => {
   const real = await orig<typeof import("node:child_process")>();
-  return { ...real, execFileSync(cmd: string, args: string[], options: any) {
+  return { ...real, execFile(cmd: string, args: string[], options: any, done: any) {
     if (child.getMockImplementation() && cmd === process.execPath && args[0]?.endsWith("/pool-slots.mjs")) {
-      return child(options.timeout);
+      return void Promise.resolve().then(() => child(options.timeout)).then(out => done(null, out), e => done(e));
     }
-    return real.execFileSync(cmd, args, options);
+    return (real.execFile as any)(cmd, args, options, done);
   } };
 });
 
 it("keeps the board readable when the pool child fails, then retries after the cache expires", async () => {
   const { readState } = await import("../core/board/state.mjs");
+  const { poolAnswered } = await import("../core/board/pool-slots.mjs");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pool-failure-"));
   const now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
   try {
@@ -107,24 +119,25 @@ it("keeps the board readable when the pool child fails, then retries after the c
     fs.writeFileSync(path.join(root, ".ringmaster/config.json"), JSON.stringify({ pool: 3 }));
     child.mockImplementation(() => { throw new Error("timeout"); });
     const read = () => readState(root, { readOnly: true });
-    const state = read();
+    /** The state once the check it starts has answered. */
+    const next = async () => { read(); await poolAnswered({ project: root }); return read(); };
+    const state = await next();
     expect(state.pool).toBe(3);
     expect(state.poolSlots).toBeNull();
     expect(state.poolWhy).toBeUndefined();
     expect(poolLine(state)).toBeNull();
-    expect(read().poolSlots).toBeNull();
     expect(child).toHaveBeenCalledTimes(1);
-    expect(child).toHaveBeenCalledWith(2000);
+    expect(child).toHaveBeenCalledWith(10_000);
     now.mockReturnValue(Date.now() + 4000);
     child.mockReturnValue("bad JSON");
-    expect(read().poolSlots).toBeNull();
+    expect((await next()).poolSlots).toBeNull();
     expect(child).toHaveBeenCalledTimes(2);
     now.mockReturnValue(Date.now() + 4000);
     child.mockReturnValue('{"eng1":"unknown"}');
-    expect(read().poolSlots).toBeNull();
+    expect((await next()).poolSlots).toBeNull();
     now.mockReturnValue(Date.now() + 4000);
     child.mockReturnValue('{"eng1":true}');
-    expect(read().poolSlots).toMatchObject({ busy: 1, free: 2, rows: [{ status: "working" }, { status: "free" }, { status: "free" }] });
+    expect((await next()).poolSlots).toMatchObject({ busy: 1, free: 2, rows: [{ status: "working" }, { status: "free" }, { status: "free" }] });
   } finally {
     now.mockRestore();
     child.mockReset();
@@ -132,21 +145,58 @@ it("keeps the board readable when the pool child fails, then retries after the c
   }
 });
 
-it("shares counts across reads only for the same project and size", async () => {
-  const { poolSlots } = await import("../core/board/pool-slots.mjs");
+it("shares counts across reads only for the same project, and asks again for another size", async () => {
+  const { poolAnswered, poolSlots } = await import("../core/board/pool-slots.mjs");
   const a = { project: "/pool-test-a", name: "a", board: "a.json" };
   const b = { project: "/pool-test-b", name: "b", board: "b.json" };
+  const next = async (p: typeof a, size: number) => { poolSlots(p, size, {}); await poolAnswered(p); return poolSlots(p, size, {}); };
   try {
     child.mockReturnValue('{"eng1":true}');
-    const first = poolSlots(a, 3, {});
-    expect(first).toMatchObject({ busy: 1, free: 2 });
+    expect(await next(a, 3)).toMatchObject({ busy: 1, free: 2 });
     child.mockReturnValue('{"eng1":false}');
-    expect(poolSlots(b, 3, {})).toMatchObject({ busy: 0, free: 3 });
-    expect(poolSlots(a, 3, {})).toBe(first);
+    expect(await next(b, 3)).toMatchObject({ busy: 0, free: 3 });
+    expect(await next(a, 3)).toMatchObject({ busy: 1, free: 2 });
+    expect(child).toHaveBeenCalledTimes(2);
     child.mockReturnValue('{"eng4":true}');
-    expect(poolSlots(a, 4, {})).toMatchObject({ busy: 1, free: 3 });
+    expect(poolSlots(a, 4, {})).toMatchObject({ busy: 1, free: 3 }); // the last answer, over the new size at once
+    await poolAnswered(a);
+    expect(poolSlots(a, 4, {})).toMatchObject({ busy: 1, free: 3, rows: [{ status: "free" }, {}, {}, { status: "working" }] });
     expect(child).toHaveBeenCalledTimes(3);
   } finally {
+    child.mockReset();
+  }
+});
+
+it("a slow check holds nobody up: the last answer is served meanwhile, and `later` says when it changed (T912)", async () => {
+  const { poolAnswered, poolSlots } = await import("../core/board/pool-slots.mjs");
+  const p = { project: "/pool-test-slow", name: "slow", board: "slow.json" }, later = vi.fn();
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  let answer = (_: string) => {};
+  const read = () => poolSlots(p, 3, {}, later);
+  try {
+    child.mockImplementation(() => new Promise<string>(done => { answer = done; }));
+    expect(read()).toBeNull();
+    expect(read()).toBeNull();
+    await vi.waitFor(() => expect(child).toHaveBeenCalledTimes(1)); // one check at a time
+    answer('{"eng1":true}');
+    await poolAnswered(p);
+    expect(later).toHaveBeenCalledTimes(1);
+    expect(read()).toMatchObject({ busy: 1 });
+    now.mockReturnValue(Date.now() + 4000);
+    expect(read()).toMatchObject({ busy: 1 }); // out of date, and served while the next check runs
+    await vi.waitFor(() => expect(child).toHaveBeenCalledTimes(2));
+    answer('{"eng1":true}');
+    await poolAnswered(p);
+    expect(later).toHaveBeenCalledTimes(1); // the same answer is no news
+    now.mockReturnValue(Date.now() + 4000);
+    read();
+    await vi.waitFor(() => expect(child).toHaveBeenCalledTimes(3));
+    answer('{"eng1":false}');
+    await poolAnswered(p);
+    expect(later).toHaveBeenCalledTimes(2);
+    expect(read()).toMatchObject({ busy: 0 });
+  } finally {
+    now.mockRestore();
     child.mockReset();
   }
 });

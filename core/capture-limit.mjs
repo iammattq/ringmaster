@@ -45,35 +45,47 @@ export function captureCard({ card, branch, label, top }, data = DATA, state = S
   return briefCodes(last?.task, "")[0] || leadingCodes(person.now ?? "")[0] || "";
 }
 
-// Each metrics event has a corresponding inbox answer carrying its text. Match
-// newest first, consuming each answer once even for repeated returns to one member.
-function backTexts(data, backs) {
-  const inboxes = new Map();
-  return backs.reverse().map(({ member, branch }) => {
-    if (!member || !/^[\w.-]+$/.test(member)) return "";
-    if (!inboxes.has(member)) {
-      let lines = "";
-      try { lines = fs.readFileSync(path.join(data, "inbox", member + ".jsonl"), "utf8"); } catch {}
-      const answers = new Map();
-      for (const line of lines.split("\n")) {
-        let m;
-        try { m = JSON.parse(line); } catch { continue; }
-        if (!m?.back || m.notice) continue;
-        if (!answers.has(m.branch)) answers.set(m.branch, []);
-        answers.get(m.branch).push(m.text);
-      }
-      inboxes.set(member, answers);
+// The words of each send-back to `card` in `backs` (every card's events), oldest first. An event's words are on an inbox
+// answer to its member on its branch, which names its cards since T907. The lines are taken newest first, each used once:
+// one with cards gives its words to the newest event left of each, an older one to the newest event left of any card.
+// A card gets the text all its cards share and its own held notes, never another card's (T922): reply puts the notes at
+// the end of the text, and each card's on the line's cardNotes.
+function backTexts(data, card, backs) {
+  const texts = new Map(), seen = new Set();
+  const cardOf = e => e.code || branchCodes(e.branch)[0], group = e => `${e.member} ${e.branch ?? ""}`;
+  const mine = backs.filter(e => cardOf(e) === card);
+  for (const { member, branch } of mine) {
+    if (!member || !/^[\w.-]+$/.test(member) || seen.has(group({ member, branch }))) continue;
+    seen.add(group({ member, branch }));
+    let lines = "";
+    try { lines = fs.readFileSync(path.join(data, "inbox", member + ".jsonl"), "utf8"); } catch {}
+    const answers = lines.split("\n").flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } })
+      .filter(m => m?.back && !m.notice && (m.branch ?? "") === (branch ?? ""));
+    const left = backs.filter(e => group(e) === group({ member, branch }));
+    const take = (is, text) => { const i = left.findLastIndex(is); if (i >= 0) texts.set(left.splice(i, 1)[0], text); };
+    for (const { cards, text, cardNotes = {} } of answers.reverse()) {
+      const shared = Object.values(cardNotes).reduce((n, notes) => n - notes.length, String(text ?? "").length);
+      if (Array.isArray(cards)) for (const c of cards) take(e => cardOf(e) === c, String(text ?? "").slice(0, shared) + (cardNotes[c] ?? ""));
+      else take(() => true, text);
     }
-    return inboxes.get(member).get(branch)?.pop() ?? "";
-  }).reverse();
+  }
+  return mine.map(e => texts.get(e) ?? "");
 }
 
 const setting = text => /^Captures:[ \t]*(\d+)\b(?:[ \t]+\((D[\w-]+)\))?/im.exec(text);
 
 /** A send-back's round without a Captures: line, and the most a count read from its words can be (more is the designer's). */
 const BACK = 8, MOST = 48;
-/** Words that say not to take pictures, to the end of their sentence, line or "but" ("don't forget to retake" says to). */
-const NOT_TAKEN = /\b(?:(?:do|should|must|need)(?:\s+not|n['’]?t)|never|no need to|without)\s+(?!(?:just|only|forget|miss|skip|hesitate|stop)\b)(?:[a-z]+\s+){0,2}?(?:(?:re-?)?(?:tak|shoot|captur)\w*|redo\w*|add\w*)\b.*?(?=[.;](?:\s|$)|\bbut\b|$)/gim;
+/** Words that say not to take pictures, to the end of their sentence, line or "but" ("don't forget to retake" says to).
+ *  After "avoid", "instead of" and the like only an article or two may come before the taking: "avoid flicker and retake 48
+ *  frames" asks for them. What they rule out ends at a comma and an order to take too ("rather than retaking all 30, retake the 12"). */
+const taking = (end = "") => String.raw`(?:(?:re-?)?(?:tak|shoot|captur)\w*|redo\w*|add\w*)\b.*?(?=[.;](?:\s|$)|\bbut\b${end}|$)`;
+const THEN_TAKE = String.raw`|,\s*(?:(?:just|only|then|please|instead)\s+)*(?:(?:re-?)?(?:take|shoot|capture)|redo|add)\b`;
+const NOT = String.raw`\b(?:not|never|cannot|(?:do|does|did|should|must|need|ca|wo|would|could)n['’]?t)\s+(?:to\s+)?`;
+const NOT_TAKEN = new RegExp([
+  String.raw`\b(?:(?:do|should|must|need)(?:\s+not|n['’]?t)|never|no need to|without)\s+(?!(?:just|only|forget|miss|skip|avoid|hesitate|stop|refrain)\b)(?:[a-z]+\s+){0,2}?${taking()}`,
+  String.raw`(?:\b(?:instead of|rather than)|(?<!${NOT})\b(?:avoid|skip|stop|refrain from))\s+(?:(?:a|an|any|all|the|another|more|further|doing)\s+){0,2}${taking(THEN_TAKE)}`,
+].map(w => `(?:${w})`).join("|"), "gim");
 const TAKE_N = /\b(?:(?:re-?)?(?:take|taking|shoot|shooting|capture|capturing)|redo|redoing|add|adding)\b[^,.;\n\d]*\b(\d+)\s+(?:[a-z-]+\s+){0,2}(?:frames|pictures|captures|screenshots)\b/gi;
 /** "12 frames of the menu need retaking", "the 12 frames to retake": a few words between, none a "not", "pass" or "but". */
 const N_TO_TAKE = /\b(\d+)\s+(?:[a-z-]+\s+){0,2}(?:frames|pictures|captures|screenshots)\s+(?:(?!(?:not|no|never|but|and)\b|pass|\w+n['’]t\b)[\w-]+\s+){0,6}?(?:needs?|must|should|to)\s+(?:be\s+)?(?:re-?(?:tak|sho|captur)|redo)\w*/gi;
@@ -96,9 +108,9 @@ export function captureLimit(card, data = DATA) {
   const title = /^#[ \t]*(?:[a-z]{1,4}\d+[a-z]?:[ \t]*)?(.+)$/im.exec(brief)?.[1];
   if (["research", "study"].includes(item?.category) || /^Study:/i.test(title) || /^Study:/i.test(item?.text))
     return { study: true };
-  const backs = readEvents(data).filter(e => e.kind === "back" && !e.notice && (e.code || branchCodes(e.branch)[0]) === card);
+  const backs = readEvents(data).filter(e => e.kind === "back" && !e.notice);
   const first = setting(brief);
-  const limits = [Number(first?.[1] ?? 24), ...backTexts(data, backs).map(text => Number(setting(text)?.[1] ?? Math.max(BACK, namedPictures(text))))];
+  const limits = [Number(first?.[1] ?? 24), ...backTexts(data, card, backs).map(text => Number(setting(text)?.[1] ?? Math.max(BACK, namedPictures(text))))];
   const max = Math.max(...limits);
   if (max > MOST && !(first?.[2] && max <= limits[0] &&
       readLedger(path.join(data, "decided.md")).some(s => s.entries.some(e => e.id === first[2])))) {

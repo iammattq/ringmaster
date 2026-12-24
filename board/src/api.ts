@@ -11,7 +11,7 @@ import { localDay, sampleMonth, shiftMonth } from './metrics/month-data';
 import { shiftLanded } from './metrics/landed-data';
 import { sampleIdeas, sampleLanded, sampleMetrics, sampleVersions } from './sample-data';
 import { oneCard } from '../../core/board/onecard.mjs';
-import { ACTION_TIMEOUT_MS, keepLive, LOAD_TIMEOUT_MS, lostLine, passDelta, type Lost } from './connection';
+import { ACTION_TIMEOUT_MS, keepLive, LOAD_TIMEOUT_MS, lostLine, passDelta, PRESS_AGAIN_MS, PRESS_RETRY, retryAfter, type Lost } from './connection';
 import { silenceUntil } from '../../core/board/silence.mjs';
 
 /** The preview build (`pnpm build:demo`): a frozen snapshot, no server, actions applied in memory and lost on reload. */
@@ -251,6 +251,9 @@ const PICKED = 'rm-project';
 let defaultName: string | null = null;
 /** The project an address names, by name: a bare address ('') is the default project, when the page knows its name. */
 export const named = (want: string, bareName: string | null) => want || bareName || '';
+/** The project a press goes to, read once for all its tries (T908): at a bare address the one whose board is on screen, by
+ *  name, since the server that takes over may have another default. */
+const pressTo = (screen: BoardState | null, at = shown) => qFor(at === shown ? named(at, screen?.project.name ?? null) : named(at, defaultName));
 /** Whether two addresses show the same project (the bare address and the default's own name are one). */
 export const sameProject = (a: string, b: string, bareName: string | null) => named(a, bareName) === named(b, bareName);
 /** Shows another project's board in place: the address takes `?project=<name>` (the Back button returns), the data
@@ -312,6 +315,33 @@ export function told(fn: () => unknown, away = false, at?: string): Promise<{ ok
 }
 /** The browser says there's no network: an action fails at once instead of hanging. */
 const offlineNow = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+/** A press's own ID (T908), the same on every try: the server applies it once, however often it arrives. */
+const pressId = () => ({ 'x-board-press': crypto.randomUUID() });
+/** Sends a press until a board has answered it in full (T908): nothing listens for a moment while one version hands over to
+ *  the next. For PRESS_AGAIN_MS from the first failure it is tried again when nothing took the request, the connection
+ *  went before the whole reply was in, or a proxy says the board is away; not when the browser is
+ *  offline, nor after a timeout, whose request may still be running, nor for a reply that isn't a board's. What it ends
+ *  with is the last try's. The page doesn't reload meanwhile (inFlight). */
+async function reach<T>(once: () => Promise<Response>): Promise<{ status: number; reply: T }> {
+  let until = 0;
+  flying++;
+  try {
+    for (let n = 1; ; n++) {
+      const wait = retryAfter(n, PRESS_RETRY);
+      const last = () => Date.now() + wait > (until ||= Date.now() + PRESS_AGAIN_MS);
+      try {
+        const r = await once();
+        if (![502, 503, 504].includes(r.status) || last()) return { status: r.status, reply: (await r.json()) as T };
+      } catch (e) {
+        if (['TimeoutError', 'SyntaxError'].includes((e as { name?: string } | null)?.name ?? '') || offlineNow() || last()) throw e;
+      }
+      await new Promise(res => setTimeout(res, wait));
+    }
+  } finally {
+    flying--;
+  }
+}
 
 export type Board = {
   state: BoardState | null;
@@ -442,6 +472,8 @@ export function useBoard(): Board {
       try { m = JSON.parse(String(data)) as LiveMessage; } catch { return; }
       if (m.type === 'state' && isState(m.state)) {
         receive(m.state);
+        // a bare address shows another project once a server with another default takes over (T908)
+        if (!name) defaultName = m.state.project.name;
         if (!snapshots.current.pending && refused.current) { const note = refused.current; refused.current = null; setError(e => (e === note ? null : e)); }
       }
       if (m.type === 'pulse') setLive(m.live);
@@ -504,27 +536,22 @@ export function useBoard(): Board {
     if (optimistic) batch.pending++;
     flying++;
     try {
-      const once = (waits: boolean, going: boolean) => fetch('/api/action' + qFor(at), { method: 'POST', headers: { 'content-type': 'application/json', ...(liveKeys[at] ? { 'x-board-key': liveKeys[at] } : {}), ...(waits ? { 'x-board-key-wait': '1' } : {}) }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS), ...(going ? { keepalive: true } : {}) });
-      const post = async (waits: boolean, going: boolean) => {
-        const r = await once(waits, going);
-        // the server answers 503 "updating" for a moment while it hands over to a new version: once more, a second later
-        if (r.status !== 503) return r;
-        await new Promise(res => setTimeout(res, 1000));
-        return once(waits, going);
-      };
+      const id = pressId(), to = pressTo(current.current, at);
+      // the key is read at each try: a new server's socket brings a new one
+      const post = (waits: boolean, going: boolean) => reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id, ...(liveKeys[at] ? { 'x-board-key': liveKeys[at] } : {}), ...(waits ? { 'x-board-key-wait': '1' } : {}) }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS), ...(going ? { keepalive: true } : {}) }));
       // T885: with a key that died with its socket (a dropped link, a restarted server) the server does nothing and says 409;
       // the action goes again with the new socket's key. Never asked for by a page that is going, or for a project no
       // longer shown: no new key would come
       const key = liveKeys[at];
       let r = await post(!away && at === shown, away);
       if (r.status === 409) r = await post(false, await newKey(at, key));
-      const reply = (await r.json()) as ActionReply;
+      const { reply } = r;
       // a reply that lands after a switch belongs to the project left behind
       if (load !== loads.current) return { ok: reply.ok === true };
       // a refusal without a state (another origin, a second "updating"): `revert` takes back what this action changed (T319)
       if (isState(reply.state)) receive(reply.state);
       else if (!reply.ok && revert) setState(s => (s ? revert(s) : s));
-      if (!reply.ok) setError(revert && !isState(reply.state) ? `${(reply.error ?? notABoard(reply)).replace(/[.\s]+$/, '')}. Your answer didn't go: send it again.` : reply.error ?? notABoard(reply));
+      if (!reply.ok) setError(revert && !isState(reply.state) ? `${(reply.error ?? notABoard(reply)).replace(/[.\s]+$/, '')}. ${a.kind === 'idea-model' ? "The model wasn't changed: pick it again." : "Your answer didn't go: send it again."}` : reply.error ?? notABoard(reply));
       else setLost(null);
       return reply.ok === true ? { ok: true } : { ok: false, error: reply.error ?? notABoard(reply) };
     } catch (e) {
@@ -563,8 +590,8 @@ export function useBoard(): Board {
     if (DEMO) return kind === 'restart' ? sampleRestart(setLive) : sampleForce(setLive);
     const load = loads.current;
     try {
-      const r = await fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind } satisfies BoardAction) });
-      const reply = (await r.json()) as ActionReply;
+      const id = pressId(), to = pressTo(current.current);
+      const { reply } = await reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id }, body: JSON.stringify({ kind } satisfies BoardAction) }));
       if (load === loads.current && isState(reply.state)) receive(reply.state);
       return reply.ok ? '' : reply.error;
     } catch (e) { return String(e); }
@@ -583,8 +610,8 @@ export function useBoard(): Board {
     }
     const load = loads.current;
     try {
-      const r = await fetch('/api/action' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-      const reply = (await r.json()) as ActionReply;
+      const id = pressId(), to = pressTo(current.current);
+      const { reply } = await reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id }, body: JSON.stringify(body) }));
       if (load === loads.current && isState(reply.state)) receive(reply.state);
       return reply.ok ? '' : reply.error;
     } catch (e) { return String(e); }
@@ -599,8 +626,9 @@ export function useBoard(): Board {
       return '';
     }
     try {
-      const r = await fetch('/api/silence' + q(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, for: choice }), signal: timeout(ACTION_TIMEOUT_MS) });
-      const reply = (await r.json()) as { ok: boolean; error?: string; until?: string | null };
+      // silencing twice is silencing once, so it goes again with no ID
+      const to = pressTo(current.current);
+      const { reply } = await reach<{ ok: boolean; error?: string; until?: string | null }>(() => fetch('/api/silence' + to, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, for: choice }), signal: timeout(ACTION_TIMEOUT_MS) }));
       if (!reply.ok) return reply.error ?? 'refused';
       // the push with the new state follows; until then the reply's time shows
       setState(s => { if (!s) return s; const { [key]: _, ...rest } = s.silences ?? {}; return { ...s, silences: reply.until ? { ...rest, [key]: reply.until } : rest }; });

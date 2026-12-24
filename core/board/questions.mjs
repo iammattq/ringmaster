@@ -15,7 +15,8 @@ import { numberAll } from "./ids.mjs";
 import { unbrokenSince } from "../pm-compactions.mjs";
 import { featureOf, readLedger, record } from "../ledger.mjs";
 import { actionOf, letterOf, parseOptions, pickedIn, settles, workerOf } from "./options.mjs";
-import { JOB_MS, askerOn, asks, attachmentLines, forgetThread, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
+import { CALL_MS, JOB_MS, MODEL, askerOn, asks, attachmentLines, forgetThread, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
+import { streamFile } from "../card-chat.mjs";
 import { dropSide, openSide, saySide, sidesOf } from "./idea-extras.mjs";
 import { conceptProblems, draftOf, knowledgeOf, readSaves, savesFile, SLUG, slugOf, titleOf } from "../knowledge.mjs";
 
@@ -401,10 +402,12 @@ export function addFollowUp(p, ids, id, text, at = new Date().toISOString(), pm 
   const ring = remembers(qs, answers, root.id, pm) ? short : whole;
   // an Ask thread reaching its third turn is a brainstorm from here on (T406 step 3): it moves to Brainstorms
   const grown = !root.brainstorm && (!!reopens || threadOf(qs, root.id).length + 1 >= BRAINSTORM_TURN);
+  // (its session was started on the Ask's model and stays on it, so that is its chat's model, until another is picked: T900)
   const { archived, closed, ...open } = (({ done: _d, unarchived: _u, read: _r, ...r }) => r)(root);
-  const now = { ...open, ...(reopens ? {} : { ...(archived ? { archived } : {}), ...(closed ? { closed } : {}) }), ...(grown ? { brainstorm: true } : {}) };
+  const now = { ...open, ...(reopens ? {} : { ...(archived ? { archived } : {}), ...(closed ? { closed } : {}) }), ...(grown ? { brainstorm: true, ...(root.chatModel || !askerOn(p) ? {} : { chatModel: MODEL.question }) } : {}) };
   writeJson(p.questions, qs.map(x => (x === root ? now : x)));
-  const q = addQuestion(p, ids, text, at, images, "", { followUp: root.id });
+  // the model it's asked of, when one was picked (T900): the chat names the answer by it, whatever is picked later
+  const q = addQuestion(p, ids, text, at, images, "", { followUp: root.id, ...(now.chatModel ? { model: now.chatModel } : {}) });
   // a brainstorm's pick (T406 step 2): a response picking an option of the answer it follows is its conclusion line
   // (never one that parks, drops or decides the idea, T858: only its press does that)
   const picked = now.brainstorm ? pickedIn(parseOptions(String(answers[threadOf(qs, root.id).at(-1).id]?.text ?? "")).options, text) : null;
@@ -482,6 +485,9 @@ const settledBy = (root) => (Array.isArray(root?.picked) ? root.picked : []);
 export function markSettled(p, id, { on, option, kind }, at = new Date().toISOString()) {
   writeJson(p.questions, list(p.questions).map(q => (q.id === id && !q.followUp ? { ...q, picked: [...settledBy(q), { on, option, make: kind, at }] } : q)));
 }
+
+/** The model picked in idea `id`'s chat (T900: one of the asker's CHAT_MODELS), on its thread's first question. */
+export const setChatModel = (p, id, model) => writeJson(p.questions, list(p.questions).map(q => (q.id === id && !q.followUp ? { ...q, chatModel: model } : q)));
 
 export const addMakeIdea = (p, ids, id, at) => addMake(p, ids, id, "idea", at);
 
@@ -644,6 +650,15 @@ export function settleCardAnswers(p, { number = numberAll } = {}) {
   });
 }
 
+/** What the model is doing on unanswered turn `q` (T899, the asker's stream file): { activity }, or {} before its first
+ *  event, after a call that failed, and once the file is older than a call may run (a dead job's). An open page hears each
+ *  change over the socket; this is for one opened meanwhile. */
+function activityOn(p, q, now) {
+  if (!p.name || !/^Q\d+$/.test(q.id)) return {};
+  const s = readJson(streamFile(p, q.id), null);
+  return typeof s?.text === "string" && s.text && now - Date.parse(s.at) < CALL_MS ? { activity: s.text } : {};
+}
+
 /** The questions the board shows, oldest first, each with its answer when it has one: the list and the archive (an
  *  archived one is marked). A dismissed one never shows; a done one (T49's Done) leaves after a day unless archived.
  *  A thread (T105) shows as its first question: its responses under it (`thread`, each with its answer), and
@@ -656,7 +671,7 @@ export function questionsFor(p, now = Date.now()) {
   const asking = new Set(p.data ? openAsks(p, now).map(a => a.thread || a.id) : []);
   const shown = (q) => {
     const a = answers[q.id];
-    return a && typeof a.text === "string" ? { ...q, answer: { at: a.at, text: a.text, ...(typeof a.name === "string" && typeof a.stand === "string" ? { name: a.name, stand: a.stand } : {}) } } : q;
+    return a && typeof a.text === "string" ? { ...q, answer: { at: a.at, text: a.text, ...(typeof a.name === "string" && typeof a.stand === "string" ? { name: a.name, stand: a.stand } : {}) } } : { ...q, ...activityOn(p, q, now) };
   };
   return all
     .filter(q => !q.followUp && !makeOf(q))

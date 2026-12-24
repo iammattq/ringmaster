@@ -9,14 +9,14 @@ import { gateFor } from "../looks.mjs";
 import { readArchived, readOutcomes, splitArchived, studiesIndex } from "../previews.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { notDismissed, openItems, readJson } from "../queue-lib.mjs";
-import { completedFor, gitFor } from "./completed.mjs";
+import { completed, completedFor, gitFor } from "./completed.mjs";
 import { numberAll } from "./ids.mjs";
 import { askOf, latestLine } from "./asks.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { cardCode, progressFor } from "./progress.mjs";
 import { originsFor } from "./origins.mjs";
 import { oneCard } from "./onecard.mjs";
-import { poolSlots } from "./pool-slots.mjs";
+import { poolAnswered, poolSlots } from "./pool-slots.mjs";
 import { readInboxes } from "../tiers.mjs";
 import { poolWhy } from "./pool-why.mjs";
 import { ideasOf } from "./ideas.mjs";
@@ -27,7 +27,7 @@ import { pmVitals } from "./pm.mjs";
 import { detectHarnesses, featureDefault, pmConfigOf, workerHarnessOf } from "../pm-config.mjs";
 import { pmLogFile, readPmLog } from "../pm-log.mjs";
 import { questionsFor, settleIdeas } from "./questions.mjs";
-import { bell, cardRevs, isViewed, pruneViewed, viewedFile } from "./actions.mjs";
+import { bell, cardRevs, isViewed, pruneViewed, readViewed, viewedFile } from "./actions.mjs";
 import { poolNames, poolSize, poolSource } from "../pool.mjs";
 import { askedFor, readAsked, releasesFor, releaseWarning } from "../release.mjs";
 import { landingLine, landingProgress } from "../landing-line.mjs";
@@ -109,11 +109,11 @@ const stamp = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; 
  * mtime of its queue, its answers, the seen-screenshots file, the viewed file or any look's screenshot changes (as
  * `releases` is).
  */
-function forYou(p) {
+function forYou(p, readOnly) {
   const queue = { decide: [], look: [], run: [], ...readJson(p.queue, {}) };
   const seen = stateFor(p.name) + "/look-screenshots.json";
   const shots = (Array.isArray(queue.look) ? queue.look : []).map(l => lookAt(String(l.screenshot ?? ""), p.project));
-  const key = [p.queue, p.answers, seen, viewedFile(p.name), stateFor(p.name) + "/held-merges.json", ...shots].map(stamp).join(",") + "|" + shots.join(",");
+  const key = [p.queue, p.answers, seen, viewedFile(p.name), stateFor(p.name) + "/held-merges.json", ...shots].map(stamp).join(",") + "|" + shots.join(",") + (readOnly ? "|read-only" : ""); // its count tidied nothing (T912)
   const had = stacks.get(p.project);
   if (had?.key === key) return had.n;
   const answers = readJson(p.answers, {}), bad = gateFor(p, queue);
@@ -121,7 +121,7 @@ function forYou(p) {
   const decides = open(queue.decide), looks = open(queue.look).filter(l => !(l.id in bad)), runs = open(queue.run);
   const ids = new Set(decides.map(d => d.id)), paired = new Set();
   const alone = looks.filter(l => { if (l.for && ids.has(l.for) && !paired.has(l.for)) { paired.add(l.for); return false; } return true; });
-  const viewed = pruneViewed(p, queue);
+  const viewed = readOnly ? readViewed(p.name) : pruneViewed(p, queue); // read-only, its file isn't tidied (T912)
   const n = [...decides.filter(d => !paired.has(d.id)), ...looks, ...runs].filter(x => !isViewed(viewed, x)).length;
   stacks.set(p.project, { key, n });
   return n;
@@ -145,10 +145,10 @@ function shownAlarms(p, watch = readJson(p.watch, null)) {
  * no longer lights it: that isn't a Your work card (the In progress head still marks it). Blocked (the red mark) is as
  * the board's In progress head counts it: people blocked plus the alarms shown (shownAlarms: not the dismissed ones).
  */
-export function alerts(root, { stack = true } = {}) {
+export function alerts(root, { stack = true, readOnly = false } = {}) {
   try {
     const p = projectPaths(root), lines = inbox(p.inbox);
-    const waiting = stack ? forYou(p) : 0;
+    const waiting = stack ? forYou(p, readOnly) : 0;
     let blocked = shownAlarms(p).length;
     for (const person of readJson(p.board, {}).people ?? []) {
       if (person.now && askOf(lines[String(person.who).split(" ")[0]]) === "blocked") blocked++;
@@ -165,7 +165,7 @@ export function alerts(root, { stack = true } = {}) {
 export function working(root) {
   try {
     const p = projectPaths(root);
-    if (pmVitals(p)?.state === "working") return true;
+    if (pmVitals(p, { usage: false })?.state === "working") return true;
     const team = p.team ? p.team + "/" : "";
     return Boolean(team) && liveSessions().some(s => (s.status === "busy" || s.status === "shell") && path.resolve(s.cwd).startsWith(team));
   } catch { return false; }
@@ -197,16 +197,17 @@ export function stackedBranches(root, now = Date.now()) {
   const had = stackCache.get(root);
   if (had && now - had.at < 60_000) return had.v;
   const git = (...a) => execFileSync("git", ["-C", root, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 });
-  const v = {};
+  const v = {}, bases = [];
   let lines = [];
   try { lines = git("config", "--get-regexp", String.raw`^branch\..*\.ringmasterbase$`).split("\n").filter(Boolean); } catch {}
   for (const l of lines) {
     const m = /^branch\.(.+)\.ringmasterbase\s+(\S+)$/i.exec(l.trim());
-    if (!m) continue;
-    let merged = true;
-    try { git("merge-base", "--is-ancestor", m[2], "main"); } catch (e) { merged = e?.status !== 1; }
-    if (!merged) v[m[1]] = m[2];
+    if (m) bases.push([m[1], m[2]]);
   }
+  // every base at once (T912: one git each took most of a second after a restart)
+  let open = new Set();
+  if (bases.length) try { open = new Set(git("for-each-ref", "--no-merged=refs/heads/main", "--format=%(refname)", ...new Set(bases.map(([, base]) => `refs/heads/${base}`))).split("\n")); } catch {}
+  for (const [branch, base] of bases) if (open.has(`refs/heads/${base}`)) v[branch] = base;
   stackCache.set(root, { v, at: now });
   return v;
 }
@@ -288,6 +289,7 @@ export function readEvals(dataDir) {
 }
 
 const gits = new Map();
+const gitOf = (root) => { if (!gits.has(root)) gits.set(root, gitFor(root)); return gits.get(root); };
 /** The categories (T213) and each Queued or In progress card's, by its code: the label's menu and its value. */
 function categoriesOf(p, next, taken) {
   const of = {};
@@ -300,15 +302,41 @@ function categoriesOf(p, next, taken) {
   return { list: readCategories(p.data), of, open };
 }
 
+/** Done lines looked up in git between two turns of the loop. */
+const WARM_LINES = 10;
+/**
+ * Does ahead what makes a project's first state slow (T912), a piece at a time with the loop free in between: what git
+ * answers about its history, branches and looks, and its workers, each kept by its own reader. Writes
+ * nothing `readOnly`, and else no more than readState. A piece that fails is left to readState. `run(name, piece)` runs each piece.
+ */
+export async function warmUp(root, { run = (_name, fn) => fn(), readOnly = false } = {}) {
+  const p = projectPaths(root), git = gitOf(root), done = readBoard(p.board).done ?? [];
+  const pieces = [
+    ["pool", () => poolSlots(p, poolSize(poolSource(p.data, p.config), () => {}), {})],
+    ["looks", () => gateFor(p, { decide: [], look: [], run: [], ...readJson(p.queue, {}) })],
+    ["stacks", () => stackedBranches(root)],
+    ["merges", () => git.merges()],
+    ["main log", () => git.mainLog()],
+    ...Array.from({ length: Math.ceil(done.length / WARM_LINES) }, (_, i) => ["done lines", () => completed(done.slice(i * WARM_LINES, (i + 1) * WARM_LINES), git)]),
+    ...projects().flatMap(x => [["alerts", () => alerts(x.root, { stack: x.name !== p.name, readOnly })], ["working", () => working(x.root)]]),
+    ["PM", () => pmVitals(p)], // starts reading its cost, which the first state goes without: the next pulse has it
+  ];
+  for (const [name, piece] of pieces) {
+    await new Promise(go => setImmediate(go));
+    try { run(name, piece); } catch {}
+  }
+  await poolAnswered(p);
+}
+
 /** The whole board for the project at `root`. Numbers new cards first (the server is the files' one writer), unless
- *  `readOnly`: then nothing is written and the numbers hold for this look only. */
-export function readState(root, { readOnly = false } = {}) {
+ *  `readOnly`: then nothing is written and the numbers hold for this look only. What takes long to find is given as last
+ *  known, and `later` is called when its new answer differs (T912). */
+export function readState(root, { readOnly = false, later } = {}) {
   const p = projectPaths(root);
   // a Make an idea reply the doorbell saved becomes its idea (T105), a Make a task reply its queued card (T251, rung to
   // the PM as a queued card), before anything is read
   if (!readOnly) settleIdeas(p, undefined, lines => bell(p, ...lines));
   const { ids, todo, next } = numberAll(p, { write: !readOnly });
-  if (!gits.has(root)) gits.set(root, gitFor(root));
   const queue = { decide: [], look: [], run: [], ...readJson(p.queue, {}) };
   // a look that fails the gate (core/looks.mjs gateFor, the PM guard's rule too) isn't shown: the board says why instead
   const bad = gateFor(p, queue);
@@ -318,13 +346,13 @@ export function readState(root, { readOnly = false } = {}) {
   const board = readBoard(p.board), work = teamOf(board, p);
   const pool = poolSize(poolSource(p.data, p.config), () => {});
   const taken = readJson(p.taken, []);
-  const completed = completedFor(p, gits.get(root), ids.done);
+  const completed = completedFor(p, gitOf(root), ids.done);
   // PRs and releases per day, week and month (T321), shown in Releases
   const prs = prsFor(p, stateFor(p.name), (completed.releases ?? []).map(r => r.date));
   if (prs) completed.prs = prs;
   // the release plan (T44), and its caution past 10 unreleased lines (T635: the Done column's release count, amber; no
   // longer a warning in Your work), with the "Prep next release" ask it remembers (T61)
-  const releases = releasesFor(p, gits.get(root), completed.lines);
+  const releases = releasesFor(p, gitOf(root), completed.lines);
   const warning = releaseWarning(releases, askedFor(releases, readAsked(stateFor(p.name))));
   const sync = readJson(HARNESS + "/sync.json", null);
   const answers = readJson(p.answers, {});
@@ -332,7 +360,7 @@ export function readState(root, { readOnly = false } = {}) {
   const watch = watched || runs.length ? { ...watched, runs } : watched;
   const sessions = readJson(stateFor(p.name) + "/sessions.json", {}) ?? {};
   const landingState = readJson(`${stateFor(p.name)}/landing.json`, null), heldMerges = [].concat(readJson(`${stateFor(p.name)}/held-merges.json`, []) ?? []);
-  const progress = progressFor(p, { held: heldMerges, landing: landingState, work, queue, answers, next, taken, registry: sessions.members ?? [], git: gits.get(root) });
+  const progress = progressFor(p, { held: heldMerges, landing: landingState, work, queue, answers, next, taken, registry: sessions.members ?? [], git: gitOf(root) });
   // what each member in progress waits on (T187), and the alerts silenced now
   const codes = progress.members ?? {};
   const lines = inbox(p.inbox);
@@ -342,7 +370,7 @@ export function readState(root, { readOnly = false } = {}) {
   const questions = questionsFor(p), studies = studiesOf(p, queue.look);
   const ideas = withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued: readJson(`${p.data}/unqueued.json`, []), ...studies, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}), summaries: summaries(p) }));
   const workers = workersFor(progress, sessions, watch, code => readJson(`${stateFor(p.name)}/codex/activity/${code}.json`, null));
-  const slots = poolSlots(p, pool, { sessions, progress, inReview: ideas.inReview, people: work.people, inbox: lines, watch, open, waiting, workers });
+  const slots = poolSlots(p, pool, { sessions, progress, inReview: ideas.inReview, people: work.people, inbox: lines, watch, open, waiting, workers }, later);
   const pm = pmVitals(p), pmConfig = pmConfigOf(p.data, machine());
   // An unreadable CLI config must not take down the board. A send will
   // repeat resolution and surface the error without starting a chat.
@@ -351,7 +379,7 @@ export function readState(root, { readOnly = false } = {}) {
   // one card per code (T127): started cards go to In progress, the PM's line drops what a card there shows
   return oneCard({
     project: { name: p.name, root: p.project },
-    projects: projects().map(x => ({ ...x, ...alerts(x.root, { stack: x.name !== p.name }), working: working(x.root) })),
+    projects: projects().map(x => ({ ...x, ...alerts(x.root, { stack: x.name !== p.name, readOnly }), working: working(x.root) })),
     designer: machine().designer || "the designer",
     boardTheme: machine().boardTheme ?? null,
     environments: Array.isArray(p.config.environments) ? p.config.environments : [],

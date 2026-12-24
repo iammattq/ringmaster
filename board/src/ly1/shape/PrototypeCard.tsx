@@ -143,7 +143,7 @@ export function PrototypeCard({ idea, prototype: p, project }: { idea: Idea; pro
             disabled={sending || (uploading && (how === 'proceed' || how === 'refine')) || (how === 'proceed' && !fits(text))} aria-expanded={how === 'refine' ? refining : undefined}
             onClick={() => { if (how === 'refine') setRefining(v => !v); else void give(how); }}>{VERDICTS[how]}</Button>
         )) : given && !given.locked ? (
-          <Button size="sm" variant="outline" disabled={sending} onClick={() => void tell(() => m.changeVerdict(idea.id))} data-verdict-change>Change</Button>
+          <Button size="sm" variant="outline" disabled={sending} onClick={() => void tell(() => (given.reviewed ? m.changeReview(idea.id, given.reviewed.key) : m.changeVerdict(idea.id)))} data-verdict-change>Change</Button>
         ) : undefined}>
         <div className="proto-body">
           <a className="proto-link" href={p.url} target="_blank" rel="noreferrer">Open the prototype</a>
@@ -152,6 +152,7 @@ export function PrototypeCard({ idea, prototype: p, project }: { idea: Idea; pro
               <strong>{VERDICTS[given.how]}</strong>{given.words ? <span>{given.words}</span> : null}
             </p>
           )}
+          {given?.reviewed && <p className="type-body-sm proto-quiet" data-verdict-reviewed>{given.reviewed.none ? 'Reviewed' : 'Built and reviewed'}</p>}
           {given?.locked && <p className="type-body-sm proto-quiet" data-verdict-locked>{given.locked}</p>}
           {given?.asks === 'why' && (
             <form className="proto-why" data-verdict-why onSubmit={e => { e.preventDefault(); const line = why.trim(); if (line) void tell(() => m.verdictWhy(idea.id, line)).then(ok => { if (ok) setWhy(''); }); }}>

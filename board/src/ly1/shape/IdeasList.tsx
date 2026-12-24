@@ -1,5 +1,6 @@
 // The Ideas list (T537; T866: two groups of cards, Active and Parked, both open, and a search box over them). An idea that
-// has a name says it, with one line for where it stands (T870); until then, its first words. An idea that
+// has a name says it, with one line for where it stands (T870); until then, its first words. One the
+// designer said Proceed on stays in Active, its badge counting its cards landed, until they press Reviewed (T909). An idea that
 // needs the designer comes first in Active, in the board's amber: the stack is the one place to act, so there is no "Needs
 // you" group. Done and dropped ones are listed nowhere; the search finds them, by title or by why they ended. Any card opens
 // its idea's chat, a done one's read only.
@@ -7,6 +8,7 @@ import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { StatusCard, TextInput } from '@levain/ui-react';
 import type { Idea } from '../../../../core/types';
+import { canReview } from '../../../../core/board/idea-extras.mjs';
 import { maybeThrow } from '../../boundary';
 import { StatusIcon } from '../status';
 import { ThinkingMarkView } from '../ThinkingMark';
@@ -102,7 +104,8 @@ export function IdeasList() {
             : i.badge
               ? <p data-badge data-you={i.you || undefined} title={i.badge} className="rm-idea-badge type-caption">{i.you && <StatusIcon status="you" decorative />}<span>{i.badge}</span></p>
               : <p data-badge data-starting className="rm-idea-badge type-caption"><ThinkingMarkView still={!!reduce} /></p>
-          ), undefined, i.stand))}
+            // T909: what a Proceed built has all landed (or a study's never had a card); the designer's Reviewed takes it off the list
+          ), canReview(i) && act('Reviewed', () => { void m.reviewIdea(i); }, 'data-idea-reviewed'), i.stand))}
         </Group>
         <Group id="parked" name="Parked" n={parked.length}>
           {parked.map(i => i.from === 'todo' && dropping === i.id

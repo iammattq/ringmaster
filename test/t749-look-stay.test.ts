@@ -50,21 +50,27 @@ const notify = (detail: string) => window.dispatchEvent(new CustomEvent("rm-open
 const shape = () => document.querySelector<HTMLElement>("[data-shape]")!.dataset;
 for (const tab of ["project", "idea"]) {
   for (const paired of [false, true]) {
-    for (const entry of paired ? ["tap", "L-T7", "D12"] : ["tap", "L-T7"]) {
+    // Ideas has no For you to tap (T900): a look opens there from a notification alone
+    for (const entry of [...(tab === "idea" ? [] : ["tap"]), "L-T7", ...(paired ? ["D12"] : [])]) {
       it(`${tab} keeps its place through ${paired ? "paired" : "single"} look via ${entry}`, async () => {
         await draw(tab, paired);
-        const tap = document.getElementById("tap")!;
+        const tap = document.getElementById("tap");
+        expect(!!tap).toBe(tab !== "idea");
+        const open = () => !!document.querySelector("[data-dialog-actions]");
         const stayed = () => {
           expect(shape().want).toBe(tab);
           expect(shape().view).toBe(tab);
           if (tab === "idea") expect(document.querySelector('[data-id="Q1"][aria-current=true]')).toBeTruthy();
         };
         stayed();
-        await act(async () => { if (entry === "tap") tap.click(); else notify(entry); });
-        expect(tap.dataset.open).toBe("L-T7");
+        expect(open()).toBe(false);
+        await act(async () => { if (entry === "tap") tap!.click(); else notify(entry); });
+        expect(open()).toBe(true);
+        if (tap) expect(tap.dataset.open).toBe("L-T7");
         stayed();
         await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-        expect(tap.dataset.open).toBeUndefined();
+        await vi.waitFor(() => expect(open()).toBe(false));
+        if (tap) expect(tap.dataset.open).toBeUndefined();
         stayed();
       });
     }

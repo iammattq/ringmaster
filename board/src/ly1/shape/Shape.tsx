@@ -49,6 +49,9 @@ import './shell.css';
 
 export { ShapeContext, useShapeContext } from './context';
 
+/** Whether For you is on a view: not over Ideas' chat and its reply box (T900), nor on Metrics. */
+export const showsForYou = (view: ShapeView) => view !== 'idea' && view !== 'metrics';
+
 export interface ShapeProps {
   state: BoardState
   m: ReturnType<typeof useBoardModel>
@@ -385,7 +388,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
             )}
           </ProjectWipe>
         </ProjectWipe>
-        {shown !== 'metrics' && stack}
+        {showsForYou(shown) && stack}
         {overlays}
       </div>
     </ShapeContext.Provider>

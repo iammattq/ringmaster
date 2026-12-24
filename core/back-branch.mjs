@@ -20,18 +20,35 @@ export function memberOn(code, last = {}) {
     : `no member's current work is ${code}: name the member, with --branch <branch> if it has moved on. Nothing recorded.` };
 }
 
-/** The other card a send-back for `cards` (a branch can carry several) starts with ("T6: …", sent to T7), or "" when its
- *  text names one of them or none, or no card is known (T887): one card's go is never spent on another's fixes. */
-export function otherCard(text, cards) {
-  const codes = leadingCodes(text).filter(c => !notTask(c));
-  return codes.length && cards.length && !codes.some(c => cards.includes(c)) ? codes[0] : "";
+/** The cards a send-back's text starts with ("T6, T7: …", "T6, T7, and T8: …", "T6; T7 round 2: …", "T6 (and T7): …",
+ *  "T6 (and T7), T8: …"), each once. A semicolon always joins: "T6; T7 still looks fine" reads as both, so T7 gets its
+ *  checks too. A full stop, or words after a card ("T6 round 2; T7: …" is T6 only), end the list. */
+export const leadCards = (text) => [...new Set(leadingCodes(String(text ?? "").replace(/\s*(?:[,;]\s*(?:and\b|[&+])?|\(\s*(?:and\b|[&+])|\)\s*(?:(?:[,;·/&+(]|and\b)\s*)+)\s*(?=[A-Z]+\d)/g, ", ")).filter(c => !notTask(c)))];
+
+/** The first card the text starts with that isn't one of `cards` (a branch can carry several), or "" when they all are,
+ *  it starts with none, or no card is known (T887, T907): one card's go is never spent on another's fixes. */
+export const otherCard = (text, cards) => (cards.length && leadCards(text).find(c => !cards.includes(c))) || "";
+
+/** The cards of a send-back's `branch`: its name's codes, else those the latest done on that very branch names, else the
+ *  latest brief the member was opened on it with (`opened`: its records in sessions.json, oldest first). Never a done on
+ *  another branch, nor an earlier one on this: the branch may have taken another card since (T907), so a brief opened
+ *  after that done wins over it, unless a done there already names its card (a reopen keeps the old brief, at a new time). */
+export function cardsOn(branch, lines = [], opened = []) {
+  const here = (l) => l && (l.branch ?? "") === (branch ?? "");
+  const named = branchCodes(branch);
+  if (named.length) return named;
+  const dones = lines.filter(l => here(l) && l.kind === "done"), line = dones.at(-1), done = leadCards(line?.text ?? "");
+  if (!branch) return done;
+  const open = opened.findLast(here), brief = briefCodes(open?.task, "");
+  const since = brief.length > 0 && Number(open.at) > Date.parse(line?.at) && !dones.some(l => leadCards(l.text).some(c => brief.includes(c)));
+  return done.length && !since ? done : brief;
 }
 
 /** The card a send-back names: { code, branch } (branch "" when only its code is known), or null when none is named. */
 export function backCard(text, brArg = "") {
   if (brArg) return { code: branchCodes(brArg)[0] ?? null, branch: brArg };
   // a decision, finding or question code ("D349: …") isn't a card (branchCodes' notTask)
-  const code = leadingCodes(text).find(c => !notTask(c));
+  const code = leadCards(text)[0];
   return code ? { code, branch: "" } : null;
 }
 

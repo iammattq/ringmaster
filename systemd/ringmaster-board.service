@@ -3,13 +3,18 @@
 # `ringmaster install`.
 [Unit]
 Description=Ringmaster board
+# With RestartSec below: a board that can't start is tried 20 times before systemd gives up, about 7 s on the PC, as long as
+# it was with a second between tries and systemd's own limit of 5 in 10 s (T908). The 30 s leave room for a slower start.
+StartLimitIntervalSec=30
+StartLimitBurst=20
 
 [Service]
 # The folders of the node and pnpm that ran `ringmaster install`.
 Environment=PATH=@TOOL_DIRS@:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/.local/share/ringmaster/current/bin/ringmaster board
 Restart=always
-RestartSec=1
+# Nothing listens between two versions, so this is most of the time a press can miss the board (T908).
+RestartSec=100ms
 
 [Install]
 WantedBy=default.target

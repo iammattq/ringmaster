@@ -5,6 +5,7 @@ import { releaseLine } from '../release-lists';
 import { day } from '../time';
 import { USUAL } from '../../../core/board/usual.mjs';
 import { LIMIT, limitHit } from '../../../core/board/holder.mjs';
+import { ruleHold } from '../../../core/board/status-line.mjs';
 
 export type History = {
   backs: { at: string; why: string | null; notice: string | null }[]
@@ -28,6 +29,9 @@ export type Card = {
   /** T847: the cards its hold waits for (`--after`): it is red with a line to each one still on its way (Trains.tsx WaitLines).
    *  It hasn't failed, so its station keeps its tone. A hold on anything else has none. */
   waitsOn?: string[];
+  /** T914: a team rule holds it (core/board/status-line.mjs ruleHold), and `reason` says which: its chip, line and reason
+   *  are the hold's blue, never red. The limit on harness cards waits for no one card, so it has no `waitsOn`. */
+  rule?: boolean;
   /** T852: reviewed and built outside the pool: its session has it, so Review's word, time and tone leave it out */
   outside?: boolean;
 };
@@ -184,7 +188,8 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     const worker = i === 1 && member ? state.watch?.people?.[member] : undefined;
     // past Building a member's block shows on the one card the server gave it (holder.mjs)
     const stop = stopped(i, member, h, waiting ?? (h?.red && member ? state.waiting?.[member] : undefined), s?.checks?.state, f, worker?.lastSeen);
-    const waitsOn = !i && t.hold?.after?.length ? t.hold.after : undefined; // started, it's held no more
+    const rule = i ? null : ruleHold(t.hold); // started, it's held no more
+    const waitsOn = rule ? rule.on : !i && t.hold?.after?.length ? t.hold.after : undefined;
     const context = worker?.parked || worker?.job || f?.last?.text;
     const reason = [history?.queue.at(-1)?.state ?? 'Ready for pickup', f?.last?.text ?? 'Building',
       s?.stage === 'you' ? 'Waiting for you' : s?.outside ? 'With ' + s.who : 'Waiting for PM', s?.checks?.state ?? 'Checking',
@@ -196,7 +201,7 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     add(i, { id, title: t.text || id, member, who, outside, age: age(stop ? stop.at : at), history, held: !!t.hold,
       context: context ? signalFor(context) ?? { station:i, label:context, kind:worker?.lost || worker?.limit ? 'Stop' : worker?.parked ? 'Wait' : 'Info' } : undefined,
       ride: rideOf(id, i, t),
-      wait: t.hold?.reason || waiting?.text || h?.lead || reason, failed: !!stop, waitsOn, reason: stop?.reason ?? (waitsOn && 'Waits for ' + waitsOn.join(', ')) });
+      wait: t.hold?.reason || waiting?.text || h?.lead || reason, failed: !!stop, waitsOn, rule: !!rule || undefined, reason: stop?.reason ?? rule?.text ?? (waitsOn && 'Waits for ' + waitsOn.join(', ')) });
   }
   state.next.forEach(t => active(t, 0));
   started.forEach(t => active(t, 1));

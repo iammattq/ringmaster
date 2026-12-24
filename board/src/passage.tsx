@@ -54,7 +54,7 @@ export function sentFrom(state: BoardState, doc: string): Sent[] {
   for (const t of state.next) add(t, 'task', 'Queued in Build and Deploy');
   for (const t of state.todo as Todo[]) add(t, 'task', 'Parked in Ideas');
   const review = new Set((state.inReview ?? []).map(c => c.id));
-  for (const t of state.progress?.started ?? []) add(t, 'task', review.has(t.id) ? 'In review in Build and Deploy' : 'In progress in Build and Deploy');
+  for (const t of state.progress?.started ?? []) add(t, 'task', review.has(t.id) ? 'In review in Build and Deploy' : state.progress?.stages?.[t.id]?.nobody ? 'Not started in Build and Deploy' : 'In progress in Build and Deploy');
   return [...out.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 

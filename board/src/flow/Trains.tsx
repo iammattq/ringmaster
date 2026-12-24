@@ -425,21 +425,22 @@ export function Transfers({ stops, phone, still, reduced }: { stops: Stops; phon
 }
 
 /** T847: a thin dashed line from each held card to every card it waits on that has left Queued (T879) and hasn't landed,
- *  along the subway line (waits.ts), each card waited on with its own distance from it. Under the cards and the stations, cut where it would cross a station's name or caption, and never a click's. Its ends are read from the drawn
+ *  along the subway line (waits.ts), each card waited on with its own distance from it. T914: blue where a
+ *  team rule holds the card, apart from the red ones to the same card. Under the cards and the stations, cut where it would cross a station's name or caption, and never a click's. Its ends are read from the drawn
  *  chips, so it goes where they go; a card with no chip on the map (Queued's on the full map, one past its station's
  *  chips) is at its station. */
 export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: boolean; visible: boolean }) {
   const which = useMap(phone), layer = useRef<SVGGElement>(null), mask = useId(), { width, height } = layout(which), all = places(stops, which);
   const lines = [...all.values()].flatMap(from => (from.card.waitsOn ?? []).flatMap(id => {
     const to = all.get(id);
-    return to && to.station >= 1 && to.station <= 4 ? [{ key: from.card.id + ' ' + id, from, to }] : [];
+    return to && to.station >= 1 && to.station <= 4 ? [{ key: from.card.id + ' ' + id, from, to, rule: from.card.rule, way: id + (from.card.rule ? ' rule' : '') }] : [];
   }));
   const spots = [...all.values()].flatMap(p => p.station || !p.spot ? [] : [p.spot]);
   const counts = stops.map(({ cards }, i) => { const all = chipsOf(cards, i); return i >= 1 && i <= 4 ? seated(which, i, all).count : all.length; });
   // the line that goes farthest is the farthest out, and to lanes side by side each in their order: none crosses another
   const right = ({ station, index }: Place) => { const { a, b, upright } = layout(which).fans[station]!; return index * (b > a !== upright ? 1 : -1); };
-  const blockers = [...new Set(lines.map(l => l.to))].sort((p, q) => p.station - q.station || right(p) - right(q));
-  const apart = asides(which, blockers.length), ways = new Map(blockers.map((p, k) => [p, { aside: apart[k], route: waitRoute(which, p.station, p.index, counts, apart[k]) }]));
+  const blockers = [...new Map(lines.map(l => [l.way, l.to]))].sort(([, p], [, q]) => p.station - q.station || right(p) - right(q));
+  const apart = asides(which, blockers.length), ways = new Map(blockers.map(([way, p], k) => [way, { aside: apart[k], route: waitRoute(which, p.station, p.index, counts, apart[k]) }]));
   useLayoutEffect(() => {
     if (!visible || !lines.length) return;
     const g = layer.current!, map = g.ownerSVGElement!, paths = [...g.querySelectorAll<SVGPathElement>('[data-waits]')];
@@ -473,9 +474,9 @@ export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: bool
       const screen = (g.parentNode as SVGGElement).getScreenCTM?.(), items = +map.style.getPropertyValue('--items') || 0;
       let moved = false;
       const set = (path: SVGPathElement, d: string) => { if (path.getAttribute('d') !== d) { path.setAttribute('d', d); moved = true; } };
-      lines.forEach(({ from, to }, k) => {
+      lines.forEach(({ from, to, way }, k) => {
         const at = (place: Place) => end(place, place.onLine ? 1 : items, screen);
-        const { route, aside } = ways.get(to)!;
+        const { route, aside } = ways.get(way)!;
         set(paths[k], waitPath(which, route, aside, at(from), at(to), items, from.spot, spots));
       });
       set(gaps, cuts(screen));
@@ -489,6 +490,6 @@ export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: bool
     <mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width={width} height={height}>
       <rect width={width} height={height} fill="white" /><path data-gaps="" fill="black" />
     </mask>
-    <g mask={`url(#${mask})`}>{lines.map(({ key }) => <path key={key} data-waits={key} />)}</g>
+    <g mask={`url(#${mask})`}>{lines.map(({ key, rule }) => <path key={key} data-waits={key} data-tone={rule && 'rule'} />)}</g>
   </g>;
 }

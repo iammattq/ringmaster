@@ -16,6 +16,7 @@
 //   ringmaster looks add '<json>' --capture <path>   the same, with the capture as its screenshot (T65): verifiedAt is
 //        always the branch's head, so the look needs only id, what, branch and target besides. With no target, the
 //        capture's `-before.png` beside it is the target when it exists (T142: x.png or x-after.png → x-before.png)
+//   ringmaster looks add --file <path> [flags]   the same, its JSON read from a file (T905: quotes in the words cost tries)
 //   A target is a file (in the project, or absolute) or a URL: anything else, prose included, is refused
 //   The target is an image file (png, jpg or webp), the before of the same frame (T176, D-beforeAfter): the same frame
 //        taken on main (or the reference the work copies) at the same size, theme, state and scroll. A look with no
@@ -174,9 +175,11 @@ function captureOnlySince(root, head, ms) {
 }
 /** The picture files (full paths) taken before a later commit on `head` that isn't on main and touches a page, in board/
  *  (less its capture scripts) or site/ (less its capture, build and deploy scripts) (T887): null, or { frames, sha, subject, touched } with the newest such commit. A
- *  merge counts by the files its conflict fix changed. Throws when git can't read the branch's history. */
+ *  merge counts by the files its conflict fix changed. Throws when there is no `base` to compare with (T907), or git
+ *  can't read the branch's history. */
 export function capturesBehind(root, files, head = "HEAD", base = "main") {
-  if (!files.length || !gitIn(root, "rev-parse", "--verify", "--quiet", `${base}^{commit}`)) return null;
+  if (!files.length) return null;
+  if (!gitIn(root, "rev-parse", "--verify", "--quiet", `${base}^{commit}`)) throw new Error(`${base} isn't a commit in ${root}, so there is no history to compare with`);
   const page = f => RENDERED.test(f) || /^site\/(?!(?:capture|storyboard|build|deploy)\b[^/]*$)/.test(f);
   const commit = gitOrThrow(root, "log", "--cc", "--format=%x00%ct %h %s", "--name-only", `${base}..${head}`).split("\0").filter(x => x.trim()).map(block => {
     const [line, ...names] = block.split("\n").filter(Boolean), [, at, sha, subject] = /^(\d+) (\S+) ?(.*)$/.exec(line);
@@ -184,6 +187,20 @@ export function capturesBehind(root, files, head = "HEAD", base = "main") {
   }).filter(c => c.touched.length).sort((a, b) => b.at - a.at)[0];
   const frames = commit ? files.filter(f => fs.statSync(f).mtimeMs < commit.at) : [];
   return frames.length ? { frames, sha: commit.sha, subject: commit.subject, touched: commit.touched } : null;
+}
+/** `--file <path>` (T905): the file's JSON text put in `args` at `at`, where the same JSON stands when it's typed on the line,
+ *  so what follows is one path for both. Returns what is wrong with it, or "". */
+export function jsonFromFile(args, at) {
+  const i = args.indexOf("--file");
+  if (i < 0) return "";
+  const [, file] = args.splice(i, 2);
+  if (!file || file.startsWith("--")) return "--file needs the path of a file with the item's JSON";
+  if (args[at] !== undefined) return "give the item's JSON on the line or with --file, not both";
+  let text;
+  try { text = fs.readFileSync(file, "utf8"); } catch (e) { return `can't read ${file}: ${e.code === "ENOENT" ? "no such file" : e.message}`; }
+  try { JSON.parse(text); } catch (e) { return `${file} isn't valid JSON: ${e.message}`; }
+  args[at] = text;
+  return "";
 }
 /** Why a re-look's commits since its base rule it out (a commit touched a rendered file), or "". */
 function relookProblem(look, head, root) {
@@ -330,8 +347,8 @@ function shownHead(look, head, root) {
   if (pictured.length) return { why: `${stale}: it merged main in, and the conflict fix touches ${listed(pictured)}, which the pictures show: take new pictures` };
   return { sha: gitIn(root, "rev-parse", `${look.verifiedAt}^{commit}`) };
 }
-/** Why a look's screenshot file `shot` is too old for commit `shows`, or "". */
-function olderThan(look, shows, shot, re, root) {
+/** Why a look's screenshot file `shot` is too old for commit `shows`, or "" (`ringmaster reviewed` asks it of the card's captures, T905). */
+export function olderThan(look, shows, shot, re, root) {
   const taken = fs.statSync(shot).mtimeMs;
   if (taken >= Number(gitIn(root, "log", "-1", "--format=%ct", shows)) * 1000) return "";
   if (re) return relookProblem(look, shows, root) || "";
@@ -909,6 +926,8 @@ if (isMain(import.meta.url)) {
   const si = args.indexOf("--sizes-differ");
   const sizesDiffer = si >= 0 ? args.splice(si, 2)[1] : undefined;
   if (si >= 0 && !String(sizesDiffer ?? "").trim()) { console.error('--sizes-differ needs a why: --sizes-differ "<why the before and after differ in size>"'); process.exit(2); }
+  const wrong = args[0] === "add" ? jsonFromFile(args, 1) : "";
+  if (wrong) { console.error(`ringmaster looks add: ${wrong}`); process.exit(2); }
   const [cmd, arg] = args;
   try {
     if (ti >= 0) {
@@ -917,7 +936,7 @@ if (isMain(import.meta.url)) {
       retake(arg, capture, retakeId);
     } else if (cmd === "add" && arg && (ci < 0 || capture) && (ri < 0 || relook)) add(arg, capture, relook, sizesDiffer?.trim());
     else if (cmd === "check") console.log(JSON.stringify(checkLooks()));
-    else { console.error("usage: looks.mjs add '<look json>' [--capture <path>] [--relook <L-id>] [--sizes-differ <why>] | looks.mjs check"); process.exit(2); }
+    else { console.error("usage: ringmaster looks add '<look json>'|--file <json file> [--capture <path>] [--relook <L-id>] [--sizes-differ <why>] | ringmaster looks check"); process.exit(2); }
   } catch (e) {
     console.error(String(e.message ?? e));
     if (cmd === "add" && ti < 0) { const out = outOfStep(arg); if (out) console.error(out); }

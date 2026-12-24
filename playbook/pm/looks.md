@@ -28,7 +28,7 @@ Wait for the choice. Make a task creates one linked task through the usual intak
 
 A study look linked to an idea is that idea's prototype. The designer can answer it in the idea's chat with one press: Proceed, Refine, Park or Drop (T867). The press clears the look and writes its ledger line, so never clear it, record it or ask about it again. The bell names the idea, the look and any question withdrawn with it.
 
-- Proceed: the idea leaves Ideas and nobody asks what comes next. Write its plan now. Queue each card of the plan with `ringmaster next add '<text>' --category <name> --idea <idea>`, so the card links back to the idea. Proceed is the go for the plan, not for a merge or a release.
+- Proceed: nobody asks what comes next. The idea stays in Ideas, counting its cards as they land, until the designer presses Reviewed (T909). Write its plan now. Queue each card of the plan with `ringmaster next add '<text>' --category <name> --idea <idea>`, so the card links back to the idea. Proceed is the go for the plan, not for a merge or a release.
 - Refine: make the next round from their words, as for Needs work on a study.
 - Park or Drop: do nothing more on it. They may add why afterwards, and nothing waits for it.
 - Change: they took the verdict back and its look is up again. Stop what you began and wait for the new verdict. The board refuses Change once a new card of the idea is queued, one of its cards is taken, the next round is published, a newer look of the study is up or the study was decided or archived since.

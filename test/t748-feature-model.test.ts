@@ -38,7 +38,7 @@ const home = process.env.CODEX_HOME;
 const config = home ? fs.readFileSync(home + "/config.toml", "utf8") : "";
 fs.appendFileSync(__dirname + "/calls", JSON.stringify({args, agent, stdin, home, config}) + "\\n");
 if (fs.existsSync(__dirname + "/fail")) { fs.unlinkSync(__dirname + "/fail"); process.exit(1); }
-if (agent === "claude") console.log(JSON.stringify({result:"Answer",session_id:"claude-thread",total_cost_usd:1}));
+if (agent === "claude") console.log(JSON.stringify({type:"result",result:"Answer",session_id:"claude-thread",total_cost_usd:1}));
 else for (const e of [{type:"thread.started",thread_id:"codex-thread"}, {type:"item.completed",item:{type:"agent_message",text:"Answer"}}, {type:"turn.completed"}]) console.log(JSON.stringify(e));
 `, { mode: 0o755 });
     vi.stubEnv(agent.toUpperCase() + "_BIN", file);

@@ -59,6 +59,9 @@
 // `ringmaster codex <card> -- <args>`, which runs it on the card's budget (core/codex.mjs). The wrapper spawns codex
 // itself, outside any Bash call, so only a hand-typed run meets this (bareCodex).
 //
+// PreToolUse on Bash, the PM's session (T905): a line that moves the shell into the project's data folder (`cd private`) is
+// refused, naming git -C and absolute paths (movesToData): the shell stays there and later relative paths fail.
+//
 // PreToolUse on Bash, outside the PM's session (T195): a line that sets or exports RINGMASTER_PM is refused (setsPmEnv):
 // it would pass `ringmaster codex go` and `ringmaster reviewed` off as the PM's.
 //
@@ -127,7 +130,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BOARD, CONFIG, DATA, FEEDBACK, INBOX, PROJECT, STATE, TASKS, TEAM, memberMarked } from "./paths.mjs";
+import { BOARD, CONFIG, DATA, FEEDBACK, INBOX, PROJECT, STATE, TASKS, TEAM, memberMarked, rel } from "./paths.mjs";
 export { memberMarked };
 import { isMain } from "./queue-lib.mjs";
 import { pcDown } from "./heavy.mjs";
@@ -156,8 +159,8 @@ export function repoState(dir) {
 /** Where a reviewer's start state is kept, one file per sub-agent (agent_id). */
 const REVIEWER_STATE = () => path.join(STATE, "reviewer-state");
 /**
- * T596 (D-effqH): a reviewer sub-agent's start. Its first Bash call (the hook input names agent_type and agent_id; a
- * reviewer has no other tool that writes) records the repository it works in: HEAD, branch and git status. Before the
+ * T596 (D-effqH): a reviewer sub-agent's start. Its first Bash or Skill call (the hook input names agent_type and agent_id;
+ * a reviewer has no other tool that writes) records the repository it works in: HEAD, branch and git status. Before the
  * command runs, so nothing it does is in the record. Later calls keep the first record.
  */
 export function noteReviewerStart(input = {}, dir = REVIEWER_STATE()) {
@@ -172,7 +175,7 @@ export function noteReviewerStart(input = {}, dir = REVIEWER_STATE()) {
 }
 /**
  * T596: at a reviewer's SubagentStop, what changed in the repository since its start record: the branch, HEAD, and git
- * status lines new or gone; [] when nothing did; null with no record (a reviewer that ran no Bash wrote nothing). The
+ * status lines new or gone; [] when nothing did; null with no record (a reviewer that ran no Bash or skill wrote nothing). The
  * record is removed. A change may be someone else's (the PM's merge, a member's commit while a background reviewer
  * ran), so it is reported as a change while the reviewer ran, never as the reviewer's write.
  */
@@ -197,6 +200,52 @@ export function reviewerChanges(input = {}, dir = REVIEWER_STATE()) {
   if (moved.length) out.push(`branches moved: ${moved.slice(0, 8).join(", ")}${moved.length > 8 ? ` and ${moved.length - 8} more` : ""}`);
   return out.length ? { repo: was.repo, at: was.at, changes: out } : [];
 }
+/** T915: why a reviewer's Skill call is refused, or "". Only Claude's built-in code-review, given an effort and one target:
+ *  a flag (--fix, --comment) or words of its own could ask it to write. A code-review skill or command of the project's or
+ *  the user's (its folder's name or the name in its SKILL.md) may run in place of the built-in one, so it is refused too.
+ *  `user` is the user's Claude config folder. The skill's own agent is a general-purpose one: underReviewer. */
+export function reviewerSkillDenies({ skill, args } = {}, cwd = process.cwd(), user = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude")) {
+  const only = "A reviewer is read-only: the one skill it may start is Claude's built-in code-review";
+  if (skill !== "code-review") return `${only}, not ${JSON.stringify(skill ?? "")}. Read the diff yourself for anything else.`;
+  if (!/^(?:low|medium|high|xhigh) (?!-)[\w./@~^+-]+$/.test(String(args ?? "").trim())) return `${only}, with an effort and what to review and nothing else: "medium <base>...<branch>". No --fix, no --comment, no other words.`;
+  const dirs = [path.resolve(user)];
+  for (let d = path.resolve(cwd); ; d = path.dirname(d)) { dirs.push(path.join(d, ".claude")); if (d === path.dirname(d)) break; }
+  const named = f => { try { return /^---\r?\n(?:(?!---).*\r?\n)*?name:[ \t]*["']?code-review["']?[ \t]*(?:#.*)?(?:\r?\n|$)/.test(fs.readFileSync(f, "utf8")); } catch { return false; } };
+  const skills = d => { try { return fs.readdirSync(path.join(d, "skills")).map(n => path.join(d, "skills", n)); } catch { return []; } };
+  const own = dirs.flatMap(d => [path.join(d, "commands/code-review.md"), ...skills(d)])
+    .find(f => /^code-review(?:\.md)?$/.test(path.basename(f)) ? fs.existsSync(f) : named(path.join(f, "SKILL.md")));
+  return own ? `${only}, and ${own} would run in its place. Read the diff for defects yourself and say so in Checked.` : "";
+}
+/** What Claude Code notes about a sub-agent when it starts it (agent-<id>.meta.json beside its transcript): agentType,
+ *  spawnDepth and, for one another agent started, parentAgentId. null when it doesn't read. The hook docs don't mention the
+ *  file, so an unnamed reviewer's skill is refused when the reviewer's own doesn't read (main): a Claude Code that moves
+ *  it shows. A named one in an interactive session has only its file to be known by, so without it isn't held. */
+function agentMeta(input, id) {
+  if (!input.transcript_path || !/^[\w-]+$/.test(String(id ?? ""))) return null;
+  try { return JSON.parse(fs.readFileSync(agentTranscript({ transcript_path: input.transcript_path, agent_id: id }).replace(/\.jsonl$/, ".meta.json"), "utf8")); } catch { return null; }
+}
+/** A reviewer's file. One started with a name in an interactive session is a teammate: agentType, and the hook's
+ *  agent_type, is its name, and "reviewer" is in the other two. */
+const reviewerMeta = m => [m?.agentType, m?.customAgentType, m?.spawnedAgentType].includes("reviewer");
+/** T915: whether the call is a reviewer's own, by the hook's agent_type or by its file. */
+export const isReviewer = (input = {}) => input.agent_type === "reviewer" || (!!input.agent_id && reviewerMeta(agentMeta(input, input.agent_id)));
+/** T915: whether a sub-agent works for a reviewer, which it isn't itself: the general-purpose agent its code-review skill
+ *  runs in, or one that agent started. By the chain of parents; one that breaks above the agent's own file counts as a reviewer's. */
+export function underReviewer(input = {}) {
+  if (!input.agent_id || isReviewer(input)) return false;
+  let m = agentMeta(input, input.agent_id);
+  if (!m) return false;
+  for (let i = 0; i < 10; i++) {
+    if (!m.parentAgentId) return m.spawnDepth > 1;
+    m = agentMeta(input, m.parentAgentId);
+    if (!m || reviewerMeta(m)) return true;
+  }
+  return true;
+}
+/** The tools such an agent may use, of those the guard sees: a reviewer's own (playbook/reviewer.md). Agent and SendMessage
+ *  are in both matchers for this: a named agent is a teammate whose file names no parent, so underReviewer can't tell it
+ *  once it runs, and a message can hand work to an agent that isn't held. */
+const REVIEWER_TOOLS = ["Read", "Grep", "Glob", "Bash", "Skill"];
 /** The PM's inbox file for reviewer comparisons: progress lines only, left out of inboxOf (metrics) as bench.jsonl is, so
  *  "reviewer" is never read as a member with an open ask holding the PM's stop (T596 review 1). */
 export const REVIEWER_INBOX = "reviewer.jsonl";
@@ -311,12 +360,20 @@ function closing(s, i) {
  * into `| bash`), and a `$(…)` or backquote, quoted or not. Arithmetic `$((…))` is one word; line continuations join and
  * comments go; a heredoc's operator stays as the word `<<H`. With `subs` false, a `$(…)` or backquote is only the word
  * `Q` (its commands aren't spliced in): the line's own pipelines stay whole (T239: `ask "$(…)" | tail`).
+ * With `value` (T907), quoted text is one word as the shell reads it, not `Q`, so `"ringmaster" merge` names its command:
+ * a space or any other character that isn't a name's becomes `_`, so text that only mentions a command never reads as one.
+ * A line continuation adds nothing there, as in the shell (a `\\` and new line inside a word leaves one word).
  */
-export function commandText(command, subs = true) {
+export function commandText(command, subs = true, value = false) {
+  // an empty quote inside a word adds nothing (ring""master); on its own it is an empty argument
+  const EMPTY = "\x01", emptied = (t) => value ? t.replace(/(?<!\S)\x01+(?!\S)/g, "Q").replace(/\x01/g, "") : t;
   const s = String(command ?? "");
   let out = "", i = 0, docs = [];
   const segment = () => out.slice(Math.max(...[";", "&", "|", "\n", "("].map(c => out.lastIndexOf(c))) + 1);
-  const script = (body) => ` ; ${commandText(body)} ; `;
+  const script = (body) => ` ; ${commandText(body, true, value)} ; `;
+  const quoted = (body) => value ? body.replace(/[^\w./:@%+,~-]/g, "_") || EMPTY : "Q";
+  // $'…' and $"…" are quotes too
+  const dollar = () => { if (value) out = out.replace(/\$$/, ""); };
   // a later command of this pipeline, from `from` on, is a shell reading stdin: quoted text hidden first (`-m "see | bash"`),
   // `|&` a pipe too, and a `|` ending a line goes on to the next
   const piped = (from) => s.slice(from).replace(/\\.|'[^']*'|"(\\.|[^"\\])*"/g, "Q").replace(/\|&?[ \t]*\n/g, "| ").split("\n")[0]
@@ -325,7 +382,7 @@ export function commandText(command, subs = true) {
   const run = (from) => RUNS_SCRIPT.test(out) || (/<<<\s*$/.test(out) && readsStdin(segment().replace(/<<<\s*$/, ""))) || piped(from);
   while (i < s.length) {
     const c = s[i];
-    if (c === "\\") { if (s[i + 1] === "\n") out += " "; else out += s.slice(i, i + 2); i += 2; continue; }
+    if (c === "\\") { if (s[i + 1] === "\n") out += value ? "" : " "; else out += value ? quoted(s[i + 1] ?? "") : s.slice(i, i + 2); i += 2; continue; }
     if (c === "#" && (i === 0 || /\s|[;&|(]/.test(s[i - 1]))) { while (i < s.length && s[i] !== "\n") i++; continue; }
     if (c === "\n" && docs.length) {
       out += "\n"; i++;
@@ -339,7 +396,7 @@ export function commandText(command, subs = true) {
           if ((d.strip ? line.replace(/^\t+/, "") : line) === d.tag) break;
           body.push(line);
         }
-        if (d.shell) out += commandText(body.join("\n")) + "\n";
+        if (d.shell) out += commandText(body.join("\n"), true, value) + "\n";
       }
       docs = [];
       continue;
@@ -363,7 +420,8 @@ export function commandText(command, subs = true) {
     if (c === "'") {
       let e = s.indexOf("'", i + 1);
       if (e < 0) e = s.length;
-      out += run(e + 1) ? script(s.slice(i + 1, e)) : "Q";
+      dollar();
+      out += run(e + 1) ? script(s.slice(i + 1, e)) : quoted(s.slice(i + 1, e));
       i = e + 1;
       continue;
     }
@@ -371,7 +429,9 @@ export function commandText(command, subs = true) {
       let j = i + 1, body = "";
       const inner = [];
       while (j < s.length && s[j] !== '"') {
-        if (s[j] === "\\") { body += s[j + 1] ?? ""; j += 2; continue; }
+        // in double quotes bash drops a backslash only before these
+        if (value && s[j] === "\\" && s[j + 1] === "\n") { j += 2; continue; }
+        if (s[j] === "\\") { body += (value && !/[$`"\\\n]/.test(s[j + 1] ?? "") ? "\\" : "") + (s[j + 1] ?? ""); j += 2; continue; }
         if (s.startsWith("$((", j)) { const k = closing(s, j + 1); body += s.slice(j, k); j = k; continue; }
         if (s[j] === "$" && s[j + 1] === "(") { const k = closing(s, j + 1); inner.push(s.slice(j + 2, k - 1)); body += s.slice(j, k); j = k; continue; }
         if (s[j] === "`") {
@@ -381,13 +441,14 @@ export function commandText(command, subs = true) {
         }
         body += s[j++];
       }
-      out += run(j + 1) ? script(body) : "Q" + (subs ? inner.map(script).join("") : "");
+      dollar();
+      out += run(j + 1) ? script(body) : quoted(body) + (subs ? inner.map(script).join("") : "");
       i = j + 1;
       continue;
     }
     out += c; i++;
   }
-  return out;
+  return emptied(out);
 }
 
 /** The line's top-level parts outside quotes, as [start, end]: split at `&&`, `||`, `;`, `|` and newlines (T336). */
@@ -821,6 +882,35 @@ export function writesBrief(tool, input = {}, tasks = TASKS) {
   if (!/\.md\b/i.test(line)) return "";
   return briefInLine(line, cwd, tasks, 0);
 }
+/** The folder a line moves the shell into (T905), as typed, when it is the project's data folder, or "": a `cd` or `pushd`
+ *  among the line's own commands, its folder resolved from the call's cwd and the line's earlier moves. One in a ( … ), a
+ *  $(…), a pipeline or a script leaves the shell where it was, so it isn't one. The line's first move to a folder that isn't
+ *  there (a `cd private` typed in private/ already) is read from the project's root. After a move the line doesn't show the
+ *  folder of (`cd "$x"`, `cd -`), only a full path is one. */
+export function movesToData(command, cwd = PROJECT, data = DATA, project = PROJECT) {
+  const line = String(command ?? "");
+  if (!data || !/\b(cd|pushd)\b/.test(line.replace(/["'\\]/g, "")) || real(data) === real(project)) return "";
+  let dir = cwd || project, moved = false;
+  for (const p of lineCommands(line)) {
+    if (p.stages.length > 1 || p.bg) continue;
+    const w = shellWords(partText(line, p)).map(unquote).filter(x => !/^\d*[<>]/.test(x));
+    while (w.length && (/^([{!]|then|do|else|if|elif|while|until|command|builtin)$/.test(w[0]) || /^[A-Za-z_]\w*=/.test(w[0]))) w.shift();
+    if (w[0] !== "cd" && w[0] !== "pushd") continue;
+    const to = w.slice(1).find(x => !/^-./.test(x)) ?? (w[0] === "cd" ? "~" : "-");
+    const at = to === "-" ? "" : expandHome(to.replace(/\$\{PWD\}|\$PWD\b/g, () => dir || "$PWD"));
+    const from = at && (dir || path.isAbsolute(at)) ? path.resolve(dir, at) : "";
+    dir = from && !moved && !fs.existsSync(from) ? path.resolve(project, at) : from;
+    moved = true;
+    if (dir && real(dir) === real(data)) return to;
+  }
+  return "";
+}
+/** Its refusal: the ways to say the same without the move, each of which works from any folder. */
+const cdPrivate = (to, cwd) => {
+  const name = rel(DATA), inside = !path.relative(real(DATA), real(cwd || PROJECT)).startsWith("..");
+  return `Don't move this shell into ${name} (cd ${to}): it stays there, so the next command with a path from the project's root fails and has to be sent again (T905).${inside ? ` It is there now: go back with cd ${PROJECT}.` : ""} ` +
+    `Say the folder instead: git -C ${name} … (git -C ${DATA} … from anywhere), and absolute paths for the rest (cat ${DATA}/<file>, or open("${DATA}/<file>") in a script). A command that only works inside it goes in brackets, which leaves the shell where it is: (cd ${DATA} && <command>).`;
+};
 /** Splits a shell line into its commands at ; & | and newlines outside quotes. */
 function shellParts(line) {
   const out = [];
@@ -1368,14 +1458,22 @@ const CHANGING = {
   "security-review": (a) => a.length > 0 && a[0] !== "--tally",
   sync: (a) => !a.includes("--dry"), feedback: (a) => a.find(w => /^(bug|request)$/.test(w)), concept: (a) => a[0] === "save" && "save",
   sessions: (a) => /^(close|sweep)$/.test(a[0]) && !a.includes("--dry") && a[0],
-  ...Object.fromEntries(["stats", "decisions"].map(c => [c, (a) => a[0] === "backfill" && !a.includes("--dry") && "backfill"])),
+  watchdog: (a) => !a.includes("--dry"), // a tick by hand resumes, warns and lands as the timer's does
+  stats: (a) => (/^(done|snap)$/.test(a[0]) || (/^(backfill|rounds|replies)$/.test(a[0]) && !a.includes("--dry"))) && a[0],
+  decisions: (a) => a[0] === "backfill" && !a.includes("--dry") && "backfill",
   ...Object.fromEntries(["reply", "say", "answer", "withdraw", "merge", "land", "new-task", "reviewed", "done", "status", "commit", "close"].map(c => [c, (a) => a.length > 0])),
 };
-/** The state-changing ringmaster command a pipeline stage (commandText's) runs, as its words ("ask", "next hold"), or "". */
+/** Whether a command's arguments ask for its own help (T907): the first one, looks' after its subcommand, or any for the
+ *  three that read it anywhere. A `--help` further on is the command's own words or runs with them, and sync and watchdog
+ *  have no help: they run. */
+const ownHelp = (cmd, args) => {
+  const asks = (w) => w === "--help" || w === "-h";
+  if (cmd === "sync" || cmd === "watchdog") return false;
+  return /^(next|done|feedback)$/.test(cmd) ? args.some(asks) : asks(args[0]) || (cmd === "looks" && asks(args[1]));
+};
+/** The state-changing ringmaster command a pipeline stage (commandText's, its quoted words by value) runs, as its words
+ *  ("ask", "next hold"), or "". */
 function changingWord(stage) {
-  if (HELP.test(stage)) return "";
-  const gate = gateWord(stage);
-  if (gate) return gate;
   const words = stage.replace(/\d*(>>?|<)&?\s*\S+/g, " ").replace(/^[\s({!]*((then|do|else|elif|if|while|until)\s)?/, "").trim().split(/\s+/);
   const at = commandAt(words), node = path.basename(words[at] ?? "") === "node";
   let cmd = node ? /(?:^|\/)([\w-]+)\.mjs$/.exec(words[at + 1] ?? "")?.[1] : path.basename(words[at] ?? "") === "ringmaster" ? words[at + 1] : "";
@@ -1383,6 +1481,9 @@ function changingWord(stage) {
   // the two whose script has another name
   if (node && cmd === "review-gate") cmd = "review-ask";
   if (node && cmd === "card-chat" && args[0] === "say") cmd = args.shift();
+  if (cmd && ownHelp(cmd, args)) return "";
+  const gate = gateWord(stage);
+  if (gate) return gate;
   const does = Object.hasOwn(CHANGING, cmd ?? "") && CHANGING[cmd](args);
   return !does ? "" : does === true ? cmd : `${cmd} ${does}`;
 }
@@ -1390,12 +1491,12 @@ function changingWord(stage) {
  *  same pipeline; every such command since T887, `looks add` and `ask` before), or "".
  *  T239 (PM review v0.16.0, finding 9): a `$(…)` in the line is one word, so `ask "$(cat d.json)" | tail` stays one
  *  pipeline, and each `$(…)` or backquote is then checked as a command of its own (`out=$(ringmaster ask '…' | tail)`);
- *  a stage asking for `--help` (or `-h`) adds nothing, so its help may go into head. */
+ *  a stage asking for its own help (ownHelp) adds nothing, so that may go into head. */
 export function gatePipedToTail(command) {
   const line = String(command);
   for (const body of substitutions(line)) { const into = gatePipedToTail(body); if (into) return into; }
   // a | that ends a line goes on to the next
-  for (const list of commandText(line, false).replace(/\|(&?)[ \t]*\n\s*/g, "|$1 ").split(/&&|\|\||;|\n|(?<![&|<>])&(?![&>])/)) {
+  for (const list of commandText(line, false, true).replace(/\|(&?)[ \t]*\n\s*/g, "|$1 ").split(/&&|\|\||;|\n|(?<![&|<>])&(?![&>])/)) {
     const stages = list.split("|");
     const at = stages.findIndex(changingWord);
     if (at < 0) continue;
@@ -1409,20 +1510,29 @@ export function gatePipedToTail(command) {
 const firstWord = (stage) => { const w = stage.replace(/^&/, "").replace(/\d*(>>?|<)&?\s*\S+/g, " ").trim().split(/\s+/); return w[commandAt(w)]?.split("/").pop() ?? ""; };
 
 /** A command that answers the designer or merges: `ringmaster ask`, `withdraw` or `merge` (or their core scripts). */
-const ONE_PER_CALL = /(^|\s)(\S*ringmaster\s+(ask|withdraw|merge)|node\s+\S*\b(ask|withdraw|merge)\.mjs)(\s|$)/;
+const ONE_PER_CALL = /(^|\s)(\S*ringmaster\s+(ask|withdraw|merge)|node\s+\S*\b(ask|withdraw|merge)\.mjs)(?=\s|$)/;
+/** The first `ask`, `withdraw` or `merge` in `text` (commandText's, its quoted words by value) that doesn't ask for its own
+ *  help (T907), or "". */
+function oneGate(text) {
+  const t = text.replace(/\d*(>>?|<)&?\s*\S+/g, " ");
+  for (const m of t.matchAll(new RegExp(ONE_PER_CALL, "g"))) {
+    const cmd = m[3] ?? m[4];
+    if (!ownHelp(cmd, t.slice(m.index + m[0].length).split(/[|&]/)[0].trim().split(/\s+/).map(w => w.replace(/\)+$/, "")))) return cmd;
+  }
+  return "";
+}
 /**
  * T245 (PM review v0.17.0, finding 7): the `ask`, `withdraw` or `merge` a PM line chains with another command (`&&`, `;`,
  * `||`, a new line), or "". A refusal inside a chain was missed ("harness card" in D-T183run), and auto mode denied a
  * chained withdraw + merge as destructive. Read from the commands the line runs, with each `$(…)` one word (commandText),
- * so `ringmaster ask "$(cat d.json)"` is one command; a pipe is gatePipedToTail's.
+ * so `ringmaster ask "$(cat d.json)"` is one command; a pipe is gatePipedToTail's. Its quoted words are read as the shell
+ * does (T907): `"ringmaster" merge` is one, and a -h in an ask's text isn't its help.
  */
 export function chainedGate(command) {
-  const parts = commandText(String(command ?? ""), false).split(/&&|\|\||;|\n/).map(p => p.trim()).filter(Boolean);
+  const parts = commandText(String(command ?? ""), false, true).split(/&&|\|\||;|\n/).map(p => p.trim()).filter(Boolean);
   if (parts.length < 2) return "";
-  const gate = parts.find(p => ONE_PER_CALL.test(p) && !HELP.test(p));
-  return gate ? gate.match(ONE_PER_CALL)[3] ?? gate.match(ONE_PER_CALL)[4] : "";
+  return parts.map(oneGate).find(Boolean) ?? "";
 }
-const HELP = /(^|\s)(--help|-h)(\s|$)/;
 
 /**
  * T364: a line's top-level commands, read from its raw text, as { start, end, stages: [[start, end], …], bg (ended by a
@@ -1531,7 +1641,7 @@ function unwrapped(text) {
  */
 export function fixInPlace(command) {
   const s = String(command ?? "");
-  if (!/ringmaster|\.mjs/.test(s)) return {};
+  if (!/ringmaster|\.mjs/.test(s.replace(/\$(?=["'])|\\\n|["'\\]/g, ""))) return {};
   const listed = (calls) => calls.length === 1 ? `this call instead:\n\n${calls[0]}` : `these ${calls.length} calls instead, in order, each once the one before it worked:\n\n${calls.map((c, k) => `Call ${k + 1}:\n${c}`).join("\n\n")}`;
   const whys = [];
   const refuse = (why, calls) => ({ deny: [...whys, why].filter(Boolean).join(" ") + (calls.length ? ` Send ${listed(calls)}` : ""), calls, ...(calls.length === 1 ? { command: calls[0] } : {}) });
@@ -1541,7 +1651,7 @@ export function fixInPlace(command) {
 
   let line = s;
   for (const p of lineCommands(s).reverse()) {
-    const words = p.stages.map(([a, b]) => commandText(s.slice(a, b), false).trim());
+    const words = p.stages.map(([a, b]) => commandText(s.slice(a, b), false, true).trim());
     const g = words.findIndex(changingWord);
     const into = g < 0 ? [] : words.slice(g + 1).map(firstWord), hides = HIDES.find(h => into.includes(h));
     if (!hides) continue;
@@ -1555,12 +1665,12 @@ export function fixInPlace(command) {
   const piped = gatePipedToTail(line);
   if (piped) {
     const body = substitutions(line).find(gatePipedToTail), at = texts.findIndex(gatePipedToTail);
-    return refuse(pipeWhy(gateWord(commandText(line)) || "commands that change something", piped) + " Not inside a $(…), a backquote or a script either.", body ? callsOf(body) : at >= 0 ? unwrap(at) : []);
+    return refuse(pipeWhy(gateWord(commandText(line, true, true)) || "commands that change something", piped) + " Not inside a $(…), a backquote or a script either.", body ? callsOf(body) : at >= 0 ? unwrap(at) : []);
   }
   // a gate chained inside a script (`bash -c "ringmaster ask …; ls"`) or a subshell
   const inner = texts.findIndex(chainedGate);
   if (inner >= 0) return refuse(`Run ringmaster ${chainedGate(texts[inner])} on its own, one per call, not chained with another command inside a script (bash -c, eval, a subshell): a refusal inside a chain goes unseen ("harness card" in D-T183run).`, unwrap(inner));
-  const gates = texts.map((t, i) => { const c = commandText(t, false); const m = !HELP.test(c) && c.match(ONE_PER_CALL); return m ? [m[3] ?? m[4], i] : null; }).filter(Boolean);
+  const gates = texts.map((t, i) => { const word = oneGate(commandText(t, false, true)); return word ? [word, i] : null; }).filter(Boolean);
   // setup: a `cd`, or a plain assignment (`S=/tmp/x`, no `$(…)`)
   const isSetup = (t) => { const c = commandText(t, false).trim(); return /^cd(\s+\S+)?$/.test(c) || (/^(export\s+)?[A-Za-z_]\w*=\S*$/.test(c) && !/\$\(|`/.test(t)); };
   const setup = (i) => isSetup(texts[i]);
@@ -2424,7 +2534,8 @@ async function main() {
     // a reviewer's hand-back goes to its card's -review.md by itself (T588); a failure is one log line
     if (isPm && DATA) saveReview(input, TASKS, why => log({ event: "review-save-failed", why }));
     // the PM's and a member's reviewer (T596): what changed in its repo while it ran goes to the PM's inbox
-    try { noteReviewerChanges(input, reviewerChanges(input), { who: isPm ? "the PM" : whoseSession(input.cwd) || "a member" }); }
+    // so does what changed while its skill's agent ran, which may outlast it (T915)
+    try { noteReviewerChanges(input, reviewerChanges(isReviewer(input) || underReviewer(input) ? { ...input, agent_type: "reviewer" } : input), { who: isPm ? "the PM" : whoseSession(input.cwd) || "a member" }); }
     catch (e) { try { log({ event: "reviewer-state-failed", why: String(e?.message ?? e) }); } catch {} }
     return;
   }
@@ -2433,6 +2544,20 @@ async function main() {
   if (process.env.RINGMASTER_ASKER === "1" && input.hook_event_name !== "SubagentStop") {
     const why = askerDenies(String(input.tool_name ?? ""), t, { cwd: input.cwd || process.cwd() });
     if (why) return deny("asker-tools", why);
+  }
+  // an agent a reviewer's skill runs in has the reviewer's tools and rules (T915)
+  const forReviewer = underReviewer(input), asReviewer = forReviewer || isReviewer(input) ? { ...input, agent_type: "reviewer" } : input;
+  if (forReviewer && !REVIEWER_TOOLS.includes(input.tool_name)) {
+    return deny("reviewer-skill", `This review is read-only: you work for a reviewer, so ${input.tool_name} is refused. Use Read, Grep, Glob and Bash to look, change nothing, and answer with your findings.`);
+  }
+  // a reviewer's skill (T915); its repo's state is recorded first, as before its first Bash call. No rule below reads a Skill call
+  if (input.tool_name === "Skill") {
+    if (asReviewer.agent_type !== "reviewer") return;
+    const why = reviewerSkillDenies(t, input.cwd || process.cwd())
+      || (agentMeta(input, input.agent_id) ? "" : "Claude Code's note about this agent doesn't read, so the skill's own agent couldn't be held to read-only. Read the diff for defects yourself and say so in Checked.");
+    if (why) return deny("reviewer-skill", why);
+    try { noteReviewerStart(asReviewer); } catch {}
+    return;
   }
   // Monitor runs its `command` in a shell as Bash does (T881): from here on it is a Bash call, so every Bash rule below
   // holds for it but the unbounded wait's (which holds for a persistent one). After the asker's check, which refuses it by its own name.
@@ -2460,7 +2585,7 @@ async function main() {
     return deny("idle-notice", "No idle notices for the PM: members report done, blocked and questions themselves (core/report.sh), and the watchdog flags anyone silent. Send it again without notify_when_idle.");
   }
   // Inside a reviewer sub-agent: its repo's state before its first command, compared at its SubagentStop (T596, D-effqH)
-  if (input.tool_name === "Bash" && input.agent_type === "reviewer") { try { noteReviewerStart(input); } catch {} }
+  if (input.tool_name === "Bash" && asReviewer.agent_type === "reviewer") { try { noteReviewerStart(asReviewer); } catch {} }
   if (input.tool_name === "Write" && isPm && handBrief(String(t.file_path ?? ""), input.cwd ?? "")) {
     return deny("brief-by-hand", `A new brief starts from ringmaster new-task <ID> <slug> "<title>" [feature…] (it fills Settled from the ledger and refuses a duplicate), not a Write. Run it, then edit the file it prints.`);
   }
@@ -2477,6 +2602,12 @@ async function main() {
     const which = editsBoardFile(input.tool_name, String(t.file_path ?? ""), input.cwd ?? "");
     const rule = { board: "board-by-hand", releases: "releases-by-hand", cards: "cards-by-hand" }[which];
     if (rule) return deny(rule, `${{ board: BOARD_BY_HAND, releases: RELEASES_BY_HAND, cards: CARDS_BY_HAND }[which]}\n${REPAIR}`);
+  }
+  // T905: before the next rule, whose suggested calls carry the line's own cds. Not a sub-agent's: its shell goes back by itself
+  if (input.tool_name === "Bash" && isPm && !input.agent_id) {
+    // a Codex or Antigravity PM's call names its own folder (T883)
+    const from = own ? path.resolve(input.cwd || PROJECT, own) : input.cwd, to = movesToData(t.command, from);
+    if (to) return deny("cd-private", cdPrivate(to, from));
   }
   // T364, T887: a line whose form hides a refusal is refused with the calls to send instead, never rewritten
   if (input.tool_name === "Bash" && isPm) {

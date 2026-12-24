@@ -194,7 +194,7 @@ describe("5: a done is refused while its captures are older than the branch's la
     fs.rmSync(data("tasks/reports"), { recursive: true });
     write(state + "/outside/T7.md", "# T7\n\n## Self-review\nAll three yes.\n"); write(state + "/outside/T7/private-name.png", "x"); fs.utimesSync(state + "/outside/T7/private-name.png", at(50), at(50));
     fs.symlinkSync(state + "/outside", data("tasks/reports"));
-    expect([done().status, done().stderr]).toEqual([0, ""]);
+    expect([done().status, done().stderr]).toEqual([1, expect.stringContaining("T7 has no report at ")]);
   });
   it("a page file with an accent in its name counts", () => {
     commit("board/src/café.tsx", 100, "T7: the café card"); shot("card-after.png", 50);
@@ -203,7 +203,7 @@ describe("5: a done is refused while its captures are older than the branch's la
   it("a git that can't read the branch is said, never read as no page change", () => {
     commit("board/src/Card.tsx", 100, "T7: the card"); shot("card-after.png", 50);
     execFileSync("git", ["-C", tree, "symbolic-ref", "HEAD", "refs/heads/gone"]);
-    expect(done().stderr).toMatch(/^T7's captures were not checked against the branch's page changes: git log: /);
+    expect(done().stderr).toMatch(/done refused: T7's captures can't be checked against the branch's page changes: git log: /);
   });
   it("the dry run says it too", () => {
     commit("board/src/Card.tsx", 100, "T7: the card"); shot("card-after.png", 50);

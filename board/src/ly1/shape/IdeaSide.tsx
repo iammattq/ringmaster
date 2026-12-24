@@ -18,7 +18,7 @@ import { ABOUT, Item, liveItem, stageItems, TrackBadge, TrackOpenContext } from 
 import './track.css';
 
 /** A Done idea's `reason` that says how it was put away, in the board's words (core/board/ideas.mjs), and concludes nothing. */
-const PUT_AWAY = new Set(['archived', 'done in Ask', 'asked before questions were features', 'its cards are done']);
+const PUT_AWAY = new Set(['archived', 'done in Ask', 'asked before questions were features', 'its cards are done', 'built and reviewed']);
 
 /** What the idea concluded: its chat's own conclusion, else a Done one's reason. A dropped one's reason is the note's. */
 export function conclusionOf(idea: Pick<Idea, 'state' | 'dropped' | 'reason'>, q?: Pick<BoardQuestion, 'conclusion'>): string {

@@ -23,7 +23,7 @@ import { doorbellStatus } from "./doorbell-check.mjs";
 import { openAsks } from "./open-asks.mjs";
 import { entries, ours, probe } from "./sessions.mjs";
 import { lastContext, lastText, tailSince, turnCalls, turnPrompt, turnStart } from "./transcript.mjs";
-import { heardFrom } from "./checkin.mjs";
+import { heardFrom, limitOf } from "./checkin.mjs";
 import { bellFile } from "./board/actions.mjs";
 import { ASK_FRAME, askPhrase, filedThisTurn, offTopic } from "./pm-asks.mjs";
 import { refreshPmLine } from "./board/pm-line.mjs";
@@ -259,11 +259,14 @@ function liveMember() {
   if (idle.length && held.length) {
     // a hold on the designer or a release (its reason names a decide or look, "D-T501base", or a version, "v0.38.0")
     // waits on what no member can speed: it stands
-    const outside = (x) => outsideReason(x.hold.reason);
+    // so does one the harness line has no room for, or whose file a running card touches (T905, limitOf): its take would be
+    // refused, or two members would edit one file
+    const facts = holdFacts(), limit = limitOf(facts);
+    const outside = (x) => outsideReason(x.hold.reason) || limit(x);
     const loose = held.filter(x => !x.hold.after?.length && !outside(x));
     // a --merged hold whose reason names a decide or version (T515 round 2): it waits on that too, so it stands as well
     const merged = held.filter(x => x.hold.merged && x.hold.after?.length && !outside(x));
-    const stack = merged.length ? readyHolds(merged.map(x => ({ ...x, hold: { ...x.hold, merged: false } })), holdFacts()) : [];
+    const stack = merged.length ? readyHolds(merged.map(x => ({ ...x, hold: { ...x.hold, merged: false } })), facts) : [];
     const name = (x) => x.id ?? JSON.stringify(x.text);
     const words = [...loose.map(x => `${name(x)} ("${String(x.hold.reason ?? "").slice(0, 80)}": no --after)`), ...stack.map(r => `${name(r.item)} (waits for ${r.blockers.map(blockerWords).join("; ")} to merge: stack it)`)];
     if (words.length) refuse("idle-beside-held", `${idle.join(", ")} ${idle.length === 1 ? "is" : "are"} idle while ${words.length === 1 ? "a held card names" : "held cards name"} no code it waits for: ${words.join("; ")}. Start each now (ringmaster next take <id>; stacked on its blocker's branch with ringmaster team … --base <branch>), or, if it needs another card's code, hold it on that card: ringmaster next hold <id> "<reason>" --after <ids>.`);

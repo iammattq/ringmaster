@@ -173,8 +173,8 @@ describe("task briefs and the team", () => {
       expect(text).toContain(`- The first look (found: B reads best) · proj T2 · 2026-11-20 · ${prev}/s-old/index.html`);
       expect(text).not.toContain("Put away");
       fs.rmSync(rec); spawnSync(BIN, ["close", "lev", "--force"], { env: env(PM) });
-      // a card whose words say study (next.json), its brief's title not
-      write(repo + "/notes/next.json", [{ id: "T8", at: "t", text: "Study the intro's pacing" }]);
+      // a card whose words say study (taken.json), its brief's title not
+      write(repo + "/notes/taken.json", [{ id: "T8", at: "t", text: "Study the intro's pacing" }]);
       write(repo + "/notes/tasks/T8-p.md", GOOD.replace("# T4", "# T8: Intro pacing"));
       expect(team(repo + "/notes/tasks/T8-p.md").status).toBe(0);
       expect(await prompt()).toContain("This is a study.");

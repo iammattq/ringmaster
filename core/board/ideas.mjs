@@ -23,6 +23,9 @@
 // what its next fresh model session starts from (its summary, concept and conclusion). `kept`: the chat's lines the
 // designer kept (T864, idea-extras.mjs).
 //
+// An idea the designer said Proceed on stays Active while what it set going is built (`build`, T909: idea-extras.mjs
+// buildOf), and is Done once they press Reviewed.
+//
 // A summary (T864, `summaries`: <data>/idea-summaries.json, core/idea-summary.mjs) shows as the idea's `summary`.
 //
 // A look or decide belongs to an idea when it names the idea's Q ("D-Q715colour", decided.md's rule for an item's id, or
@@ -30,7 +33,7 @@
 // idea (the idea chip on Your work's items), and its event stays on the idea once the item is cleared from the queue,
 // read from the decisions decided.md keeps (`completed.decisions`).
 import { memo } from "../memo.mjs";
-import { VERDICTS, keptOf, opensStudy, verdictLocked } from "./idea-extras.mjs";
+import { VERDICTS, buildOf, buildWords, isBuilt, keptOf, opensStudy, verdictLocked } from "./idea-extras.mjs";
 import { byCode, finalCodes, namesCode } from "./progress.mjs";
 import { landingWaitWords } from "./holder.mjs";
 import { statusLine, span } from "./status-line.mjs";
@@ -177,9 +180,11 @@ export function ideasOf(f, now = Date.now()) {
     const locked = v && verdictLocked(v, { cards, takenAt: c => inTaken.get(c)?.at ?? "", studyAt: mine.find(x => x.name === v.study)?.at, look: newer });
     return {
       study: s?.name ?? v.study, title: look ? String(look.title ?? s.title) : v.title, url: look ? look.link : v.url, ...(look ? { look: look.id } : {}),
-      ...(v ? { verdict: { how: v.how, at: v.at, ...(v.words ? { words: v.words } : {}), ...(v.ask ? { asks: v.ask } : {}), ...(locked ? { locked } : {}) } } : {}),
+      ...(v ? { verdict: { how: v.how, at: v.at, ...(v.words ? { words: v.words } : {}), ...(v.ask ? { asks: v.ask } : {}), ...(v.reviewed ? { reviewed: { at: v.reviewed.at, key: v.reviewed.key, ...(v.reviewed.none ? { none: true } : {}) } } : locked ? { locked } : {}) } } : {}),
     };
   };
+  /** What a Proceed on the idea set going (T909), or null. */
+  const buildFrom = (m, cards) => buildOf(m?.verdict, cards, { where, takenAt: c => inTaken.get(c)?.at ?? "" });
   const prototyped = (id, m, cards) => { const prototype = prototypeOf(id, m, cards); return prototype ? { prototype } : {}; };
 
   /** The track's card stages, and the idea's needs, from its cards. */
@@ -252,6 +257,7 @@ export function ideasOf(f, now = Date.now()) {
     ...(m?.parked ? [{ at: m.parked.at, text: m.parked.reason ? `Parked: ${m.parked.reason}` : "Parked" }] : []),
     ...(m?.dropped ? [{ at: m.dropped.at, text: m.dropped.reason ? `Dropped: ${m.dropped.reason}` : "Dropped" }] : []),
     ...(["proceed", "refine"].includes(m?.verdict?.how) ? [{ at: m.verdict.at, text: `${VERDICTS[m.verdict.how]}${m.verdict.words ? `: ${cut(m.verdict.words, CARD_TITLE)}` : ""}` }] : []),
+    ...(m?.verdict?.reviewed ? [{ at: m.verdict.reviewed.at, text: "Reviewed" }] : []),
     ...(m?.pickedUp ? [{ at: m.pickedUp, text: "Picked up" }] : []),
   ];
   /** Whether a card merged (T632): on a done line, its stage merged, or finished by a merge (taken.json). A card closed
@@ -288,18 +294,22 @@ export function ideasOf(f, now = Date.now()) {
   };
   /** Why it was put aside; none while a verdict's why isn't answered (T867). */
   const whyOf = (aside) => (aside.reason ? { reason: aside.reason } : {});
-  /** An idea's state from its source's (`was`), its mark and its cards: parked wins; an Active one whose cards are
+  /** An idea's state from its source's (`was`), its mark and its cards: a build (T909) wins, then parked; an Active one whose cards are
    *  done is Done (cardsDone, given its `activity`); a Done idea is Active again while a card of it is open. */
   const settle = (was, m, cards, activity = null) => {
+    // Proceed on its prototype: Active while that is built (T909), a Park or Drop on a later look too, then out of Ideas
+    // for good, whatever its cards do (T867)
+    const build = buildFrom(m, cards);
+    if (build) return { state: "active", build };
     if (m?.parked) return { state: "parked", ...whyOf(m.parked) };
-    // Proceed on its prototype (T867): out of Ideas for good, whatever its cards do
-    if (m?.verdict?.how === "proceed") return { state: "done", reason: "in Build and Deploy" };
+    if (m?.verdict?.how === "proceed") return { state: "done", reason: m.verdict.reviewed ? (m.verdict.reviewed.none ? "reviewed" : "built and reviewed") : "in Build and Deploy" };
     if (was.state === "active" && !m?.dropped && cardsDone(cards, m, activity)) return { state: "done", reason: "its cards are done", cardsDone: true };
     const done = m?.dropped ? { state: "done", dropped: true, ...whyOf(m.dropped) } : was;
     if (done.state === "done" && cards.some(open)) return { ...done, state: "active", reopened: true };
     return done;
   };
-  const badgeOf = ({ you, running, track, cards, reopened, release }) => {
+  const badgeOf = ({ you, running, track, cards, reopened, release, build }) => {
+    if (build) return { badge: buildWords(build, you && (you.kind === "look" ? "Look" : "Decide")), ...(you || isBuilt(build) ? { you: true } : {}) };
     if (you) return { badge: you.kind === "look" ? "Look needs you" : "Decide needs you", you: true };
     if (running) return { badge: "Fable review running" };
     // a Done idea a fix reopened says so in place of the fix's own stage: listed after Queued (the brief's order), an
@@ -360,8 +370,8 @@ export function ideasOf(f, now = Date.now()) {
     const sum = summaries[q.id]?.summary ? summaries[q.id] : null, kept = keptOf(m);
     ideas.push({
       id: q.id, title: first(q.text), ...(said ? { name: said.name, stand: said.stand } : {}), ...st, from: q.brainstorm ? "brainstorm" : "question",
-      at: newest(q.at, ...turns(q).flatMap(t => [t.at, t.answer?.at]), ...reviews.flatMap(r => [r.at, r.answer?.at]), ...concepts.map(c => c.at), m?.parked?.at, m?.dropped?.at, m?.verdict?.at, m?.pickedUp, q.closed, q.archived),
-      ...(st.state === "active" ? badgeOf({ you, running: reviews.some(r => r.running && !r.answer), track, cards, reopened, release }) : {}),
+      at: newest(q.at, ...turns(q).flatMap(t => [t.at, t.answer?.at]), ...reviews.flatMap(r => [r.at, r.answer?.at]), ...concepts.map(c => c.at), m?.parked?.at, m?.dropped?.at, m?.verdict?.at, m?.verdict?.reviewed?.at, m?.pickedUp, q.closed, q.archived),
+      ...(st.state === "active" ? badgeOf({ you, running: reviews.some(r => r.running && !r.answer), track, cards, reopened, release, build: st.build }) : {}),
       // T633: the PM's last answer in its chat not opened since (`read`, cleared by the designer's next response)
       ...(st.state === "active" && turns(q).at(-1).answer && !q.read ? { unread: true } : {}),
       // T858: the To do note it was picked up from, so the note's open chat goes on as this one's
@@ -391,8 +401,8 @@ export function ideasOf(f, now = Date.now()) {
     const { reopened, ...st } = settle(was, m, cards);
     const { track, you, release } = cardTrack(cards);
     ideas.push({
-      id, title: s.title || s.name, ...st, from: "study", at: newest(s.at, decided?.at, s.archived, m?.parked?.at, m?.dropped?.at, m?.verdict?.at),
-      ...(st.state === "active" ? badgeOf({ you, running: false, track, cards, reopened, release }) : {}),
+      id, title: s.title || s.name, ...st, from: "study", at: newest(s.at, decided?.at, s.archived, m?.parked?.at, m?.dropped?.at, m?.verdict?.at, m?.verdict?.reviewed?.at),
+      ...(st.state === "active" ? badgeOf({ you, running: false, track, cards, reopened, release, build: st.build }) : {}),
       ...prototyped(id, m, cards),
       doc: s.url, ...(release ? { release } : {}), cards, messages: 0, track, events: sorted([...cardEvents(cards), ...markEvents(m)]),
     });
