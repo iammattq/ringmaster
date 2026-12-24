@@ -1,4 +1,4 @@
-import { useContext, useId, useLayoutEffect, useReducer, useRef, useState, type MouseEvent } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type MouseEvent } from 'react';
 import { duration } from '@levain/tokens';
 import { useMap } from './Arrange';
 import { bend, branch, chipSpots, lane, layout, nameWidth, rounded, timeWidth, type Point, type Which } from './layout';
@@ -29,36 +29,46 @@ export function cardAt(map: Element, x: number, y: number) {
   return nearest?.id;
 }
 
-/** T815: who works on a card, over its chip, once zoomed in (flow.css). `at`: along the lane instead, from there on. */
-function Who({ name, at }: { name?: string; at?: number }) {
-  if (!name) return null;
-  const width = nameWidth(name);
-  return <g className="who" transform={`translate(${at === undefined ? 0 : at + width / 2} ${at === undefined ? -9 : 0})`}>
-    {at !== undefined && <rect x={-width / 2} y="-4" width={width} height="8" />}
-    <text textAnchor="middle" dy=".35em">{name}</text>
+/** T815: who works on a card, over its chip, once zoomed in (flow.css), and T942: the step it's at, `lean` along from the
+ *  chip's middle. `at`: the name along the lane instead, from there on, where there's no room for its step. */
+function Who({ name, steps, at, lean = 0 }: { name?: string; steps?: string; at?: number; lean?: number }) {
+  const over = at === undefined, words = over ? overChip(name, steps) : name;
+  if (!words) return null;
+  const width = nameWidth(words);
+  return <g className="who" transform={`translate(${over ? lean : at + width / 2} ${over ? -9 : 0})`}>
+    {!over && <rect x={-width / 2} y="-4" width={width} height="8" />}
+    <text textAnchor="middle" dy=".35em">{words}</text>
   </g>;
 }
+const overChip = (name?: string, steps?: string) => [name, steps].filter(Boolean).join(' · ');
 
-/** A card's chip on a line: its ID, and who works on it. */
-function Face({ card, at, nameless }: { card: Card; at?: number; nameless?: boolean }) {
+/** A card's chip on a line: its ID, who works on it and its step. */
+function Face({ card, at, nameless, lean }: { card: Card; at?: number; nameless?: boolean; lean?: number }) {
   return <>
     <rect x="-15" y="-5.5" width="30" height="11" rx="2" />
     <text textAnchor="middle" dy=".35em">{card.id}</text>
-    <Who name={nameless ? undefined : card.who} at={at} />
+    <Who name={nameless ? undefined : card.who} steps={card.steps} at={at} lean={lean} />
   </>;
 }
 
-/** Its time takes the overdue tone (T834); a failed card's counts from its stop, and its lane and chip are red already (T836); one an outside
- *  session has is never late (T852). */
-const late = (card: Card) => !card.failed && !card.outside && !!card.ride && overdue(card.ride, Date.now());
+/** How many times its stage's usual time a card may take: an outside builder's half as long again (T834). */
+const allowed = (card: Card) => card.outsider ? 1.5 : 1;
+/** Past that; never a failed card (T836) or one in Review that an outside session has (T852). */
+const late = (card: Card) => !card.failed && !card.outside && !!card.ride && overdue(card.ride, Date.now(), allowed(card));
+/** T942: a card's own colour, car and chip at every zoom: red once it has stopped or its line has (a paused landing), yellow
+ *  over its usual time, else green, whatever the other cards at its station make its `line`. An outside builder's is its line's,
+ *  as before T942: only its time says it is late. */
+const toneOf = (card: Card, line: string) => card.failed || line === 'stop' ? 'stop' : card.outsider ? line : late(card) ? 'late' : 'good';
+/** Its chip is filled yellow (flow.css). */
+const filled = (card: Card, tone: string) => (tone === 'late' && !card.outsider) || undefined;
 /** T823: a card's time beside its chip, from about 2.4 times the full map (flow.css), if `room` holds it. `x`: its near end. Its own
  *  part, not the chip's: unseen, it must not widen where the chip takes a hover or centres its preview. */
-function Time({ card, room, x, before, onClick }: { card: Card; room: number; x: number; before?: boolean; onClick?: (e: MouseEvent) => void }) {
+function Time({ card, tone, room, x, before, onClick }: { card: Card; tone: string; room: number; x: number; before?: boolean; onClick?: (e: MouseEvent) => void }) {
   const text = elapsed(card.age), width = timeWidth(text, room);
   if (!width) return null;
   return <g className="member" onClick={onClick} transform={`translate(${before ? x - width : x} 0)`}>
     <rect y="-5" width={width} height="10" />
-    <text x={width / 2} textAnchor="middle" dy=".35em" data-overdue={late(card) || undefined}>{text}</text>
+    <text x={width / 2} textAnchor="middle" dy=".35em" data-overdue={(tone !== 'stop' && late(card)) || undefined}>{text}</text>
   </g>;
 }
 
@@ -86,9 +96,11 @@ function track(which: Which, station: number, index: number, count: number) {
 function seatOf(run: ReturnType<typeof track>, card: Card, now = Date.now()) {
   const along = run.span * (2 * (card.ride ? placeAt(card.ride, now) : 0) - 1), at = run.way * along;
   const before = at > 0, near = before && card.history?.backs.length ? 32 : 16;
+  // T942: the words over a chip that are wider than it lean to the run's middle, clear of the lane that forks away beside it
+  const over = run.inline ? 0 : Math.max(0, overChip(card.who, card.steps).length * 2.5 / 2 - 15), lean = card.steps && over ? Math.round(-2 * over * at / run.span) / 2 : 0;
   const size = run.inline && card.who ? nameWidth(card.who) : 0, fits = !run.tight || size <= run.half + Math.abs(at) - near, nameSpan = fits ? size : 0;
   return { along, at, before, room: Math.max(0, run.half + Math.abs(at) - near - nameSpan),
-    x: before ? -near - nameSpan : near + nameSpan, name: run.inline ? before ? -near - nameSpan : near : undefined, nameless: !fits };
+    x: before ? -near - nameSpan : near + nameSpan, name: run.inline ? before ? -near - nameSpan : near : undefined, nameless: !fits, lean };
 }
 
 /** Draws at each frame until `draw` is done easing, then about ten times a second: a card's own way takes minutes. */
@@ -101,12 +113,20 @@ function keep(draw: (time: number) => boolean) {
   step(performance.now());
   return () => { cancelAnimationFrame(frame); clearInterval(timer); };
 }
-/** A chip's own render as it glides: when its time changes sides, gets more or less room or turns overdue. */
-function useLooks(card: Card, run: ReturnType<typeof track>) {
+/** A chip's own render as it glides: when its time changes sides, gets more or less room or runs over, or its step leans on. */
+function useLooks(card: Card, run: ReturnType<typeof track>, instant: boolean) {
   const [, again] = useReducer((n: number) => n + 1, 0);
+  // with Reduce Motion nothing glides to notice it run over (T942)
+  const over = card.ride && card.ride.since + allowed(card) * card.ride.usual * 60000;
+  useEffect(() => {
+    const left = over! - Date.now();
+    if (!instant || !(left > 0)) return;
+    const timer = window.setTimeout(again, left + 50);
+    return () => clearTimeout(timer);
+  }, [instant, over]);
   const looks = () => {
-    const { before, room } = seatOf(run, card);
-    return [before, Math.round(timeWidth(elapsed(card.age), room)), late(card)].join();
+    const { before, room, lean } = seatOf(run, card);
+    return [before, Math.round(timeWidth(elapsed(card.age), room)), late(card), lean].join();
   };
   const shown = looks(), latest = useRef({ looks, shown });
   useLayoutEffect(() => { latest.current = { looks, shown }; });
@@ -119,9 +139,9 @@ export function LaneChip({ card, tone, phone, station, index, count, instant, pe
   card: Card; tone: string; phone: boolean; station: number; index: number; count: number; instant: boolean; peek: boolean; opens: boolean;
 }) {
   const { chip } = useContext(CardsContext);
-  const run = track(useMap(phone), station, index, count), { x, before, room, name, nameless } = seatOf(run, card);
-  const car = useRef<SVGGElement>(null), last = useRef<number>(undefined);
-  const look = useLooks(card, run);
+  const run = track(useMap(phone), station, index, count), { x, before, room, name, nameless, lean } = seatOf(run, card);
+  const car = useRef<SVGGElement>(null), last = useRef<number>(undefined), own = toneOf(card, tone);
+  const look = useLooks(card, run, instant);
   useLayoutEffect(() => {
     const start = performance.now(), from = last.current;
     function glide(time: number) {
@@ -134,14 +154,14 @@ export function LaneChip({ card, tone, phone, station, index, count, instant, pe
     if (instant) { glide(start); return; }
     return keep(glide);
   });
-  return <g className="lane-chip" data-tone={tone} style={{ transform: `translate(${run.middle[0]}px,${run.middle[1]}px) rotate(${run.upright ? 90 : 0}deg)` }}>
+  return <g className="lane-chip" data-tone={own} data-over={filled(card, own)} style={{ transform: `translate(${run.middle[0]}px,${run.middle[1]}px) rotate(${run.upright ? 90 : 0}deg)` }}>
     <g ref={car}>
       <rect className="car" x="-12" y="-7" width="24" height="14" rx="4" />
       <Peek id={card.id} reason={card.reason} on={peek} placement={run.upright ? 'right' : 'bottom'}><g className="ticket parked" data-chip={card.id} role="button"
         tabIndex={peek ? 0 : -1} aria-label={named(card)} {...chip(card.id, opens)}>
-        <Face card={card} at={name} nameless={nameless} />
+        <Face card={card} at={name} nameless={nameless} lean={lean} />
       </g></Peek>
-      <Time card={card} room={room} x={x} before={before} onClick={chip(card.id, opens).onClick} />
+      <Time card={card} tone={own} room={room} x={x} before={before} onClick={chip(card.id, opens).onClick} />
     </g>
   </g>;
 }
@@ -154,7 +174,7 @@ export function Fold({ cards, all, tone, station, index, count, phone }: { cards
     <text textAnchor="middle" dy=".35em">{all ? '' : '+'}{cards.length}</text>
   </g>;
 }
-export const named = (card: Card) => card.id + (card.who ? ', ' + card.who : '') + ': ' + card.title + (card.reason ? '. ' + card.reason : '');
+export const named = (card: Card) => card.id + (card.who ? ', ' + card.who : '') + (card.steps ? ', ' + card.steps : '') + ': ' + card.title + (card.reason ? '. ' + card.reason : '');
 
 // Each train owns its frame handle. Camera gestures never reset a trip, and
 // board pushes adjust a destination without replaying the departure.
@@ -165,9 +185,9 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens, 
   const { chip } = useContext(CardsContext);
   const path = useRef<SVGPathElement>(null), train = useRef<SVGGElement>(null);
   const map = useMap(phone), line = branch(map, index, count), run = track(map, 1, index, count);
-  const { along, x, before, room, name, nameless } = seatOf(run, card), { since, usual, step } = card.ride ?? {};
+  const { along, x, before, room, name, nameless, lean } = seatOf(run, card), { since, usual } = card.ride ?? {};
   const backs = card.history?.backs.length ?? 0;
-  const look = useLooks(card, run);
+  const look = useLooks(card, run, instant), tone = toneOf(card, 'good');
   const trip = useRef({ backs: -1, start: 0, distance: 0, path: '' });
   useLayoutEffect(() => {
     const rail = path.current!, car = train.current!, prev = trip.current;
@@ -232,17 +252,17 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens, 
     if (instant) { draw(now); return; }
     return keep(draw);
     // one that only gets placed is placed at each render
-  }, [line.d, line.span, index, since, usual, step, phone, backs, instant, ready, instant && along, arranging, arranging && String(run.middle)]);
-  return <g className="train" data-tone={card.failed ? 'stop' : 'good'} data-progress={card.ride ? placeAt(card.ride, Date.now()) : 0}>
+  }, [line.d, line.span, index, since, usual, phone, backs, instant, ready, instant && along, arranging, arranging && String(run.middle)]);
+  return <g className="train" data-tone={tone} data-over={filled(card, tone)} data-progress={card.ride ? placeAt(card.ride, Date.now()) : 0}>
     <path ref={path} fill="none" d={line.d} />
     <g ref={train}>
-      {!peek && <title>{card.id} · {card.member} · {elapsed(card.age)}{card.reason && ' · ' + card.reason}</title>}
+      {!peek && <title>{card.id} · {card.member} · {elapsed(card.age)}{card.steps && ' · ' + card.steps}{card.reason && ' · ' + card.reason}</title>}
       <rect className="car" x="-12" y="-7" width="24" height="14" rx="4" />
       <Peek id={card.id} reason={card.reason} on={peek} placement={run.upright ? 'right' : 'bottom'}><g className="ticket" data-chip={card.id} role="button"
         tabIndex={peek ? 0 : -1} aria-label={named(card)} {...chip(card.id, opens)}>
-        <Face card={card} at={name} nameless={nameless} />
+        <Face card={card} at={name} nameless={nameless} lean={lean} />
       </g></Peek>
-      <Time card={card} room={room} x={x} before={before} onClick={chip(card.id, opens).onClick} />
+      <Time card={card} tone={tone} room={room} x={x} before={before} onClick={chip(card.id, opens).onClick} />
       {!!backs && <g transform={run.upright ? 'translate(-24 0) rotate(-90)' : 'translate(-24 0)'}>
         <circle r="7" fill="var(--stop)" /><text textAnchor="middle" dy=".35em" fontSize="7.9" fill="var(--ground)">{backs}</text>
       </g>}
@@ -264,12 +284,13 @@ export function moment(t: number, hops: number) {
   return { hop, along: smooth(t / each - hop), leaving: 1 - out, moving: hops ? out - here : 0, here };
 }
 
-/** Where a card is: its station, its place there, and its chip's middle (none past the chips a station shows). */
-type Place = { card: Card; station: number; index: number; tone: string; node: Point; spot?: Point; onLine: boolean; turn: number; name?: number; nameless?: boolean };
+/** Where a card is: its station, its place there, and its chip's middle (none past the chips a station shows). `over`: its tone
+ *  is late for its own time, not its station's (Queued's, Ready's). */
+type Place = { card: Card; station: number; index: number; tone: string; over: boolean; node: Point; spot?: Point; onLine: boolean; turn: number; name?: number; nameless?: boolean; lean?: number };
 type Stops = ReturnType<typeof stations>;
 export function places(stops: Stops, which: Which) {
   const all = new Map<string, Place>(), { stops: nodes, fans } = layout(which);
-  stops.forEach(({ cards, tone }, station) => {
+  stops.forEach(({ cards, tone, rest }, station) => {
     const shown = chipsOf(cards, station), onLine = station >= 1 && station <= 4, seats = onLine ? seated(which, station, shown) : undefined;
     const spots = onLine ? [] : chipSpots(which, station, shown.length);
     const [x, y] = nodes[station];
@@ -279,8 +300,8 @@ export function places(stops: Stops, which: Which) {
       const index = seats ? seat(card, i) : i, folded = !!seats?.folded.includes(card);
       // T834: on a lane it moves on by itself: where it is when asked
       const run = seats && index < seats.count ? track(which, station, index, seats.count) : undefined, own = run && seatOf(run, card);
-      const at: Place = { card, station, index, tone: station === 1 ? 'good' : tone, node: [x, y], onLine, turn: onLine && fans[station]!.upright ? 90 : 0,
-        name: own?.name, nameless: own?.nameless,
+      const at: Place = { card, station, index, get tone() { return onLine ? toneOf(card, station === 1 ? 'good' : rest) : tone; }, get over() { return onLine && !!filled(card, this.tone); }, node: [x, y], onLine, turn: onLine && fans[station]!.upright ? 90 : 0,
+        name: own?.name, nameless: own?.nameless, lean: own?.lean,
         get spot(): Point | undefined {
           if (!run) return spots[index];
           const [mx, my] = run.middle, at = folded ? 0 : seatOf(run, card).at;
@@ -384,11 +405,11 @@ function Moving({ trip, place, stops, map, done }: { trip: Trip; place: Place; s
   }, [rides.map(r => r.d).join(), String(end)]);
   return <g ref={layer}>
     {rides.map((r, k) => <path key={k} fill="none" d={r.d} />)}
-    {!trip.rolling && from.spot && <g className="leaving" data-leaving={id} data-tone={from.tone} transform={`translate(${from.spot}) rotate(${from.turn})`}>
+    {!trip.rolling && from.spot && <g className="leaving" data-leaving={id} data-tone={from.tone} data-over={from.over || undefined} transform={`translate(${from.spot}) rotate(${from.turn})`}>
       {from.onLine && <rect className="car" x="-12" y="-7" width="24" height="14" rx="4" />}
-      <g className="ticket"><Face card={from.card} at={from.name} nameless={from.nameless} /></g>
+      <g className="ticket"><Face card={from.card} at={from.name} nameless={from.nameless} lean={from.lean} /></g>
     </g>}
-    {!!hops && <g className="moving" data-moving={id} data-tone={place.tone}><g className="ticket"><Face card={place.card} at={place.name} nameless={place.nameless} /></g></g>}
+    {!!hops && <g className="moving" data-moving={id} data-tone={place.tone} data-over={place.over || undefined}><g className="ticket"><Face card={place.card} at={place.name} nameless={place.nameless} lean={place.lean} /></g></g>}
   </g>;
 }
 

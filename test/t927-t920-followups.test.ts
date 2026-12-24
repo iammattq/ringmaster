@@ -54,7 +54,7 @@ const merges = () => spawnSync("node", ["--input-type=module", "-e", `const { ch
 /** Round 1 finds the point at line 20 and the designer dismisses it; a commit follows. */
 function dismissed() {
   round([at(20)]);
-  const r = verdict("disputed", "--rec", "dismiss", "Real but minor.");
+  const r = verdict("disputed", "--rec", "fix", "Real but minor.");
   expect(r.status, r.stderr).toBe(0);
   put("decisions-answers.json", { [questions()[0].id]: "Dismiss the finding" });
   fix(20);
@@ -155,7 +155,7 @@ describe("a point reopened in a later round", () => {
 
 it("a finding stays tied to the reopened point though that point was dismissed only after the round was read", () => {
   round([at(20)]);
-  ok(verdict("disputed", "--rec", "dismiss", "Real but minor."));
+  ok(verdict("disputed", "--rec", "fix", "Real but minor."));
   fix(20);
   round([at(60), REPEAT]);
   expect(last().places[0]).not.toHaveProperty("repeat");
@@ -236,7 +236,7 @@ describe("--accept on a reopened point", () => {
 
   it("an accept given before the verdict that reopens the finding no longer stands", () => {
     round([at(20)]);
-    ok(verdict("disputed", "--rec", "dismiss", "Real but minor."));
+    ok(verdict("disputed", "--rec", "fix", "Real but minor."));
     fix(20);
     round([at(60), REPEAT], [at(80)]); // the question is open, so the tag isn't taken yet
     ok(accept(head(), "1", "Fine."));

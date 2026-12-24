@@ -16,11 +16,15 @@ import path from "node:path";
 
 const args = process.argv.slice(2);
 const opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
-const { findProject } = await import("./paths.mjs");
+const { badName, findProject, projectPaths } = await import("./paths.mjs");
 const project = process.env.RINGMASTER_PROJECT || findProject() || process.cwd();
 process.env.RINGMASTER_PROJECT = project;
 const dataDir = opt("--data") ?? ".ringmaster";
 const name = opt("--name") ?? path.basename(project);
+
+// a name with no state folder of its own is refused before anything is made (T932); the config on disk wins over the flag
+const bad = badName(project, fs.existsSync(path.join(project, ".ringmaster/config.json")) ? projectPaths(project).name : name);
+if (bad) { console.error(`ringmaster init: ${bad}. Nothing was changed`); process.exit(2); }
 
 const made = [];
 const add = (rel, text) => {

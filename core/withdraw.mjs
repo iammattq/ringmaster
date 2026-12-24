@@ -7,7 +7,7 @@
 //   ringmaster withdraw <id> '<why>'
 import { withAnswerLock } from "./answer-lock.mjs";
 import { ANSWERS, DATA, QUEUE, STATE, needProject, tidyLooks } from "./paths.mjs";
-import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { isMain, readJson, stateFile, writeJson, writeState } from "./queue-lib.mjs";
 import { logPm, pmLogFile } from "./pm-log.mjs";
 
 const USAGE = "usage: ringmaster withdraw <id> '<why>'";
@@ -28,7 +28,7 @@ export function withdraw(q, answers, id) {
  *  the why on the PM's log in `data`. Call it once the queue without `id` is written. */
 export function recordWithdrawal({ state, data }, id, item, why) {
   const cleared = readJson(`${state}/bell-cleared.json`, []);
-  writeJson(`${state}/bell-cleared.json`, [...(Array.isArray(cleared) ? cleared : []).filter(x => x !== id), id].slice(-500));
+  writeState(state, "bell-cleared.json", [...(Array.isArray(cleared) ? cleared : []).filter(x => x !== id), id].slice(-500));
   const title = String(item?.title ?? item?.q ?? "").replace(/\s+/g, " ").trim();
   logPm(`Withdrew ${id}${title ? ` (${title})` : ""}: ${why}`, "other", { file: pmLogFile(data) });
 }
@@ -44,6 +44,9 @@ if (isMain(import.meta.url)) {
     let r;
     try { r = withdraw(q, readJson(ANSWERS, {}), id); }
     catch (e) { console.error(`ringmaster withdraw: ${e.message}`); process.exit(1); }
+    // written after the queue, so asked first: refused (a link leading outside, T932), nothing changes
+    try { stateFile(STATE, "bell-cleared.json"); }
+    catch (e) { console.error(`ringmaster withdraw: ${e.message}. Nothing was withdrawn`); process.exit(1); }
     writeJson(QUEUE, tidyLooks(r.queue));
     recordWithdrawal({ state: STATE, data: DATA }, id, r.item, why);
     console.log(`${id} withdrawn (${r.kind}): ${why}${r.pair ? `; its look ${r.pair.id} is still on the queue (withdraw it too if it goes)` : ""}`);

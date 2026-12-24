@@ -4,7 +4,7 @@ import { hiddenOf } from "./screen.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { HARNESS, MACHINE_FILE, lookAt, projectPaths, stateFor } from "../paths.mjs";
+import { HARNESS, MACHINE_FILE, lookAt, projectPaths, stateFor, wellNamed } from "../paths.mjs";
 import { gateFor } from "../looks.mjs";
 import { readArchived, readOutcomes, splitArchived, studiesIndex } from "../previews.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
@@ -96,7 +96,7 @@ export function studiesOf(p, looks = { decide: [], look: [], run: [], ...readJso
 
 /** The registered projects that have a config, as { name, root }. */
 export function projects() {
-  return (machine().projects ?? []).filter(p => fs.existsSync(`${p}/.ringmaster/config.json`)).map(root => ({ name: projectPaths(root).name, root }));
+  return (machine().projects ?? []).filter(p => fs.existsSync(`${p}/.ringmaster/config.json`)).map(root => ({ name: projectPaths(root).name, root })).filter(wellNamed);
 }
 
 const stacks = new Map();

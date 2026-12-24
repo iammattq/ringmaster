@@ -19,7 +19,7 @@
 //   node core/machine.mjs member-windows         print "hidden" or "windows" (memberWindows, its default filled in)
 import fs from "node:fs";
 import path from "node:path";
-import { MACHINE_FILE } from "./paths.mjs";
+import { MACHINE_FILE, badName } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 
 export const read = () => readJson(MACHINE_FILE, {});
@@ -42,7 +42,8 @@ if (isMain(import.meta.url)) {
   if (cmd === "get" && a) console.log(m[a] ?? "");
   else if (cmd === "set-default" && a && b !== undefined) { if (m[a] === undefined) { m[a] = b; writeJson(MACHINE_FILE, m); } }
   else if (cmd === "register" && a) {
-    const dir = path.resolve(a);
+    const dir = path.resolve(a), bad = badName(dir);
+    if (bad) { console.error(`machine.mjs register: ${bad}. Nothing was changed`); process.exit(2); }
     m.projects = [...new Set([...(m.projects ?? []), dir])];
     writeJson(MACHINE_FILE, m);
   } else if (cmd === "projects") { for (const p of m.projects ?? []) if (fs.existsSync(p)) console.log(p); }

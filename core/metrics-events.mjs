@@ -61,6 +61,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { writeStateText } from "./queue-lib.mjs";
 
 /** The log's path in data folder `dataDir`. */
 export const eventsFile = (dataDir) => `${dataDir}/metrics/events.jsonl`;
@@ -296,8 +297,8 @@ export function boardHandovers() {
 /** Counts one handover. Never throws: the board is ending either way. */
 export function countHandover() {
   try {
-    fs.mkdirSync(path.dirname(handoversFile()), { recursive: true });
-    fs.writeFileSync(handoversFile(), JSON.stringify({ n: boardHandovers() + 1 }) + "\n");
+    const f = handoversFile();
+    writeStateText(path.dirname(f), path.basename(f), JSON.stringify({ n: boardHandovers() + 1 }) + "\n", { top: true, mode: 0o600 });
   } catch {}
 }
 

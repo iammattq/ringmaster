@@ -1,7 +1,6 @@
 import { expect, it } from 'vitest';
-import { building, codeOf, stations } from '../board/src/flow/model';
+import { codeOf } from '../board/src/flow/model';
 import { branch, chipSpots, layout } from '../board/src/flow/layout';
-import type { BoardState } from '../core/types';
 
 it('reads a line\'s card from its final bracket, never a decision or a done line id', () => {
   expect(codeOf('First (T11, D-T11a)')).toBe('T11');
@@ -19,16 +18,6 @@ it('keeps every station\'s chips apart, the most each shows', () => {
     const { width, height } = layout(phone);
     for (const b of boxes) expect(b.x - 14 >= 0 && b.x + 14 <= width && b.y - 6 >= 0 && b.y + 6 <= height, `${b.i} inside`).toBe(true);
   }
-});
-
-// T809: a card enters Building at the line's start and moves right with its step reports, never by its age.
-it('places a building card by its steps: the start before any, short of the end until done', () => {
-  expect([building(), building(undefined, 4), building(1, 4), building(2, 4), building(4, 4)]).toEqual([0, 0, .25, .5, .9]);
-  expect([building(1), building(3)]).toEqual([.5, .75]); // no `## Steps` list in the brief: each report a step right
-  const state = { next: [], doneGroups: [], completed: { releases: [], lines: [] }, releases: {},
-    progress: { members: { eng1: ['T50'] }, started: [{ id: 'T50', text: 'Old card', at: '2026-12-20T00:00:00Z' }],
-      stages: { T50: { stage: 'building', who: 'eng1' } } } } as unknown as BoardState;
-  expect(stations(state, undefined, Date.parse('2026-12-21T12:00:00Z'))[1].cards[0]).toMatchObject({ id: 'T50', ride: { step: 0 } });
 });
 
 it('starts each building train on its own line, its ticket clear of the rail that forks away beside it', () => {

@@ -14,6 +14,7 @@
 //   are read incrementally: a file that only grew is read from where the last scan stopped.
 // collector() runs both on timers (limits every 5 minutes, days every 15) into an in-memory cache; records() answers
 // from it at once, never waiting on the network or the spawn.
+import { appendState, writeStateText } from "../queue-lib.mjs";
 import { codexUsage } from "../transcript.mjs";
 import { execFile, spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
@@ -451,10 +452,7 @@ export function readClaudeCache(file, now = Date.now()) {
 function writeClaudeCache(file, c, log) {
   if (!file) return;
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ at: new Date(c.at).toISOString(), plan: c.plan, limits: c.limits }) + "\n");
-    fs.renameSync(tmp, file);
+    writeStateText(path.dirname(file), path.basename(file), JSON.stringify({ at: new Date(c.at).toISOString(), plan: c.plan, limits: c.limits }) + "\n", { top: true });
   } catch (e) { log(`board: usage couldn't save Claude's limits: ${e?.message ?? e}`); }
 }
 
@@ -499,8 +497,7 @@ export function appendHistory(file, agent, reading, prev = null, { at = Date.now
     const newest = lastHistory(file, agent) ?? prev;
     if (newest && sameLimits(newest, reading)) return newest;
     const line = { at: new Date(at).toISOString(), agent, ...reading };
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, JSON.stringify(line) + "\n");
+    appendState(path.dirname(file), path.basename(file), JSON.stringify(line) + "\n", { top: true });
     return line;
   } catch (e) {
     log(`board: usage couldn't record ${agent}'s limits in the history: ${e?.message ?? e}`);

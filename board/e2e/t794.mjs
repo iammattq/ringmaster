@@ -27,7 +27,7 @@ function sample() {
   s.holders = {};
   for (const [i, c] of cards.entries()) {
     const who = 'eng' + (i + 1);
-    // T809: each where its step reports put it (T781 has none yet: the line's start)
+    // T809: each with its step reports (T781 has none yet)
     s.progress.stages[c.id] = { stage: 'building', who, ...[{ step: 1, steps: 4 }, { step: 2, steps: 4 }, {}, { step: 3, steps: 4 }][i] };
     s.progress.members[who] = [c.id];
     s.holders[c.id] = { kind: 'member', who, lead: who + ' building', at: c.at };
@@ -160,7 +160,7 @@ try {
     if (name === 'sample') {
       // the panels: Review (with its ×), Ready, Release, Deploy, Prod (T824)
       if (!before && !phone) {
-        // T809: a queued card enters Building at its line's start, then moves right with two step reports
+        // T809: a queued card enters Building at its line's start, and two step reports don't move it (T942: by its time only)
         const post = (body) => fetch(servers.sample.url + '/__fixture/stage', { method: 'POST', body: JSON.stringify(body) });
         const x = async id => { const b = await p.locator(`.train [data-chip="${id}"] > rect`).boundingBox(); return b.x + b.width / 2; };
         const parts = [];
@@ -187,10 +187,10 @@ try {
           await post({ id: 'T523', stage: { stage: 'building', who: 'eng5', step, steps: 4 } });
           await p.waitForTimeout(2000);
           at.push(await x('T523'));
-          assert.ok(Math.abs(await progress() - step / 4) < .01, 'a step ahead of its time (T834) places it');
+          assert.ok(Math.abs(await progress() - first) < .01, 'a step moved it: ' + await progress());
           await part();
         }
-        assert.ok(at[0] < at[1] && at[1] < at[2], 'T523 should move right with each step: ' + at);
+        assert.ok(at[0] <= at[1] && at[1] <= at[2] && at[2] - at[0] < 6, 'T523 should only glide on: ' + at);
         execFileSync('ffmpeg', ['-loglevel', 'error', '-y', ...parts.flatMap(f => ['-i', f]), '-filter_complex', 'vstack=inputs=' + parts.length, `${out}/building-strip-${width}-after.png`]);
         for (const f of parts) fs.rmSync(f);
         await fetch(servers.sample.url + '/__fixture/reset', { method: 'POST' });

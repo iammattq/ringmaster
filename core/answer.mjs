@@ -46,7 +46,7 @@ import { taskIds } from "./stats.mjs";
 import { append } from "./metrics-events.mjs";
 import { givenAt } from "./doorbell-check.mjs";
 import { designerHold } from "./board/actions.mjs"; // (it imports this file too: only used inside functions)
-import { isMain, localIso, readJson, writeJson } from "./queue-lib.mjs";
+import { isMain, localIso, readJson, stateFile, writeJson, writeState } from "./queue-lib.mjs";
 import { codesOf, readHeld } from "./suite.mjs";
 import { answerWarning } from "./knowledge-docs.mjs";
 
@@ -81,17 +81,18 @@ function manual(args) {
     const hq = readJson(QUEUE, null) ?? {}, text = String((readJson(ANSWERS, {}) ?? {})[hid] ?? "").trim();
     if (!["decide", "look", "run"].some(k => (hq[k] ?? []).some(x => x.id === hid))) { console.error(`${hid} is not on the queue`); process.exit(1); }
     if (!text) { console.error(`${hid}: the designer hasn't answered it on the board: nothing to park`); process.exit(1); }
+    for (const f of ["parked-answers.json", "bell-rung.json", "bell-pending.json"]) stateFile(STATE, f); // all or none (T932)
     const parked = readJson(PARKED, {}) ?? {};
     parked[hid] = { text, why: String(why).replace(/\s+/g, " ").trim(), at: new Date().toISOString() };
-    writeJson(PARKED, parked);
+    writeState(STATE, "parked-answers.json", parked);
     // the doorbell never rings these words for it (doorbell/hooks/bell.ts freshAnswers): a changed answer still rings
-    writeJson(`${STATE}/bell-rung.json`, { ...(readJson(`${STATE}/bell-rung.json`, {}) ?? {}), [hid]: text });
+    writeState(STATE, "bell-rung.json", { ...(readJson(`${STATE}/bell-rung.json`, {}) ?? {}), [hid]: text });
     // the PM's park wins over a routine act the doorbell already holds for it (doorbell/hooks/routine.ts runPending would
     // merge it at the next idle): take that act off bell-pending.json; the PM merges by hand later
     const PENDING = `${STATE}/bell-pending.json`, held = [].concat(readJson(PENDING, []) ?? []);
     const covers = e => e?.act?.id === hid || (e?.act?.answers ?? []).some(([a]) => a === hid);
     const dropped = held.filter(covers);
-    if (dropped.length) writeJson(PENDING, held.filter(e => !covers(e)));
+    if (dropped.length) writeState(STATE, "bell-pending.json", held.filter(e => !covers(e)));
     const also = [...new Set(dropped.flatMap(e => (e.act.answers ?? []).map(([a]) => a)))].filter(a => a !== hid);
     const acts = dropped.map(e => e.act.kind === "merge" ? `the merge of ${e.act.branch}` : `the clear of ${e.act.id}`).join(" and ");
     console.log(`${hid} parked ("${text.slice(0, 60)}"): ${parked[hid].why}. The Stop guard doesn't raise it and the doorbell doesn't ring it while that answer stands (raised once more past 2 hours)${dropped.length ? `; the doorbell's routine act waiting for your next idle, ${acts}, is off: run it yourself when the check is back${also.length ? ` (it also covered ${also.join(", ")}: act on that answer too)` : ""}` : ""}. ringmaster merge or ringmaster answer ${hid} clears the park.`);
@@ -114,7 +115,8 @@ function manual(args) {
 // Snapshot the specific items, including an unanswered pair, before the merge.
 // Check both again in one critical section before writing either ledger line.
 // others: the branch's other answered decides and looks (T773), in the snapshot too; waiting: those with no answer, the
-// approving decide's look included. id is null for an S merge.
+// approving decide's look included. id is null for an S merge. Throws when the clear after the merge would be refused
+// (T932), so nothing merges with its approval left on the board.
 export function mergeAnswers(id, branch) {
   return withAnswerLock(QUEUE, () => {
     const q = readJson(QUEUE, {}), given = readJson(ANSWERS, {});
@@ -122,6 +124,7 @@ export function mergeAnswers(id, branch) {
     const about = onBranch(branch, q, given, pair ? [pair] : []).filter(x => x.id !== id);
     const others = about.filter(x => x.answer && x.id !== pair).map(x => x.id);
     const waiting = about.filter(x => !x.answer).map(x => x.id);
+    if (id || others.length) clearable(STATE);
     return { q, given, others, waiting, snapshot: snapshot(id, q, given, others) };
   });
 }
@@ -215,8 +218,10 @@ export function codeOf(it) {
 
 /** Takes item `id` (of `kind`) off the board for good: the queue `q`, its answer in `given`, that answer's images, its
  *  park, and quiet for a late bell line. `at`: the project's files. The caller holds the answer lock and has recorded what
- *  was said: this script's clear, and a verdict on an idea's prototype (T867, core/board/actions.mjs). */
+ *  was said: this script's clear, and a verdict on an idea's prototype (T867, core/board/actions.mjs). Throws with
+ *  nothing changed when a state file it writes is a link leading outside (T932). */
 export function offBoard(at, q, given, kind, id) {
+  clearable(at.state);
   q[kind] = q[kind].filter(x => x.id !== id);
   writeJson(at.queue, tidyLooks(q, at.project));
   delete given[id];
@@ -226,11 +231,14 @@ export function offBoard(at, q, given, kind, id) {
   if (imgs && typeof imgs === "object" && id in imgs) { delete imgs[id]; writeJson(at.answerImages, imgs); }
   // its park, if any (T286), goes with it
   const file = `${at.state}/parked-answers.json`, parked = readJson(file, {}) ?? {};
-  if (parked[id]) { delete parked[id]; writeJson(file, parked); }
+  if (parked[id]) { delete parked[id]; writeState(at.state, "parked-answers.json", parked); }
   // the doorbell never rings this id again (doorbell/hooks/bell.ts, T65): a late or repeated bell line for it stays quiet
   const cleared = readJson(`${at.state}/bell-cleared.json`, []);
-  writeJson(`${at.state}/bell-cleared.json`, [...(Array.isArray(cleared) ? cleared : []).filter(x => x !== id), id].slice(-500));
+  writeState(at.state, "bell-cleared.json", [...(Array.isArray(cleared) ? cleared : []).filter(x => x !== id), id].slice(-500));
 }
+
+/** Throws when a state file offBoard writes can't be (stateFile). */
+function clearable(state) { for (const f of ["parked-answers.json", "bell-cleared.json"]) stateFile(state, f); }
 
 function clear(id, { typed, expected, featureArg, landed = false, other = false, say = () => {} }) {
   const q = readJson(QUEUE, null), given = readJson(ANSWERS, {});
@@ -270,6 +278,7 @@ function clear(id, { typed, expected, featureArg, landed = false, other = false,
   const pics = shots.length ? shots.join(", ") : legacy?.[1] ?? "";
   const ledgerAnswer = (words.replace(/\s+/g, " ") + (pics ? ` · Images: ${pics}` : "")).trim();
   let bucket = null;
+  clearable(STATE); // before the ledger has its line
   if (kind === "decide") {
     if (!answer) throw new Error(`${id}: no answer given and none on the board`);
     const title = String(item.title ?? item.q).replace(/\s+/g, " ").replace(/ — /g, " - ");

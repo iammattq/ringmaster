@@ -158,7 +158,7 @@ exit 1
     fs.writeFileSync(data("decisions-answers.json"), JSON.stringify({ D1: "Merge" }));
   }
   const check = () => spawnSync("node", [CORE + "/merge.mjs", "t1-card", "D1", "--check"], { env: env(), encoding: "utf8", cwd: repo });
-  const verdict = (v: string) => spawnSync("node", [CORE + "/security-review.mjs", "T1", "--verdict", head(), v, ...(v === "disputed" ? ["--rec", "dismiss"] : []), "The reviewers disagree about file access."],
+  const verdict = (v: string) => spawnSync("node", [CORE + "/security-review.mjs", "T1", "--verdict", head(), v, ...(v === "disputed" ? ["--rec", "fix"] : []), "The reviewers disagree about file access."],
     { env: { ...env(), RINGMASTER_PM: "1" }, encoding: "utf8", cwd: repo });
 
   it("checks the old path of a rename and the launch agent of a defaulted card", () => {

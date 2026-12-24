@@ -103,15 +103,14 @@ describe('the place on the lane', () => {
     expect(placeAt({ since: NaN, usual: 10 }, start)).toBe(0);
   });
 
-  it('a reported step moves it on, never back', () => {
-    expect(at(1, { step: .5 })).toBe(.5);
-    expect(at(9, { step: .25 })).toBe(at(9));
-    expect(at(1, { step: .5, floor: .6 })).toBe(.6);
+  it('is never short of the place it had', () => {
+    expect(at(1, { floor: .6 })).toBe(.6);
+    expect(at(9, { floor: .6 })).toBe(at(9));
   });
 
-  it('is overdue past one and a half times the usual', () => {
-    expect(overdue(ride, start + 15 * 60000)).toBe(false);
-    expect(overdue(ride, start + 15.1 * 60000)).toBe(true);
+  it('is overdue past the usual time (T942)', () => {
+    expect(overdue(ride, start + 10 * 60000)).toBe(false);
+    expect(overdue(ride, start + 10.1 * 60000)).toBe(true);
   });
 });
 
@@ -128,7 +127,7 @@ describe('a card\'s clock', () => {
     }), { T2: { doneAt: iso(3) }, T3: { item: { kind: 'look', at: iso(4) } }, T4: { at: iso(8), since: iso(5) } });
     const rides = Object.fromEntries(stations(state, undefined, start).flatMap(s => s.cards.map(c => [c.id, c.ride])));
     expect(rides).toEqual({
-      T1: { since: start, usual: 20, step: .25 }, T5: { since: start, usual: 2, step: 0 },
+      T1: { since: start, usual: 20 }, T5: { since: start, usual: 2 },
       T2: { since: start + 180000, usual: 10 }, T3: { since: start + 240000, usual: 10 }, T4: { since: start + 300000, usual: 5 },
     });
   });
@@ -251,7 +250,7 @@ describe('a chip on its lane', () => {
     await pass(4 * 60000);
     expect(side()).toBeLessThan(0);
     expect(late()).toBeUndefined();
-    await pass(3.6 * 60000);
+    await pass(1.1 * 60000);
     expect(late()).toBe('3m');
     expect(host.querySelector('.member text')!.textContent).toBe('3m'); // the time alone (T843)
     await show({ tone: 'stop', card: { ...card, failed: true, reason: 'PR checks failed' } });

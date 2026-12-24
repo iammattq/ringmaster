@@ -1129,6 +1129,50 @@ function commandEnd(code, from) {
 /** The cards (T562), and the board's records of the designer's presses and threads (T782 round 3). */
 const CARDS = ["next.json", "taken.json"];
 const RECORDS = ["bell.jsonl", "questions.json", "unqueued.json"];
+/** The board's press record in a project's state folder (T910; board/actions.mjs pressesFile), the copy it puts beside it
+ *  when it can't be read, and the temporary file of a write (queue-lib.mjs writeJson: the writer's process number). */
+const PRESSES = /presses\.json(?:\.unreadable|\.\d+\.tmp)?/;
+/** A protected name as a regex source, and whether a file's whole name is it: a name, or a pattern (PRESSES). */
+const nameSource = (n) => n instanceof RegExp ? n.source : n.replace(/[.]/g, "\\.");
+const isNamed = (n, base) => new RegExp(`^(?:${nameSource(n)})$`).test(base);
+/** Whether a path with wildcards or braces can expand to `name`; null for one that can't be read. It walks the pattern
+ *  once, keeping every place in the name it may have reached, so no pattern takes long; one over 1,024 characters matches
+ *  anything. `dots`: whether a wildcard takes the dot a hidden name starts with, as it does in some shells. */
+function globIs(glob, name, dots = true) {
+  if (glob.length > 1024) return true;
+  const toks = glob.match(/\[[^\]]*\]|\*+|[\s\S]/g) ?? [];
+  let i = 0, bad = false;
+  const free = (p) => p < name.length && name[p] !== "/" && (dots || name[p] !== "." || (p > 0 && name[p - 1] !== "/"));
+  const walk = (from, deep) => {
+    let now = from;
+    while (i < toks.length && !(deep && (toks[i] === "}" || toks[i] === ","))) {
+      const t = toks[i++], next = new Set();
+      if (t === "{") {
+        do { for (const p of walk(now, deep + 1)) next.add(p); } while (toks[i++] === ",");
+        if (toks[i - 1] !== "}") bad = true;
+      } else for (let p of now) {
+        if (t[0] === "*") { next.add(p); while (free(p) && !next.has(p + 1)) next.add(++p); }
+        else if (t.length > 1 || t === "?" ? free(p) : name[p] === t) next.add(p + 1);
+      }
+      now = next;
+    }
+    return now;
+  };
+  const end = walk(new Set([0]), 0);
+  return bad ? null : end.has(name.length);
+}
+/** Whether a word's last part is a name of the press record's, or can expand to one. */
+const PRESS_NAMES = ["presses.json", "presses.json.unreadable", ...[1, 2, 3, 4, 5, 6, 7].map(n => `presses.json.${"1".repeat(n)}.tmp`)];
+const maybePress = (base) => isNamed(PRESSES, base) || (/[*?[{]/.test(base) && PRESS_NAMES.some(n => globIs(base, n))) || widerPress(base);
+/** The same for a pattern globIs reads otherwise than bash, only ever as one more refusal (T943): a [ ] with a class in it
+ *  ([[:alpha:]]) or a "]" first is any one character, and so is a range of letters ({p..p}); a digit, or a range of
+ *  numbers, can be the temporary file's (*4*). */
+const widerPress = (base) => {
+  if (!/[*?[{]/.test(base)) return false;
+  const wide = base.replace(/\[([:=.])[^\]]*?\1\]/g, "x").replace(/\[[!^]?\]?[^\]]*\]/g, "?").replace(/\{[A-Za-z]\.\.[A-Za-z](\.\.-?\d+)?\}/g, "?")
+    .replace(/\{-?\d+\.\.-?\d+(\.\.-?\d+)?\}/g, "1*").replace(/\d/g, "1");
+  return PRESS_NAMES.some(n => globIs(wide, n));
+};
 /** Whether a token (as typed) is the data folder itself, or another project's (its basename as the last part); after a
  *  cd into it, "." too. */
 const unquote = (t) => t.replace(/\$'/g, "'").replace(/["'\\]/g, "");
@@ -1155,9 +1199,13 @@ const SHELL_RUN = /(?<![\w.-])(ba|z|da|k|fi)?sh(?![\w.-])/;
  *  command word in quotes or escaped ("mv", $'cp', m\v) counts (codeView), and so does a quoted script a shell runs
  *  (T609 security review). */
 function copyOrMove(command, data, names = CARDS, scope = null) {
-  const alt = names.map(n => n.replace(/[.]/g, "\\.")).join("|");
+  const alt = names.map(nameSource).join("|");
+  // the folder itself, and a path directly or anywhere in it: the presses' are told by where a path lands (pressScope)
+  const isDir = scope?.dir ?? ((t, inData) => dataDir(t, data, inData)), isUnder = scope?.under ?? ((t) => underData(t, data));
   // the records' (scope): the file's whole name (t230-questions.json isn't it), and only where it is the board's
   const NAMED = scope ? new RegExp(`(^|/)(${alt})$`) : new RegExp(`\\b(${alt})\\b`);
+  // a source's last part that can be a protected file: any wildcard or variable; the presses', only one that can be theirs
+  const loose = scope?.loose ?? ((b) => /[*?[{$`]/.test(b));
   const { code, pos, spans, quoted } = codeView(command);
   const at = (k) => k < pos.length ? pos[k] : command.length;
   const word = /(?<![\w.-])(cd|pushd|cp|mv)(?=\s)/g;
@@ -1168,7 +1216,7 @@ function copyOrMove(command, data, names = CARDS, scope = null) {
     const from = m.index + m[0].length, end = commandEnd(code, from);
     const raw = command.slice(at(from), at(end));
     const toks = shellWords(raw.replace(/\s*(\d*|&)[<>]{1,2}[&|]?\s*\S+/g, ""));
-    if (m[1] === "cd" || m[1] === "pushd") { const to = toks.find(t => !t.startsWith("-")) ?? ""; if (underData(to, data) || dataDir(to, data, inData)) inData = true; continue; }
+    if (m[1] === "cd" || m[1] === "pushd") { const to = toks.find(t => !t.startsWith("-")) ?? ""; if (isUnder(to) || isDir(to, inData)) inData = true; continue; }
     const named = scope ? (toks.map(unquote).find(t => NAMED.test(t) && scope.at(t, inData))?.match(NAMED)?.[2] ?? "")
       : toks.map(unquote).join(" ").match(NAMED)?.[0] ?? "";
     const xargs = /(?<![\w.-])xargs(?![\w.-])/.test(code.slice(0, m.index).split(/[;&|\n(`]/).pop() ?? "");
@@ -1189,16 +1237,19 @@ function copyOrMove(command, data, names = CARDS, scope = null) {
     // mv /tmp/a.md private/tasks/ and cd private && git mv tasks/a.md tasks/b.md pass)
     if (m[1] === "mv") {
       const sources = hasT ? [...args] : args;
-      const atRoot = (s) => dataDir(s, data, inData) || (/[*?[{$`]/.test(path.basename(unquote(s))) && dataDir(path.dirname(unquote(s)), data, inData));
+      const atRoot = (s) => isDir(s, inData) || (loose(path.basename(unquote(s))) && isDir(path.dirname(unquote(s)), inData)) || scope?.kept?.(s);
       if (named || sources.some(atRoot)) return named || names[0];
+      // into the folder under its own name (mv /tmp/presses.json <state>/), T910
+      if (scope?.takes?.(target, sources)) return names[0];
       continue;
     }
     // a substitution among its words may be a -t (cp $(echo -t private) /tmp/next.json)
     // the records': the /tmp exemption only for a target that isn't a record of the board's (a project under /tmp)
     if (named && (hasT || /\$\(|`/.test(raw) || (scope ? NAMED.test(unquote(target)) && scope.at(target, inData) : !outsideData(target, command, data)))) return named;
     // a glob or brace in the data folder may be the cards (cp /tmp/x private/nex?.json)
-    if (underData(target, data) && /[*?[{]/.test(target)) return names[0];
-    if (dataDir(target, data, inData) && ((!args.length && (hasT || xargs)) || flags.some(f => /^-[A-Za-z]*[rRa]/.test(f) || f === "--recursive" || f === "--archive")
+    if (isUnder(target) && /[*?[{]/.test(target)) return names[0];
+    if (scope?.takes?.(target, args)) return names[0];
+    if (isDir(target, inData) && ((!args.length && (hasT || xargs)) || flags.some(f => /^-[A-Za-z]*[rRa]/.test(f) || f === "--recursive" || f === "--archive")
       || args.some(a => /[*?[{$`~]/.test(a) || NAMED.test(path.basename(unquote(a)))))) return named || names[0];
   }
   // a quoted script a shell runs: after sh -c (any flags between), eval or <<<, in a pipeline that ends in a shell or
@@ -1265,6 +1316,86 @@ function recordScope(command, data, state, cwd) {
   };
   return { at };
 }
+/** Whether a shell command writes the board's press record by hand (T910), read as the other records' are. It is the
+ *  board's only directly in a project's state folder (paths.mjs stateFor): this project's, or any folder in `root`, where
+ *  every other project's is. */
+export const writesPresses = (command, state = STATE, cwd = PROJECT, root = STATE_ROOT) => Boolean(writesFiles(command, "", [PRESSES], pressScope(command, state, cwd, root)));
+const STATE_ROOT = path.dirname(FEEDBACK);
+/** Whether a folder is a project's state folder, links followed, or has wildcards that can expand to one; a file kept
+ *  beside them (usage-claude.json) is not. */
+const isStateFolder = (folder, state, root) => {
+  const at = realPath(folder);
+  if (/[*?[{]/.test(at)) {
+    let kept = [];
+    try { kept = fs.readdirSync(root).map(d => path.join(realPath(root), d)); } catch { /* no root: only this project's */ }
+    return [...(state ? [realPath(state)] : []), ...kept].some(d => globIs(at, d));
+  }
+  try { if (!fs.statSync(at).isDirectory()) return false; } catch { /* not made yet: told by its place */ }
+  return (!!state && at === realPath(state)) || (!!root && path.dirname(at) === realPath(root));
+};
+/** Every project's state folder that has a press record's file in it, and every folder above one, by the path it is kept
+ *  under and by the one its links lead to. */
+function pressFolders(state, root) {
+  let all = state ? [state] : [];
+  try { all = all.concat(fs.readdirSync(root).map(d => path.join(root, d))); } catch { /* no root: only this project's */ }
+  const out = new Set();
+  for (const d of all) {
+    try { if (!fs.readdirSync(d).some(f => isNamed(PRESSES, f))) continue; } catch { continue; }
+    for (let at of [path.resolve(d), path.join(realPath(path.dirname(d)), path.basename(d)), realPath(d)])
+      for (; !out.has(at); at = path.dirname(at)) out.add(at);
+  }
+  return [...out];
+}
+/** Whether a path is the press record's, or a link that leads to it. */
+const isPress = (file, state, root) => [file, realPath(file)].some(f => isNamed(PRESSES, path.basename(f)) && isStateFolder(path.dirname(f), state, root));
+/** Where a shell word is the press record's, told by the folder it lands in and not by a folder's name (a project's state
+ *  folder is named as its checkout is). A relative path is resolved from the session's cwd and from every folder the line
+ *  goes to; ~ and $HOME are the home folder, unless the line sets HOME. Any other variable or substitution can't be
+ *  resolved here, so a record's name behind one counts, and so does one after a cd to one.
+ *  `holds`: a word is the record, or a wildcard that can be it in a folder that is known (rm "$S"/* passes); `leads`: a
+ *  word is a link to it; `takes`: a cp or mv puts a file of its name in the folder, or in one that can't be resolved (a
+ *  copy of the record itself out to "$S/" passes); `loose`: a source's last part can be it; `kept`: a folder's removal or
+ *  move takes it along. */
+function pressScope(command, state, cwd, root) {
+  const setsHome = /(?<![\w])HOME=/.test(command);
+  const word = (tok) => setsHome ? unquote(tok) : unquote(tok).replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, os.homedir());
+  const unread = (t) => /[$`~]/.test(t);
+  // every folder the line may be in by then: a cd in a subshell or after || may not have counted
+  let from = [path.resolve(cwd || PROJECT || "/")], lost = false;
+  for (const m of codeText(command).matchAll(/(?<![\w.-])(?:cd|pushd)\s+(?:-\S*\s+)*((?:"[^"]*"|'[^']*'|[^\s;&|()"'])+)/g)) {
+    const to = word(m[1]);
+    if (unread(to)) lost = true;
+    else from = [...new Set([...from, ...from.map(f => path.resolve(f, to))])].slice(-64);
+  }
+  const reached = (t) => [...new Set(from.map(f => path.resolve(f, t)))].filter(f => isStateFolder(f, state, root)), lands = (t) => reached(t).length > 0;
+  const at = (tok) => { const t = word(tok); return unread(t) || (lost && !path.isAbsolute(t)) || lands(path.dirname(t)); };
+  const dir = (tok) => { const t = word(tok); return !!t && !unread(t) && lands(t); };
+  const leads = (tok) => { const t = word(tok); return !!t && !unread(t) && from.some(f => isPress(path.resolve(f, t), state, root)); };
+  const takes = (target, sources) => {
+    const t = word(target), base = (s) => path.basename(word(s));
+    if (dir(target)) return sources.some(s => maybePress(base(s)));
+    // a target that can't be resolved, and isn't given another file's name (kept.json)
+    const folder = (unread(t) || (lost && !path.isAbsolute(t))) && !/[^./]\.[A-Za-z]\w*$/.test(t);
+    return folder && sources.some(s => isNamed(PRESSES, base(s)) && !at(s));
+  };
+  const under = (tok) => dir(path.dirname(word(tok)));
+  const holds = (tok) => { const b = path.basename(word(tok)); return isNamed(PRESSES, b) ? at(tok) : maybePress(b) && (under(tok) || (b.startsWith("presses") && at(tok))); };
+  // a wildcard that can be the record (*.log can't), or a variable
+  const loose = (b) => /[$`]/.test(b) || (/[*?[{]/.test(b) && (b.startsWith("presses") || PRESS_NAMES.some(n => globIs(b, n) !== false))) || widerPress(b);
+  // a project's state folder with the record in it (or its unreadable copy or temporary file), or a folder above one; one
+  // without can be removed, and so can a link to one
+  let full;
+  const kept = (tok) => {
+    const t = word(tok);
+    if (!t || unread(t)) return false;
+    full ??= pressFolders(state, root);
+    return from.map(f => path.resolve(f, t)).map(p => path.join(realPath(path.dirname(p)), path.basename(p)))
+      .some(p => full.some(d => /[*?[{]/.test(p) ? globIs(p, d, false) !== false : d === p))
+      // with a slash at its end, a link is the folder it leads to (T943)
+      || (t.endsWith("/") && from.some(f => full.includes(realPath(path.resolve(f, t)))));
+  };
+  return { at, dir, under, holds, leads, takes, loose, kept };
+}
 /** A command line split for shellRecordWrite: commands at ; & | && || newlines ( ) and backquotes outside quotes, a
  *  redirect operator (>, >>, >|, >&, &>, &>>, <, <<, <<<, <>, <&) its own word wherever it stands (echo x>>f). */
 function recordCommands(line) {
@@ -1291,12 +1422,14 @@ const WRAPPERS = new Set(["sudo", "env", "command", "builtin", "exec", "time", "
 function shellRecordWrite(line, names, scope) {
   for (const sub of substitutions(line)) { const hit = shellRecordWrite(sub, names, scope); if (hit) return hit; }
   const clean = w => unquote(w).replace(/^(\$\(|\(|`|\{)+/, "").replace(/[)`;]+$/, "");
-  const rec = w => { const t = clean(w), b = path.basename(t); return names.includes(b) && scope.at(t) ? b : ""; };
+  const rec = w => { const t = clean(w), b = path.basename(t); return (scope.holds ? scope.holds(t) : names.includes(b) && scope.at(t)) ? b : ""; };
+  // a write through a link to the record (T910); rm, mv and ln act on the link itself
+  const through = w => rec(w) || (scope.leads?.(clean(w)) ? path.basename(clean(w)) : "");
   for (const part of recordCommands(line)) {
     const words = shellWords(part), argv = [];
     for (let i = 0; i < words.length; i++) {
       const w = words[i];
-      if (/^(&>>|&>|>>|>\||>&|>|<>)$/.test(w)) { const hit = rec(words[++i] ?? ""); if (hit) return hit; continue; }
+      if (/^(&>>|&>|>>|>\||>&|>|<>)$/.test(w)) { const hit = through(words[++i] ?? ""); if (hit) return hit; continue; }
       if (/^(<<<|<<-|<<|<&|<)$/.test(w)) { i++; continue; }
       argv.push(w);
     }
@@ -1320,7 +1453,16 @@ function shellRecordWrite(line, names, scope) {
       hits = [ti >= 0 ? args[ti + 1] ?? "" : operands.at(-1) ?? "", ...args.filter(a => a.startsWith("--target-directory=")).map(a => a.slice(19))];
     } else if (cmd === "dd") hits = operands.filter(a => a.startsWith("of=")).map(a => a.slice(3));
     else if (cmd === "sort") { const oi = args.indexOf("-o"); hits = [oi >= 0 ? args[oi + 1] ?? "" : "", ...args.filter(a => a.startsWith("--output=")).map(a => a.slice(9))]; }
-    for (const h of hits) { const hit = rec(h); if (hit) return hit; }
+    // into the folder under its own name, and the folder itself with the record in it (T910)
+    if (/^(install|ln)$/.test(cmd) && scope.takes) {
+      // -t DIR, -tDIR or -Dt DIR; the t of -oroot, -gstaff, -mt or -St is another option's value
+      const ti = args.findIndex(a => /^(-[^-gmoSt]*t|--target-directory(=|$))/.test(a)), t = args[ti]?.replace(/^(-[^-gmoSt]*t|--target-directory=?)/, "");
+      const into = ti < 0 ? operands.at(-1) ?? "" : t || (args[ti + 1] ?? "");
+      if (scope.takes(into, ti < 0 ? operands.slice(0, -1) : operands)) return names[0];
+    }
+    if (cmd === "rm" && flags.some(f => /^-[A-Za-z]*[rR]/.test(f) || f === "--recursive") && operands.some(o => scope.kept?.(clean(o)))) return names[0];
+    const follows = !/^(rm|unlink|mv|ln|git rm|git mv)$/.test(cmd);
+    for (const h of hits) { const hit = follows ? through(h) : rec(h); if (hit) return hit; }
   }
   return "";
 }
@@ -1331,7 +1473,7 @@ function shellRecordWrite(line, names, scope) {
 function writesFiles(command, data, names, scope = null) {
   command = codeText(command);
   for (const name of names) {
-    const n = name.replace(/[.]/g, "\\.");
+    const n = nameSource(name);
     if (!new RegExp(n).test(command)) continue;
     // a script's write call whose target is the file: its path literal ('…/next.json', R+'next.json') or a name bound to it
     const lit = `["'\`][^"'\`\\s]*\\b${n}["'\`]`;
@@ -1340,7 +1482,7 @@ function writesFiles(command, data, names, scope = null) {
     // the records': only when one of the script's path literals for the file is the board's (one joined to a name, R +
     // 'bell.jsonl', can't be told, so it counts)
     const ours = !scope || [...command.matchAll(new RegExp(`(\\+\\s*)?["'\`]([^"'\`\\s]*\\b${n})["'\`]`, "g"))]
-      .some(m => m[1] || (path.basename(m[2]) === name && scope.at(m[2])));
+      .some(m => m[1] || (isNamed(name, path.basename(m[2])) && scope.at(m[2])));
     if (ours && scope && new RegExp(`\\b(unlinkSync|unlink|rmSync|rm|truncateSync|truncate|remove)\\(\\s*(${target})`).test(command)) return name;
     if (ours && new RegExp(`\\b(writeFileSync|writeFile|writeJson|appendFileSync|outputFile)\\(\\s*(${target})|\\b(renameSync|copyFileSync|rename|copyFile)\\([^,()]*,\\s*(${target})|\\bopen\\(\\s*(${target})\\s*,\\s*["'][wa]|Path\\(\\s*(${target})\\s*\\)\\.write_`).test(command)) return name;
     // the file as a shell word of its own (not the end of some quoted text), then the end of the command
@@ -1397,7 +1539,7 @@ export function takesBoardKey(command) {
 }
 export const PICK_BY_POST = `Don't post a task with a model to the board's /api/action: that is the designer's New task, and a card's model (Fable above all) is the designer's pick on the board (D-T562fable). ringmaster next add "<text>" [--model opus|sonnet|haiku] queues a card; ask the designer on the board for Fable.`;
 export const BOARD_KEY = `Don't open the board's live socket or send its page key (x-board-key) from a shell: the key is the board page's proof that New task's model is the designer's pick (T566, D-T562fable). ringmaster next add "<text>" [--model opus|sonnet|haiku] queues a card; ask the designer on the board for Fable.`;
-export const RECORDS_BY_HAND = `Don't write bell.jsonl, questions.json or unqueued.json by hand: they hold the designer's own presses and threads from the board page, and the cards taken off the queue (a worker pick reads them, T782). The board server and ringmaster's commands write them (ringmaster ask, answer, reply, next unqueue …). Reading them, or a copy out to /tmp, is fine.`;
+export const RECORDS_BY_HAND = `Don't write bell.jsonl, questions.json, unqueued.json or presses.json (its .unreadable copy and temporary file too) by hand: they hold the designer's own presses and threads from the board page, the cards taken off the queue (a worker pick reads them, T782), and which presses the board has already taken, so that none is done twice or lost (T910). The board server and ringmaster's commands write them (ringmaster ask, answer, reply, next unqueue …). Reading them, or a copy out to /tmp, is fine.`;
 export const CARDS_BY_HAND = `Don't write next.json or taken.json by hand (a card's model is the designer's pick on the board, D-T562fable): ringmaster next add|take|hold|unhold|category|close|unqueue changes the queue and the taken cards. Reading them is fine.`;
 
 /** The PM's refusals for a hand write of the board file and of the release plan: a shell write's, and a file tool's
@@ -1408,9 +1550,9 @@ export const REPAIR = "A repair no command does goes to the designer as a run it
 const FILE_TOOLS = ["Edit", "Write", "MultiEdit"];
 /** Which of the two files a file tool call (Edit, Write, MultiEdit) writes (T345): "board" for the board file, by its
  *  basename as writesBoard reads it; "releases" for releases.json in the data folder; "cards" for next.json or
- *  taken.json there (T562); "records" for bell.jsonl or questions.json there or in the state folder (T782 round 3); "" for
- *  anything else. */
-export function editsBoardFile(tool, file, cwd = PROJECT, board = BOARD, data = DATA, state = STATE) {
+ *  taken.json there (T562); "records" for bell.jsonl or questions.json there or in the state folder (T782 round 3), and
+ *  for the press record in a project's state folder (T910); "" for anything else. */
+export function editsBoardFile(tool, file, cwd = PROJECT, board = BOARD, data = DATA, state = STATE, root = STATE_ROOT) {
   if (!FILE_TOOLS.includes(tool) || !file) return "";
   const f = path.resolve(cwd || PROJECT || "/", file);
   if (path.basename(f) === path.basename(board || "team-status.json")) return "board";
@@ -1420,6 +1562,7 @@ export function editsBoardFile(tool, file, cwd = PROJECT, board = BOARD, data = 
   if (RECORDS.includes(path.basename(f)) && [data, state].some(d => d && real(path.dirname(f)) === real(d))) return "records";
   // another project's board, as the shell check reads it: a folder named private or .ringmaster (round 4)
   if (RECORDS.includes(path.basename(f)) && ["private", ".ringmaster"].includes(path.basename(path.dirname(f)))) return "records";
+  if (isPress(f, state, root)) return "records";
   return "";
 }
 
@@ -2619,7 +2762,8 @@ async function main() {
   if (input.tool_name === "Bash" && isPm && writesBoard(String(t.command ?? ""), "releases.json")) return deny("releases-by-hand", RELEASES_BY_HAND);
   if (input.tool_name === "Bash" && isPm && writesCards(String(t.command ?? ""))) return deny("cards-by-hand", CARDS_BY_HAND);
   // the PM's and every member's (T782 round 3): a hand-written press would pass for the designer's
-  if (input.tool_name === "Bash" && writesRecords(String(t.command ?? ""), DATA, STATE, input.cwd || PROJECT)) return deny("records-by-hand", RECORDS_BY_HAND);
+  // the press record's from the folder a Codex or Antigravity call names for itself (T883)
+  if (input.tool_name === "Bash" && (writesRecords(String(t.command ?? ""), DATA, STATE, input.cwd || PROJECT) || writesPresses(String(t.command ?? ""), STATE, path.resolve(input.cwd || PROJECT, own || ".")))) return deny("records-by-hand", RECORDS_BY_HAND);
   if (editsBoardFile(input.tool_name, String(t.file_path ?? ""), input.cwd ?? "") === "records") return deny("records-by-hand", `${RECORDS_BY_HAND}\n${REPAIR}`);
   // the PM's and every member's (T566): the board server refuses a model without the page's key anyway
   if (input.tool_name === "Bash" && postsPick(String(t.command ?? ""))) return deny("pick-by-post", PICK_BY_POST);

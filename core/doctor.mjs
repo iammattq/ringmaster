@@ -11,7 +11,7 @@ import os from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { MAC_USER } from "./machine.mjs";
-import { HARNESS, MACHINE, projectPaths, stateFor, suiteOnce } from "./paths.mjs";
+import { HARNESS, MACHINE, namedRoots, projectPaths, stateFor, suiteOnce } from "./paths.mjs";
 import { prCheck } from "./pr.mjs";
 import { isMain, readJson } from "./queue-lib.mjs";
 import { currentVersion } from "./version.mjs";
@@ -69,11 +69,12 @@ export async function gather() {
     const missing = ["node", "pnpm"].filter(t => !dirs.some(d => { try { fs.accessSync(`${d}/${t}`, fs.constants.X_OK); return true; } catch { return false; } }));
     units.push({ unit, missing });
   }
-  const doorbells = (MACHINE.projects ?? []).map(root => {
+  const roots = namedRoots(MACHINE.projects ?? []);
+  const doorbells = roots.map(root => {
     const name = projectPaths(root).name;
     return { name, ...doorbellStatus(stateFor(name)) };
   });
-  const suite = (MACHINE.projects ?? []).flatMap(root => {
+  const suite = roots.flatMap(root => {
     const p = projectPaths(root);
     // one project's odd config is its own warning, never doctor's failure
     let w;
