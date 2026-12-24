@@ -292,31 +292,43 @@ const samePoint = (p, q) => p.digest === q.digest && p.finding === q.finding;
 const settled = p => ["accepted", "dismissed"].includes(p.ruling);
 /** The PM's verdict on the very report `r` recorded, or {}: one refused halfway ("pending") rules nothing. */
 const verdictOn = r => { const v = readJson(verdictFile(r), {}); return v.digest === r.digest && v.verdict !== "pending" ? v : {}; };
-/** Whether the PM's `accepted` of round `r` stands beside its verdict `v`: a confirmed round keeps a finding to be fixed,
- *  and one left out as a repeat is none. */
-const acceptable = (r, v, accepted) => !(v.verdict === "confirmed" && r.places.every((p, i) => accepted[numberOf(p.name, i)] || v.again?.some(a => a.finding === numberOf(p.name, i))));
-/** T920: the points `rounds` raised, those whose words were kept: [{ round, finding, head, digest, at, said, ruling, follows? }].
+/** Whether the PM's `accepted` of round `r` stands beside its verdict `v`: a confirmed round keeps a finding to be fixed.
+ *  One left out as a repeat is none, and one it reopened always is, though it was accepted before (T927). */
+const acceptable = (r, v, accepted) => v.verdict !== "confirmed" || r.places.some((p, i) => {
+  const mine = x => x.finding === numberOf(p.name, i);
+  return v.reopen?.some(mine) || !accepted[numberOf(p.name, i)] && !v.again?.some(mine);
+});
+/** T920: the points `rounds` raised, those whose words were kept: [{ round, finding, head, digest, at, said, ruling, follows?, reopened?, reopenedBy? }].
  *  A ruling is the designer's where the round's dispute question covered the point (none while it is open), else the PM's
  *  --accept of that point, else the PM's verdict on the whole round: clear accepts it, confirmed wants it fixed. A repeat
  *  goes by the ruling, as it stands now, of the point it repeats (`follows`) only where the PM's verdict left it out as one
- *  (`again`), or before there is a verdict. One the verdict reopened is to be fixed, and so is the point it repeats. */
+ *  (`again`), or before there is a verdict. A clear one given again after the point was reopened or its ruling taken back
+ *  lets that head merge, but the finding stays tied to the point (`tied`, T927). One the verdict reopened is to be fixed,
+ *  whatever was accepted, and so is the point it repeats: `reopened` is the newest round whose verdict did that (T927),
+ *  `reopenedBy` that round's report and head, and when the verdict was given. A report read twice, word for word, is one
+ *  set of points: the copy's go by the first's (T931). */
 export function earlierPoints(rounds, ledger = LEDGER) {
   const points = [], root = p => p.of ? root(p.of) : p;
   for (const [n, r] of rounds.entries()) {
     const v = verdictOn(r), accepted = readJson(acceptFile(r), {}), places = r.places ?? [];
     const asked = v.decide ? disputeRuling(v.decide, ledger).ruling : null;
     for (const [i, p] of places.entries()) {
-      if (!p.said) continue;
       const finding = numberOf(p.name, i), mine = x => x.finding === finding;
-      const link = v.verdict ? v.again?.find(mine)?.repeat : p.repeat, of = link && points.find(q => samePoint(q, link));
-      const reopened = v.reopen?.find(mine)?.repeat, was = reopened && points.find(q => samePoint(q, reopened));
-      if (was) root(was).ruling = "to be fixed";
+      const kin = v.again?.find(mine) ?? (v.verdict === "clear" ? v.tied?.find(mine) : null);
+      const link = kin?.repeat ?? (!v.verdict || v.verdict === "clear" ? p.repeat : null), of = points.find(q => link ? samePoint(q, link) : q.round <= n && samePoint(q, { digest: r.digest, finding }));
+      const back = v.reopen?.find(mine), reopened = { ruling: "to be fixed", reopened: n + 1, reopenedBy: { digest: r.digest, head: r.head, at: v.at } };
+      // the point it was then a repeat of is named too: a verdict given again on the round between can drop that link
+      for (const named of [back?.repeat, back?.root]) {
+        const was = named && points.find(q => samePoint(q, named));
+        if (was) Object.assign(root(was), reopened);
+      }
+      if (!p.said) continue; // no point of its own, but what it reopened stays reopened (T931)
       const own = link ? "" : asked !== null && !(v.outside ?? []).some(o => sameFinding(p, o)) ? asked
         : accepted[finding] && acceptable(r, v, accepted) ? "accepted" : { clear: "accepted", confirmed: "to be fixed" }[v.verdict] ?? "";
-      points.push({ round: n + 1, finding, head: r.head, digest: r.digest, at: (p.refs ?? []).map(x => x.at), said: p.said, ruling: own, ...(of ? { of } : {}) });
+      points.push({ round: n + 1, finding, head: r.head, digest: r.digest, at: (p.refs ?? []).map(x => x.at), said: p.said, ruling: own, ...(back ? reopened : {}), ...(of ? { of } : {}) });
     }
   }
-  return points.map(({ of, ...p }) => of ? { ...p, ruling: root(of).ruling, follows: { round: root(of).round, finding: root(of).finding } } : p);
+  return points.map(({ of, ...p }) => of ? { ...p, ruling: root(of).ruling, reopened: root(of).reopened, reopenedBy: root(of).reopenedBy, follows: { round: root(of).round, finding: root(of).finding, digest: root(of).digest } } : p);
 }
 
 /** The findings of `text` that countFindings counts, each with its number. */
@@ -333,12 +345,31 @@ function repeatsOf(text, points) {
     return [{ name: f.name, at: (f.refs ?? []).map(x => x.at), finding: f.finding, repeat: named[0] }];
   });
 }
-/** repeatsOf for the recorded review `row`: read from `text`, its report, not from the row, by the rulings as they stand now. */
+/** The points a verdict reopened, in the rounds of the cards `ids` and of every card once read with one of them (T931): two
+ *  cards reviewed on one branch can go on in branches of their own, each with rounds the other's don't count. */
+function reopenedPoints(ids, lines, ledger = LEDGER) {
+  const all = lines.filter(r => "costUsd" in r), of = r => r.ids ?? [r.id], kin = new Set(ids);
+  const near = r => of(r).some(id => kin.has(id));
+  for (let n = 0; n < kin.size;) { n = kin.size; all.filter(near).flatMap(of).forEach(id => kin.add(id)); }
+  return earlierPoints(all.filter(near), ledger).filter(p => p.reopenedBy);
+}
+/** repeatsOf for the recorded review `row`: read from `text`, its report, not from the row, by the rulings as they stand now.
+ *  A point another round's verdict reopened settles nothing any more, at an older head either (T927). */
 function repeatsIn(row, text, { data = DATA, ledger = LEDGER } = {}) {
   if (row.provider !== "codex") return [];
-  const { rounds } = roundsOf(row.ids ?? [row.id], readLines(data), ledger);
-  return repeatsOf(text, earlierPoints(rounds.slice(0, rounds.findLastIndex(r => r.digest === row.digest)), ledger));
+  const ids = row.ids ?? [row.id], lines = readLines(data), { rounds } = roundsOf(ids, lines, ledger);
+  const at = rounds.findLastIndex(r => r.digest === row.digest), back = reopenedPoints(ids, lines, ledger).filter(p => p.reopenedBy.digest !== row.digest);
+  return repeatsOf(text, earlierPoints(rounds.slice(0, at), ledger).filter(p => !back.some(q => samePoint(p, q))));
 }
+/** The findings the verdict `v` on `row` left out as repeats of a point that is no longer settled (T920). */
+function lapsed(v, row, text, at) {
+  if (!v.again?.length) return [];
+  const still = repeatsIn(row, text, at);
+  return v.again.filter(a => !still.some(p => p.finding === a.finding));
+}
+/** The points raised at `row`'s head, in any review of it, that a verdict reopened after `v`, the one on `row`, was given
+ *  (T931): `v` rested on a ruling that no longer stands. One given again since has seen the reopening. */
+const reopenedSince = (v, row, { data = DATA, ledger = LEDGER } = {}) => reopenedPoints(row.ids ?? [row.id], readLines(data), ledger).filter(p => p.head === row.head && !(v.at > p.reopenedBy.at));
 /** Those of repeatsIn that still go by the older ruling: once there is a verdict, only the ones it left out. */
 function leftOut(row, text, at) {
   const v = verdictOn(row);
@@ -373,15 +404,20 @@ export function newFindings(text, { cwd, head, rounds, points = [] }) {
   return numbered(text).filter(f => !again.some(p => p.finding === f.finding) && !(f.refs && f.refs.every(known)));
 }
 
-/** The recorded reviews of a branch's cards (one read every card on its branch, `ids`), and how many had new findings; one
+/** The recorded reviews of a branch's cards (one read every card on its branch, `ids`), the points they raised (earlierPoints;
+ *  one reopened in a round of another card has no round number here in `reopened`, only `reopenedBy`, T931), and how many had new findings; one
  *  from before T904 names only its own card, and counts when it had any. A finding left out as a repeat, at lines no earlier
  *  round had (`fresh`), makes its round count once no dismissed or accepted point covers it any more (T920). The count never
  *  falls below the one a round was written with, so an answered "One more round" isn't used twice. */
 function roundsOf(ids, lines, ledger = LEDGER) {
-  const rounds = lines.filter(r => (r.ids ?? [r.id]).some(id => ids.includes(id)) && "costUsd" in r), points = earlierPoints(rounds, ledger);
-  const lapsed = (r, p, i) => p.repeat && p.repeat.fresh !== false && !points.some(q => samePoint(q, { digest: r.digest, finding: numberOf(p.name, i) }) && q.follows && settled(q));
-  const isNew = r => (r.new ?? r.findings) > 0 || (r.places ?? []).some((p, i) => lapsed(r, p, i));
-  return { rounds, count: rounds.reduce((n, r) => Math.max(n + (isNew(r) ? 1 : 0), r.count ?? 0), 0) };
+  const rounds = lines.filter(r => (r.ids ?? [r.id]).some(id => ids.includes(id)) && "costUsd" in r), back = reopenedPoints(ids, lines, ledger);
+  const points = earlierPoints(rounds, ledger).map(p => {
+    const by = !p.reopenedBy && back.find(q => samePoint(p, q));
+    return by ? { ...p, ruling: by.ruling, reopenedBy: by.reopenedBy } : p;
+  });
+  const uncovered = (r, p, i) => p.repeat && p.repeat.fresh !== false && !points.some(q => samePoint(q, { digest: r.digest, finding: numberOf(p.name, i) }) && q.follows && settled(q));
+  const isNew = r => (r.new ?? r.findings) > 0 || (r.places ?? []).some((p, i) => uncovered(r, p, i));
+  return { rounds, points, count: rounds.reduce((n, r) => Math.max(n + (isNew(r) ? 1 : 0), r.count ?? 0), 0) };
 }
 
 /** The designer's answer to the decide `id`, or to the newest one that replaced it (T921), on the board or filed, without
@@ -405,14 +441,14 @@ function answerTo(id, ledger = LEDGER) {
   }
 }
 
-/** T916: why `last`, a card's newest round, asks the designer nothing, or "": the PM's verdict on that very report is clear,
- *  or every finding in it is outside the change (sortFindings) or a point already ruled on (T920). A report that is gone or changed says nothing. */
+/** T916: why `last`, a card's newest round, asks the designer nothing, or "": the PM's verdict on that very report is clear
+ *  and every repeat it left out is still ruled on (T927), with none of its points reopened since (T931), or every finding in it is outside the change (sortFindings) or a point already ruled on (T920). A report that is gone or changed says nothing. */
 export function clearRound(last, { cwd, tasks = TASKS, data = DATA, ledger = LEDGER }) {
   const at = String(last.head).slice(0, 10), v = readJson(verdictFile(last), {});
   try {
     const text = fs.readFileSync(report(tasks, last.id), "utf8");
     if (digest(text) !== last.digest) return "";
-    if (v.verdict === "clear" && v.digest === last.digest) return `the PM's verdict on the last round, at ${at}, is clear`;
+    if (v.verdict === "clear" && v.digest === last.digest && !lapsed(v, last, text, { data, ledger }).length && !reopenedSince(v, last, { data, ledger }).length) return `the PM's verdict on the last round, at ${at}, is clear`;
     const { inside, outside } = sortFindings(text, { cwd, ...last });
     const again = verdictOn(last).verdict === "confirmed" ? [] : leftOut(last, text, { data, ledger });
     if (!outside.length && !again.length || notAgain(inside, again).length) return "";
@@ -601,7 +637,7 @@ export function review(id, { cwd = process.cwd(), data = DATA, tasks = TASKS, ta
     if (full) throw new Error(`${id}'s codex security review didn't start: ${full}`);
   }
   // only Codex is shown them, so only its tags count
-  const { rounds } = roundsOf(target.ids, readLines(data), ledger), points = provider === "codex" ? earlierPoints(rounds, ledger) : [];
+  const { rounds, points: known } = roundsOf(target.ids, readLines(data), ledger), points = provider === "codex" ? known : [];
   const auditor = provider === "codex" ? codexPrompt(undefined, points) : null;
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-secreview-"));
   try {
@@ -698,10 +734,12 @@ export function checkSecurityReview(branch, head, items, merging = false) {
     const { id: on, ruling } = disputeRuling(v.decide);
     if (ruling !== "dismissed") throw new Error(`${row.id} security dispute: the designer must dismiss the finding on ${on} or the defect needs a fix`);
   }
-  if (v.again?.length) {
-    const still = repeatsIn(row, row.text).map(p => p.finding), open = v.again.filter(a => !still.includes(a.finding)).map(a => a.name);
-    if (open.length) throw new Error(`${row.id}'s verdict left out ${open.join(", ")} as a repeat of a point that was already ruled on and no longer is (T920): it needs a fix${v.verdict === "clear" ? " or the PM's verdict again" : " or a new ruling, and a review of the new head"}`);
-  }
+  const open = lapsed(v, row, row.text).map(a => a.name);
+  if (open.length)
+    throw new Error(`${row.id}'s verdict left out ${open.join(", ")} as a repeat of a point that was already ruled on and no longer is (T920): it needs a fix${v.verdict === "clear" ? " or the PM's verdict again" : " or a new ruling, and a review of the new head"}`);
+  const since = reopenedSince(v, row);
+  if (since.length)
+    throw new Error(`${row.id}: the PM's verdict on the round at ${since[0].reopenedBy.head.slice(0, 10)} reopened finding ${[...new Set(since.map(p => p.finding))].join(", ")} after this head's verdict: it needs a fix${v.verdict === "clear" ? " or the PM's verdict again" : ", and a review of the new head"}`);
   const outside = v.verdict === "disputed" ? v.outside ?? [] : [];
   // sorted again as things stand: a base that landed another way, was rewritten or is no longer the one it is stacked on
   // can make a place left out part of what this merge brings in
@@ -760,11 +798,15 @@ function recordVerdict(id, head, verdict, ...rest) {
   const all = verdict === "confirmed" && !notRepeat && !reopen && tagged.length === row.places?.length;
   const reopened = tagged.filter(p => all || has(reopen, p)), again = tagged.filter(p => !reopened.includes(p) && !has(notRepeat, p));
   const kept = list => list.map(p => ({ name: p.name, finding: p.finding, repeat: { digest: p.repeat.digest, finding: p.repeat.finding } }));
+  // with the point the repeated one was itself a repeat of, which a reopening is for too (T927)
+  const back = kept(reopened).map((k, i) => { const f = reopened[i].repeat.follows; return f ? { ...k, root: { digest: f.digest, finding: f.finding } } : k; });
   const file = verdictFile(t);
   const previous = readJson(file, {});
   if (["confirmed", "disputed"].includes(previous.verdict))
     throw new Error(`${id} already has a ${previous.verdict} finding at this head`);
-  const v = { id, head, digest: row.digest, verdict, reason, at: new Date().toISOString(), ...(again.length ? { again: kept(again) } : {}), ...(reopened.length ? { reopen: kept(reopened) } : {}) };
+  // left out before as a repeat of a point no longer settled: clearing this head doesn't settle it for later rounds (T927)
+  const tied = previous.digest === row.digest ? [...previous.again ?? [], ...previous.tied ?? []].filter(a => !again.some(p => p.finding === a.finding)) : [];
+  const v = { id, head, digest: row.digest, verdict, reason, at: new Date().toISOString(), ...(tied.length ? { tied } : {}), ...(again.length ? { again: kept(again) } : {}), ...(reopened.length ? { reopen: back } : {}) };
   // A dispute that can't be sorted or asked, or a confirmed sent back for its reason, must never leave an earlier clear verdict in force.
   const slight = verdict === "confirmed" && !sure && SLIGHT.exec(reason)?.[0];
   if (verdict === "disputed" || slight) writeJson(file, { ...v, verdict: "pending" });
@@ -810,8 +852,9 @@ function acceptPoint(id, args) {
   if (found.length !== 1) throw new Error(`the round at ${at} has ${found.length ? "more than one" : "no"} finding ${number}`);
   const v = verdictOn(row);
   if (!found[0].said) throw new Error(`the round at ${at} was read before a finding's words were kept (T920), so a later one can't be matched to it`);
-  const goes = earlierPoints(roundsOf([id], readLines()).rounds).find(p => samePoint(p, { digest: row.digest, finding: Number(number) }))?.follows;
-  if (goes) throw new Error(`finding ${number} at ${at} goes by the ruling of round ${goes.round}'s finding ${goes.finding}, which it repeats`);
+  const goes = roundsOf([id], readLines()).points.find(p => samePoint(p, { digest: row.digest, finding: Number(number) }));
+  if (goes?.follows) throw new Error(`finding ${number} at ${at} goes by the ruling of round ${goes.follows.round}'s finding ${goes.follows.finding}, which it repeats`);
+  if (goes?.reopenedBy) throw new Error(`finding ${number} at ${at} was reopened by the PM's verdict on ${goes.reopened ? `round ${goes.reopened}` : `the round at ${goes.reopenedBy.head.slice(0, 10)}`}: it must be fixed`);
   const file = acceptFile(row), accepted = { ...readJson(file, {}), [Number(number)]: { id, head: row.head, why: why.trim(), at: new Date().toISOString() } };
   if (!acceptable(row, v, accepted)) throw new Error(`the round at ${at} is confirmed, and accepting finding ${number} would leave nothing in it to fix`);
   if (v.decide && !(v.outside ?? []).some(o => sameFinding(found[0], o))) throw new Error(`finding ${number} at ${at} is the designer's to rule on, on ${v.decide}`);

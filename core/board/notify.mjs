@@ -18,7 +18,7 @@ import { gateFor } from "../looks.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { stateFor } from "../paths.mjs";
 import { answerOpen } from "./questions.mjs";
-import { notDismissed, readJson, writeJson } from "../queue-lib.mjs";
+import { notDismissed, readJson, writeState } from "../queue-lib.mjs";
 import { latestLine } from "./asks.mjs";
 import { waitsOf } from "./waiting.mjs";
 import fs from "node:fs";
@@ -105,13 +105,12 @@ export function message(item, project, several) {
  */
 export function check(list, send, read = workItems) {
   for (const { name, p } of list) {
-    const file = stateFor(name) + "/notified.json";
-    let items;
-    try { items = read(p); } catch { continue; }
-    const had = readJson(file, null);
+    let items, state;
+    try { state = stateFor(name); items = read(p); } catch { continue; } // a name stateFor refuses skips that project only (T911)
+    const had = readJson(state + "/notified.json", null);
     const { news, seen } = fresh(items, Array.isArray(had) ? had : null);
     if (!Array.isArray(had) || news.length || seen.length !== had.length || seen.some((k, i) => k !== had[i])) {
-      try { writeJson(file, seen); } catch { continue; } // can't remember: announce nothing rather than again and again
+      try { writeState(state, "notified.json", seen); } catch { continue; } // can't remember: announce nothing rather than again and again
     }
     for (const it of paired(news, Array.isArray(had) ? had : null)) {
       try { send({ project: name, kind: it.kind, id: it.id, ...message(it, name, list.length > 1) }); } catch (e) { console.error("board: notify failed:", e); }
@@ -127,10 +126,10 @@ export const REPEAT_MS = 60 * 60_000;
 // the Silence choices and when each ends (silence.mjs: the page reads them too)
 export { SILENCES, silenceUntil } from "./silence.mjs";
 
-const repeatFile = (name) => stateFor(name) + "/repeat.json";
+const REPEAT = "repeat.json";
 /** The repeat state kept for a project: { items: { key: { since, last } }, silences: { key: until } } (ms), or null. */
 export function readRepeat(name) {
-  const v = readJson(repeatFile(name), null);
+  const v = readJson(`${stateFor(name)}/${REPEAT}`, null);
   return v && typeof v === "object" ? { items: obj(v.items), silences: obj(v.silences) } : null;
 }
 
@@ -141,10 +140,11 @@ export function readRepeat(name) {
 export function silence(name, key, until, now = Date.now()) {
   if (typeof key !== "string" || !key || key.length > 300) return "no such alert";
   if (!Number.isFinite(until) || until > now + 7 * 24 * 60 * 60_000) return "a silence ends within a week";
-  const had = readRepeat(name) ?? { items: {}, silences: {} };
+  let had;
+  try { had = readRepeat(name) ?? { items: {}, silences: {} }; } catch (e) { return `can't save it: ${e.message}`; }
   const silences = Object.fromEntries(Object.entries(had.silences).filter(([k, t]) => k !== key && t > now));
   if (until > now) silences[key] = until;
-  try { writeJson(repeatFile(name), { ...had, silences }); } catch (e) { return `can't save it: ${e.message}`; }
+  try { writeState(stateFor(name), REPEAT, { ...had, silences }); } catch (e) { return `can't save it: ${e.message}`; }
   return "";
 }
 
@@ -204,12 +204,11 @@ export function repeats(items, had, now = Date.now()) {
  */
 export function checkRepeats(list, send, now = Date.now(), read = workItems) {
   for (const { name, p } of list) {
-    let items;
-    try { items = blockedItems(p, { items: read(p), now }); } catch { continue; }
-    const had = readRepeat(name);
+    let items, had;
+    try { items = blockedItems(p, { items: read(p), now }); had = readRepeat(name); } catch { continue; }
     const { due, state } = repeats(items, had, now);
     if (JSON.stringify(state) !== JSON.stringify(had)) {
-      try { writeJson(repeatFile(name), state); } catch { continue; }
+      try { writeState(stateFor(name), REPEAT, state); } catch { continue; }
     }
     for (const it of due) {
       try { send({ project: name, kind: it.kind, id: it.id, key: it.key, repeat: true, ...message(it, name, list.length > 1) }); } catch (e) { console.error("board: notify failed:", e); }

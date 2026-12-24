@@ -2,10 +2,12 @@
 // Puts a decide item on the designer's queue, after reading the ledger: it adds the item only if it says why no settled
 // decision answers it, either `supersedes: "D###"` (the designer is asked to change a settled answer) or
 // `newBecause: "<one line>"`; without one, it prints the three settled decisions nearest the question.
-// Everything wrong with an item (and with its --look) is said in one refusal (T887).
+// Everything wrong with an item (and with its --look) is said in one refusal (T887), every point a merge question must list
+// from its safety review and the words of the option that lists them included (T925).
 //
 //   ringmaster ask '{"id":"D203","feature":"Mixer","title":"…","q":"…","rec":"…","options":["A","B"],"newBecause":"…"}'
-//   ringmaster ask --file <path>    the same, its JSON read from a file (T905: quotes in the words cost tries)
+//   ringmaster ask --file <path>    the same, its JSON read from a file (T905: quotes in the words cost tries); one with
+//                                   a `verify` is refused (T928): the command goes inline, where the PM's call shows it
 //
 // `link` (optional) is what the designer opens to decide, shown as on a look: a file:// path or a localhost URL (a path in the
 // project that exists is turned into its file:// link, T239). A visual
@@ -36,6 +38,9 @@
 // beside the words it has now. Only pressing an option that starts with Merge or Yes changes it: the rule then reads "Decided, not
 // live yet" until the card lands (the decide's branch, a card its title names, or `card`), and the merge writes the new
 // words in (core/knowledge-docs.mjs, the flow). The decide's id names a card open on the board (D-T900rule).
+//
+// A decide with `branch` whose title, q or rec states a number of send-backs is refused when the metrics log has another
+// number for the branch (T925, D-T915m).
 //
 // `wake: true` (optional, T128) marks an item the PM waits on: when the doorbell acts on its answer itself (a routine
 // merge or answer), it rings the PM instead of only telling it in the next turn's digest. The same field works on a look
@@ -74,6 +79,7 @@ import { stackRefusal } from "./stack.mjs";
 import { logPm } from "./pm-log.mjs";
 import { inferArea } from "./fix-area.mjs";
 import { Refused, checkPostingReview, collector, commitsSince, jsonFromFile, prepareLook, saveLook } from "./looks.mjs";
+import { outsideFindings, outsideRefusal } from "./security-review.mjs";
 import { fullHead } from "./reviewed.mjs";
 import { headOf } from "./merge-heads.mjs";
 import { keepChange, ruleChange, ruleWords } from "./knowledge-docs.mjs";
@@ -106,7 +112,7 @@ for (const f of ["--look", "--capture", "--relook", "--sizes-differ"]) {
   flags[f.slice(2)] = v;
 }
 if (!flags.look && (flags.capture || flags.relook || flags["sizes-differ"])) { console.error("--capture, --relook and --sizes-differ go with --look '<look json>'"); process.exit(2); }
-const wrong = jsonFromFile(argv, 0);
+const fromFile = argv.includes("--file"), wrong = jsonFromFile(argv, 0);
 if (wrong) { console.error(`ringmaster ask: ${wrong}`); process.exit(2); }
 let item;
 try { item = JSON.parse(argv[0] ?? ""); } catch { console.error("usage: ringmaster ask '<decide item json>' | ringmaster ask --file <json file> | ringmaster ask '{\"kind\":\"run\",\"id\":…,\"title\":…,\"what\":…,\"commands\":[…]}'"); process.exit(2); }
@@ -149,6 +155,8 @@ const fromCheckout = (call) => /^\/.*\/bin\/ringmaster$/.test(call) && !call.inc
 // T887: every problem is collected, then all are said in one refusal
 const { problems, attempt } = collector(), bad = (why) => { problems.push(why); };
 const refuseAll = () => { if (problems.length) { console.error(new Refused(problems).message); process.exit(1); } };
+// T928: the board runs `verify` on Done, so its command is never one only a file says
+if (fromFile && Object.hasOwn(Object(item), "verify")) bad(`${item.id} not added: it carries "verify", a command the board runs on Done, and a file hides it from the checks on your commands. Pass this item inline: ringmaster ask '<json>'`);
 const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
 if (item?.kind === "run") {
   if (flags.look) { console.error("a run item has no look: --look goes with a decide"); process.exit(2); }
@@ -262,14 +270,26 @@ if (meets && !String(item.q).includes(meets)) item.q = `${String(item.q).trimEnd
 // T239 (finding 9): a repo-relative path that exists becomes its file:// link instead of a refusal
 if (item.link !== undefined) item.link = fileLink(item.link, PROJECT);
 if (item.link !== undefined && !/^(file:\/\/|https?:\/\/)/.test(String(item.link))) bad(`link should be a file:// path or a localhost URL, not ${item.link}`);
+let unlisted; // its safety review's points outside the change, as a look's own check says them
 if (item.branch !== undefined) {
-  const claim = reviewClaim(`${item.title}\n${item.q}\n${item.rec ?? ""}`, sendBacks(DATA, item.branch));
+  // one send-back of a branch with several cards is a line for each, all at one time and for one reason
+  const backs = [...new Map(sendBacks(DATA, item.branch).map(b => [`${b.at} ${b.why}`, b])).values()], miscount = [item.title, item.q, item.rec].map(t => backsRefusal(t, backs, [item.id, item.branch].flatMap(c => /T\d+/i.exec(c)?.[0] ?? []))).find(Boolean);
+  if (miscount) bad(`${item.id} not added: ${miscount}`);
+  const claim = reviewClaim(`${item.title}\n${item.q}\n${item.rec ?? ""}`, backs);
   if (claim) console.log(claim);
   const head = fullHead(item.branch);
   // its look's words count with it (T898); a look that can't be read is refused below
   let look;
   try { look = flags.look && JSON.parse(flags.look); } catch {}
-  attempt(() => checkPostingReview(item.id, item.branch, head, { decide: item, look: look || undefined }));
+  const posted = { decide: item, look: look || undefined };
+  try { checkPostingReview(item.id, item.branch, head, posted); }
+  catch (e) {
+    const { first, all } = head ? outsideProblems(outsideFindings(item.branch, head), posted) : {};
+    unlisted = first && `${item.id} not added: ${first}`;
+    if (e.message !== unlisted) bad(e.message);
+    // an open dispute is said alone: the points outside the change are left to a second refusal
+    if (all && (e.message === unlisted || / security dispute: /.test(e.message))) bad(`${item.id} not added: ${all}`);
+  }
   item.head = headOf(PROJECT, head) || head;
 }
 // T865: a rule's new wording, shown at the end of the question beside the words it has now
@@ -307,7 +327,7 @@ if (flags.look) {
     if (item.branch !== undefined && look.branch !== item.branch) pair.problems.push(`the look's branch is ${look.branch}, but ${item.id} merges ${item.branch}: a merge decide's look shows its own branch (leave "branch" off the look and it takes the decide's)`);
     const made = pair.attempt(() => prepareLook(look, { capture: flags.capture, relook: flags.relook, sizesDiffer: flags["sizes-differ"]?.trim(), q: withDecide }));
     // what the decide was refused for already (its branch's safety review, its stacked base) isn't said again for its look
-    const said = new Set(problems.map(p => p.replaceAll(item.id, "·")));
+    const said = new Set([...problems, unlisted ?? ""].map(p => p.replaceAll(item.id, "·")));
     const more = pair.problems.filter(p => !said.has(p.replaceAll(look.id, "·")));
     if (more.length) throw new Refused(more);
     return made;
@@ -351,6 +371,63 @@ function reviewClaim(text, backs) {
   const logged = `${rounds.length} review${rounds.length > 1 ? "s" : ""}: ${rounds.join(", ")}`;
   if (backs.length && n > 1) return `Warning: it says "${said}", but ${backs.length} send-back${backs.length > 1 ? "s are" : " is"} logged for this branch (${backs.map(b => b.at?.slice(0, 16).replace("T", " ")).join(", ")}): the logged rounds are "${logged}". Say that instead (ringmaster withdraw, then ask again).`;
   return `Logged for this branch: "${logged}" (send-backs from the metrics log, then this pass). It says "${said}": copy the logged rounds if they differ.`;
+}
+
+/**
+ * T925 (D-T915m said one send-back with two logged, D-T907m three with four): why a merge question's words can't go up with
+ * the number of send-backs they state, or "". Every send-back logged for the branch counts, the designer's own too.
+ * Many cards are about send-backs, so a number is read only where the questions that went up state their own branch's:
+ * after its review in the same sentence ("Review passed after two send-backs"), after the card ("This card has had", "It
+ * was", or one of `codes`), or opening the sentence ("One send-back (a typo)", "Sent back twice, then passed"). Not in a
+ * rule ("I ask you after three send-backs", "Review stops at three send-backs"), a sentence that names another card, another
+ * count ("3 of 550 past send-backs") or a stretch ("three times since your Good").
+ * A plain number must be the log's. Parts ("one send-back for pictures", "two review send-backs") with no plain number
+ * beside them must add up to it, and never to more. "More than three" needs four, "at least three" and "past three" (the playbook's limit) three.
+ */
+function backsRefusal(text, backs, codes = []) {
+  const words = { no: 0, zero: 0, one: 1, single: 1, once: 1, two: 2, twice: 2, three: 3, thrice: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+  const N = "\\d+|no|zero|one|single|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve", all = String(text ?? "");
+  const stated = new RegExp(`(?:\\b(past|over|more than|at least)\\s+|(?<![\\w,.]))(${N})\\s+((?:(?!(?:an?|the|to|on|per|for|in|more|past|real|old)\\b)[\\w'-]+\\s+){0,2}?)send-?\\s?backs?\\b`
+    + `|\\bsent\\s+(?:(?:it|this|(?:the|this)\\s+(?:card|branch))\\s+)?back\\s+(?:(once|twice|thrice)\\b|(${N})\\s+times?\\b)`, "gi");
+  const has = who => new RegExp(`(?:${who})\\s+(?:is|was|were|has|had|took|needed)(?:\\s+(?:had|been|taken))?(?:\\s+already)?\\s*$`, "i");
+  const card = has(["\\bthis(?:\\s+(?:card|branch|one))?", ...codes.map(c => `\\b${c}`)].join("|")), it = has("\\bthere|\\bit|\\bthe\\s+(?:card|branch)");
+  const said = [];
+  let rest = all; // the text without the numbers read so far
+  for (const m of all.matchAll(stated)) {
+    const before = all.slice(0, m.index).split(/[.!?]\s|\n/).at(-1), after = all.slice(m.index + m[0].length);
+    if (new RegExp(`\\b(?:${N}|out|most|many|some|none|all)\\s+of\\s*$`, "i").test(before) || /\b(?:asks?|when|whenever|if|until|counts?|every|each|would|stops?|ends?|allows?|refuses|waits)\b|\bat\s*$/i.test(before) || /^(?:,\s*\d|\s+(?:since|(?:on|per)\s+(?:a|any|each|one)?\s*card)\b)/i.test(after)) continue;
+    const opens = /^[\s\-*(]*(?:merge:)?\s*$/i.test(before) && /^\s*(?:$|[,(:;.)]|(?:used|so far|then|and|plus|for|by|over)\b)/i.test(after);
+    // a sentence that names another card ("D-T915m's review passed after one send-back") is about that one, unless "this
+    // card" or its own code has the number
+    const own = (before.match(/\bT\d+/gi) ?? []).every(c => codes.some(o => o.toLowerCase() === c.toLowerCase()));
+    if (!opens && !card.test(before) && !(own && (/\breview(?:s|ed|er|ers)?\b|\bpassed\b|\bhas\s+(?:already\s+)?been\s*$/i.test(before) || it.test(before)))) continue;
+    const n = (m[2] ?? m[4] ?? m[5]).toLowerCase();
+    said.push({ words: m[0].trim(), n: words[n] ?? Number(n), least: m[1], part: !!m[3]?.trim() || /^\s+(?:for|by|over|from)\b/i.test(after),
+      // "two for review, one send-back for pictures": the first number isn't read, so there is no sum to hold to the log
+      more: new RegExp(`\\b(?:${N})\\s+(?:(?:for|by|from)\\b|(?:review|designer|checks?|pictures?|conflict)\\b(?!\\s+(?:rounds?|passes)))`, "i").test(rest.slice(m.index - before.length, m.index)) });
+    rest = rest.slice(0, m.index) + " ".repeat(m[0].length) + rest.slice(m.index + m[0].length);
+  }
+  const logged = backs.length, plain = said.filter(x => !x.least && !x.part), parts = said.filter(x => !x.least && x.part && x.n > 0); // "no designer send-backs" adds nothing
+  const sum = parts.reduce((n, x) => n + x.n, 0);
+  const wrong = said.find(x => x.least && logged < x.n + (/^(?:more|over)/i.test(x.least) ? 1 : 0)) ?? plain.find(x => x.n !== logged) ?? parts.find(x => x.n > logged)
+    ?? (sum > logged || (sum < logged && parts.length && !plain.length && !parts.some(x => x.more)) ? parts[0] : null);
+  if (!wrong) return "";
+  const why = Object.entries(Object.groupBy(backs, b => b.why ?? "no reason logged")).map(([w, l]) => `${l.length} ${w}`).join(", ");
+  return `it says "${wrong.words}", but the log has ${logged} send-back${logged === 1 ? "" : "s"} for this branch${why ? ` (${why})` : ""}. Say ${logged}`;
+}
+
+/**
+ * T925 (D-T916m took three tries): what a merge question ({ decide, look }) lacks about its safety review's `points` outside
+ * the change. `first` is the review's own refusal, which leaves the option's wording until every location is named; `all` is
+ * both at once.
+ */
+function outsideProblems(points, { decide, look }) {
+  const first = outsideRefusal(points, { decide, look });
+  if (!first) return { first, all: "" };
+  const named = { ...decide, q: `${decide.q ?? ""}\n${points.flatMap(p => p.at).join("\n")}` };
+  const wording = outsideRefusal(points, { decide: named, look }), inBoth = " (those words in options and in rec)";
+  if (wording === first) return { first, all: first + inBoth };
+  return { first, all: `${first} (copy each location exactly as it is written here)${wording ? `. Also, ${wording}${inBoth}` : ""}` };
 }
 
 /**

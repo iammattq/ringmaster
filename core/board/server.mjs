@@ -355,6 +355,8 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   function watch(root) {
     if (watchers.has(root)) return;
     const p = projectPaths(root);
+    // before any watcher starts: a name stateFor refuses throws here, and would leave them running (T911)
+    const activity = path.join(stateFor(p.name), "codex/activity");
     // changes close together make one rebuild, and a rebuild that took long is given room before the next (T880)
     let timer = null, ended = 0, took = 0;
     const soon = () => {
@@ -371,7 +373,6 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     for (const d of [p.data, p.inbox]) { try { if (!readOnly) fs.mkdirSync(d, { recursive: true }); ws.push(fs.watch(d, soon)); } catch {} }
     try { ws.push(fs.watch(HARNESS, (_e, f) => { if (f === "sync.json") soon(); })); } catch {}
     // Launcher activity changes independently of the inbox, including during a PC job.
-    const activity = path.join(stateFor(p.name), "codex/activity");
     try { if (!readOnly) fs.mkdirSync(activity, { recursive: true }); ws.push(fs.watch(activity, soon)); } catch {}
     // a study published (T399): its folder renamed into the previews folder, or the manifest written
     // made first (even read-only: it is ours, not the project's) so a missing folder doesn't drop the watch for good

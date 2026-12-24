@@ -24,7 +24,7 @@ import { openAsks } from "./open-asks.mjs";
 import { entries, ours, probe } from "./sessions.mjs";
 import { lastContext, lastText, tailSince, turnCalls, turnPrompt, turnStart } from "./transcript.mjs";
 import { heardFrom, limitOf } from "./checkin.mjs";
-import { bellFile } from "./board/actions.mjs";
+import { bellFile, designerHold } from "./board/actions.mjs";
 import { ASK_FRAME, askPhrase, filedThisTurn, offTopic } from "./pm-asks.mjs";
 import { refreshPmLine } from "./board/pm-line.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
@@ -236,8 +236,9 @@ function liveMember() {
   const unclassed = (Array.isArray(list) ? list : []).filter(x => !x.category);
   if (unclassed.length) refuse("no-category", `${unclassed.length} queued card${unclassed.length === 1 ? " has" : "s have"} no category: ${unclassed.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Classify each: ringmaster next category <id> <${namesOf(readCategories(DATA))}>.`);
   if (waiting.length) refuse("queued-no-reason", `${waiting.length} queued card${waiting.length === 1 ? " is" : "s are"} waiting with no reason: ${waiting.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Start each one that doesn't conflict with running work (ringmaster next take <id>), or hold it: ringmaster next hold <id> "<reason>".`);
-  // a hold's links match its words (T116): a known card its reason names that --after doesn't list
-  const held = (Array.isArray(list) ? list : []).filter(x => x.hold && !x.hold.auto && !isCapacityHold(x.hold));
+  // a hold's links match its words (T116): a known card its reason names that --after doesn't list. Not one that waits for
+  // the designer (T929: being sorted, or for their answer): every command these checks name is refused on it
+  const held = (Array.isArray(list) ? list : []).filter(x => x.hold && !x.hold.auto && !isCapacityHold(x.hold) && !designerHold(projectPaths(PROJECT), x));
   const known = held.length ? knownCodes({ list }) : new Set();
   const drift = held.map(x => ({ x, codes: holdDrift(x.hold, known, x.id) })).filter(d => d.codes.length);
   if (drift.length) refuse("hold-drift", `A hold's reason names cards its --after doesn't list: ${drift.map(({ x, codes }) => `${x.id ?? JSON.stringify(x.text)} names ${codes.join(", ")}`).join("; ")}. Re-hold each with them linked, so the board shows their state: ringmaster next hold <id> "<reason>" --after <ids>.`);

@@ -308,17 +308,35 @@ const saidOf = (card) => `You asked, from the rule ${card.passage.rule}: “${ty
 /** Whether question `d` is about card `x` as it is now: one edited since asks for something else. */
 const askedOf = (d, x) => !!x.passage && `${d.q ?? ""}\n\n`.startsWith(`${saidOf(x)}\n\n`);
 const waitsFor = (id) => `Waits for your answer to ${id}`;
-/** Whether the question card `item` waits for is still up. */
-const askOpen = (p, item) => !!item.sortAsk && (readJson(p.queue, null)?.decide ?? []).some(d => d.id === item.sortAsk);
-/** What a card made from a rule, queued now, carries while the asker sorts it: held, so nobody starts it. One sent back to
- *  To do with its question still open waits for that answer again, unless it was edited: then it is sorted anew. {} for any other card, one sorted already, and with the
- *  asker off (the PM sorts it, as sortedText says). */
-function toSort(p, item, at) {
+/** Card `item`'s sorting question: the one it waits for (`sortAsk`), or one still open beside a card the designer started
+ *  all the same (`sortBeside`, T929): it holds nothing, but its answer is carried out as any (answeredSort). */
+const askOf = (item) => item.sortAsk ?? item.sortBeside;
+/** Whether that question is still up. */
+const askOpen = (p, item) => !!askOf(item) && (readJson(p.queue, null)?.decide ?? []).some(d => d.id === askOf(item));
+/** How a card held for its sorting question or the designer's answer is let go. */
+const letGo = (p, item) => (askOpen(p, item) ? "their answer on the board, or their own Start it next there, lets it go" : "that question is off the board, so their own Start it next there lets it go");
+/** Why queued card `item` can't be started or its hold changed by anyone but the designer (T906): it is held while it is
+ *  sorted, or for their answer. `sortAsk` goes when that answer is carried out (answeredSort), never on the answer alone:
+ *  a Yes to new words takes the card off instead. "" for any other card and any other hold, the PM's own above all. Read it under the
+ *  queue's lock, on the card as the queue has it then. */
+export function designerHold(p, item) {
+  const why = item?.hold?.reason, id = item?.id ?? "the card";
+  if (item?.sort === "sorting" && why === SORTING) return `${id} is still being sorted (does it change the rule, or only its words?): that lets it go or asks the designer, and their own Start it next on the board lets it go now`;
+  if (item?.sortAsk && why === waitsFor(item.sortAsk)) return `${id} waits for the designer's answer to ${item.sortAsk}: ${letGo(p, item)}`;
+  return "";
+}
+/** What a card made from a rule, queued now, carries while the asker sorts it: held, so nobody starts it. One whose
+ *  question the designer hasn't answered waits for that answer again, though the question was cleared without it (T906),
+ *  unless it was edited: then it is sorted anew. {} for any other card, one sorted already, and with the asker off (the
+ *  PM sorts it, as sortedText says). `then`: a hold it is queued with, the designer's own condition (T929): kept under
+ *  this one (`was`, as under the harness line's), and the card's hold again once this one goes (released). */
+function toSort(p, item, at, then) {
   if (!item.passage) return {};
-  // (`sortAsk`, its question, goes with the designer's own answer or an edit)
-  if (askOpen(p, item)) return { hold: { reason: waitsFor(item.sortAsk), at } };
+  const held = (reason) => ({ reason, at, ...(then ? { was: then } : {}) });
+  // (`sortAsk`, its question, goes with the designer's own answer, their Start it next, or an edit)
+  if (item.sortAsk) return { hold: held(waitsFor(item.sortAsk)) };
   // (its id names the run's files, and one kept from an older file could be anything)
-  return (!item.sort || item.sort === "sorting") && askerOn(p) && (!item.id || /^T\d+$/.test(item.id)) ? { sort: "sorting", hold: { reason: SORTING, at } } : item.sort === "sorting" ? { sort: undefined } : {};
+  return (!item.sort || item.sort === "sorting") && askerOn(p) && (!item.id || /^T\d+$/.test(item.id)) ? { sort: "sorting", hold: held(SORTING) } : item.sort === "sorting" ? { sort: undefined } : {};
 }
 /** The queue line's bell for `item`, and its sorting run when it has to be sorted first (settleSort rings it again then).
  *  It rings at once all the same: that line is what says the card is the designer's (core/next.mjs unqueue). */
@@ -330,10 +348,11 @@ function queuedRing(p, item, extra = {}) {
 const sortedText = (item, why = "") => (item.passage ? `${item.text}\n\n${[
   item.sort && item.sort !== "sorting" ? `Sorted: ${item.sort}.${why ? ` ${why}` : ""}` : item.hold ? "" : "Not sorted: say whether it changes the rule or only its words, and ask before the rule's words change.",
   item.hold ? `Held, don't start it: ${item.hold.reason}` : ""].filter(Boolean).join(" ")}` : item.text);
-/** Card `item` with its label, and its hold off when that is the one `reason` gives: anyone else's stays. A category the PM
+/** Card `item` with its label, and its hold off when that is the one `reason` gives (back to the one it was queued with,
+ *  toSort's `then`): anyone else's stays. A category the PM
  *  gave it while it was held doesn't say it has seen the label: marked as the board's again, its ring isn't folded away
  *  (doorbell/hooks/bell.ts). */
-const released = ({ sortAsk, ...item }, sort, reason) => ({ ...(item.hold?.reason === reason ? unhold({ ...item }) : item), sort, ...(item.category ? { categoryBy: "board" } : {}) });
+const released = ({ sortAsk, sortBeside, ...item }, sort, reason) => ({ ...(item.hold?.reason !== reason ? item : item.hold.was ? { ...item, hold: item.hold.was } : unhold({ ...item })), sort, ...(item.category ? { categoryBy: "board" } : {}) });
 
 /**
  * Carries out what the asker said of Queued card `id` (core/asker.mjs sortTask): { label, why, wording }.
@@ -376,7 +395,7 @@ export function settleSort(p, id, { label, why = "", wording = "" }, task) {
       rec: label === WORDING ? SORT_WORDS : SORT_RULE, options: [SORT_RULE, SORT_WORDS] };
     writeJson(p.queue, { ...q, decide: [...(q.decide ?? []), item] });
     // (its hold gone, the designer pressed "Start it next" meanwhile: that stands, and the question is asked beside it; so does a hold someone else put on it)
-    put({ ...card, sort: item.rule ? label : UNSURE, sortAsk: item.id, ...(card.hold?.reason === SORTING ? { hold: { reason: waitsFor(item.id), at } } : {}) });
+    put({ ...card, sort: item.rule ? label : UNSURE, ...(card.hold?.reason === SORTING ? { sortAsk: item.id, hold: { ...card.hold, reason: waitsFor(item.id), at } } : { sortBeside: item.id }) });
   }));
 }
 const SORT_YES = "Yes, write these words in", SORT_NO = "No, it changes the rule: keep the task";
@@ -394,8 +413,8 @@ function answeredSort(p, q, given, designer) {
     if (!d || !text) continue;
     const tell = (words) => bell(p, { kind: "held-merge", id, text: `${d.sorts}: ${words}` });
     if (!designer) { tell(`${id} was answered (“${text}”) without the designer's own press, so nothing was done: the card still waits.`); continue; }
-    // the card that waits for this answer, as it was asked about: one edited since stays, to be sorted anew
-    const asked = (x) => x.id === d.sorts && x.sortAsk === id && askedOf(d, x);
+    // the card this answer is for (it waits for it, or the designer started it all the same), as it was asked about: one edited since stays, to be sorted anew
+    const asked = (x) => x.id === d.sorts && askOf(x) === id && askedOf(d, x);
     try {
       let sort = [SORT_NO, SORT_RULE].some(o => text.startsWith(o)) ? CHANGES : text.startsWith(SORT_WORDS) ? WORDING : UNSURE, failed = "";
       if (/^Yes\b/.test(text) && d.rule) {
@@ -418,7 +437,7 @@ function answeredSort(p, q, given, designer) {
       let rung = false;
       withQueueLock(p.data, () => {
         // back on To do meanwhile: it keeps the label for when it is queued again
-        if (list(p.todo).some(asked)) writeJson(p.todo, list(p.todo).map(x => (asked(x) ? { ...x, sort, sortAsk: undefined } : x)));
+        if (list(p.todo).some(asked)) writeJson(p.todo, list(p.todo).map(x => (asked(x) ? { ...x, sort, sortAsk: undefined, sortBeside: undefined } : x)));
         const next = list(p.next), card = next.find(asked);
         if (!card) return;
         const now = released(card, sort, waitsFor(id));
@@ -449,7 +468,7 @@ function boardCategory(p, a, text) {
  *  `queueDecide`, and with `hold` when that go had a condition. That one keeps a category the card has; the board's is its pick or its guess. The caller holds the
  *  queue's lock (T896) around its read of `item` and this. Returns why not, "" when moved. */
 export function queueTodo(p, item, { before, category, decide, hold } = {}) {
-  const now = { ...item, ...(decide && item.category ? {} : boardCategory(p, { category }, typedOf(item.text))), ...(hold ? { hold } : {}), ...toSort(p, item, new Date().toISOString()), ...(decide ? { queueDecide: decide } : {}) };
+  const now = { ...item, ...(decide && item.category ? {} : boardCategory(p, { category }, typedOf(item.text))), ...(hold ? { hold } : {}), ...toSort(p, item, new Date().toISOString(), hold), ...(decide ? { queueDecide: decide } : {}) };
   const cards = (l) => (Array.isArray(l) ? l : []);
   const put = updateJson(p.next, [], l => insert(cards(l), now, before));
   if (put.error) return put.error;
@@ -1381,7 +1400,10 @@ function applyOne(root, a, { designer = false, live = designer } = {}) {
       if (!item) return `no to-do ${a.id}`;
       if (a.kind === "drop") { writeJson(p.todo, todo.filter(x => x !== item)); return ""; }
       // Start takes the to-do off the list, as the /queue panel does: the bell line carries it to the PM
-      if (a.kind === "start") { writeJson(p.todo, todo.filter(x => x !== item)); bell(p, { kind: "start", text: sortedText(item, askOpen(p, item) ? `Its question ${item.sortAsk} is still open: the answer says whether there is anything to build.` : ""), id: item.id, ...ring(p, item) }); return ""; }
+      // only the designer starts one whose question they haven't answered, or that isn't sorted (T906): sent back to To do
+      // while it was, it has no hold left to say so
+      if (a.kind === "start" && !designer && (item.sortAsk || (item.passage && !item.sort))) return `${item.id} ${item.sortAsk ? `waits for the designer's answer to ${item.sortAsk}` : "isn't sorted yet (does it change the rule, or only its words?)"}: only they can start it, on the board`;
+      if (a.kind === "start") { writeJson(p.todo, todo.filter(x => x !== item)); bell(p, { kind: "start", text: sortedText(item, askOpen(p, item) ? `Its question ${askOf(item)} is still open: the answer says whether there is anything to build.` : ""), id: item.id, ...ring(p, item) }); return ""; }
       if (a.before && !list(p.next).some(x => x.id === a.before)) return `no Queued line ${a.before}`;
       return queueTodo(p, item, { before: a.before, category: a.category }); // never `decide`: only next queue checks one
     }
@@ -1402,7 +1424,7 @@ function applyOne(root, a, { designer = false, live = designer } = {}) {
       const edited = withImages({ ...item, text }, im.images);
       // other words, or other images while its question is open: what was asked isn't this card any more, so the answer
       // leaves it alone and it is sorted again when it is queued. A label already settled stands for the same words
-      if (text !== item.text || item.sortAsk) { delete edited.sort; delete edited.sortAsk; }
+      if (text !== item.text || askOf(item)) { delete edited.sort; delete edited.sortAsk; delete edited.sortBeside; }
       writeJson(p.todo, todo.map(x => (x === item ? edited : x)));
       bell(p, { kind: "edit", id: item.id, text, list: "todo", ...ring(p, edited) });
       return "";
@@ -1425,6 +1447,14 @@ function applyOne(root, a, { designer = false, live = designer } = {}) {
       // be nudged too (it rings again); nothing running is touched.
       const next = list(p.next), item = next.find(x => x.id === a.id);
       if (!item) return `no Queued line ${a.id}`;
+      // a card held for the designer goes by their own press only (T906); that press stands for the answer, so the
+      // card isn't held for it again (T929); a question still open stays beside it (askOf)
+      const no = designer ? "" : designerHold(p, item);
+      if (no) return no;
+      if (designer && item.sortAsk) {
+        if (askOpen(p, item)) item.sortBeside = item.sortAsk;
+        delete item.sortAsk;
+      }
       writeJson(p.next, [unhold(item), ...next.filter(x => x !== item)]);
       bell(p, { kind: "nudge", id: item.id, text: item.text });
       return "";

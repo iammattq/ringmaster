@@ -32,7 +32,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { CONFIG, PROJECT } from "./paths.mjs";
 import { isMain } from "./queue-lib.mjs";
-import { GUARD_PATHS, matches, parseTouches } from "./tiers.mjs";
+import { GUARD_PATHS, matches, ownWords, parseTouches } from "./tiers.mjs";
 
 /** The files of checks that can refuse work: the guard files, heavy, and the push check (core/pre-push.mjs with its
  *  core/private-check.mjs). The project config's `checkFiles` replaces the list. */
@@ -52,7 +52,7 @@ export function checkTouches(text, files = checkFiles()) {
 
 /** A brief's `Done =` section: its line and what follows, up to the next field (Steps, Stop if:, Settled:, …). */
 export function doneSection(text) {
-  const lines = String(text ?? "").split("\n");
+  const lines = ownWords(text).split("\n");
   const i = lines.findIndex(l => /^(\*\*)?Done =/.test(l));
   if (i < 0) return "";
   const out = [lines[i]];
@@ -77,7 +77,7 @@ export const NOT_NEEDED_LINE = "Dry run: not needed: <why: the change to the che
 
 /** The brief's "Dry run: not needed: <why>" line, above its Settled:: { why } ("" for a bare one), or null. */
 export function notNeeded(text) {
-  const top = String(text ?? "").split(/^(?:\*\*)?Settled:/m)[0];
+  const top = ownWords(text).split(/^(?:\*\*)?Settled:/m)[0];
   const m = /^(?:\*\*)?Dry run:(?:\*\*)?[ \t]*not needed\b[ \t:.,;—–-]*(.*)$/im.exec(top);
   // the placeholder copied as is ("<why: …>") is no why
   const why = m ? m[1].replace(/[*`]/g, "").trim() : "";
@@ -116,7 +116,7 @@ export const NO_TYPECHECK = "Typecheck: none in this repo (no typecheck script i
 /** An S brief's `Done =`: from its marker to the next field (Touches:, Stop if:, …), on the same line or a later one: a
  *  paragraph brief keeps its fields on one line. "" when it has none. */
 export function smallDone(text) {
-  const t = String(text ?? "");
+  const t = ownWords(text);
   const m = /(^|\s)(\*\*)?Done =/m.exec(t);
   if (!m) return "";
   const rest = t.slice(m.index + m[1].length);

@@ -183,14 +183,14 @@ describe("4: the idle alarm rings only beside a card that can start", () => {
 
   it("quiet beside cards held by the harness room, an overlap, the designer's answer and a release, and says why in one line", () => {
     taken("T20", ...four);
-    brief("T23", "bin/x"); brief("T24", "core/next.mjs");
+    brief("T20", "core/next.mjs, board/src/c.tsx"); brief("T23", "bin/x"); brief("T24", "board/src/c.tsx");
     write(data("next.json"), [queued("T21", { tier: "H", ...hold("its file is busy", ["T20"]) }), queued("T23", { tier: "H", ...hold("the line is full", ["T30"]) }), queued("T24", { tier: "V", ...hold("after T20's change", ["T20"]) }),
       queued("T25", hold("waits for the designer on D-T25a")), queued("T26", hold("waits for v1.2.0"))]);
     expect(ring()).toBe("");
     const said = line().split("\n").filter(l => l.startsWith("idle: "));
     expect(said).toHaveLength(1);
     expect(said[0]).toMatch(/^idle: eng1, eng2; every waiting card is held by a real limit: /);
-    for (const w of ["T21", "T23", "four harness cards", "T24", "same core/next.mjs as T20"]) expect(said[0]).toContain(w);
+    for (const w of ["T21", "T23", "four harness cards", "T24", "same board/src/c.tsx as T20"]) expect(said[0]).toContain(w);
     expect(line()).not.toContain("idle: ");
     expect(guard({})).not.toContain("idle while");
   });
@@ -254,7 +254,8 @@ describe("4: the idle alarm rings only beside a card that can start", () => {
     }
   });
   it("two cards naming one folder, or two patterns, share no file: it rings", () => {
-    for (const [theirs, mine] of [["core/", "core/"], ["core/**", "core/**"], ["core/*.mjs", "core/*.ts"]]) {
+    // two harness patterns do hold a card: its take is refused for them (T934)
+    for (const [theirs, mine] of [["core/", "core/"], ["core/**", "core/**"], ["board/src/*.ts", "board/src/*.css"]]) {
       taken("T20"); brief("T20", theirs); brief("T24", mine);
       write(data("next.json"), [queued("T24", { tier: "V", ...hold(`step 2 of 5, ${mine}`) })]);
       expect(ring()).toContain("idle over 20 min");

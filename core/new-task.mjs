@@ -37,7 +37,7 @@ import { readJson } from "./queue-lib.mjs";
 import { BRIEF_CAP, briefSettled, formatEntry } from "./ledger.mjs";
 import { NO_TYPECHECK, dryallProblem, hasTypecheck, portProblem, stepsProblem } from "./brief-checks.mjs";
 import { passageIn } from "./knowledge-docs.mjs";
-import { isHarness, parseTouches } from "./tiers.mjs";
+import { isHarness, ownWords, parseTouches } from "./tiers.mjs";
 import { readWatch, signalNames } from "./metrics-events.mjs";
 
 needProject();
@@ -51,7 +51,7 @@ if (fs.existsSync(out)) { console.error(`${out} exists already`); process.exit(1
 // the card's own line, queued or taken: a taken one keeps only its text, which has a rule it was made from in it
 const queued0 = readJson(NEXT, []), card = [...readJson(TAKEN, []), ...(Array.isArray(queued0) ? queued0 : [])].find(t => t?.id === id);
 /** A brief's Touches; the template's own placeholder names example paths: no Touches yet. */
-const touchesIn = (text) => (/^(?:\*\*)?Touches:(?:\*\*)?\s*</m.test(text) ? [] : parseTouches(text));
+const touchesIn = (text) => (/^(?:\*\*)?Touches:(?:\*\*)?\s*</m.test(ownWords(text)) ? [] : parseTouches(text));
 /** The body given with --body, cut above its own `Settled:` and checked for what `ringmaster team` needs; null without. */
 function givenBody() {
   if (bodyFrom === undefined) return null;
@@ -65,10 +65,10 @@ function givenBody() {
   if (missing.length) { console.error(`new-task: the body is missing ${missing.join(" ")}: ringmaster team would refuse it. Nothing written.`); process.exit(1); }
   if (!touchesIn(text).length) {
     if (card && (card.tier ? card.tier === "H" : card.category === "harness" || card.hold?.auto?.why === "H")) {
-      console.error(`new-task: ${id} is a harness card, and its body's Touches: line ${/^(\*\*)?Touches:/m.test(text) ? "names no path" : "is missing"}: name the files or folders it will change (Touches: core/next.mjs, test/), or the harness line can't tell it from another card. Nothing written.`);
+      console.error(`new-task: ${id} is a harness card, and its body's Touches: line ${/^(\*\*)?Touches:/m.test(ownWords(text)) ? "names no path" : "is missing"}: name the files or folders it will change (Touches: core/next.mjs, test/), or the harness line can't tell it from another card. Nothing written.`);
       process.exit(1);
     }
-    if (/^(\*\*)?Touches:/m.test(text)) console.error(`warning: ${id}'s Touches: line names no path, so no overlap with a running card is seen: name the files or folders it will change (Touches: board/src/x.ts, test/)`);
+    if (/^(\*\*)?Touches:/m.test(ownWords(text))) console.error(`warning: ${id}'s Touches: line names no path, so no overlap with a running card is seen: name the files or folders it will change (Touches: board/src/x.ts, test/)`);
   }
   return /^# /.test(text) ? text : `# ${id}: ${title}\n\n${text}`;
 }

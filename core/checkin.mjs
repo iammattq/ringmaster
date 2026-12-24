@@ -56,7 +56,7 @@ import { ANSWERS, BOARD, CONFIG, DATA, INBOX, NEXT, PROJECT, projectPaths, QUEUE
 import { branchCodes } from "./board/origins.mjs";
 import { NOBODY_MIN, cardCode, leadingCodes, progressFor } from "./board/progress.mjs";
 import { addRun, isMain, pastBand, readJson, writeJson } from "./queue-lib.mjs";
-import { READY_RUNG, blockerDone, briefOf, finishedCodes, firstOverlap, harnessRoom, holdKey, isCapacityHold, outsideReason, overlapAlarms, ownFiles, parseTouches, pmHold, runningBranches, runningCards } from "./tiers.mjs";
+import { READY_RUNG, blockerDone, briefOf, finishedCodes, firstOverlap, harnessRoom, holdKey, isCapacityHold, onHarnessLine, outsideReason, overlapAlarms, ownFiles, parseTouches, pmHold, runningBranches, runningCards } from "./tiers.mjs";
 import { flowWatch } from "./flow-watch.mjs";
 import { dirtyCount } from "./pool.mjs";
 import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks, publicResult } from "./publish.mjs";
@@ -100,7 +100,7 @@ export function limitOf(facts = {}) {
   return item => {
     const hold = pmHold(item) ?? item.hold;
     if (outsideReason(hold?.reason)) return cut(hold.reason, 80);
-    if (item.tier === "H") {
+    if (onHarnessLine(item)) {
       const done = [...new Set([...(hold?.after ?? []), ...taken.map(t => t.id)])].filter(c => c && blockerDone(c, facts));
       const full = harnessRoom(item, { stackedOn: [...(hold?.stacked ?? []), ...done], taken, inbox });
       if (full && !/no Touches line/.test(full.why)) return full.reason;
@@ -219,9 +219,9 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   const taken = readJson(TAKEN, []);
   const finished = finishedCodes(taken);
   const held = canStart({ list: Array.isArray(list) ? list : [], taken, finished, inbox: boxes, branchOf: who => heads[who]?.branch || "" });
-  // not an H card the harness line has no room for (T887): its take would be refused; it rings once there is room
+  // not a card on the harness line (onHarnessLine) while it has no room for it (T887): its take would be refused; it rings once there is room
   const card = (id) => list.find(x => x.id === id);
-  for (const id of Object.keys(held)) if (card(id).tier === "H" && harnessRoom(card(id))) delete held[id];
+  for (const id of Object.keys(held)) if (onHarnessLine(card(id)) && harnessRoom(card(id))) delete held[id];
   const holdKeys = Object.fromEntries((Array.isArray(list) ? list : []).filter(x => x.id && pmHold(x)?.after?.length).map(x => [x.id, holdKey(pmHold(x))]));
   const age = (now - Date.parse(board.updated)) / 60000;
   // the PM's own alarms (watch.json `pm`, T571: the passed-PR ones, off the designer's board) ring like the rest

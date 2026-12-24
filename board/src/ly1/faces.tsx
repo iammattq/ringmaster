@@ -10,7 +10,7 @@ import type { BoardQuestion, BoardState, Category, Live, Person, Run, Study, Tod
 import { askOf } from '../../../core/board/asks.mjs';
 import { statusLine } from '../../../core/board/status-line.mjs';
 import { ended, LIMIT, limitHit, UNKNOWN } from '../../../core/board/holder.mjs';
-import { choicesOf, imagesOf, isCut, isSample, ItemIdea, type Item, type Slot } from '../items';
+import { choicesOf, imagesOf, isCut, isSample, ItemIdea, RunVerify, type Item, type Slot } from '../items';
 import { ownClick, PendingLine, useStackPress } from './stackPress';
 import { letterOf, recOf } from '../options';
 import { ShapeContext } from './shape/context';
@@ -405,12 +405,14 @@ export function ItemFace({ it, slot = it.id, alone = true }: { it: Item; /** its
               {c.rec && <span className="fy-more-rec">Recommended</span>}
             </button></li>)}
           </ol>}
+          {it.kind === 'run' && <RunVerify r={it.r} className="fy-more-verify" />}
           {plain.length > 0 && <div className="fy-more-picks" role="group" aria-label={lettered.length ? 'Or' : 'Answers'}>
             {plain.map(c => <button key={c.label} type="button" className="fy-more-pick" data-pick={c.label} data-rec={c.rec || undefined} onClick={pick(choices.indexOf(c))}>{c.label}</button>)}
           </div>}
         </>}
         {from && <p className="fy-more-idea" data-origin-line>{from}</p>}
       </div> : <div className="fy-more">
+        {it.kind === 'run' && <RunVerify r={it.r} className="fy-more-verify" />}
         {options.length ? (
           <ol className="fy-more-opts">
             {options.map((option, i) => <li key={i} className="fy-more-opt">

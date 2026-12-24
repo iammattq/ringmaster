@@ -45,6 +45,7 @@ import { finalCodes, leadingCodes } from "./board/progress.mjs";
 import { taskIds } from "./stats.mjs";
 import { append } from "./metrics-events.mjs";
 import { givenAt } from "./doorbell-check.mjs";
+import { designerHold } from "./board/actions.mjs"; // (it imports this file too: only used inside functions)
 import { isMain, localIso, readJson, writeJson } from "./queue-lib.mjs";
 import { codesOf, readHeld } from "./suite.mjs";
 import { answerWarning } from "./knowledge-docs.mjs";
@@ -307,6 +308,15 @@ function clear(id, { typed, expected, featureArg, landed = false, other = false,
     };
   });
   say(kind === "decide" || noted ? `${id} recorded in ${rel(LEDGER)} and cleared` : `${id} cleared`);
+  // T906: a sorted card's question (`sorts`) cleared while its card, which the designer's own answer lets go (board/actions.mjs
+  // answeredSort), still waits: the words weren't their press, or were on the board and weren't carried out (T929)
+  if (typeof item.sorts === "string") {
+    const p = projectPaths(PROJECT), waiting = (f) => [].concat(readJson(f, null) ?? []).find(x => x?.id === item.sorts && x.sortAsk === id);
+    const queued = waiting(p.next), parked = waiting(p.todo);
+    const why = boardWords ? `the answer on the board (“${boardWords}”) wasn't carried out` : `the designer didn't answer ${id} themselves`;
+    if (queued && designerHold(p, queued)) say(`${queued.id} stays held: ${why}. Their own Start it next on the board lets it go`);
+    else if (parked) say(`${parked.id} still waits in To do: ${why}. Their own Start on the board lets it go`);
+  }
   // T865: a decide that carries a Knowledge rule's new wording, cleared on an answer that doesn't approve it
   if (item.rule) {
     let warning;

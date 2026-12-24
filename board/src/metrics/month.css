@@ -6,9 +6,15 @@
   .month-day, .compact {font-size:12px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
   .month-day {scroll-margin-top:var(--strip-top); margin-bottom:0}
   .month-strip {position:sticky; top:var(--strip-top); z-index:10; height:0}
-  .date span {color:var(--quiet)}
+  .date>span {color:var(--quiet)}
   .date,.heading {display:flex; align-items:center; gap:8px}
   .date {justify-content:space-between; flex-wrap:wrap; margin-bottom:10px}
+  /* T938: the arrows add nothing to the row's height, and the day keeps one width so they stay put from day to day */
+  .day-step {display:flex; align-items:center; gap:2px; margin:-7px 0 -7px -8px; touch-action:manipulation}
+  .day-step b {min-width:7em; text-align:center}
+  .day-step button {position:relative}
+  .day-step svg {width:16px; height:16px}
+  @media(pointer:coarse){.day-step button::after {content:""; position:absolute; inset:-8px}}
   .tiles {display:grid; gap:12px; grid-template-columns:repeat(4,minmax(0,1fr))}
   .tile {border:1px solid var(--line); border-radius:12px}
   article {padding:18px; color:var(--quiet); font-size:12px; height:100%; background:var(--color-surface-card)}

@@ -1,7 +1,7 @@
 // A prototype's card in its idea's chat (T872, T853 card 11): what it is, the way to its page, and the only place its
 // verdict is given. Proceed, Park and Drop go in one press; Refine opens its box first, since it needs words, and words
-// already in that box go with a Proceed as its notes. A Park or Drop then asks why, in a line, on the card. Once given,
-// the card shows the verdict with Change, until the PM has started on it (T867: `locked`, its reason in place of Change).
+// already in that box go with a Proceed as its notes. A look's own option, pressed in its dialog, opens that box with its
+// words (T933). A Park or Drop then asks why, in a line, on the card. Once given, the card shows the verdict with Change, until the PM has started on it (T867: `locked`, its reason in place of Change).
 // It is the last thing in the thread, so a chat that lands on its newest shows it. On the phone the four share one row.
 //
 // What a study is called and where it stands is here too (a study's idea, its rows and its chat's foot).
@@ -13,7 +13,7 @@ import { VERDICTS } from '../../../../core/board/idea-extras.mjs';
 import { studyState } from '../faces';
 import { useDraft } from '../../update';
 import { fits, ImageField } from '../TodoDialog';
-import { prototypeThere } from './arriving';
+import { carryIn, prototypeThere, type Carried } from './arriving';
 import { useShapeContext } from './context';
 import { bringTo } from './Highlights';
 
@@ -97,13 +97,23 @@ export function PrototypeCard({ idea, prototype: p, project }: { idea: Idea; pro
   const given = p.look ? undefined : p.verdict;
   // For you's look leads here: a few frames, since the chat lands and the phone's strip pages as the idea opens
   const card = useRef<HTMLDivElement>(null);
-  useEffect(() => prototypeThere(idea.id, () => {
+  // a look's own option, pressed in its dialog (T933): the box opens with its words. The focus stays off the box for them,
+  // and goes to it for Needs work, which brings none
+  const [brought, setBrought] = useState(false);
+  const carry = useRef((_: Carried) => {});
+  carry.current = c => { setWords(carryIn(words, c)); setBrought(!!c.words); setRefining(true); };
+  useEffect(() => prototypeThere(idea.id, carried => {
+    if (carried) carry.current(carried);
     let frames = 12;
     const go = () => {
       const el = card.current, pane = el?.closest<HTMLElement>('[data-pane=chat]');
       if (!el || !pane) return;
       bringTo(el, pane);
-      if (frames-- > 0) requestAnimationFrame(go); else el.focus({ preventScroll: true });
+      if (frames-- > 0) requestAnimationFrame(go); else {
+        // Needs work is for typing: its box, which the closing dialog took the focus from, or which was open already
+        const box = carried?.words === '' ? el.querySelector<HTMLElement>('[data-refine] textarea') : null;
+        (box ?? el).focus({ preventScroll: true });
+      }
     };
     requestAnimationFrame(go);
   }), [idea.id]);
@@ -141,7 +151,7 @@ export function PrototypeCard({ idea, prototype: p, project }: { idea: Idea; pro
         actions={p.look ? HOWS.map(how => (
           <Button key={how} size="sm" variant={how === 'proceed' ? 'primary' : 'outline'} data-verdict={how}
             disabled={sending || (uploading && (how === 'proceed' || how === 'refine')) || (how === 'proceed' && !fits(text))} aria-expanded={how === 'refine' ? refining : undefined}
-            onClick={() => { if (how === 'refine') setRefining(v => !v); else void give(how); }}>{VERDICTS[how]}</Button>
+            onClick={() => { if (how === 'refine') { setBrought(false); setRefining(v => !v); } else void give(how); }}>{VERDICTS[how]}</Button>
         )) : given && !given.locked ? (
           <Button size="sm" variant="outline" disabled={sending} onClick={() => void tell(() => (given.reviewed ? m.changeReview(idea.id, given.reviewed.key) : m.changeVerdict(idea.id)))} data-verdict-change>Change</Button>
         ) : undefined}>
@@ -163,7 +173,7 @@ export function PrototypeCard({ idea, prototype: p, project }: { idea: Idea; pro
           )}
           {boxOpen && (
             <div className="proto-refine" data-refine data-paste-focused>
-              <TextArea id={`refine-${idea.id}`} label="What to change" rows={2} autoFocus value={words} onChange={e => setWords(e.target.value)}
+              <TextArea id={`refine-${idea.id}`} label="What to change" rows={2} autoFocus={!brought} value={words} onChange={e => setWords(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (canRefine) void give('refine'); } }}
                 error={fits(words) ? undefined : `This is ${words.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
               <ImageField images={images} onImages={setImages} onBusy={setUploading} holds="A verdict" />

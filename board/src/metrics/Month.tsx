@@ -223,7 +223,7 @@ export function MonthView({ data, initial, landed }: { data: MonthReply; initial
       <p data-readout aria-live="polite" className="sr-only">
         {parts.map(p => <span key={p.key} data-part={p.key}>{p.text} </span>)}
       </p>
-      <MonthTiles data={data} day={day} landed={landed} parts={parts} projects={projects}
+      <MonthTiles data={data} sel={sel} onPick={setSel} landed={landed} parts={parts} projects={projects}
         projectColor={projectColor} colorOf={colorOf} />
       <div ref={box} tabIndex={0} role="group" aria-label="The month's charts: the arrow keys move the selected day" onKeyDown={key}
         className="space-y-xl rounded-md outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]">

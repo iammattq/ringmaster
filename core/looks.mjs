@@ -16,7 +16,8 @@
 //   ringmaster looks add '<json>' --capture <path>   the same, with the capture as its screenshot (T65): verifiedAt is
 //        always the branch's head, so the look needs only id, what, branch and target besides. With no target, the
 //        capture's `-before.png` beside it is the target when it exists (T142: x.png or x-after.png → x-before.png)
-//   ringmaster looks add --file <path> [flags]   the same, its JSON read from a file (T905: quotes in the words cost tries)
+//   ringmaster looks add --file <path> [flags]   the same, its JSON read from a file (T905: quotes in the words cost tries): a
+//        regular file or the shell's own <(…), at most 1 MB (T928)
 //   A target is a file (in the project, or absolute) or a URL: anything else, prose included, is refused
 //   The target is an image file (png, jpg or webp), the before of the same frame (T176, D-beforeAfter): the same frame
 //        taken on main (or the reference the work copies) at the same size, theme, state and scroll. A look with no
@@ -188,6 +189,53 @@ export function capturesBehind(root, files, head = "HEAD", base = "main") {
   const frames = commit ? files.filter(f => fs.statSync(f).mtimeMs < commit.at) : [];
   return frames.length ? { frames, sha: commit.sha, subject: commit.subject, touched: commit.touched } : null;
 }
+/** The most `--file` reads (T928). */
+const FILE_MAX = 1024 * 1024;
+/** The text of `file` for `--file` (T928): a regular file, not a link to one, or the pipe the shell opens for `<(…)`, which
+ *  arrives as /dev/fd/<n> (or /proc/self/fd/<n>), already open here as <n>. Nothing else is read: a named pipe would wait
+ *  for a writer, a device might never end. Throws what is wrong with it. */
+function readItemFile(file) {
+  const n = Number(/^\/(?:dev|proc\/self)\/fd\/(\d+)$/.exec(file)?.[1] ?? 0), shells = n > 2; // 0 to 2 are the command's own
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants, odd = new Error(`${file} isn't a regular file`);
+  let fd;
+  try { fd = shells ? n : fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK); }
+  catch (e) { throw e.code === "ELOOP" || e.code === "ENXIO" ? odd : new Error(`can't read ${file}: ${e.code === "ENOENT" ? "no such file" : e.code}`); }
+  try {
+    const is = fs.fstatSync(fd);
+    if (!(shells ? is.isFIFO() : is.isFile())) throw odd;
+    const all = Buffer.alloc(FILE_MAX + 1);
+    let size = 0, got;
+    while (size < all.length && (got = fs.readSync(fd, all, size, all.length - size, null))) size += got;
+    if (size > FILE_MAX) throw new Error(`${file} is over 1 MB, too big for an item`);
+    return all.toString("utf8", 0, size);
+  } catch (e) { throw e.code ? new Error(`can't read ${file}: ${e.code}`) : e; }
+  finally { if (!shells) fs.closeSync(fd); }
+}
+const SCALAR = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y, ESCAPE = /\\(?:["\\/bfnrt]|u[\da-fA-F]{4})/y;
+/** Where `text`, which JSON.parse refused, stops being JSON: "line 3, column 8" (T928). JSON.parse's own message quotes the
+ *  text, and then names no place. */
+function jsonBreak(text) {
+  const open = []; // the closing brackets still to come
+  let i = 0, next = "value"; // what may stand here: a "value", a "key", or what comes "after" a value
+  const take = re => { re.lastIndex = i; if (!re.test(text)) return false; i = re.lastIndex; return true; };
+  const space = () => { while (i < text.length && " \t\n\r".includes(text[i])) i++; };
+  const string = () => {
+    if (text[i] !== '"') return false;
+    for (i++; text[i] !== '"';) { if (!(text[i] >= " ")) return false; if (text[i] !== "\\") i++; else if (!take(ESCAPE)) return false; }
+    return !!++i;
+  };
+  for (let first = false; ; ) { // first: just inside an opening bracket, which may close at once
+    space();
+    const c = text[i], close = c !== undefined && c === open.at(-1);
+    if (close && (first || next === "after")) { open.pop(); i++; next = "after"; first = false; }
+    else if (next === "after") { if (c !== "," || !open.length) break; i++; next = open.at(-1) === "}" ? "key" : "value"; }
+    else if (next === "key") { first = false; if (!string()) break; space(); if (text[i] !== ":") break; i++; next = "value"; }
+    else if (c === "{" || c === "[") { open.push(c === "{" ? "}" : "]"); i++; next = c === "{" ? "key" : "value"; first = true; }
+    else { first = false; if (!(c === '"' ? string() : take(SCALAR))) break; next = "after"; }
+  }
+  const lines = text.slice(0, i).split("\n");
+  return `line ${lines.length}, column ${lines.at(-1).length + 1}`;
+}
 /** `--file <path>` (T905): the file's JSON text put in `args` at `at`, where the same JSON stands when it's typed on the line,
  *  so what follows is one path for both. Returns what is wrong with it, or "". */
 export function jsonFromFile(args, at) {
@@ -197,8 +245,8 @@ export function jsonFromFile(args, at) {
   if (!file || file.startsWith("--")) return "--file needs the path of a file with the item's JSON";
   if (args[at] !== undefined) return "give the item's JSON on the line or with --file, not both";
   let text;
-  try { text = fs.readFileSync(file, "utf8"); } catch (e) { return `can't read ${file}: ${e.code === "ENOENT" ? "no such file" : e.message}`; }
-  try { JSON.parse(text); } catch (e) { return `${file} isn't valid JSON: ${e.message}`; }
+  try { text = readItemFile(file); } catch (e) { return e.message; }
+  try { JSON.parse(text); } catch { return `${file} isn't valid JSON: it breaks at ${jsonBreak(text)}`; }
   args[at] = text;
   return "";
 }

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { SurfaceCard, Tag } from '@levain/ui-react';
-import { Activity, Layers, Coins, GitMerge, type LucideIcon } from 'lucide-react';
+import { Button, SurfaceCard, Tag } from '@levain/ui-react';
+import { Activity, ChevronLeft, ChevronRight, Layers, Coins, GitMerge, type LucideIcon } from 'lucide-react';
 import type { LandedReply, MonthDay, MonthReply } from '../../../core/types';
 import { familiesIn, hours, medianWords, money, pricedCost, tickDay, tok, type ReadoutPart } from './month-data';
 import { minutes, rounds } from './landed-data';
@@ -54,8 +54,8 @@ function Tile({ icon: Icon, label, value, unit, median, format, gap, children }:
   </SurfaceCard>;
 }
 
-export function MonthTiles({ data, day: d, landed, parts, projects, projectColor, colorOf }: {
-  data: MonthReply; day: MonthDay; landed?: LandedReply | 'failed' | null; parts: ReadoutPart[];
+export function MonthTiles({ data, sel, onPick, landed, parts, projects, projectColor, colorOf }: {
+  data: MonthReply; sel: number; onPick: (i: number) => void; landed?: LandedReply | 'failed' | null; parts: ReadoutPart[];
   projects: string[]; projectColor: (i: number) => string; colorOf: (family: string) => string
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -77,6 +77,7 @@ export function MonthTiles({ data, day: d, landed, parts, projects, projectColor
   }, []);
 
   const { days, cardsSince } = data;
+  const d = days[sel]!;
   const count = (day: MonthDay) => cardsSince && day.day >= cardsSince && day.cards
     ? Object.values(day.cards).reduce((a, b) => a + b, 0) : null;
   const total = count(d);
@@ -93,7 +94,14 @@ export function MonthTiles({ data, day: d, landed, parts, projects, projectColor
 
   return <>
     <div className="month-day" ref={panel}>
-      <div className="date"><b>{info.day}</b> <span>Daily medians · {range}</span></div>
+      <div className="date">
+        <div className="day-step">
+          <Button size="sm" variant="ghost" iconOnly Icon={ChevronLeft} aria-label="Previous day" disabled={sel === 0} onClick={() => onPick(sel - 1)} />
+          <b>{info.day}</b>
+          <Button size="sm" variant="ghost" iconOnly Icon={ChevronRight} aria-label="Next day" disabled={sel === days.length - 1} onClick={() => onPick(sel + 1)} />
+        </div>
+        <span>Daily medians · {range}</span>
+      </div>
       <div className="model-chart">
         <div className="caption"><b>Tokens by model</b><span>{models.length ? 'Smallest bands shown at least 3 px wide' : info.none ?? info.tokens}</span></div>
         {!!models.length && <Mix items={models} />}
