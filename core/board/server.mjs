@@ -4,7 +4,8 @@
 //   GET  /api/state?project=<name>    the board (BoardState)
 //   WS   /api/live?project=<name>     first this page's key (T566), then a fresh state whenever a data file changes, the
 //                                     pulse every few seconds
-//   POST /api/action?project=<name>   a BoardAction; replies ActionReply. A task with a model needs x-board-key: a live key
+//   POST /api/action?project=<name>   a BoardAction; replies ActionReply. A task with a model needs x-board-key: a live key.
+//                                     x-board-press: <id> (T908) is applied once, however often it is sent
 //   GET  /api/card-chat?project=&id=  a card's chat (T451): CardChatReply; while a reply streams, the live socket gets
 //                                     { type: "card-chat-delta", id, text } with its text so far
 //   GET  /api/knowledge?project=&slug=   a saved concept (T508), <knowledge dir>/<slug>.md as plain text; or a release's
@@ -44,6 +45,8 @@
 //                                     from the laptop itself only (localhost Host and Origin, no proxy headers), else 403
 //   GET  /…                           the page, built into <harness copy>/board/dist by `ringmaster sync`; a missing
 //                                     /assets/ file is a 404, never the page (a reload's asset check, board/src/update.ts)
+// The journal (T908): a job that holds the thread over 250 ms, the event loop over 1 s late, and each socket's close, one
+// line each (`board: slow job: …`, `board: event loop …`, `board: socket closed: …`), 20 a minute of each at most.
 // The port is the machine config's `port` (default 4777); RINGMASTER_BOARD_PORT (0: any free port), RINGMASTER_BOARD_DIST and
 // RINGMASTER_BOARD_PULSE_MS override, and RINGMASTER_BOARD_KEY_GRACE_MS (T885) how long a closed page's key still stamps an answer.
 // `--read-only` writes nothing at all (no action, no card numbers, no folders: the switch-over's step 2, the board beside
@@ -66,7 +69,7 @@ import path from "node:path";
 import { FEEDBACK, HARNESS, MACHINE, PROJECT, lookAt, projectPaths, stateFor } from "../paths.mjs";
 import { recentSteps } from "./worker.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
-import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, apply, imageFile, imageKind, isPlainText, isText, saveImage, saveText, tooBig, videoKind } from "./actions.mjs";
+import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, applyOnce, imageFile, imageKind, isPlainText, isText, pressedBefore, saveImage, saveText, tooBig, videoKind } from "./actions.mjs";
 import { pulse } from "./pulse.mjs";
 import { check as notifyCheck, checkRepeats, silence, silenceUntil, workItems } from "./notify.mjs";
 import { desktopOn, desktopSender } from "./desktop.mjs";
@@ -76,7 +79,7 @@ import { projects, readState } from "./state.mjs";
 import { countFeedback, hasFeedback, listFeedback, quoteOf, syncHeld } from "./feedback.mjs";
 import { openProjectStudy, previewsDir, previewUrl, published } from "../previews.mjs";
 import { accept } from "./ws.mjs";
-import { clientOf, harmless, journalText, MOST_BYTES, rateLimitBy } from "./client-error.mjs";
+import { clientOf, harmless, journalText, MOST_BYTES, rateLimit, rateLimitBy } from "./client-error.mjs";
 import { countHandover, incident, sourceData } from "../metrics-events.mjs";
 import { readUsage, servedUsage, usageDir } from "./usage.mjs";
 import { claudeCacheFile, collector, usageDaysDir } from "./usage-collect.mjs";
@@ -178,6 +181,50 @@ const PLACEHOLDER = `<!doctype html><meta charset="utf-8"><title>Ringmaster</tit
  *  quarter of the time, so answers still get through. */
 export const pushWait = (since, took) => Math.max(100, Math.min(3 * took, 2000) - since);
 
+/** T908: a job that holds the one thread longer than this is named in the journal, and so is the event loop running this
+ *  late, whatever held it; at most JOURNAL_RATE lines a minute of each sort. */
+const SLOW_JOB_MS = 250, LATE_LOOP_MS = 1000, LOOP_TICK_MS = 250, JOURNAL_RATE = { most: 20, perMs: 60_000 };
+
+/**
+ * The board's stalls, for the journal (T908). `say(sort, text)` writes a line, within JOURNAL_RATE for its sort; the next
+ * one written says how many were left out. `job(name, project, fn)` runs `fn` and says so when it was slow; a job inside
+ * another is a part of its line. A name is the code's own or checked, never a page's words. `stop()` ends the loop's watch.
+ */
+function stalls() {
+  const sorts = new Map();
+  const say = (sort, text) => {
+    if (!sorts.has(sort)) sorts.set(sort, { ok: rateLimit(JOURNAL_RATE), left: 0 });
+    const s = sorts.get(sort);
+    if (!s.ok()) { s.left++; return; }
+    console.error(`board: ${text}${s.left ? ` (${s.left} more like it not written)` : ""}`);
+    s.left = 0;
+  };
+  let parts = null, busy = 0;
+  const job = (name, project, fn) => {
+    const outer = parts, mine = parts = [], t = performance.now();
+    try { return fn(); } finally {
+      parts = outer;
+      const ms = performance.now() - t;
+      if (outer) { if (ms > SLOW_JOB_MS / 5) outer.push(`${name} ${Math.round(ms)}`); }
+      else {
+        busy += ms;
+        if (ms > SLOW_JOB_MS) {
+          const of = typeof project === "function" ? project() : project;
+          say("job", `slow job: ${name}${of ? `, project ${of}` : ""}, ${Math.round(ms)} ms${mine.length ? ` (${mine.slice(0, 6).join(", ")})` : ""}`);
+        }
+      }
+    }
+  };
+  let last = performance.now();
+  const watch = setInterval(() => {
+    const now = performance.now(), late = now - last - LOOP_TICK_MS;
+    if (late > LATE_LOOP_MS) say("loop", `event loop ${Math.round(late)} ms late, ${Math.round(Math.min(busy, late))} ms of it in the board's timed jobs`);
+    last = now; busy = 0;
+  }, LOOP_TICK_MS);
+  watch.unref();
+  return { say, job, stop: () => clearInterval(watch) };
+}
+
 /** How long a page's key still counts for an action once its socket has gone (T885). */
 const KEY_GRACE_MS = Number(process.env.RINGMASTER_BOARD_KEY_GRACE_MS || 15_000);
 
@@ -207,11 +254,13 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     if (readOnly || !hasFeedback(root)) return;
     try { syncHeld(projectPaths(root)); } catch (e) { console.error("board: held reports not listed:", e.message); }
   };
-  const read = root => {
+  const { say, job, stop: stopStalls } = stalls();
+  const nameOf = root => projectPaths(root).name;
+  const read = root => job("state", () => nameOf(root), () => {
     recover(root); // before readState settles the project's answers
     holdItems(root);
     return { ...readState(root, { readOnly }), ...(hasFeedback(root) ? { feedback: countFeedback() } : {}), version: VERSION };
-  };
+  });
   let updating = false, inFlight = 0, taken = 0; // taken: every write this server took, for the hand-over
   const pick = (url) => { const name = url.searchParams.get("project"), list = all(); return name ? list.find(p => p.name === name) : list[0]; };
   const clients = new Map(); // root -> Set<socket>
@@ -226,13 +275,13 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   const watchers = new Map(); // root -> { close() }
   let actual = port;
 
-  const push = (root) => {
+  const push = (root) => job("push", () => nameOf(root), () => {
     const set = clients.get(root);
     if (!set?.size) return;
     let msg;
     try { msg = JSON.stringify({ type: "state", state: read(root) }); } catch (e) { console.error("board: state failed:", e); return; }
     for (const c of set) c.send(msg);
-  };
+  });
   /** A card's streamed reply so far (<state>/asker/stream/<ID>.json) to the project's open pages: { type:
    *  "card-chat-delta", id, text }. Nothing when the file is gone (the reply was saved: its state push follows). */
   const delta = (root, p, f) => {
@@ -279,7 +328,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       if (beating || !clients.get(root)?.size) return;
       beating = true;
       try {
-        const msg = JSON.stringify({ type: "pulse", live: await pulse(p) });
+        const msg = JSON.stringify({ type: "pulse", live: await job("pulse", p.name, () => pulse(p)) });
         for (const c of clients.get(root) ?? []) c.send(msg);
       } catch {} finally { beating = false; }
     }, pulseMs);
@@ -323,12 +372,16 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   // a request the handler can't make sense of (a malformed %-escape, say) is a 400, never a crash: any page open in
   // the browser can send one to localhost
   const server = http.createServer((req, res) => {
-    try { handle(req, res); }
+    // named by its path when it is one of the API's (T908): a file's name is not for the journal
+    const at = String(req.url ?? "").split("?")[0], named = /^\/api\/[a-z-]{1,30}$/.test(at) ? at : at.startsWith("/api/") ? "/api" : "the page";
+    try { job(`${req.method} ${named}`, () => asked(req), () => handle(req, res)); }
     catch (e) {
       if (!res.headersSent) { res.writeHead(400, { "content-type": "text/plain" }); res.end("bad request"); }
       else res.destroy();
     }
   });
+  /** The served project a request names, for the journal: its registered name, "" when it names none. */
+  const asked = (req) => { try { const n = new URL(req.url ?? "/", "http://localhost").searchParams.get("project"); return n && all().some(p => p.name === n) ? n : ""; } catch { return ""; } };
   function handle(req, res) {
     if (!hostOk(req)) { res.writeHead(421); res.end("wrong host"); return; }
     const url = new URL(req.url ?? "/", `http://localhost:${actual}`);
@@ -458,8 +511,10 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         });
         req.on("end", () => {
           if (over) return;
-          const body = Buffer.concat(parts);
-          const r = text ? saveText(proj.root, body, type === "text/markdown" ? "md" : "txt") : saveImage(proj.root, body, recording);
+          const r = job(`upload ${what}`, proj.name, () => {
+            const body = Buffer.concat(parts);
+            return text ? saveText(proj.root, body, type === "text/markdown" ? "md" : "txt") : saveImage(proj.root, body, recording);
+          });
           json(res, r.error ? 400 : 200, r.error ? { ok: false, error: r.error } : { ok: true, image: r.image });
         });
         return;
@@ -488,17 +543,25 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         res.on("close", () => inFlight--);
         let body = "";
         req.on("data", (d) => { body += d; if (body.length > 1e6) req.destroy(); });
-        req.on("end", () => {
+        // whatever an action holds, taking it never ends the server: what is thrown here nothing else would catch
+        req.on("end", () => { try { take(); } catch (e) { if (!res.headersSent) json(res, 400, { ok: false, error: `bad action: ${e.message}` }); else res.destroy(); } });
+        const take = () => {
           let a, error;
           try { a = JSON.parse(body); } catch (e) { error = `bad action: ${e.message}`; }
-          const live = ofPage(req, proj.root), designer = ofPage(req, proj.root, a?.kind === "answer" || a?.kind === "answers");
-          // T885: the page's link dropped, or this server is new, and the page asks to be told: nothing is done, and it
-          // sends the action again with the key its next socket brings. Anything else is taken as it is, unstamped
-          if (!live && req.headers["x-board-key-wait"]) return json(res, 409, { ok: false, error: "the page's key is out of date" });
-          if (!error) try { error = apply(proj.root, a, { designer, live }); } catch (e) { error = `bad action: ${e.message}`; }
-          const state = read(proj.root);
-          json(res, error ? 400 : 200, error ? { ok: false, error, state } : { ok: true, state });
-        });
+          // its kind, never its words, for the journal (T908)
+          job(typeof a?.kind === "string" && /^[a-z-]{1,30}$/.test(a.kind) ? `action ${a.kind}` : "action", proj.name, () => {
+            const live = ofPage(req, proj.root), designer = ofPage(req, proj.root, a?.kind === "answer" || a?.kind === "answers");
+            // T885: the page's link dropped, or this server is new, and the page asks to be told: nothing is done, and it
+            // sends the action again with the key its next socket brings. Anything else is taken as it is, unstamped
+            // T908: a press sent again (its ID was seen) was already taken, so it is answered as it was then, whatever its key
+            const id = String(req.headers["x-board-press"] ?? ""), before = error ? null : pressedBefore(proj.root, id, a);
+            if (before === null && !live && req.headers["x-board-key-wait"]) return json(res, 409, { ok: false, error: "the page's key is out of date" });
+            if (!error) error = before ?? applyOnce(proj.root, a, { designer, live }, id);
+            // a board that can't be read now changes nothing about how the press went: the page keeps its own
+            let state; try { state = read(proj.root); } catch (e) { console.error("board: state failed:", e.message); }
+            json(res, error ? 400 : 200, error ? { ok: false, error, state } : { ok: true, state });
+          });
+        };
         return;
       }
       return json(res, 404, { ok: false, error: "no such endpoint" });
@@ -567,7 +630,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   }
 
   server.on("upgrade", (req, socket) => {
-    try { upgrade(req, socket); } catch { socket.destroy(); }
+    try { job("connect", () => asked(req), () => upgrade(req, socket)); } catch { socket.destroy(); }
   });
   function upgrade(req, socket) {
     const url = new URL(req.url ?? "/", `http://localhost:${actual}`);
@@ -579,7 +642,10 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     pages.set(c, { project: proj.name, v: url.searchParams.get("v") });
     const key = crypto.randomBytes(24).toString("base64url");
     keys.set(key, proj.root);
-    c.onClose(() => { clients.get(proj.root)?.delete(c); pages.delete(c); keys.delete(key); gone.set(key, proj.root); setTimeout(() => gone.delete(key), KEY_GRACE_MS).unref(); });
+    c.onClose(({ why, age, unsent }) => {
+      clients.get(proj.root)?.delete(c); pages.delete(c); keys.delete(key); gone.set(key, proj.root); setTimeout(() => gone.delete(key), KEY_GRACE_MS).unref();
+      say("socket", `socket closed: ${why}, project ${proj.name}, open ${age < 10_000 ? (age / 1000).toFixed(1) : Math.round(age / 1000)} s, ${unsent} bytes unsent`);
+    });
     watch(proj.root);
     try { c.send(JSON.stringify({ type: "key", key })); } catch {}
     try { c.send(JSON.stringify({ type: "state", state: read(proj.root) })); } catch {}
@@ -610,14 +676,15 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     // blocked items again, hourly, until they clear or are silenced (T187)
     checkRepeats(list, out, Date.now(), items);
   };
-  const notifier = channels.length ? setInterval(() => { try { announce(); } catch (e) { console.error("board: notify failed:", e); } }, notifyMs) : null;
+  const notifier = channels.length ? setInterval(() => { try { job("notifications", "", announce); } catch (e) { console.error("board: notify failed:", e); } }, notifyMs) : null;
 
   // A legacy job can still be inside its 30-minute grace period at startup.
-  const recoverAll = () => { for (const { root } of all()) recover(root); };
+  const recoverAll = () => job("asker recovery", "", () => { for (const { root } of all()) recover(root); });
   let recovery;
   const close = () => new Promise(r => {
     clearInterval(recovery);
     clearInterval(notifier);
+    stopStalls();
     usage?.stop();
     for (const set of clients.values()) for (const c of set) c.close();
     for (const w of watchers.values()) w.close();

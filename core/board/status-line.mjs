@@ -4,6 +4,7 @@
 //
 //   landing   approved and in the landing queue: "Approved · landing" (the holder names the wait)
 //   held      the card's hold (next.json `hold`) or its member parked:  "Waiting: <reason> · 12 min"
+//             held by a team rule (T914, ruleHold):                    "Waits for a place: 4 Ringmaster cards run at once · 12 min"
 //   building  its member's last progress line (progression's facts):   "eng3 · step 2: the card face · 4 min ago"
 //             past STALE_MIN with no word:                              "eng3 · no word for 40 min · step 2: …"
 //             nothing reported yet:                                     "eng3 · started · 6 min ago" ("sent back" after a send-back)
@@ -46,12 +47,47 @@ export function clause(text) {
   return rest.split(/;\s|,\s|\s\(|\s—\s|\.\s/)[0].trim();
 }
 
+const NUMBERS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+const LIST = String.raw`(?:, and |, | and )`, CARD = String.raw`[A-Z]{1,4}\d+[a-z]?`;
+/** A file or folder: it has a slash or an extension. "file", "fix" and "lines" are none. */
+const PATH = String.raw`(?:[\w@.*-]+(?:/[\w@.*-]*)+|[\w@-]+(?:\.[\w-]+)+)`;
+/** The PM's own words for a hold on the same files: "same core/a.mjs as T907", alone or with one of the two endings known
+ *  to say only when it starts. Any other ending may say the card needs the other's work, so that is no match. */
+const SAME = new RegExp(`^same (${PATH}(?:${LIST}${PATH})*) as (${CARD}(?:${LIST}${CARD})*)(; stack on its branch|, in the landing queue)?$`);
+
+/**
+ * The team rule that holds a queued card (T914), or null for any other hold: { what, why, text, on? }, `text` the two
+ * together, `on` the cards it waits for. Two rules: only so many harness cards are built at once ("Waits for a place: 4
+ * Ringmaster cards run at once", which is for no one card), and two cards that change the same files don't run together
+ * ("Waits for T907: both change core/tool-guard.mjs"). Read from the hold's own words: the harness's (core/tiers.mjs
+ * harnessBlock, refreshHolds) by their `auto`, the PM's by their exact shape (SAME) where every card in `after` is
+ * one they name.
+ */
+export function ruleHold(hold) {
+  const rule = (what, why, on) => ({ what, why, text: `${what}: ${why}`, ...(on ? { on } : {}) });
+  const reason = String(hold?.reason ?? "");
+  if (hold?.auto) {
+    const { after, why } = hold.auto;
+    if (why !== "H" && why !== "touches") return null;
+    const words = reason.replace(`after ${after}, `, ""), full = /^(\w+) harness cards? being built$/.exec(words);
+    if (full) return rule("Waits for a place", `${NUMBERS.includes(full[1]) ? NUMBERS.indexOf(full[1]) : full[1]} Ringmaster cards run at once`);
+    if (words.startsWith("same ")) return rule(`Waits for ${after}`, `both change ${words.slice(5)}`, [after]);
+    if (words.includes("no Touches line")) return rule(`Waits for ${after}`, `${words.startsWith(after) ? after : "this card"} doesn't say which files it changes`, [after]);
+    return null;
+  }
+  const said = SAME.exec(reason), on = hold?.after ?? [];
+  if (!said || !on.length || !on.every(id => said[2].split(new RegExp(LIST)).includes(id))) return null;
+  return rule(`Waits for ${on.join(", ")}`, `${on.length > 1 ? "all" : "both"} change ${said[1]}${said[3] ?? ""}`, on);
+}
+
 /**
  * The status line of the card `card.code` (its member `card.who` and `card.held`, a parked member's reason, when the
  * caller knows them), from the board's state (`progress`: stages, facts and started cards; `next`: the queue, for
  * holds), at `now` (ms). Returns { kind, phase, text, lead, age?, at? } (phase: "started" or "finished"; text: the whole
- * line, `lead` then " · " and `age` when it ends with one; at: the time the age counts from) or null when the card
+ * line, `lead` then " · " and `age` when it ends with one; at: the time the age counts from; flag: the words a team rule's
+ * hold starts with, in the hold's colour) or null when the card
  * has no line (queued, briefed with no one on it, merged).
+ * @returns {{ kind: string, phase: string, text: string, lead: string, age?: string, at?: string, flag?: string } | null}
  */
 export function statusLine(card, state, now = Date.now()) {
   const code = card?.code;
@@ -77,7 +113,8 @@ export function statusLine(card, state, now = Date.now()) {
   const hold = (state?.next ?? []).find(t => t.id === code)?.hold;
   if (hold || card.held) {
     const reason = hold ? hold.reason || (hold.after?.length ? `after ${hold.after.join(", ")}` : "held") : card.held;
-    const at = hold?.at;
+    const at = hold?.at, rule = ruleHold(hold);
+    if (rule) return { ...out("held", "started", rule.text, since(at, false), at), flag: rule.what };
     return out("held", "started", `Waiting: ${reason}`, since(at, false), at);
   }
   if (!s) return null;

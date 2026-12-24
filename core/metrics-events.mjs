@@ -157,6 +157,7 @@ export const REFUSAL_RULES = {
   "ask-background": "a background sub-agent on an /ask turn",
   "feedback-read": "the PM or a member reaching into the feedback intake, other projects' reports in their own words (T817)",
   "agent-not-read-only": "the PM starting a sub-agent that edits",
+  "reviewer-skill": "a reviewer starting a skill other than the built-in code-review, or with a flag (T915)",
   "agents-max": "the PM over its running sub-agents",
   "ask-in-terminal": "the PM's AskUserQuestion",
   "idle-notice": "the PM asking for idle notices",

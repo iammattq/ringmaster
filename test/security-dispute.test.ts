@@ -105,6 +105,131 @@ describe("a disputed finding in the change's own code", () => {
   });
 });
 
+/** Files answers in decided.md: [id, answer, the decide that replaced it]. */
+const ledger = (...rows: [string, string, string?][]) => fs.writeFileSync(data("decided.md"), `# Decided\n\n## T1 safety review\n${rows.map(([id, said, by]) => `- ${id} · 2026-12-23 · Fix it? (T1) — ${said} [rec: Dismiss the finding · own]${by ? ` (superseded by ${by})` : ""}`).join("\n")}\n`);
+
+/** The board's record of answers given on its page, `designer` false for one that wasn't. */
+const pressed = (rows: [string, string][], designer = true) => fs.writeFileSync(data("bell.jsonl"), rows.map(([id, text]) => JSON.stringify({ kind: "answer", id, text, ...(designer ? { designer } : {}) }) + "\n").join(""));
+
+// T921: T912's dispute was answered in words, asked again under another id, and dismissed there
+describe("a dispute question that another one replaced", () => {
+  const WORDS = "Didn't we fix this?? This is really broken";
+  const DISMISS = "Dismiss it, and make a card so a point already ruled on stops coming back";
+  let first: string;
+  beforeEach(() => {
+    const r = reviewed(finding(1, "`core/permission.mjs:10`"), "disputed", "--rec", "dismiss", "The reviewers disagree.");
+    expect(r.status, r.stderr).toBe(0);
+    first = questions()[0].id;
+    put("decisions.json", { decide: [], look: [] });
+  });
+
+  it("merges on the newest one's Dismiss, through any number of them", () => {
+    ledger([first, WORDS, "D-T1security2"], ["D-T1security2", DISMISS]);
+    pressed([["D-T1security2", DISMISS]]);
+    expect(() => checkIn("t1-card")).not.toThrow();
+    ledger([first, WORDS, "D-T1security2"], ["D-T1security2", WORDS, "D-T1security3"], ["D-T1security3", "dismiss the finding"]);
+    pressed([["D-T1security3", "dismiss the finding"]]);
+    expect(() => checkIn("t1-card")).not.toThrow();
+  });
+
+  it("waits for a fix when the newest one asks for it, whatever the first said", () => {
+    for (const said of ["Require a fix", "Don't dismiss it", "Dismissing it is wrong"]) {
+      ledger([first, "Dismiss the finding", "D-T1security2"], ["D-T1security2", said]);
+      pressed([["D-T1security2", said]]);
+      expect(() => checkIn("t1-card"), said).toThrow("must dismiss the finding on D-T1security2");
+    }
+  });
+
+  it("waits while the newest one has no answer, on the board or gone from it", () => {
+    ledger([first, "Dismiss the finding", "D-T1security2"]);
+    expect(() => checkIn("t1-card")).toThrow("must dismiss the finding on D-T1security2");
+    put("decisions.json", { decide: [{ id: "D-T1security2", title: "Fix it? (T1)", q: "Which?", options: ["Dismiss it", "Require a fix"] }], look: [] });
+    expect(() => checkIn("t1-card")).toThrow("must dismiss the finding on D-T1security2");
+  });
+
+  it("waits on one still open on the board, though the first was dismissed, until the designer dismisses it there", () => {
+    ledger([first, "Dismiss the finding"]);
+    put("decisions.json", { decide: [{ id: "D-T1security2", title: "Fix it? (T1)", q: "Which?", options: ["Dismiss it", "Require a fix"], supersedes: first }], look: [] });
+    expect(() => checkIn("t1-card")).toThrow("must dismiss the finding on D-T1security2");
+    put("decisions-answers.json", { "D-T1security2": "Dismiss it" });
+    expect(() => checkIn("t1-card")).toThrow("must dismiss the finding on D-T1security2");
+    pressed([["D-T1security2", "Dismiss it"]]);
+    expect(() => checkIn("t1-card")).not.toThrow();
+    // asked again beside it: the newest one holds the merge
+    const q = json("decisions.json");
+    put("decisions.json", { ...q, decide: [...q.decide, { ...q.decide[0], id: "D-T1security3" }] });
+    expect(() => checkIn("t1-card")).toThrow("must dismiss the finding on D-T1security3");
+  });
+
+  it("waits when the Dismiss filed on it isn't the designer's own", () => {
+    ledger([first, WORDS, "D-T1security2"], ["D-T1security2", DISMISS]);
+    expect(() => checkIn("t1-card")).toThrow("must dismiss the finding on D-T1security2");
+    pressed([["D-T1security2", DISMISS]], false);
+    expect(() => checkIn("t1-card")).toThrow("must dismiss the finding on D-T1security2");
+    // an older press on the same id, whichever way it went
+    for (const old of ["Require a fix", "Dismiss the reminder"]) {
+      pressed([["D-T1security2", old]]);
+      expect(() => checkIn("t1-card"), old).toThrow("must dismiss the finding on D-T1security2");
+    }
+    // the same words, on two lines with an image, are the designer's
+    ledger([first, WORDS, "D-T1security2"], ["D-T1security2", "Dismiss it, thanks · Images: /tmp/a.png"]);
+    pressed([["D-T1security2", "Dismiss it,\nthanks\nImages: /tmp/a.png"]]);
+    expect(() => checkIn("t1-card")).not.toThrow();
+  });
+
+  it("refuses a loop of them", () => {
+    pressed([["D-T1security2", DISMISS], [first, "Dismiss the finding"]]);
+    ledger([first, "Dismiss the finding", "D-T1security2"], ["D-T1security2", DISMISS, first]);
+    expect(() => checkIn("t1-card")).toThrow("must dismiss the finding");
+    ledger([first, "Dismiss the finding", first]);
+    expect(() => checkIn("t1-card")).toThrow("must dismiss the finding");
+    ledger();
+    const open = { title: "Fix it? (T1)", q: "Which?", options: ["Dismiss it", "Require a fix"] };
+    put("decisions.json", { decide: [{ ...open, id: first, supersedes: "D-T1security2" }, { ...open, id: "D-T1security2", supersedes: first }], look: [] });
+    put("decisions-answers.json", { [first]: "Dismiss the finding", "D-T1security2": DISMISS });
+    expect(() => checkIn("t1-card")).toThrow("must dismiss the finding");
+  });
+
+  it("still needs the button itself on the question the verdict asked", () => {
+    ledger([first, DISMISS]);
+    expect(() => checkIn("t1-card")).toThrow(`must dismiss the finding on ${first}`);
+    ledger([first, "Dismiss the finding"]);
+    expect(() => checkIn("t1-card")).not.toThrow();
+  });
+});
+
+// T921: T907's rounds question was answered in words and asked again as D-T907rounds4b
+describe("a rounds question that another one replaced", () => {
+  const again = (said: string, designer = true) => {
+    fs.writeFileSync(data("security-reviews.jsonl"), [1, 2, 3].map(n => JSON.stringify({ id: "T1", ids: ["T1"], branch: "t1-card", head: head(), findings: 1, new: 1, costUsd: 1, digest: String(n) })).join("\n") + "\n");
+    fs.writeFileSync(dir + "/out.json", JSON.stringify({ is_error: false, total_cost_usd: 1, duration_ms: 1, result: "No findings." }));
+    ledger(["D-T1rounds3", "What's going on here?", "D-T1rounds3b"], ["D-T1rounds3b", said]);
+    pressed([["D-T1rounds3b", said]], designer);
+    return run("security-review", "T1");
+  };
+
+  it("runs again on the newest one's One more round", () => {
+    const r = again("One more round");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("0 findings");
+    expect(questions()).toEqual([]);
+  });
+
+  it("asks the designer when the One more round filed on it isn't their own", () => {
+    const r = again("One more round", false);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('needs the designer\'s "One more round" on D-T1rounds3, now on the board');
+    expect(questions().map((q: any) => q.id)).toEqual(["D-T1rounds3"]);
+  });
+
+  it("runs no more on its Stop", () => {
+    const r = again("Stop");
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('the designer answered "Stop" on D-T1rounds3b');
+    expect(questions()).toEqual([]);
+  });
+});
+
 describe("a disputed finding outside the change", () => {
   const outside = (at = "`core/next.mjs:20–25, 30`") => {
     const r = reviewed(finding(1, at), "disputed", "Real, but it is main's code.");

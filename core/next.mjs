@@ -60,7 +60,9 @@
 //                                the card (asker.mjs answerCard; the board's settle pass writes it)
 //   ringmaster next sweep [--dry]            one-off (T114): mark finished every taken card a board done line names in its
 //                                final parenthetical and no merge on main does, as progression used to infer; a card a
-//                                member still carries is skipped and said. --dry lists and writes nothing
+//                                member still carries is skipped and said. --dry lists and writes nothing.
+//                                Both also list an unfinished card a landed card's request names, "maybe finished by
+//                                T803" (T784), for the PM to close; it never closes one
 //
 // Every run first brings the automatic holds up to date (T104, core/tiers.mjs refreshHolds): a queued card whose brief's
 // Touches overlap a running branch's diff or brief is held after it ("after T87, same board/src/ly1/Board.tsx"), and the
@@ -73,7 +75,7 @@
 // metrics-events.mjs holdOn): the designer (its reason names a decide or look), a release (a version), or other work;
 // the take ends it. Ask to main leaves the designer's and the release's spans out of a card's wait.
 import { realpathSync } from "node:fs";
-import { BOARD, DATA, LEDGER, NEXT, PROJECT, STATE, TAKEN, needProject, projectPaths } from "./paths.mjs";
+import { ANSWERS, BOARD, DATA, LEDGER, NEXT, PROJECT, QUEUE, STATE, TAKEN, needProject, projectPaths } from "./paths.mjs";
 import { addCategory, categoryNamed, namesOf, readCategories } from "./categories.mjs";
 import { numberAll } from "./board/ids.mjs";
 import { QueueBusy, readJson, updateJson, withQueueLock, writeJson } from "./queue-lib.mjs";
@@ -84,7 +86,7 @@ import { H_MAX, TIERS, blockerWords, briefOf, cardNow, harnessRoom, holdFacts, m
 import { append, holdOn } from "./metrics-events.mjs";
 import { finishTaken } from "./done.mjs";
 import { dropMergedNotes } from "./card-note.mjs";
-import { cardCode, finalCodes, progression } from "./board/progress.mjs";
+import { cardCode, finalCodes, maybeFinished, progressFor, progression } from "./board/progress.mjs";
 import { logPm } from "./pm-log.mjs";
 import { closeAsks } from "./pool.mjs";
 import { branchCodes } from "./board/origins.mjs";
@@ -247,7 +249,7 @@ if (!cmd) {
     if (ideaAt < 0) return "";
     const i = (readState(PROJECT, { readOnly: true }).ideas ?? []).find(x => x.id === ideaGiven && x.from !== "todo");
     // set aside by the designer; a loose study nobody has answered is listed as parked too, and isn't
-    const aside = i?.dropped ? "dropped" : i?.prototype?.verdict?.how === "park" || (i?.state === "parked" && i.from !== "study") ? "parked" : "";
+    const aside = i?.dropped || i?.prototype?.verdict?.how === "drop" ? "dropped" : i?.prototype?.verdict?.how === "park" || (i?.state === "parked" && i.from !== "study") ? "parked" : "";
     if (aside) return `the designer ${aside} ${ideaGiven}: no card goes on it until they ${ideaGiven.startsWith("study:") ? "start a New brainstorm from its card" : "pick it up"}`;
     return i ? "" : `${ideaGiven || "--idea"} isn't an idea on this board (--idea Q12, or --idea study:<name>)`;
   };
@@ -534,5 +536,14 @@ function sweep(dry) {
     marks.push(t.id);
   }
   if (!dry && marks.length) locked(() => finishTaken(marks, "sweep"));
-  console.log([...said, dry ? `${marks.length} to finish, ${skipped} skipped (dry run: nothing written)` : `${marks.length} finished, ${skipped} skipped`].join("\n"));
+  // only a card the board has at Queued with nobody on it: one in review, with the designer or landing isn't left over
+  const list = readJson(NEXT, []), { stages } = progressFor(projectPaths(PROJECT), {
+    held: [].concat(readJson(STATE + "/held-merges.json", []) ?? []), landing: readJson(STATE + "/landing.json", null), work: board, git: {},
+    queue: readJson(QUEUE, {}), answers: readJson(ANSWERS, {}), next: list, taken, registry: readJson(STATE + "/sessions.json", {}).members ?? [],
+  });
+  const busy = (id) => !["queued", "briefed"].includes(stages[id]?.stage ?? "queued") || !!stages[id]?.who || list.some(x => x.id === id);
+  const maybe = maybeFinished({ taken, done, merges: mainMerges(), busy, brief: briefOf });
+  said.push(...maybe.map(({ card, by }) => `maybe finished by ${by}: ${card.id} (${card.text}): if it is, ringmaster next close ${/\s/.test(card.id) ? JSON.stringify(card.id) : card.id} "finished by ${by}"`));
+  const more = maybe.length ? `, ${maybe.length} maybe finished` : "";
+  console.log([...said, dry ? `${marks.length} to finish, ${skipped} skipped${more} (dry run: nothing written)` : `${marks.length} finished, ${skipped} skipped${more}`].join("\n"));
 }

@@ -13,6 +13,8 @@ export const containmentPaths = [
   "core/feedback.mjs", "core/feedback-sort.mjs", "core/board/feedback.mjs", "playbook/SORTER.md",
   // Review and merge refusals. The queue calls merge --check to enforce them.
   "core/tiers.mjs", "core/review-gate.mjs", "core/reviewed.mjs", "core/security-review.mjs",
+  // the steps Codex's safety read follows, and the reviewer's tools and limits (T915)
+  "playbook/skills/security-auditor.md", "playbook/reviewer.md",
   "core/containment-paths.mjs", "core/merge.mjs", "core/merge-heads.mjs", "core/stack.mjs",
   "core/pr.mjs", "core/version-gate.mjs", "core/rule-guard.mjs",
   "core/knowledge-docs.mjs", "core/pm-commit.sh",

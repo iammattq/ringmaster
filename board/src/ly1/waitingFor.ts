@@ -2,6 +2,7 @@
 // --after T87,T108`, or an automatic hold's one card, T104), each with its state now, all read from the board's state:
 //   queued / held   it's on the queue (next.json), held or not
 //   progress        started: taken or carried by a member, not yet done (`who`: the member)
+//   waiting         taken over 30 min ago and nobody on it (T784): not started
 //   review          its member reported done, or a decide or look names it (Review, For you)
 //   checks          its PR is open at its head, its checks running or done (Checks, T494)
 //   merged          a merge on main names it, or it's off every live list: a code the hold accepted (core/tiers.mjs
@@ -9,7 +10,7 @@
 //                   closed). Never a done line: a code reused in an old one isn't this card finishing (T131)
 import type { BoardState } from '../../../core/types';
 
-export type WaitState = 'queued' | 'held' | 'progress' | 'review' | 'checks' | 'merged';
+export type WaitState = 'queued' | 'held' | 'waiting' | 'progress' | 'review' | 'checks' | 'merged';
 export type Waiting = { id: string; state: WaitState; who?: string };
 
 
@@ -25,6 +26,7 @@ export function waitingFor(after: string[], state: From): Waiting[] {
     if (queued) return { id, state: queued.hold ? 'held' : 'queued' };
     const s = stages[id];
     if (!s || s.stage === 'merged' || !(started.has(id) || carried.has(id))) return { id, state: 'merged' };
+    if (s.nobody) return { id, state: 'waiting' };
     const who = s.who ? { who: s.who } : {};
     return { id, state: s.stage === 'landing' || s.stage === 'review' || s.stage === 'you' ? 'review' : s.stage === 'checks' ? 'checks' : 'progress', ...who };
   });
@@ -32,7 +34,7 @@ export function waitingFor(after: string[], state: From): Waiting[] {
 
 /** A chip's words: "in progress · eng2", "merged". */
 export const waitWord = (w: Waiting) =>
-  ({ queued: 'queued', held: 'held', progress: 'in progress', review: 'in review', checks: 'in checks', merged: 'merged' })[w.state] + (w.who && w.state === 'progress' ? ' · ' + w.who : '');
+  ({ queued: 'queued', held: 'held', waiting: 'not started', progress: 'in progress', review: 'in review', checks: 'in checks', merged: 'merged' })[w.state] + (w.who && w.state === 'progress' ? ' · ' + w.who : '');
 
 /** Every one merged: the hold has nothing left to wait for, and the PM should lift it. */
 export const allMerged = (ws: Waiting[]) => ws.length > 0 && ws.every(w => w.state === 'merged');

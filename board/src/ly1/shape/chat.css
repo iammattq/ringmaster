@@ -42,6 +42,8 @@
 .rmb .chat-refused { margin: 0; color: var(--color-error); }
 .rmb .chat-refused:not(:empty) { padding-bottom: var(--spacing-2xs); }
 .rmb .chat-options { margin-block: var(--spacing-xs); }
+/* a model's pick on its way (T900): nothing is sent till it's in; seen only when that takes a while */
+.rmb .chat-options[inert] { opacity: 0.6; transition: opacity 150ms 300ms; }
 .rmb .chat-options:first-child { margin-top: 0; }
 .rmb .chat-options:last-child { margin-bottom: 0; }
 
@@ -85,6 +87,18 @@
 /* ---- the foot: the composer and its tools, or a read-only idea's bar ---- */
 .rmb .chat-foot { flex-shrink: 0; padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-3xs); }
 .rmb .chat-composer { display: flex; flex-direction: column; gap: var(--spacing-2xs); }
+/* under the reply box (T900): Add image, and the model at the row's end */
+.rmb .chat-under { display: flex; align-items: flex-end; gap: var(--spacing-xs); }
+.rmb .chat-under > [data-image-field] { flex: 1 1 0; min-width: 0; }
+.rmb .chat-under > :last-child { flex-shrink: 0; margin-left: auto; }
+.rmb [data-model-picker] { position: relative; }
+.rmb [data-model-picker] svg { margin-left: var(--spacing-3xs); }
+/* the send arrow at Add image's height (T900): ChatInput's own is 20px, with no size to ask for (a levain gap) */
+.rmb .chat-composer button[aria-label='Send'] { position: relative; width: 2rem; height: 2rem; }
+.rmb .chat-composer button[aria-label='Send'] svg { width: 1.125rem; height: 1.125rem; }
+.rmb .chat-models { width: 17rem; max-width: calc(100vw - 2rem); }
+.rmb .chat-model { display: flex; flex-direction: column; padding-block: var(--spacing-3xs); white-space: normal; }
+.rmb .chat-model > .type-caption { color: var(--color-text-muted); }
 /* a Parked idea's bar over its composer (T858) */
 .rmb .chat-parked { display: flex; flex-direction: column; gap: var(--spacing-xs); }
 /* a study's actions (StudyBar): they wrap, none hidden off the edge */
@@ -125,6 +139,11 @@
   .rmb .chat-tools button::after, .rmb .chat-head button::after, .rmb .chat-rest button::after { position: absolute; inset: -6px 0; content: ''; }
   .rmb .chat-open::after { position: absolute; inset: -16px -12px; content: ''; }
   .rmb .chat-job { min-height: 2.75rem; }
+  .rmb [data-model-picker]::after { position: absolute; inset: -6px 0; content: ''; }
+  /* (levain's filled Button clips what's outside it, the reach too: its hover and press layers keep its corners instead) */
+  .rmb .chat-composer button[aria-label='Send'] { overflow: visible; }
+  .rmb .chat-composer button[aria-label='Send'] > span { border-radius: inherit; }
+  .rmb .chat-composer button[aria-label='Send']::after { position: absolute; inset: -6px; content: ''; }
 }
 
 /* ---- the Park dialog ---- */

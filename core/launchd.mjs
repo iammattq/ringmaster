@@ -62,7 +62,8 @@ export function plist(name, { home = os.homedir(), tools = "", env = process.env
     EnvironmentVariables: { PATH },
     RunAtLoad: true,
     // started again whenever it stops, after a second (launchd's default is 10 s: a sync's handover would leave the
-    // board down that long; systemd's RestartSec=1)
+    // board down that long). It counts from the last start, so a board that ran longer comes back at once; systemd's
+    // RestartSec=100ms counts from the stop (T908)
     KeepAlive: true,
     ThrottleInterval: 1,
   });

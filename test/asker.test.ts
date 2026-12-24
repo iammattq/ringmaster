@@ -186,7 +186,7 @@ describe("asking the PM (step 4)", () => {
 
 describe("the claude call", () => {
   it("is headless, read-only and resumable: settings, system prompt, model, tools, session", () => {
-    expect(claudeArgs({ session: "u1", model: "sonnet", prompt: "why?" })).toEqual(["-p", "--session-id", "u1", "--model", "sonnet", "--settings", SETTINGS, "--append-system-prompt-file", PROMPT_FILE, "--tools", "Read,Grep,Glob", "--strict-mcp-config", "--output-format", "json", "--", "why?"]);
+    expect(claudeArgs({ session: "u1", model: "sonnet", prompt: "why?" })).toEqual(["-p", "--session-id", "u1", "--model", "sonnet", "--settings", SETTINGS, "--append-system-prompt-file", PROMPT_FILE, "--tools", "Read,Grep,Glob", "--strict-mcp-config", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--", "why?"]);
     expect(claudeArgs({ resume: "u1", model: "opus", prompt: "and?" }).slice(0, 5)).toEqual(["-p", "--resume", "u1", "--model", "opus"]);
     expect(fs.existsSync(SETTINGS) && fs.existsSync(PROMPT_FILE)).toBe(true);
     const settings = read(SETTINGS);
@@ -194,9 +194,9 @@ describe("the claude call", () => {
     expect(settings.permissions.allow ?? []).not.toContain("Bash");
     expect(JSON.stringify(settings.hooks.PreToolUse)).toMatch(/tool-guard\.mjs/);
   });
-  it("runs the claude binary in the asker's own folder (not the project's, where the PM's sessions are), the project added, as the asker, never as the PM, and reads its JSON reply", async () => {
+  it("runs the claude binary in the asker's own folder (not the project's, where the PM's sessions are), the project added, as the asker, never as the PM, and reads its reply", async () => {
     const bin = path.join(dir, "claude"), log = path.join(dir, "args.json");
-    fs.writeFileSync(bin, `#!/usr/bin/env node\nrequire("fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), asker: process.env.RINGMASTER_ASKER, pm: process.env.RINGMASTER_PM ?? null, env: Object.keys(process.env), roots: process.env.RINGMASTER_ASKER_ROOTS }));\nconsole.log(JSON.stringify({ result: " Because. ", session_id: "u1", is_error: false }));\n`, { mode: 0o755 });
+    fs.writeFileSync(bin, `#!/usr/bin/env node\nrequire("fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), asker: process.env.RINGMASTER_ASKER, pm: process.env.RINGMASTER_PM ?? null, env: Object.keys(process.env), roots: process.env.RINGMASTER_ASKER_ROOTS }));\nconsole.log(JSON.stringify({ type: "result", result: " Because. ", session_id: "u1", is_error: false }));\n`, { mode: 0o755 });
     const previews = path.join(dir, "previews");
     const r = await callClaude(p, { session: "u1", model: "sonnet", prompt: "why?" }, { env: { ...process.env, RINGMASTER_PM: "1", GH_TOKEN: "gho_x", GITHUB_TOKEN: "x", AWS_SECRET_ACCESS_KEY: "x", ANTHROPIC_API_KEY: "sk" }, bin, previews, harness: "" });
     expect(r).toEqual({ ok: true, text: "Because.", session: "u1", error: "" });
@@ -212,7 +212,7 @@ describe("the claude call", () => {
     // a resumed thread knows where it is already
     await callClaude(p, { resume: "u1", model: "sonnet", prompt: "and?" }, { bin, previews, harness: "" });
     expect(read(log).args.at(-1)).toBe("and?");
-    fs.writeFileSync(bin, `#!/bin/sh\necho '{"result":"overloaded","is_error":true}'\n`, { mode: 0o755 });
+    fs.writeFileSync(bin, `#!/bin/sh\necho '{"type":"result","result":"overloaded","is_error":true}'\n`, { mode: 0o755 });
     expect(await callClaude(p, { session: "u2", model: "sonnet", prompt: "x" }, { bin })).toMatchObject({ ok: false, error: "overloaded" });
   });
   it("T442: Ringmaster's own code: the installed harness's real path is added (--add-dir and the guard's roots) and named on every turn", async () => {
@@ -234,7 +234,7 @@ describe("the claude call", () => {
     expect(harnessDir({ RINGMASTER_HARNESS: path.join(dir, "nowhere") })).toBe("");
     expect(askerDenies("Read", { file_path: path.join(real, "core", "permission.mjs") }, { env: askerEnv(p, { RINGMASTER_HARNESS: path.join(dir, "nowhere") }, "") })).not.toBeNull();
     const bin = path.join(dir, "claude"), log = path.join(dir, "args.json");
-    fs.writeFileSync(bin, `#!/usr/bin/env node\nrequire("fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), roots: process.env.RINGMASTER_ASKER_ROOTS }));\nconsole.log(JSON.stringify({ result: "ok", session_id: "u1", is_error: false }));\n`, { mode: 0o755 });
+    fs.writeFileSync(bin, `#!/usr/bin/env node\nrequire("fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), roots: process.env.RINGMASTER_ASKER_ROOTS }));\nconsole.log(JSON.stringify({ type: "result", result: "ok", session_id: "u1", is_error: false }));\n`, { mode: 0o755 });
     const previews = path.join(dir, "previews");
     await callClaude(p, { session: "u1", model: "sonnet", prompt: "why?" }, { env: { ...process.env, RINGMASTER_HARNESS: inst }, bin, previews });
     const seen = read(log);

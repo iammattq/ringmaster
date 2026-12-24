@@ -19,7 +19,7 @@ const head = classes(column, /<header data-column-head="" class="([^"]*)"/);
 const body = classes(column, /<div data-column-body="" class="([^"]*)"/);
 
 it("For you floats outside both view wipes on desktop and phone, with the PM notice inline", () => {
-  expect(shape).toMatch(/<\/ProjectWipe>\s*\{shown !== 'metrics' && stack\}\s*\{overlays\}/);
+  expect(shape).toMatch(/<\/ProjectWipe>\s*\{showsForYou\(shown\) && stack\}\s*\{overlays\}/);
   expect(board).toContain('variant="floating"');
   expect(board).toContain("stack={g('For you', stack)} hidden={hidden}");
   expect(shape).not.toContain("WorkReveal");

@@ -87,7 +87,7 @@ describe("an idea's prototype", () => {
 });
 
 describe("idea-verdict", () => {
-  it("Proceed: recorded once, the look leaves For you, the idea leaves Ideas, and the PM is rung for a plan with no next question", () => {
+  it("Proceed: recorded once, the look leaves For you, the idea stays in Ideas being built (T909), and the PM is rung for a plan with no next question", () => {
     start();
     expect(verdict("proceed", { text: "Keep it\nnarrow" })).toBe("");
     expect(looks()).toEqual(["L-alone"]);
@@ -95,7 +95,7 @@ describe("idea-verdict", () => {
     expect(entries()).toMatchObject([{ id: "L-T5", feature: "Rail", title: LOOK.title, answer: "Proceed: Keep it narrow" }]);
     expect(entries()[0]!.look).toBeUndefined();
     expect(answered()).toMatchObject([{ id: "L-T5", code: "T5", asked: LOOK.asked, merge: false, approved: true }]);
-    expect(idea("Q1")).toMatchObject({ state: "done", reason: "in Build and Deploy", prototype: { study: "rail", verdict: { how: "proceed" } } });
+    expect(idea("Q1")).toMatchObject({ state: "active", badge: "Building · 0 of 1 landed", prototype: { study: "rail", verdict: { how: "proceed" } } });
     expect(idea("Q1").prototype!.look).toBeUndefined();
     expect(have("next.json", []).map((t: { id: string }) => t.id)).toEqual(["T6"]); // its queued card stays
     expect(have("studies-outcomes.json", {}).rail.decided).toMatchObject({ how: "go" });
@@ -226,7 +226,7 @@ describe("idea-change", () => {
     const r = next("add", "Build the rail for real", "--category", "feature", "--idea", "Q1");
     expect(r.stderr).toBe("");
     const card = have("next.json", []).at(-1).id;
-    expect(idea("Q1")).toMatchObject({ state: "done", cards: expect.arrayContaining([card]) });
+    expect(idea("Q1")).toMatchObject({ state: "active", cards: expect.arrayContaining([card]) });
     const why = `The PM has started: ${card} is on it`;
     expect(idea("Q1").prototype!.verdict!.locked).toBe(why);
     expect(act({ kind: "idea-change", id: "Q1" })).toBe(why);
@@ -237,7 +237,7 @@ describe("idea-change", () => {
     expect(verdict("proceed", {}, "study:alone", "L-alone")).toBe("");
     expect(next("add", "Build it", "--category", "feature", "--idea", "study:alone").status).toBe(0);
     const card = have("next.json", []).at(-1).id;
-    expect(idea("study:alone")).toMatchObject({ state: "done", cards: [card] });
+    expect(idea("study:alone")).toMatchObject({ state: "active", badge: "Building · 0 of 1 landed", cards: [card] });
     expect(next("take", card).status).toBe(0);
     expect(idea("study:alone").cards).toEqual([card]);
     const no = next("add", "Build it", "--idea", "Q9");

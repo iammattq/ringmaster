@@ -61,7 +61,7 @@ describe("a member and the feedback intake (T877)", () => {
 
   it("sees a member's Read, Grep and Glob: they are in the members' matcher, with what was there", () => {
     const m = read(ROOT + "/core/settings/team-settings.json").hooks.PreToolUse.find((h: any) => JSON.stringify(h).includes("tool-guard.mjs")).matcher.split("|");
-    expect(m.sort()).toEqual(["Bash", "Edit", "Glob", "Grep", "Monitor", "MultiEdit", "NotebookEdit", "Read", "Write"]);
+    expect(m.sort()).toEqual(["Agent", "Bash", "Edit", "Glob", "Grep", "Monitor", "MultiEdit", "NotebookEdit", "Read", "SendMessage", "Skill", "Write"]);
   });
 });
 

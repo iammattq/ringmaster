@@ -95,10 +95,12 @@ export function CardLine({ lead, age, text, kind, phase }: { lead: ReactNode; ag
  * A card's one status line (T510, core/board/status-line.mjs): under its title, one line, its words cut with an
  * ellipsis and its age kept whole at the end; the whole line on hover (its title) and, on a touch screen, a long press
  * (which then doesn't open the card). Its age counts on with the clock, a minute at a time. Nothing when the card has none.
+ * A team rule's hold leads in the hold's blue (T914): it is no blocker.
  */
 export function StatusLine({ code, who, held, state }: { code?: string; who?: string; held?: string; state: Pick<BoardState, 'next' | 'progress'> }) {
   const line = useStatusLine({ code, who, held }, state);
-  return line ? <CardLine lead={line.lead} age={line.age} text={line.text} kind={line.kind} phase={line.phase} /> : null;
+  const lead = line?.flag ? <><span className="flag waiting">{line.flag}</span>{line.lead.slice(line.flag.length)}</> : line?.lead;
+  return line ? <CardLine lead={lead} age={line.age} text={line.text} kind={line.kind} phase={line.phase} /> : null;
 }
 
 /**
@@ -196,7 +198,7 @@ export const ticketNumber = (t: Todo) => {
 
 /** A Queued card, the kanban's face (T540, KanbanFace): the number, `chip` (the card's idea chip or "quick task") and the
  *  version on the top line (the category is the dialog's), the title, and one line: a held card's "Waiting:
- *  <reason>" (T510, from `state`), "Next up" on the first ready card (`first`), none on the rest. */
+ *  <reason>" (T510, from `state`) or its rule (T914), "Next up" on the first ready card (`first`), none on the rest. */
 export const TicketFace = ({ t, version, chip = null, first, state }: { t: Todo; version?: string; chip?: ReactNode; first?: boolean; state?: Pick<BoardState, 'next' | 'progress'> }) => {
   const pick = pickTag(t);
   const tag = pick ? (t.agent === 'agy' || t.agent === 'codex' ? <span data-card-agent={t.agent}> · {pick}</span> : <span data-card-pick=""> · {pick}</span>) : null;

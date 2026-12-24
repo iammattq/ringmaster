@@ -156,8 +156,8 @@ export function repoState(dir) {
 /** Where a reviewer's start state is kept, one file per sub-agent (agent_id). */
 const REVIEWER_STATE = () => path.join(STATE, "reviewer-state");
 /**
- * T596 (D-effqH): a reviewer sub-agent's start. Its first Bash call (the hook input names agent_type and agent_id; a
- * reviewer has no other tool that writes) records the repository it works in: HEAD, branch and git status. Before the
+ * T596 (D-effqH): a reviewer sub-agent's start. Its first Bash or Skill call (the hook input names agent_type and agent_id;
+ * a reviewer has no other tool that writes) records the repository it works in: HEAD, branch and git status. Before the
  * command runs, so nothing it does is in the record. Later calls keep the first record.
  */
 export function noteReviewerStart(input = {}, dir = REVIEWER_STATE()) {
@@ -172,7 +172,7 @@ export function noteReviewerStart(input = {}, dir = REVIEWER_STATE()) {
 }
 /**
  * T596: at a reviewer's SubagentStop, what changed in the repository since its start record: the branch, HEAD, and git
- * status lines new or gone; [] when nothing did; null with no record (a reviewer that ran no Bash wrote nothing). The
+ * status lines new or gone; [] when nothing did; null with no record (a reviewer that ran no Bash or skill wrote nothing). The
  * record is removed. A change may be someone else's (the PM's merge, a member's commit while a background reviewer
  * ran), so it is reported as a change while the reviewer ran, never as the reviewer's write.
  */
@@ -197,6 +197,52 @@ export function reviewerChanges(input = {}, dir = REVIEWER_STATE()) {
   if (moved.length) out.push(`branches moved: ${moved.slice(0, 8).join(", ")}${moved.length > 8 ? ` and ${moved.length - 8} more` : ""}`);
   return out.length ? { repo: was.repo, at: was.at, changes: out } : [];
 }
+/** T915: why a reviewer's Skill call is refused, or "". Only Claude's built-in code-review, given an effort and one target:
+ *  a flag (--fix, --comment) or words of its own could ask it to write. A code-review skill or command of the project's or
+ *  the user's (its folder's name or the name in its SKILL.md) may run in place of the built-in one, so it is refused too.
+ *  `user` is the user's Claude config folder. The skill's own agent is a general-purpose one: underReviewer. */
+export function reviewerSkillDenies({ skill, args } = {}, cwd = process.cwd(), user = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude")) {
+  const only = "A reviewer is read-only: the one skill it may start is Claude's built-in code-review";
+  if (skill !== "code-review") return `${only}, not ${JSON.stringify(skill ?? "")}. Read the diff yourself for anything else.`;
+  if (!/^(?:low|medium|high|xhigh) (?!-)[\w./@~^+-]+$/.test(String(args ?? "").trim())) return `${only}, with an effort and what to review and nothing else: "medium <base>...<branch>". No --fix, no --comment, no other words.`;
+  const dirs = [path.resolve(user)];
+  for (let d = path.resolve(cwd); ; d = path.dirname(d)) { dirs.push(path.join(d, ".claude")); if (d === path.dirname(d)) break; }
+  const named = f => { try { return /^---\r?\n(?:(?!---).*\r?\n)*?name:[ \t]*["']?code-review["']?[ \t]*(?:#.*)?(?:\r?\n|$)/.test(fs.readFileSync(f, "utf8")); } catch { return false; } };
+  const skills = d => { try { return fs.readdirSync(path.join(d, "skills")).map(n => path.join(d, "skills", n)); } catch { return []; } };
+  const own = dirs.flatMap(d => [path.join(d, "commands/code-review.md"), ...skills(d)])
+    .find(f => /^code-review(?:\.md)?$/.test(path.basename(f)) ? fs.existsSync(f) : named(path.join(f, "SKILL.md")));
+  return own ? `${only}, and ${own} would run in its place. Read the diff for defects yourself and say so in Checked.` : "";
+}
+/** What Claude Code notes about a sub-agent when it starts it (agent-<id>.meta.json beside its transcript): agentType,
+ *  spawnDepth and, for one another agent started, parentAgentId. null when it doesn't read. The hook docs don't mention the
+ *  file, so an unnamed reviewer's skill is refused when the reviewer's own doesn't read (main): a Claude Code that moves
+ *  it shows. A named one in an interactive session has only its file to be known by, so without it isn't held. */
+function agentMeta(input, id) {
+  if (!input.transcript_path || !/^[\w-]+$/.test(String(id ?? ""))) return null;
+  try { return JSON.parse(fs.readFileSync(agentTranscript({ transcript_path: input.transcript_path, agent_id: id }).replace(/\.jsonl$/, ".meta.json"), "utf8")); } catch { return null; }
+}
+/** A reviewer's file. One started with a name in an interactive session is a teammate: agentType, and the hook's
+ *  agent_type, is its name, and "reviewer" is in the other two. */
+const reviewerMeta = m => [m?.agentType, m?.customAgentType, m?.spawnedAgentType].includes("reviewer");
+/** T915: whether the call is a reviewer's own, by the hook's agent_type or by its file. */
+export const isReviewer = (input = {}) => input.agent_type === "reviewer" || (!!input.agent_id && reviewerMeta(agentMeta(input, input.agent_id)));
+/** T915: whether a sub-agent works for a reviewer, which it isn't itself: the general-purpose agent its code-review skill
+ *  runs in, or one that agent started. By the chain of parents; one that breaks above the agent's own file counts as a reviewer's. */
+export function underReviewer(input = {}) {
+  if (!input.agent_id || isReviewer(input)) return false;
+  let m = agentMeta(input, input.agent_id);
+  if (!m) return false;
+  for (let i = 0; i < 10; i++) {
+    if (!m.parentAgentId) return m.spawnDepth > 1;
+    m = agentMeta(input, m.parentAgentId);
+    if (!m || reviewerMeta(m)) return true;
+  }
+  return true;
+}
+/** The tools such an agent may use, of those the guard sees: a reviewer's own (playbook/reviewer.md). Agent and SendMessage
+ *  are in both matchers for this: a named agent is a teammate whose file names no parent, so underReviewer can't tell it
+ *  once it runs, and a message can hand work to an agent that isn't held. */
+const REVIEWER_TOOLS = ["Read", "Grep", "Glob", "Bash", "Skill"];
 /** The PM's inbox file for reviewer comparisons: progress lines only, left out of inboxOf (metrics) as bench.jsonl is, so
  *  "reviewer" is never read as a member with an open ask holding the PM's stop (T596 review 1). */
 export const REVIEWER_INBOX = "reviewer.jsonl";
@@ -2424,7 +2470,8 @@ async function main() {
     // a reviewer's hand-back goes to its card's -review.md by itself (T588); a failure is one log line
     if (isPm && DATA) saveReview(input, TASKS, why => log({ event: "review-save-failed", why }));
     // the PM's and a member's reviewer (T596): what changed in its repo while it ran goes to the PM's inbox
-    try { noteReviewerChanges(input, reviewerChanges(input), { who: isPm ? "the PM" : whoseSession(input.cwd) || "a member" }); }
+    // so does what changed while its skill's agent ran, which may outlast it (T915)
+    try { noteReviewerChanges(input, reviewerChanges(isReviewer(input) || underReviewer(input) ? { ...input, agent_type: "reviewer" } : input), { who: isPm ? "the PM" : whoseSession(input.cwd) || "a member" }); }
     catch (e) { try { log({ event: "reviewer-state-failed", why: String(e?.message ?? e) }); } catch {} }
     return;
   }
@@ -2433,6 +2480,20 @@ async function main() {
   if (process.env.RINGMASTER_ASKER === "1" && input.hook_event_name !== "SubagentStop") {
     const why = askerDenies(String(input.tool_name ?? ""), t, { cwd: input.cwd || process.cwd() });
     if (why) return deny("asker-tools", why);
+  }
+  // an agent a reviewer's skill runs in has the reviewer's tools and rules (T915)
+  const forReviewer = underReviewer(input), asReviewer = forReviewer || isReviewer(input) ? { ...input, agent_type: "reviewer" } : input;
+  if (forReviewer && !REVIEWER_TOOLS.includes(input.tool_name)) {
+    return deny("reviewer-skill", `This review is read-only: you work for a reviewer, so ${input.tool_name} is refused. Use Read, Grep, Glob and Bash to look, change nothing, and answer with your findings.`);
+  }
+  // a reviewer's skill (T915); its repo's state is recorded first, as before its first Bash call. No rule below reads a Skill call
+  if (input.tool_name === "Skill") {
+    if (asReviewer.agent_type !== "reviewer") return;
+    const why = reviewerSkillDenies(t, input.cwd || process.cwd())
+      || (agentMeta(input, input.agent_id) ? "" : "Claude Code's note about this agent doesn't read, so the skill's own agent couldn't be held to read-only. Read the diff for defects yourself and say so in Checked.");
+    if (why) return deny("reviewer-skill", why);
+    try { noteReviewerStart(asReviewer); } catch {}
+    return;
   }
   // Monitor runs its `command` in a shell as Bash does (T881): from here on it is a Bash call, so every Bash rule below
   // holds for it but the unbounded wait's (which holds for a persistent one). After the asker's check, which refuses it by its own name.
@@ -2460,7 +2521,7 @@ async function main() {
     return deny("idle-notice", "No idle notices for the PM: members report done, blocked and questions themselves (core/report.sh), and the watchdog flags anyone silent. Send it again without notify_when_idle.");
   }
   // Inside a reviewer sub-agent: its repo's state before its first command, compared at its SubagentStop (T596, D-effqH)
-  if (input.tool_name === "Bash" && input.agent_type === "reviewer") { try { noteReviewerStart(input); } catch {} }
+  if (input.tool_name === "Bash" && asReviewer.agent_type === "reviewer") { try { noteReviewerStart(asReviewer); } catch {} }
   if (input.tool_name === "Write" && isPm && handBrief(String(t.file_path ?? ""), input.cwd ?? "")) {
     return deny("brief-by-hand", `A new brief starts from ringmaster new-task <ID> <slug> "<title>" [feature…] (it fills Settled from the ledger and refuses a duplicate), not a Write. Run it, then edit the file it prints.`);
   }

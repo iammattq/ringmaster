@@ -302,7 +302,7 @@ sync() {
              core/sessions.mjs core/pool.mjs core/busy.mjs core/checkin.mjs core/merge.mjs core/done.mjs core/notices.mjs core/member-notes.mjs core/member.mjs core/member-cap.mjs core/commit-hook.mjs core/pre-push.mjs core/rule-guard.mjs core/private-check.mjs core/status.mjs core/heavy.mjs core/laptop.mjs core/codex.mjs core/security-review.mjs core/stats.mjs core/metrics.mjs core/release.mjs core/version.mjs core/doorbell-check.mjs core/board/server.mjs core/board/state.mjs core/board/actions.mjs core/board/completed.mjs \
              core/board/ids.mjs core/board/ws.mjs core/board/pulse.mjs core/board/asks.mjs core/board/pm.mjs core/board/notify.mjs core/board/desktop.mjs core/board/push.mjs core/transcript.mjs \
              core/settings/pm-settings.json core/settings/team-settings.json core/settings/context-limits.json core/agents.mjs \
-             playbook/PM.md playbook/MEMBER.md playbook/reviewer.md playbook/brief-template.md playbook/pm/{board,looks,team,review,release,recovery}.md; do
+             playbook/PM.md playbook/MEMBER.md playbook/reviewer.md playbook/brief-template.md playbook/pm/{board,looks,team,review,release,recovery}.md playbook/skills/security-auditor.md; do
       [ -s "$tmp/$f" ] || bad+=("$f missing")
     done
     # one node parses every .mjs as a module without running it (T245: a node --check per file, ~220 of them, took 4 s of

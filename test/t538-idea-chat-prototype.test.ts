@@ -418,7 +418,7 @@ describe("shown at once, as the board will have it (apply.mjs)", () => {
   const NOW = "2026-12-07T15:00:00.000Z";
   const ideaIn = (s: Any, id: string) => s.ideas.find((i: Any) => i.id === id);
   const looks = withIdea(STUDY, { prototype: proto }); looks.queue = { ...looks.queue, look: [{ id: "S31", at: "", what: "Three palettes", link: proto.url, study: true }] };
-  it.each([["proceed", "done"], ["refine", "parked"], ["park", "parked"], ["drop", "done"]])("%s: its verdict, its look gone, the idea %s", (verdict, state) => {
+  it.each([["proceed", "active"], ["refine", "parked"], ["park", "parked"], ["drop", "done"]])("%s: its verdict, its look gone, the idea %s", (verdict, state) => {
     const r = (apply as Any)(looks, { kind: "idea-verdict", id: STUDY, look: "S31", verdict, ...(verdict === "refine" ? { text: "C too" } : {}) }, NOW);
     expect(r.error).toBeUndefined();
     expect(ideaIn(r.state, STUDY)).toMatchObject({ state, prototype: { verdict: { how: verdict, at: NOW } } });

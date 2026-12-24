@@ -34,6 +34,8 @@
 // for a parked member, and for a card waiting on the designer, queued to land or with no member on it.
 // Two running cards whose branches change the same files (T765, tiers.mjs overlapAlarms) ring once per pair, and again
 // when a new file joins; what rang is kept in the snapshot's alerts.overlaps. A card stacked on the other is quiet.
+// A card taken NOBODY_MIN (30) minutes ago that the board's state marks `nobody` (T784, board/progress.mjs: no member, no
+// branch ahead of main, no now line) rings once per take (`nobodyLines`); what rang is kept in the snapshot's alerts.nobody.
 // A member idle IDLE_FINISHED_MIN minutes after its card landed or closed (T561, `idleWatch`), slot registry or not, gets
 // one run item asking the designer to close it (never twice per member and card; it never closes one itself).
 // `node core/checkin.mjs idle [--dry]` lists who it flags now.
@@ -50,7 +52,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ANSWERS, BOARD, CONFIG, DATA, INBOX, NEXT, PROJECT, projectPaths, QUEUE, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
 import { branchCodes } from "./board/origins.mjs";
-import { leadingCodes } from "./board/progress.mjs";
+import { NOBODY_MIN, cardCode, leadingCodes, progressFor } from "./board/progress.mjs";
 import { addRun, isMain, pastBand, readJson, writeJson } from "./queue-lib.mjs";
 import { READY_RUNG, blockerDone, finishedCodes, harnessRoom, holdKey, isCapacityHold, outsideReason, overlapAlarms, pmHold, runningBranches, runningCards } from "./tiers.mjs";
 import { flowWatch } from "./flow-watch.mjs";
@@ -224,8 +226,34 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   const members = Object.values(heads).filter(h => h.branch && h.branch !== "main" && h.branch !== "master");
   const shared = overlapAlarms(runningBranches({ running, members, events, inbox: boxes }), previous.overlaps);
   if (Object.keys(shared.seen).length) seen.overlaps = shared.seen;
-  alerts.push(...alarms, ...flow.lines, ...shared.lines);
+  // a taken card nobody is on (T784), as the board's state marks it: once per take
+  const waited = running.filter(t => now - Date.parse(t.at) >= NOBODY_MIN * 60000);
+  let nobody = { seen: previous.nobody ?? {}, lines: [] };
+  try {
+    const stages = !waited.length ? {} : progressFor(projectPaths(PROJECT), {
+      now, held: readHeld(), landing: readJson(`${STATE}/landing.json`, null), work: board, queue, answers, next: queued, taken: waited,
+      registry: readJson(`${STATE}/sessions.json`, {})?.members ?? [], git: {},
+    }).stages;
+    nobody = nobodyLines({ running, stages, now }, previous.nobody);
+  } catch (e) { console.error(`checkin: the taken cards nobody is on weren't checked (${e.message})`); }
+  if (Object.keys(nobody.seen).length) seen.nobody = nobody.seen;
+  alerts.push(...alarms, ...flow.lines, ...shared.lines, ...nobody.lines);
   return { alerts: seen, at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, levels, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, holdKeys, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
+}
+
+/** The taken cards nobody is on (T784): `stages` is the board's, `running` the taken cards not finished. A line per card
+ *  marked `nobody` that hasn't rung since it was taken; a rung one stays in `seen` while it runs, so a member who came and
+ *  went doesn't ring it again. The queue's own hold and unqueue refuse a taken card, so the line says how. */
+export function nobodyLines({ running = [], stages = {}, now = Date.now() }, previous = {}) {
+  const seen = {}, lines = [];
+  for (const t of running) {
+    // one taken under a sentence is on the board by its real code (cardCode); `next close` takes the id it was taken as
+    const key = `${t.id} ${t.at}`, code = cardCode(t) ?? t.id, id = /\s/.test(t.id) ? JSON.stringify(t.id) : t.id;
+    if (!previous[key] && !stages[code]?.nobody) continue;
+    seen[key] = previous[key] ?? new Date(now).toISOString();
+    if (!previous[key]) lines.push(`alarm: ${code} was taken ${Math.floor((now - Date.parse(t.at)) / 60000)} min ago and nobody is on it: start it, hold it, or unqueue it (it's off the queue: ringmaster next close ${id} "<why>", then next add to hold it)`);
+  }
+  return { seen, lines };
 }
 
 /** The open PRs' checks (pollChecks), and the landing queue's runner (T517) started when cards wait and none is
