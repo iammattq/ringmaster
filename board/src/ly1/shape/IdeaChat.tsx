@@ -36,6 +36,7 @@ import { actsOf, ANSWERER, answererOf, atNewest, boxScroller, Bubble, Jumps, mes
 import { StatusIcon } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
 import { fits, ImageField, Thumbs } from '../TodoDialog';
+import { toPrototype } from './arriving';
 import { useShapeContext, type Started } from './context';
 import { showPlace, useJumps, useKeeping, type Place } from './Highlights';
 import { unreadOf } from './IdeasList';
@@ -157,6 +158,23 @@ function EventLine({ m, open }: { m: Message; open: (t: IdeaOpen, plain?: boolea
       <span className="chat-event-text">{e.you && <StatusIcon status="you" decorative />}{m.text}</span>
       {e.open && opens(e.open) && <button type="button" className="text-action chat-open" aria-label={`Open: ${m.text}`} onClick={() => open(e.open!, true)}>Open</button>}
     </div>
+  );
+}
+
+/** The look or decide the idea's badge counts (T982), over the reply box: in view wherever the chat is scrolled, folded or
+ *  not. A prototype's look goes to its card, which gives its verdict; any other opens where it is answered. Gone once
+ *  Your work has nothing to open for it (it was just answered). */
+export function NeedsYou({ idea, open }: { idea: Idea; open: (t: IdeaOpen, plain?: boolean) => void }) {
+  const { opens } = useContext(TrackOpenContext);
+  const n = idea.you && idea.needs;
+  if (!n || !opens({ kind: n.kind, id: n.id })) return null;
+  const card = idea.prototype?.look === n.id, word = n.kind === 'look' ? 'Look' : 'Decide';
+  return (
+    <section className="chat-needs" data-needs-you={n.kind} aria-label={`${word} needs you`}>
+      <StatusIcon status="you" decorative />
+      <p className="type-body-sm m-0 min-w-0 flex-1"><strong>{word} needs you</strong><span className="chat-needs-title">{n.title}</span></p>
+      <Button size="sm" variant="outline" onClick={() => (card ? toPrototype(idea.id) : open({ kind: n.kind, id: n.id }, true))}>{card ? 'Go to its card' : `Open the ${n.kind}`}</Button>
+    </section>
   );
 }
 
@@ -662,7 +680,7 @@ function IdeaThread({ idea }: { idea: Idea }) {
           {live?.brainstorm && live.answer && !parked && !isShut(live) && <More q={live} />}
           {study && <StudyMore study={study} />}
         </div>} />}
-        foot={keeping.foot(<Hold on={!!side}>{parked && (live || isNote(idea)) ? <div className="chat-parked"><Rest idea={idea} />{live ? <Composer idea={idea} q={live} respond={respond!} /> : <NoteComposer idea={idea} />}</div> : live ? <Composer idea={idea} q={live} respond={respond!} /> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} />}</Hold>)}>
+        foot={<><NeedsYou idea={idea} open={open} />{keeping.foot(<Hold on={!!side}>{parked && (live || isNote(idea)) ? <div className="chat-parked"><Rest idea={idea} />{live ? <Composer idea={idea} q={live} respond={respond!} /> : <NoteComposer idea={idea} />}</div> : live ? <Composer idea={idea} q={live} respond={respond!} /> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} />}</Hold>)}</>}>
         {list => <>
           {from > 0 && idea.summary && <Fold summary={idea.summary} older={messages.slice(0, from)} more={from < messages.length} open={() => unfold({ key: messages.slice(0, from).findLast(x => x.from === 'you' || x.from === 'pm')?.key ?? folded! })} />}
           <Conversation listRef={list} id={idea.id} label={`Chat about ${idea.name ?? idea.title}`} messages={from ? messages.slice(from) : messages} itemClass={arrival} respond={respond} hold={!!live && m.picking[live.id]}

@@ -24,8 +24,9 @@
 //   ~/<repo> (slot 0) or ~/<repo>-<n>, dependencies installed when a lockfile changed, the root's or one a folder down
 //   (pnpm-lock.yaml: pnpm, package-lock.json: npm ci, in each folder that has one; `heavy.install` overrides), then the command runs in the same folder relative to the
 //   repo, its output streamed back and its exit code returned. `--out <dir>` comes back to the same path on the laptop
-//   afterwards. TEST_ALL, TEST_WORKERS, CAPDIR and any variables named in HEAVY_ENV go with it.
-//   HEAVY_OUT_LOCAL (the Codex launcher's, T657) brings it back there instead, with rsync --safe-links.
+//   afterwards, without any link that leads out of it (rsync --safe-links, T985). TEST_ALL, TEST_WORKERS, CAPDIR and
+//   any variables named in HEAVY_ENV go with it.
+//   HEAVY_OUT_LOCAL (the Codex launcher's, T657) brings it back there instead.
 // - Slots: the laptop has one, the PC as many as its info file's "slots". The lock files (heavy*.lock in
 //   HEAVY_LOCK_DIR) are plain flocks any other tool on the machine may take too, so jobs from both never put more on a
 //   machine than it has slots. A job takes a
@@ -306,7 +307,9 @@ const pcInfo = () => MACHINE.pcInfo || ".ringmaster-pc.json";
 const pcLockDir = () => MACHINE.pcLockDir || ".heavy-slots";
 /** That folder as a bash word on the PC. */
 const pcLockWord = (dir = pcLockDir()) => path.isAbsolute(dir) ? q(dir) : "~/" + q(dir);
-const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=2"];
+// every connection to the PC: no forwards, so a job there gets no way back in and no use of this machine's keys or screen,
+// whatever the ssh config says (T985)
+const SSH_OPTS = ["BatchMode=yes", "ConnectTimeout=2", "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no"].flatMap((v) => ["-o", v]);
 /** The job's own link (T284): a keepalive every 15 s, given up after 4 unanswered, so a dropped link ends ssh with 255
  *  in about a minute instead of hanging. The PC's sshd answers them, so a command that prints nothing isn't silence. */
 export const KEEPALIVE = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
@@ -1515,8 +1518,8 @@ async function pcRun(o, out, pc, top, slot, endCard, limit = null, snap = conten
   }
   async function bringBack(cut = false) {
     if (cut && !out?.captureId) return;
-    const args = ["-a", ...transport];
-    if (process.env.HEAVY_OUT_LOCAL) args.push("--safe-links");
+    // a link that leads out of the folder isn't made here: opened as a picture, it would read this machine's file (T985)
+    const args = ["-a", "--safe-links", ...transport];
     // Compare contents so an unchanged seed keeps its local inode for T745.
     if (out.captureId) args.push("--checksum");
     if (cut) {

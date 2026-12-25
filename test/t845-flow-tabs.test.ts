@@ -68,6 +68,6 @@ describe("Kanban | Flow", () => {
     expect(document.querySelector('[role="tooltip"]')!.textContent).toBe("Flow");
   });
   it("Shape draws it on Build and Deploy alone, after the views' switch", () => {
-    expect(shape).toMatch(/<Tabs label="View"[\s\S]{0,300}?\{shown === 'project' && <FlowTabs flow=\{mapping\} onToggle=\{toggleFlow\} \/>\}/);
+    expect(shape).toMatch(/<Tabs label="View"[\s\S]{0,300}?\{shown === 'project' && tasks && <FlowTabs flow=\{mapping\} onToggle=\{toggleFlow\} \/>\}/);
   });
 });

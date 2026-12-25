@@ -20,15 +20,17 @@ export function plainPages({ input = process.stdin, output = process.stdout, now
     if (closing) return;
     const width = Math.max(24, ...(page.rows ?? []).filter(r => r.label).map(r => r.label.length + 2));
     let head = null;
-    (page.rows ?? []).forEach(r => {
+    const under = () => { if (head && !said.has(`head:${head}`)) { said.set(`head:${head}`, 1); print(''); print(`  ${head}`); } };
+    (page.rows ?? []).forEach((r, i) => {
       if (r.gap) return;
       if (r.head) { head = r.head; return; }
+      if (r.text != null) { if (!said.has(`text${i}`)) { said.set(`text${i}`, 1); under(); print(`        ${r.text}`); } return; }
       const key = `row:${r.label}`;
       const settled = MARK[r.state] ? `${r.state}:${r.found ?? ''}` : r.state === 'run' && r.since != null ? 'run' : '';
       if (!settled || said.get(key) === settled) return;
       said.set(key, settled);
       // a group's name (the doctor's, T277): said once, before its first row
-      if (head && !said.has(`head:${head}`)) { said.set(`head:${head}`, 1); print(''); print(`  ${head}`); }
+      under();
       print(r.state === 'run' ? `  ..    ${r.label}` : `  ${MARK[r.state].padEnd(6)}${r.label.padEnd(width)}${r.found ?? ''}`);
     });
     (page.lines ?? []).forEach((l, i) => {

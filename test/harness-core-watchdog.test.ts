@@ -7,18 +7,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CORE, BIN, dir, repo, state, env, PM, data, write, read, config, guard } from "./helpers/harness";
 import { fakeClaude } from "./helpers/fake-claude";
+import { memberTree } from "./helpers/member-tree";
 
 describe("watchdog", () => {
   /** A worktree whose last commit was `mins` minutes ago. */
-  function tree(name: string, mins: number) {
-    const t = path.join(dir, name);
-    fs.mkdirSync(t);
-    const date = new Date(Date.now() - mins * 60000).toISOString();
-    const g = (...a: string[]) => execFileSync("git", ["-C", t, ...a], { env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }, stdio: "pipe" });
-    g("init", "-q", "-b", "work");
-    g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
-    return t;
-  }
+  const tree = (name: string, mins: number) => memberTree(repo, path.join(dir, name), mins);
   const watch = (busy = "") => {
     fs.mkdirSync(dir + "/locks", { recursive: true });
     fs.writeFileSync(dir + "/locks/heavy-pc.who", busy);
@@ -383,8 +376,8 @@ cat ${dir}/print
   it("suggests resuming a stopped member's own conversation, by its recorded task, and only on its branch (MP1)", () => {
     write(data("team-status.json"), { people: [{ who: "eng1", tree: tree("eng1", 40), now: "a task" }] });
     const last = (branch: string) => write(state + "/sessions.json", { members: [], last: { eng1: { session: "s-1", branch, task: "tasks/T9-x.md", at: 1 } } });
-    last("work");
-    expect(watch().runs[0].commands).toEqual(["CONTINUE=1 ringmaster team eng1 work tasks/T9-x.md"]);
+    last("work-eng1");
+    expect(watch().runs[0].commands).toEqual(["CONTINUE=1 ringmaster team eng1 work-eng1 tasks/T9-x.md"]);
     last("feature/older");
     fs.rmSync(data("watch.json"));
     expect(watch().runs[0].commands).toEqual([]);

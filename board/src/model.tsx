@@ -148,10 +148,10 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   if (moved) setOpenRaw(moved.id);
   const openItem = found ?? moved;
   if (openItem && openItem !== shown) setShown(openItem);
-  // T782: the open decide's card as it was when the dialog opened, sent with its answer
+  // T782: the open item as it was when the dialog opened (a pair's both, T803), sent with its answer
   const [heldRev, setHeldRev] = useState<ShownRev | null>(null);
-  const openDecide = open === null ? null : openItem?.kind === 'pair' ? openItem.decide.id : openItem?.kind === 'decide' ? openItem.id : heldRev?.id ?? null;
-  const shownRev = holdRev(heldRev, openDecide, state.cardRevs);
+  const openIds = open === null ? null : openItem ? slotIds(openItem) : heldRev && Object.keys(heldRev);
+  const shownRev = holdRev(heldRev, openIds, state.cardRevs);
   if (shownRev !== heldRev) setHeldRev(shownRev);
   // T292: every id on the list while the open item was last there; only a newer one can be its replacement
   const [seen, setSeen] = useState<string[]>([]);

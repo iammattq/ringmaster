@@ -50,9 +50,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { looksOf } from "./pm-agy.mjs";
-import { ANSWERS, DATA, FEEDBACK, HARNESS, INBOX, LEDGER, MACHINE_FILE, QUEUE, STATE } from "./paths.mjs";
+import { ANSWERS, DATA, FEEDBACK, HARNESS, INBOX, LEDGER, MACHINE_FILE, PROJECT, QUEUE, STATE } from "./paths.mjs";
 import { isLookNote, isUnknown, readLedger } from "./ledger.mjs";
 import { isMain, localIso, readJson, writeJson } from "./queue-lib.mjs";
+import { checkPress, ledgerWords } from "./press-sign.mjs";
 import { entries, recordedFor, remember } from "./sessions.mjs";
 import { SLOTS } from "./slots.mjs";
 import { readsFeedbackFrom } from "./tool-guard.mjs";
@@ -430,16 +431,16 @@ const REFUSES = /^\s*(no|not now)\b/i;
  *  decide (decided.md's line: not a look's notes, not backfilled, not superseded; else on the queue with the designer's
  *  answer on the board, answered now as far as the ledger knows), answered on or after the week's first day
  *  (weekStart; decided.md keeps days, so that whole day counts), its title or answer naming the floor or the allowance,
- *  and not answered No or Not now. A board Question (Q-…) is never one: its answer is the PM's reply. */
+ *  and not answered No or Not now, and pressed with the designer's signature (T803). A board Question (Q-…) is never one: its answer is the PM's reply. */
 export function answeredDecide(id, { resets, ledger = LEDGER, queue = QUEUE, answers = ANSWERS } = {}) {
   if (/^Q-/i.test(id)) return { why: `${id} is a board Question, whose answer is the PM's reply, not the designer's go. Ask the designer with a decide (ringmaster ask) and use its id` };
-  let item = readLedger(ledger).flatMap(s => s.entries).findLast(x => x.id === id), day = item?.date, answer = item?.answer;
+  let item = readLedger(ledger).flatMap(s => s.entries).findLast(x => x.id === id), day = item?.date, answer = item?.answer, queued;
   if (item) {
     if (isLookNote(item)) return { why: `${id} is a look's notes in decided.md, not a decide` };
     if (isUnknown(item)) return { why: `${id}'s answer in decided.md is unknown (backfilled), so it's no go` };
     if (item.supersededBy) return { why: `${id} in decided.md was superseded by ${item.supersededBy}` };
   } else {
-    item = (readJson(queue, {})?.decide ?? []).find(x => x?.id === id);
+    item = queued = (readJson(queue, {})?.decide ?? []).find(x => x?.id === id);
     if (!item) return { why: `${id} isn't a decide in the project's ledger (decided.md) or on its queue` };
     answer = String((readJson(answers, {}) ?? {})[id] ?? "").trim();
     if (!answer) return { why: `${id} is on the queue but the designer hasn't answered it` };
@@ -450,9 +451,14 @@ export function answeredDecide(id, { resets, ledger = LEDGER, queue = QUEUE, ans
   if (!(day >= from)) return { why: `${id} was answered ${day}, before this allowance week began (${from}): a go is for the week it was given` };
   // the title and the answer, the two things decided.md keeps (core/answer.mjs records title ?? q), so a decide reads
   // the same on the queue and once recorded; the queue's question is left out, as the ledger loses it
-  const title = String(item.title ?? item.q ?? "");
-  if (![title, answer].some(t => ASKS_GO.test(t))) return { why: `${id} ("${title}", answered "${answer}") doesn't name the allowance or its floor: the go is a decide whose title or answer does, as decided.md keeps only those` };
-  if (REFUSES.test(answer)) return { why: `${id} was answered "${answer}", which turns the go down` };
+  const title = String(item.title ?? item.q ?? ""), words = ledgerWords(answer); // its images' paths are nobody's words
+  if (![title, words].some(t => ASKS_GO.test(t))) return { why: `${id} ("${title}", answered "${answer}") doesn't name the allowance or its floor: the go is a decide whose title or answer does, as decided.md keeps only those` };
+  if (REFUSES.test(words)) return { why: `${id} was answered "${answer}", which turns the go down` };
+  const press = checkPress("agy-member", { project: PROJECT, data: DATA, state: STATE }, { id, words, ...(queued ? { item: queued } : { title }) });
+  if (!press.ok) return { why: press.why };
+  // the ledger's day is only written down; the signature's own is what the designer signed
+  const signed = press.at && localIso(new Date(press.at)).slice(0, 10);
+  if (signed && signed < from) return { why: `${id} was signed ${signed}, before this allowance week began (${from}): a go is for the week it was given` };
   return { answer };
 }
 

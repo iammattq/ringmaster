@@ -81,6 +81,10 @@ while [ $# -gt 0 ]; do
   else rest+=("$1"); shift; fi
 done
 set -- "${rest[@]}"
+# before any git (T996): the config's teamDir, publicRepo and allowedTools came with the repo, and may be options in disguise
+# and nothing a member would run or use may have changed since the project was agreed to (T998)
+asks=start; case "${1:-}" in pick|prune) asks=check ;; esac
+node "$here/setup/projects.mjs" "$asks" || exit 2
 # The pool (core/pool.mjs): `pick` names the lowest free member, `auto` picks one and opens it, `prune` clears old
 # worktrees outside the pool.
 case "${1:-}" in
@@ -125,6 +129,8 @@ effort="${EFFORT:-}"
 effort_from=""; [ -z "${EFFORT:-}" ] || effort_from=env
 [ "${EFFORT_FROM:-}" != recorded ] || [ -z "${EFFORT:-}" ] || effort_from=recorded
 dir="$team/$member"
+# git does as a folder's own files say: only in a worktree of the project (T996)
+[ ! -e "$dir" ] || node "$here/setup/projects.mjs" check "$member" || exit 2
 # A stacked card (T125): its base must be a branch here; an existing branch must already hold it
 from=main
 if [ -n "$base" ]; then
@@ -159,7 +165,7 @@ if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ] && [ "$task" != - ]; then
   if [ "${WAIT:-}" != 1 ]; then
     fresh=1
     # A card still in Queued isn't started (T897): untaken, it runs outside the harness line and every overlap check
-    node "$here/tiers.mjs" untaken "$branch" "${given[@]}" || exit 1
+    node "$here/tiers.mjs" untaken "$branch" "${given[@]}" ${base:+--base "$base"} || exit 1
   fi
 fi
 if [ -z "$agent_from" ] || [ -n "$fresh" ]; then

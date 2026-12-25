@@ -91,9 +91,9 @@ describe("the PM's strip", () => {
     const kanban = fs.readFileSync(path.join(__dirname, "../board/src/ly1/shape/Kanban.tsx"), "utf8");
     expect(kanban).toContain("<LandingLine landing={state.landing} progress={state.landingProgress} />");
   });
-  it("with no PM running, the head is PM alone, still a button", () => {
+  it("with no PM running, the head says so, still a button", () => {
     const h = draw(null);
-    expect(h).toMatch(/<button type="button" class="pm-open"[^>]*aria-label="The PM"/);
+    expect(h).toMatch(/<button type="button" class="pm-open"[^>]*aria-label="The PM isn&#x27;t running"/);
     expect(h).not.toContain("data-pm-vitals");
   });
   it("each line has its kind's icon, named by its word, and its age", () => {

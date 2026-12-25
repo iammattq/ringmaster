@@ -218,7 +218,7 @@ describe("the PM's sheet on the phone (T808)", () => {
 describe("the board's wiring (T808 round 2)", () => {
   const board = read("board/src/ly1/Board.tsx"), shape = read("board/src/ly1/shape/Shape.tsx"), flow = read("board/src/flow/Flow.tsx");
   it("In progress draws the PM's strip as on main; the PM's panel draws the same strip, opened from the map's stop", () => {
-    expect(board).toMatch(/const pmStripOf = \(all: boolean\) => \(\s*<PmStrip all=\{all\} log=\{state\.pmLog\} [^]*?onOpen=\{\(\) => setOpenAgent\('PM'\)\} onRestart=\{board\.restartPm\} onForce=\{board\.restartPmForce\} onSwitchHarness=\{board\.switchPmHarness\}/);
+    expect(board).toMatch(/const pmStripOf = \(all: boolean\) => \(\s*<PmStrip all=\{all\} log=\{state\.pmLog\} [^]*?onOpen=\{\(\) => setOpenAgent\('PM'\)\} onRestart=\{board\.restartPm\} onForce=\{board\.restartPmForce\} onStart=\{board\.startPm\} onSwitchHarness=\{board\.switchPmHarness\}/);
     expect(board).toMatch(/const pmStrip = pmStripOf\(false\);/);
     expect(board).toMatch(/\n\s*strip: pmStrip,\n/);
     expect(board).toMatch(/<PmPanel open=\{pmOpen\} onClose=\{\(\) => setPmOpen\(false\)\} narrow=\{narrow\} opener=\{pmStopRef\}>\{pmStripOf\(true\)\}<\/PmPanel>/);
@@ -239,7 +239,8 @@ describe("the board's wiring (T808 round 2)", () => {
     const panel = rule(".rmb .pm-panel");
     expect(panel).toMatch(/background: var\(--rm-card\)/);
     expect(panel).toMatch(/border-radius: var\(--radius-lg/);
-    expect(panel).toMatch(/top: calc\(var\(--rm-bar\) \+ 1\.5rem\)/);
+    // lower by the first-feature guide's bar while it's up (T960)
+    expect(panel).toMatch(/top: calc\(var\(--rm-guide, 0px\) \+ var\(--rm-bar\) \+ 1\.5rem\)/);
     expect(panel).toMatch(/left: calc\(1\.5rem/);
     expect(panel).toMatch(/bottom: calc\(1\.5rem \+ var\(--safe-bottom, 0px\) \+ 64px \+ 12px\)/);
     expect(panel).not.toMatch(/border-right/);

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { flowWatch, jobClass } from "../core/flow-watch.mjs";
 import { rings } from "../core/checkin.mjs";
 import { CORE, data, dir, env, read, repo, state, write } from "./helpers/harness";
+import { memberTree } from "./helpers/member-tree";
 
 const now = Date.now();
 const ago = (min: number, from = now) => new Date(from - min * 60_000).toISOString();
@@ -182,9 +183,7 @@ it("rings through the check-in for a running card and a member's untested pile, 
   write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "PM" }] });
   ring();
   write(state + "/queue-watch.json", { idleSince: {}, pcJobs: [], at: Date.now(), blind: false });
-  const tree = dir + "/eng1";
-  execFileSync("git", ["init", "-q", "-b", "feature/t9-x", tree]);
-  execFileSync("git", ["-C", tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]);
+  const tree = memberTree(repo, dir + "/eng1", 0, "feature/t9-x");
   for (let i = 0; i < 20; i++) write(`${tree}/f${i}.txt`, "x");
   const launch = (code: string, min: number) => ({ kind: "launched", codes: [code], member: "eng1", tier: "H", resume: false, at: ago(min) });
   const events = [...times(5, i => [launch(`T${i}`, 5000), { kind: "pr", action: "opened", codes: [`T${i}`], at: ago(4990) }]).flat(), ...["T9", "T8", "T7", "T6", "T5"].map(c => launch(c, 30))];

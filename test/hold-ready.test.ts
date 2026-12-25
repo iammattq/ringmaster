@@ -22,6 +22,7 @@ function setup({ after = ["T50"], heldAt = 60, reason = "after T50: stacks on it
     { id: "T51", text: "the other blocker", at: ago(120), category: "feature" },
   ]);
   write(data("next.json"), [{ id: "T60", text: "after the blocker", at: ago(100), category: "feature", hold: { reason, at: ago(heldAt), after } }]);
+  write(data("tasks/T60-x.md"), "# T60: x\n");
 }
 /** A member's inbox line, as report.sh writes it. */
 function inbox(who: string, lines: Record<string, unknown>[]) {
@@ -96,6 +97,7 @@ describe("what clears the guard", () => {
 
   it("a card taken with no hold logs a started event with no holdMins", () => {
     write(data("next.json"), [{ id: "T61", text: "free", at: ago(5), category: "feature" }]);
+    write(data("tasks/T61-x.md"), "# T61: x\n");
     expect(run(["take", "T61"]).code).toBe(0);
     const started = events().filter(e => e.kind === "started");
     expect(started).toEqual([expect.objectContaining({ code: "T61" })]);

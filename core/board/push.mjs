@@ -26,7 +26,8 @@ export function vapidKeys(dir, generate) {
   return { publicKey: made.publicKey, privateKey: made.privateKey };
 }
 
-/** The subscriptions kept, each { endpoint, keys: { p256dh, auth }, at }. */
+/** The subscriptions kept, each { endpoint, keys: { p256dh, auth }, at, device? }: `device` the approved phone it was made
+ *  on (T957, devices.mjs), none for one made on localhost or before phones were approved. */
 export function subscriptions(dir) {
   const l = readJson(subsFile(dir), []);
   return Array.isArray(l) ? l.filter(valid) : [];
@@ -41,10 +42,10 @@ function valid(s) {
 /** What a page is told when the subscriptions can't be written. The reason, which names folders, goes to the log alone. */
 function notSaved(what, e) { console.error(`board: a push subscription wasn't ${what}: ${e.message}`); return `the board couldn't save that (${e.code ?? "refused"}): its log says why`; }
 
-/** Keeps a subscription (one per endpoint). Returns "" or why not. */
-export function subscribe(dir, sub) {
+/** Keeps a subscription (one per endpoint), made on `device` when that's an approved phone. Returns "" or why not. */
+export function subscribe(dir, sub, device) {
   if (!valid(sub)) return "not a push subscription";
-  const s = { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, at: new Date().toISOString() };
+  const s = { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, at: new Date().toISOString(), ...(device ? { device } : {}) };
   try { save(subsFile(dir), [...subscriptions(dir).filter(x => x.endpoint !== s.endpoint), s].slice(-MAX_SUBS)); }
   catch (e) { return notSaved("kept", e); }
   return "";
@@ -55,6 +56,25 @@ export function unsubscribe(dir, endpoint) {
   const l = subscriptions(dir);
   if (!l.some(x => x.endpoint === endpoint)) return "";
   try { save(subsFile(dir), l.filter(x => x.endpoint !== endpoint)); }
+  catch (e) { return notSaved("dropped", e); }
+  return "";
+}
+
+/** T957: a phone was approved again, as `device`: the subscriptions of `was`, the device it was before, are its own from now
+ *  on. Returns "" or why not. */
+export function giveTo(dir, device, was) {
+  const l = subscriptions(dir);
+  if (!l.some(x => x.device === was)) return "";
+  try { save(subsFile(dir), l.map(x => (x.device === was ? { ...x, device } : x))); }
+  catch (e) { return notSaved("kept", e); }
+  return "";
+}
+
+/** T957: a removed device gets no more notifications. Returns "" or why not. */
+export function unsubscribeDevice(dir, device) {
+  const l = subscriptions(dir);
+  if (!l.some(x => x.device === device)) return "";
+  try { save(subsFile(dir), l.filter(x => x.device !== device)); }
   catch (e) { return notSaved("dropped", e); }
   return "";
 }

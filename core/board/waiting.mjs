@@ -64,7 +64,7 @@ export function estimateSecs(runs, { kind = null, label } = {}) {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-const KIND_WORDS = { suite: "Tests", capture: "Capture", build: "Build", bench: "Benchmark" };
+const KIND_WORDS = { suite: "Tests", capture: "Capture", build: "Build", bench: "Benchmark", ios: "iPhone app" };
 const minsOf = (secs) => Math.max(1, Math.round(secs / 60));
 /**
  * A PC job's line (T329): its kind in plain words and its label, then how it goes. Running: "about 4 min left" from its
