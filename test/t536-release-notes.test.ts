@@ -81,7 +81,7 @@ describe("notesOf: a version's notes in plain words", () => {
   it("features and fixes: the frontmatter, the title, the summary line, each line plain with its card numbers at its end, oldest first", () => {
     const n = notesOf("v0.2.0", ["T7: the board opens a concept (eng1)", "Fix: the lamp flickers (T9, eng1)", "PR #27 merged: a second feature (T8)"], { since: "v0.1.0", at: "2026-12-06T15:00:00Z", ...UTC });
     expect(n).toBe([
-      "---", "type: release", "---", "",
+      "---", "type: release", "title: \"v0.2.0\"", "description: \"December 6, 2026 · minor release · 2 features, 1 fix since v0.1.0\"", "---", "",
       "# v0.2.0", "",
       "December 6, 2026 · minor release · 2 features, 1 fix since v0.1.0", "",
       "## Features", "",
@@ -145,7 +145,7 @@ describe("the index", () => {
       { version: "v0.1.0", at: "2026-11-20T10:00:00Z", lines: [] },
     ], UTC);
     expect(i).toBe([
-      "---", "type: release", "---", "", "# Releases", "",
+      "# Releases", "",
       "- [v0.10.0](v0.10.0.md) · December 6, 2026 · 1 breaking change",
       "- [v0.2.0](v0.2.0.md) · November 21, 2026 · 1 feature, 1 fix",
       "- [v0.1.0](v0.1.0.md) · November 20, 2026 · no lines on record", "",
@@ -193,11 +193,11 @@ describe("ringmaster release tagged: a private knowledge base", () => {
     const r = run("release", ["tagged", "v0.1.0"]);
     expect(r.code, r.err).toBe(0);
     const f = data("knowledge/releases/v0.1.0.md");
-    expect(text(f)).toBe("---\ntype: release\n---\n\n# v0.1.0\n\nNovember 20, 2026 · minor release · 1 feature, 1 fix\n\n## Features\n\n- One (T1)\n\n## Fixes\n\n- Two (T2)\n");
+    expect(text(f)).toBe("---\ntype: release\ntitle: \"v0.1.0\"\ndescription: \"November 20, 2026 · minor release · 1 feature, 1 fix\"\n---\n\n# v0.1.0\n\nNovember 20, 2026 · minor release · 1 feature, 1 fix\n\n## Features\n\n- One (T1)\n\n## Fixes\n\n- Two (T2)\n");
     expect(text(data("knowledge/releases/index.md"))).toContain("- [v0.1.0](v0.1.0.md) · November 20, 2026 · 1 feature, 1 fix");
     expect(r.out).toMatch(/notes: .*knowledge\/releases, commit [0-9a-f]{7}/);
     expect(at(data(""), "log", "-1", "--format=%s")).toBe("Release notes: v0.1.0");
-    expect(at(data(""), "show", "--name-only", "--format=", "HEAD").split("\n").sort()).toEqual(["knowledge/releases/index.md", "knowledge/releases/v0.1.0.md"]);
+    expect(at(data(""), "show", "--name-only", "--format=", "HEAD").split("\n").sort()).toEqual(["knowledge/index.md", "knowledge/releases/index.md", "knowledge/releases/v0.1.0.md"]);
     // nothing in the project's repo
     expect(fs.existsSync(repo + "/knowledge")).toBe(false);
     expect(at(repo, "branch", "--list", "release-notes/*")).toBe("");
@@ -255,7 +255,7 @@ describe("ringmaster release notes --backfill", () => {
     expect(r.out).toContain("v0.2.0: 1 line");
     expect(r.out).toContain("wrote 3 notes files and the index; no lines on record for v0.1.1");
     expect(fs.readdirSync(data("knowledge/releases")).sort()).toEqual(["index.md", "v0.1.0.md", "v0.1.1.md", "v0.2.0.md"]);
-    expect(text(data("knowledge/releases/v0.1.1.md"))).toBe("---\ntype: release\n---\n\n# v0.1.1\n\nNovember 20, 2026 · patch release\n\nNo features or fixes are on record for this release.\n");
+    expect(text(data("knowledge/releases/v0.1.1.md"))).toBe("---\ntype: release\ntitle: \"v0.1.1\"\ndescription: \"November 20, 2026 · patch release\"\n---\n\n# v0.1.1\n\nNovember 20, 2026 · patch release\n\nNo features or fixes are on record for this release.\n");
     expect(text(data("knowledge/releases/v0.2.0.md"))).toContain("November 21, 2026 · minor release · 1 feature since v0.1.1\n\n## Features\n\n- Three (T3)\n");
     expect(text(data("knowledge/releases/index.md")).split("\n").filter(l => l.startsWith("- "))).toEqual([
       "- [v0.2.0](v0.2.0.md) · November 21, 2026 · 1 feature",
@@ -403,7 +403,7 @@ describe("the board serves a release's notes", () => {
   beforeEach(() => {
     project({ knowledge: "private" });
     put(data("knowledge/releases/v0.1.0.md"), "---\ntype: release\n---\n\n# v0.1.0\n");
-    put(data("knowledge/releases/index.md"), "---\ntype: release\n---\n\n# Releases\n");
+    put(data("knowledge/releases/index.md"), "# Releases\n");
     put(data("knowledge/releases/draft.md"), "not a version's notes\n");
     put(data("knowledge/releases/sub/v0.1.0.md"), "a folder under it\n");
     put(data("knowledge/other/v0.1.0.md"), "another folder\n");

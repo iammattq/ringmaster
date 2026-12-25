@@ -28,10 +28,12 @@
 // folder's own repo, off any card branch) rides in the brief and its report line shows on the look, but nothing edits
 // it on the branch or at merge: the merge names it for the PM to apply by hand.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { isMain } from "./queue-lib.mjs";
 import { CONCEPT_FILE, changesOf, knowledgeOf } from "./knowledge.mjs";
+import { readHeader, splitHeader } from "./okf.mjs";
 import { MACHINE } from "./paths.mjs";
 import { machineNames, namesRegex } from "./private-check.mjs";
 
@@ -42,7 +44,7 @@ export const HEADING = "Concepts (the designer's words; keep them true)";
 /** The longest diff a look carries, in characters (a concept is at most 12,000; its diff rarely half that). */
 export const DIFF_MAX = 8_000;
 
-const tryGit = (cwd, ...args) => { try { return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } };
+const tryGit = (cwd, ...args) => { try { return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 << 20 }); } catch { return null; } };
 
 /**
  * A brief's `Concepts:` line (above its Settled:): { files, problems }. Files are `knowledge/<slug>.md`, comma- or
@@ -107,13 +109,45 @@ export function cardFiles(tasks, card) {
 /** Whether a concept's Changes lines differ between two texts (a branch that wrote its own). */
 const changesEdited = (was, now) => changesOf(was).join("\n") !== changesOf(now).join("\n");
 
+/** The hunks between two texts, "" when they are the same, null when git can't tell them apart. */
+function hunks(a, b) {
+  if (a === b) return "";
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-look-"));
+  try {
+    fs.writeFileSync(path.join(tmp, "a"), a); fs.writeFileSync(path.join(tmp, "b"), b);
+    const r = spawnSync("git", ["diff", "--no-index", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--", "a", "b"], { cwd: tmp, encoding: "utf8", maxBuffer: 64 << 20 });
+    return r.status === 1 && /^@@ /m.test(r.stdout) ? r.stdout.slice(r.stdout.search(/^@@ /m)) : null;
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+/** One file's `diff` as its words changed from text `was` to `now`: each side's header (core/okf.mjs splitHeader) is left
+ *  out before they are compared, so a line that crosses between the two shows as added or taken out. When either header
+ *  can't be read as one, words may be in it, so its own changed lines come too, after the others (a look is cut at DIFF_MAX). Only the header changed: the file's own
+ *  lines are left, and no hunk. The whole diff, header and all, when a text couldn't be read (null) or the two can't be
+ *  told apart. */
+export function underHeader(diff, was, now) {
+  const at = diff.search(/^@@ /m);
+  if (at < 0 || was === null || now === null) return diff;
+  const [a, b] = [was, now].map(t => { const { header, body } = splitHeader(t); return { header: header ?? "", body: header === null ? body : body.replace(/^(?:\r?\n)+/, "") }; });
+  const odd = [a, b].some(({ header }) => header && (/^##/m.test(header) || readHeader(header).problems.length));
+  const parts = [hunks(a.body, b.body), odd ? hunks(a.header, b.header) : ""];
+  return parts.includes(null) ? diff : diff.slice(0, at) + parts.join("");
+}
+
+/** `file`'s text at `ref`: "" when it isn't there, null when git can't say. */
+function textAt(cwd, ref, file) {
+  const entry = tryGit(cwd, "ls-tree", "-z", ref, "--", file);
+  return entry === null ? null : entry ? tryGit(cwd, "cat-file", "blob", entry.split("\t")[0].split(" ")[2]) : "";
+}
+
 /**
  * The look's concepts (step 3): for each of `codes` whose brief names any (the same cards the merge writes for; a
  * concept named twice shown once, for its first card), each concept as
- * { file, status, intent?, words, diff?, changesEdited? }. status: "updated" (the branch changes the file; words from
+ * { file, status, intent?, words, diff?, whole?, changesEdited? }. `whole`: underHeader has seen to the header, so the
+ * board leaves none of the diff's lines out as one. status: "updated" (the branch changes the file; words from
  * the report, or "" when it has no line), "unchanged" (the report's why, or "no report line" when it has none),
  * "proposed" (a private concept: the report's words), "not updated" (the report says updated, the branch doesn't
- * change it). [] when no card names one.
+ * change it, or git can't show the branch's change). [] when no card names one.
  */
 export function lookConcepts(p, codes, branch, { base = "main" } = {}) {
   const seen = new Set();
@@ -125,29 +159,33 @@ export function lookConcepts(p, codes, branch, { base = "main" } = {}) {
       const said = reportLine(report, file);
       const { mode } = conceptPath(p, file);
       if (mode === "private") return { file, card, status: "proposed", intent: !!said?.intent, words: said ? said.words : "no report line", private: true };
-      const diff = branch ? (tryGit(p.project, "diff", `${base}...${branch}`, "--", file) ?? "") : "";
+      const at = (ref) => ref ? textAt(p.project, ref, file) : null;
+      const raw = branch ? tryGit(p.project, "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv", `${base}...${branch}`, "--", file) : "";
+      if (raw === null) return { file, card, status: "not updated", intent: !!said?.intent, words: `git can't show what ${branch} changes in it` };
+      const diff = raw ? underHeader(raw, at(tryGit(p.project, "merge-base", base, branch)?.trim()), at(branch)) : "";
       if (!diff.trim()) {
         if (said?.status === "updated") return { file, card, status: "not updated", words: `the report says updated (${said.words}), but ${branch} doesn't change it` };
         return { file, card, status: "unchanged", words: said?.status === "unchanged" ? said.words : "no report line" };
       }
-      const was = tryGit(p.project, "show", `${base}:${file}`) ?? "", now = tryGit(p.project, "show", `${branch}:${file}`) ?? "";
-      const out = { file, card, status: "updated", intent: !!said?.intent, words: said?.status === "updated" ? said.words : "", diff: diff.length > DIFF_MAX ? diff.slice(0, DIFF_MAX) + "\n… (cut: the whole diff is git diff main..." + branch + " -- " + file + ")" : diff };
+      const was = at(base) ?? "", now = at(branch) ?? "";
+      const out = { file, card, status: "updated", intent: !!said?.intent, words: said?.status === "updated" ? said.words : "", diff: diff.length > DIFF_MAX ? diff.slice(0, DIFF_MAX) + "\n… (cut: the whole diff is git diff main..." + branch + " -- " + file + ")" : diff, whole: true };
       if (changesEdited(was, now)) out.changesEdited = true;
       return out;
     });
   });
 }
 
-/** `text` with `line` added as the last item of its Changes section (one made at the end when it has none). */
+/** `text` with `line` added as the last item of its Changes section (one made at the end when it has none); a header is
+ *  never read as part of it. */
 export function appendChange(text, line) {
-  const t = String(text ?? "").replace(/\n*$/, "\n");
+  const all = String(text ?? "").replace(/\n*$/, "\n"), t = splitHeader(all).body, top = all.slice(0, all.length - t.length);
   const at = t.search(/^##[ \t]+changes[ \t]*$/im);
-  if (at < 0) return `${t}\n## Changes\n\n${line}\n`;
+  if (at < 0) return `${all}\n## Changes\n\n${line}\n`;
   const start = t.indexOf("\n", at) + 1;
   const next = t.slice(start).search(/^##[ \t]/m);
   const end = next < 0 ? t.length : start + next;
   const section = t.slice(start, end).replace(/\s*$/, "");
-  return `${t.slice(0, start)}${section ? `${section}\n` : "\n"}${line}\n${next < 0 ? "" : "\n" + t.slice(end)}`;
+  return `${top}${t.slice(0, start)}${section ? `${section}\n` : "\n"}${line}\n${next < 0 ? "" : "\n" + t.slice(end)}`;
 }
 
 /** One Changes line: `- <date> · <card> · <what changed and why>`. */

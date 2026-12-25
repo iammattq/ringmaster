@@ -270,7 +270,7 @@ cd "$wd" && exec env -i HOME="$HOME" PATH=/usr/bin:/bin ${process.execPath} ${CO
     expect(pgrp).toBe(pid);
     expect(Number(stat(ppid)[2])).not.toBe(pid);
     process.kill(-pid, "SIGKILL");
-    until(() => !fs.existsSync(`/proc/${pid}`) || stat(pid)[0] === "Z", "the group killed");
+    until(() => !alive(pid), "the group killed");
   });
 
   it("without perl on the PATH the window still opens, the wrapper as before, with one warning (PM recheck)", () => {

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { pmAsks } from "./helpers/rounds-ask";
 
 const CORE = path.resolve(__dirname, "../core");
 let dir: string, repo: string;
@@ -34,7 +35,7 @@ function fix(...at: number[]) {
 /** One run of the review as the member, its stand-in reviewer reporting a finding at each place. */
 function round(...places: string[]) {
   fs.writeFileSync(dir + "/out.json", JSON.stringify({ is_error: false, total_cost_usd: 1, duration_ms: 1, result: places.map((p, i) => `# Finding ${i + 1}\n\n**Location:** ${p}\n\n**Impact:** Bad.\n`).join("\n") || "No findings." }));
-  return cmd("security-review", ["T1"], false);
+  return pmAsks(cmd("security-review", ["T1"], false), data("."), item => cmd("ask", [item]));
 }
 const at = (n: number) => `core/permission.mjs:${n}`;
 const verdict = (...a: string[]) => cmd("security-review", ["T1", "--verdict", head(), ...a]);

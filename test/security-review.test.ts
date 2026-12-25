@@ -1,4 +1,4 @@
-// Cross-provider review with local CLI stand-ins and a real merge guard.
+// The safety review with local CLI stand-ins and a real merge guard. The PM is Claude unless a test says Codex (T970).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -17,6 +17,7 @@ function env() {
 }
 const run = (args: string[], cwd = repo) => spawnSync("node", [CORE + "/security-review.mjs", ...args], { env: env(), encoding: "utf8", cwd });
 const data = (rel: string) => path.join(repo, ".ringmaster", rel);
+const codexPm = () => fs.writeFileSync(data("settings.json"), JSON.stringify({ pm: { harness: "codex" } }));
 const lines = () => fs.readFileSync(data("security-reviews.jsonl"), "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l));
 
 beforeEach(() => {
@@ -88,7 +89,8 @@ describe("security-review", () => {
     expect(fs.existsSync(data("security-reviews.jsonl"))).toBe(false);
   });
 
-  it("uses read-only Codex for Claude and records no invented dollar cost", () => {
+  it("uses read-only Codex under a Codex PM and records no invented dollar cost", () => {
+    codexPm();
     fs.writeFileSync(data("taken.json"), JSON.stringify([{ id: "T1", agent: "claude" }]));
     fs.writeFileSync(dir + "/codex", `#!/bin/sh
 echo "$@" > "${dir}/args"
@@ -110,6 +112,7 @@ exit 1
 
   // T764: a used-up Codex window refused before any run, naming its reset; a failure shows its reason, not the banner
   it("refuses a codex review when Codex reports a window used up, and spawns nothing", () => {
+    codexPm();
     fs.writeFileSync(data("taken.json"), JSON.stringify([{ id: "T1", agent: "claude" }]));
     fs.writeFileSync(dir + "/codex", `#!/bin/sh\ntouch "${dir}/spawned"\nexit 0\n`, { mode: 0o755 });
     fs.mkdirSync(dir + "/state/codex", { recursive: true });
@@ -135,6 +138,7 @@ exit 1
   });
 
   it("shows the reason a failing codex gives after a long banner", () => {
+    codexPm();
     fs.writeFileSync(data("taken.json"), JSON.stringify([{ id: "T1", agent: "claude" }]));
     const banner = Array.from({ length: 40 }, (_, i) => `banner line ${i}: workdir /tmp/x model gpt sandbox read-only`).join("\n");
     fs.writeFileSync(dir + "/banner", banner + "\nERROR: You've hit your usage limit. Try again at Dec 21st, 2026 9:00 AM.\n");
@@ -282,7 +286,8 @@ exit 1
       fs.appendFileSync(data("bell.jsonl"), JSON.stringify({ v: 1, at: "2026-12-18T22:44:25Z", kind: "answer", id: "D-T1sec", text, designer: true, ...extra }) + "\n");
     const opus = ["--reviewer", "claude:opus", "--decide", "D-T1sec"];
     beforeEach(() => {
-      // a Claude card: the default reviewer is Codex, which the designer passed over for Claude Opus
+      // a Codex PM: the default reviewer is Codex, which the designer passed over for Claude Opus
+      codexPm();
       fs.writeFileSync(data("taken.json"), JSON.stringify([{ id: "T1", agent: "claude" }]));
       fs.writeFileSync(fake, `#!/bin/sh\necho "$@" > "${dir}/claude-args"\ncat "${dir}/out.json"\n`, { mode: 0o755 });
       fs.writeFileSync(dir + "/codex", "#!/bin/sh\nexit 1\n", { mode: 0o755 });

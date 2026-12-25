@@ -16,8 +16,8 @@ let openedFor: string | null = null;
 /** An answer or a merge can change a document while it's open. */
 const REREAD_MS = 30_000;
 
-type Doc = KnowledgeDoc & { /** the key of its domain, when the board says it */ domain?: string };
-/** `domains`: the project's, in their order, when the board gives them. */
+type Doc = KnowledgeDoc & { /** the key of its domain, from its own header; "" for none */ domain?: string };
+/** `domains`: the project's own (its knowledge/domains.json), in their order; none when it has no such list. */
 type Read = { documents: Doc[]; domains?: Domain[] };
 
 /** The project's documents by subject; throws when the board can't give them. */

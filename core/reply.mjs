@@ -12,7 +12,9 @@
 // It only records. A working member's own hook (core/member-notes.mjs) shows the line in its session on its next tool call
 // (T65); an idle one runs no hook until it's woken, so its mailbox (mailbox/, a mod `ringmaster team` loads into every
 // member's session, T101) puts the line in as its next prompt within a few seconds. Only for an idle member with no live
-// mailbox (a session started before it) does the PM send it with SendMessage too; this script says which.
+// mailbox (a session started before it) does the PM send it with SendMessage too; this script says which. The line
+// says it as well (T965): `by`, "hook" or "mailbox", is what shows it to a running member. On it the PM's tool check
+// (core/tool-guard.mjs) refuses a second copy by SendMessage. With no `by`, nothing running shows it by itself.
 //
 // A pool member that has finished has exited its Claude (T103: its slot window reads free). A --back reply to one
 // resumes, in its slot, the conversation recorded for the card's branch (--branch <branch>, else the branch of its latest
@@ -357,10 +359,25 @@ if (back) try {
   console.error(`ringmaster reply --back: the send-back can't be logged (${e.message}), so it wasn't sent: fix that, then send it again. Nothing recorded.`);
   process.exit(1);
 }
+// a member with no Claude running: the send-back resumes its conversation (in its slot, for a pool member). Whether it
+// runs is read from its slot and its process (T428), never from the watchdog's last tick (watch.json), which can be 5
+// minutes old: a member that exited since read as working, and nothing woke it.
+let slotted = false, alive = false, by = "", unread = null;
+const running = () => Boolean(slotClaude(who)) || liveSessions().some(s => inTree(s.cwd, `${TEAM}/${who}`));
+// a working member's hook (core/member-notes.mjs, T65) shows it on its next tool call; an idle one's mailbox (T101) puts
+// it in as its next prompt, when its session has one: the mod's heartbeat (STATE/mailbox/<name>.json, every few seconds)
+// is under a minute old. A member started before the mailbox has none, so the PM still sends it by hand.
+// State that can't be read never keeps the line out of the inbox (T965): it is written with no `by`, then said below.
+const mailboxLive = () => { const at = Date.parse(readJson(`${STATE}/mailbox/${who}.json`, {})?.at ?? ""); return Date.now() - at < 60_000; };
+try {
+  slotted = entries().some(e => e.name === who && e.slot) || Boolean(slotLoop(who));
+  alive = running();
+  by = !alive ? "" : !isIdle(who) ? "hook" : mailboxLive() ? "mailbox" : "";
+} catch (e) { unread = e; }
 // a stop: the designer's words exactly as given (only the shell's argument split joined back), then the fixed line
 const said = stop ? words.join(" ") : "";
 const stopFields = stop ? { stop: true, said, supersedes: relayedOnCard(lines, card).map(l => l.at) } : {};
-fs.appendFileSync(file, JSON.stringify({ at: new Date().toISOString(), kind: "answer", ...(targets.length ? { targets } : {}), text: stop ? `${said}\n\n${STOP_LINE}` : text, ...(back ? { back: true } : {}), ...(codes.length ? { cards: codes } : {}), ...(codes.length > 1 && Object.keys(cardNotes).length ? { cardNotes } : {}), ...(wake ? { wake: true } : {}), ...(wake || cardNote ? { cardNote: true } : {}), ...(card ? { branch: card } : {}), ...(blocks ? { blocks } : {}), ...(end ? { end: true } : {}), ...stopFields }) + "\n");
+fs.appendFileSync(file, JSON.stringify({ at: new Date().toISOString(), kind: "answer", ...(targets.length ? { targets } : {}), text: stop ? `${said}\n\n${STOP_LINE}` : text, ...(by ? { by } : {}), ...(back ? { back: true } : {}), ...(codes.length ? { cards: codes } : {}), ...(codes.length > 1 && Object.keys(cardNotes).length ? { cardNotes } : {}), ...(wake ? { wake: true } : {}), ...(wake || cardNote ? { cardNote: true } : {}), ...(card ? { branch: card } : {}), ...(blocks ? { blocks } : {}), ...(end ? { end: true } : {}), ...stopFields }) + "\n");
 if (end && last?.agent === "codex") {
   console.log(`Recorded the stop for ${who} on ${card} without resuming.`);
   process.exit(0);
@@ -374,12 +391,10 @@ if (wake) logPm(`${requested ? "Queued for" : "Sent"} ${who} the designer's held
 if (stop) logPm(`Relayed the designer's stop to ${who}${stopFields.supersedes.length ? `; ${stopFields.supersedes.length} earlier instruction(s) on its card void` : ""}`, "other");
 // a send-back goes on the PM's log (T137): to whom, and the first words of why
 if (back) logPm(`Sent ${who}'s work back: ${text.split("\n")[0]}`, "back");
-// a member with no Claude running: the send-back resumes its conversation (in its slot, for a pool member). Whether it
-// runs is read from its slot and its process (T428), never from the watchdog's last tick (watch.json), which can be 5
-// minutes old: a member that exited since read as working, and nothing woke it.
-const slotted = entries().some(e => e.name === who && e.slot) || Boolean(slotLoop(who));
-const running = () => Boolean(slotClaude(who)) || liveSessions().some(s => inTree(s.cwd, `${TEAM}/${who}`));
-const alive = running();
+if (unread) {
+  console.error(`Recorded in ${rel(file)}, but how it reaches ${who} can't be read (${unread.message}): send it with SendMessage too (to ${NAME}-${who}).`);
+  process.exit(1);
+}
 /** The newest Claude conversation in the member's worktree (claude --resume lists them there), or "". */
 const newestHere = () => {
   const d = `${CLAUDE_PROJECTS}/${path.resolve(`${TEAM}/${who}`).replace(/[^A-Za-z0-9]/g, "-")}`;
@@ -429,9 +444,6 @@ if (((back || wake) && !alive) || (agyAnswer && slotted && !alive)) {
   process.exit(0);
 }
 const note = wake ? "the designer's held card-chat notes" : cardNote ? "the designer's card-chat note (it answers nothing open)" : stop ? `the designer's stop, verbatim plus "${STOP_LINE}"${stopFields.supersedes.length ? `; ${stopFields.supersedes.length} earlier relayed instruction(s) on its card marked superseded` : ""}` : back ? `sent back: its card reads Building until its next done` : asked ? `answers its ${open.kind === "blocked" ? "blocker" : "question"} "${open.text}"` : `(${who} had nothing open; recorded anyway)`;
-// a working member's hook (core/member-notes.mjs, T65) shows it on its next tool call; an idle one's mailbox (T101) puts
-// it in as its next prompt, when its session has one: the mod's heartbeat (STATE/mailbox/<name>.json, every few seconds)
-// is under a minute old. A member started before the mailbox has none, so the PM still sends it by hand.
 // an agy member with no run going and nothing open on that branch: recorded only (it has no mailbox; nothing wakes it)
 if (!back && headless(last?.agent) && !running()) {
   console.log(`Recorded in ${rel(file)}, not resumed: ${who} runs on ${last.agent} and has no question or blocker open on ${agyOn ?? "its branch"} (its card is done, or it asked elsewhere: --branch names the card). To send finished work back, ringmaster reply --back --why <why> ${who} "<what to fix>".`);
@@ -444,9 +456,8 @@ if (!alive) {
   console.log(`Recorded in ${rel(file)}: ${note}. ${who}'s Claude has exited, so nothing shows it this line until it is resumed: ${rec?.session ? `RESUME=${rec.session} ringmaster team ${who} ${on} ${rec.task || "-"}` : `no conversation of ${who}'s is recorded for ${on ?? "its branch"}; ${resumeLine(on)}`} resumes it (it reads the line on its first tool call).`);
   process.exit(0);
 }
-const mailboxLive = (() => { const at = Date.parse(readJson(`${STATE}/mailbox/${who}.json`, {})?.at ?? ""); return Date.now() - at < 60_000; })();
-console.log(!isIdle(who)
+console.log(by === "hook"
   ? `Recorded in ${rel(file)}: ${note}. ${who} is working: its hook shows it on its next tool call, no SendMessage needed.`
-  : mailboxLive
+  : by === "mailbox"
     ? `Recorded in ${rel(file)}: ${note}. ${who} is idle: its mailbox puts it in as its next prompt within seconds, no SendMessage needed.`
     : `Recorded in ${rel(file)}: ${note}. ${who} is idle, so send it with SendMessage too (to ${NAME}-${who}): its session has no mailbox (started before it), and no hook runs until it's woken.`);

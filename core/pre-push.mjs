@@ -77,10 +77,12 @@ export function installNote(r) {
   return r.own ? `beside the repo's own pre-push hook (${r.own}), which still runs` : "";
 }
 
-/** A repository URL as host/path ("https://github.com/a/b.git", "git@github.com:a/b", "ssh://git@github.com/a/b" →
+/** Git's address for a config's repository: "owner/name" on GitHub in full (T996), anything else as it is. */
+export const addressOf = (repo) => (/^\w[\w-]*\/[\w.][\w.-]*$/.test(repo) ? `https://github.com/${repo}` : repo);
+/** A repository URL as host/path ("https://github.com/a/b.git", "git@github.com:a/b", "ssh://git@github.com/a/b", "a/b" →
  *  "github.com/a/b"); a folder as itself, trailing slash and .git off. */
 export const repoKey = (u) => {
-  const s = String(u ?? "").trim();
+  const s = addressOf(String(u ?? "").trim());
   const m = s.match(/^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/:]+)(?::\d+)?\/(.+)$/i) ?? s.match(/^(?:[^@/\s]+@)?([^/:\s]+):(?!\/\/)(.+)$/);
   const k = m && !s.startsWith("file://") ? `${m[1].toLowerCase()}/${m[2]}` : s.replace(/^file:\/\//, "");
   return k.replace(/\/+$/, "").replace(/\.git$/, "");

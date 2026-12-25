@@ -3,7 +3,8 @@
 // Claude Code runs it when a member's call needs the designer's yes. It puts one run item on the queue (decisions.json),
 // "<member> asks: <command>", with Allow / Deny, waits for the board's answer (decisions-answers.json), and returns it to
 // Claude Code as the hook's decision. Allow is for this one call only; a Deny's notes go to Claude as the reason, and
-// words alone (no button) are a deny with those words. Never an allow it wasn't given.
+// words alone (no button) are a deny with those words. Never an allow it wasn't given, nor one without the designer's
+// signature once it is asked for (T803): then there is no decision, and the window asks.
 //
 // The window's own prompt shows beside the hook the whole time (Claude Code runs the two together; whichever answers
 // first wins), so the window is the fallback. The item comes down, with no decision, when the call is answered in the
@@ -19,7 +20,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { AnswerLockTimeout, withAnswerLock } from "./answer-lock.mjs";
-import { ANSWERS, BOARD, PM_NAME, PROJECT, QUEUE, STATE, treeAt } from "./paths.mjs";
+import { ANSWERS, BOARD, DATA, PM_NAME, PROJECT, QUEUE, STATE, treeAt } from "./paths.mjs";
+import { checkPress } from "./press-sign.mjs";
 import { addRun, isMain, readJson, writeJson } from "./queue-lib.mjs";
 
 /** The id prefix of a permission item: P-<member>-<pid>. */
@@ -169,7 +171,9 @@ async function main() {
   // the window's answer to this call. Taken after it, a result written in between (a busy machine can pause the hook
   // there) counted as an earlier call's, and the hook waited out its whole timeout.
   const inWindow = input.transcript_path ? windowWatch(input.transcript_path, input.tool_name, input.tool_input ?? {}) : () => false;
-  if (!addRun(QUEUE, permissionItem(member, input.tool_name, input.tool_input ?? {}, id, { pm }))) return;
+  // the prompt as it is asked here: a row changed on the queue since isn't what an Allow is checked against (T803)
+  const filed = { ...permissionItem(member, input.tool_name, input.tool_input ?? {}, id, { pm }), asked: new Date().toISOString() };
+  if (!addRun(QUEUE, filed)) return;
   let done = false;
   const quit = () => { if (!done) { done = true; clear(id); } process.exit(0); };
   for (const s of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(s, quit);
@@ -194,7 +198,12 @@ async function main() {
       }
       if (!current) continue;
       done = true;
-      fs.writeSync(1, JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: decisionFor(current) } }));
+      const decision = decisionFor(current);
+      if (decision.behavior === "allow") {
+        const press = checkPress("permission", { project: PROJECT, data: DATA, state: STATE }, { id, words: current, item: filed });
+        if (!press.ok) { console.error(`${press.why}. Answer it in this window`); return; }
+      }
+      fs.writeSync(1, JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }));
       return;
     }
     // the item went (the PM cleared it): no decision, the window asks

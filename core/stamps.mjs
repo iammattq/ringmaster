@@ -5,7 +5,7 @@
 // log (core/metrics-events.mjs):
 //
 //   {at, kind: "launched", codes, member, branch, agent, model, modelFrom, effort, effortFrom, why?, tier, resume,
-//    experiment?, side?, sideRan?}
+//    experiment?, side?, sideRan?, touches?}
 //
 // - model/effort: what the launch passed (MODEL=, EFFORT=, the card's pick, the S default; agy's resolved id), null when
 //   nothing was passed and the agent picks its own. What the replies actually ran on is in stats/<ID>.json's `stamp`
@@ -17,6 +17,8 @@
 // - experiment, side: an E1 card's experiment and the side it was assigned (core/experiments.mjs, T474), else EXPERIMENT=,
 //   SIDE= as given; each only when well formed (TAG). sideRan: the side an E1 card ran when the PM's SIDE= overrode it
 //   (why: its PICK_WHY=, kept with it).
+// - touches: the files its briefs name, wherever they are kept (T962): a later start is checked against them
+//   (core/tiers.mjs refuseOverlap). Left out when they name none.
 //
 //   node core/stamps.mjs launch <json>   team.sh's stamp: {tasks, branch, …launchEvent's fields}; the codes are read from
 //                                        the tasks as teamPick reads them. Never exits non-zero: a stamp can't fail a launch.
@@ -31,7 +33,7 @@ const orNull = (v) => (v === undefined || v === null || v === "" ? null : v);
 
 /** The `launched` event for one launch. A source that isn't one of SOURCES reads default; a bad experiment or side is
  *  dropped with a warning; a pm source with no why warns and records why null. */
-export function launchEvent({ codes = [], member, branch, agent, model, modelFrom, effort, effortFrom, why, tier, experiment, side, sideRan, resume } = {}, warn = (m) => console.error(m)) {
+export function launchEvent({ codes = [], member, branch, agent, model, modelFrom, effort, effortFrom, why, tier, experiment, side, sideRan, resume, touches } = {}, warn = (m) => console.error(m)) {
   const from = (f) => (SOURCES.includes(f) ? f : "default");
   const e = {
     kind: "launched", codes: [...new Set(codes)], member: orNull(member), branch: orNull(branch), agent: orNull(agent) ?? "claude",
@@ -48,6 +50,7 @@ export function launchEvent({ codes = [], member, branch, agent, model, modelFro
   }
   // an override of the experiment's side keeps its reason (an override of the model or effort already has)
   if (e.sideRan && !("why" in e)) e.why = orNull(String(why ?? "").trim());
+  if (Array.isArray(touches) && touches.length) e.touches = touches;
   return e;
 }
 
@@ -90,12 +93,12 @@ async function main() {
   // the codes as teamPick reads them (core/tiers.mjs): each task's own, else the branch's. A resume's task that names none
   // keeps the cards of the branch's launch before it (T923): its brief may be gone from the branch, and the branch's name
   // can hold another card, an S one that merges with no decide or look
-  const { assignedCodes, readTask } = await import("./tiers.mjs");
+  const { assignedCodes, launchTouches, readTask } = await import("./tiers.mjs");
   const { branchCodes } = await import("./board/origins.mjs");
   const tasks = (o.tasks ?? []).filter(t => t && t !== "-");
   const other = (o.resume && assignedCodes(o.branch)) || branchCodes(o.branch);
   const codes = tasks.flatMap(t => { const r = readTask(t, o.branch); return r.codes.length ? r.codes : other; });
   const { append } = await import("./metrics-events.mjs");
-  append(DATA, launchEvent({ ...o, codes: codes.length ? codes : other }));
+  append(DATA, launchEvent({ ...o, codes: codes.length ? codes : other, touches: launchTouches(o.branch, tasks) }));
 }
 if (isMain(import.meta.url)) main().catch(e => { try { console.error(`ringmaster team: warning: the launch wasn't stamped (${e?.message ?? e})`); } catch {} }).finally(() => { process.exitCode = 0; });

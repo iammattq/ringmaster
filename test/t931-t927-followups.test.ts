@@ -68,6 +68,7 @@ beforeEach(() => {
   fs.mkdirSync(repo + "/.ringmaster/tasks", { recursive: true });
   put("config.json", { name: "proj" });
   put("taken.json", ["T1", "T2"].map(id => ({ id, tier: "H", agent: "claude" })));
+  put("settings.json", { pm: { harness: "codex" } }); // whose reviewer is Codex (T970)
   put("decisions.json", { decide: [], look: [] });
   put("decisions-answers.json", {});
   fs.writeFileSync(dir + "/codex", `#!${process.execPath}\nconst fs = require("fs"), a = process.argv.slice(2);\nfs.writeFileSync(${JSON.stringify(dir + "/prompt")}, a.at(-1));\nfs.copyFileSync(${JSON.stringify(dir + "/out.md")}, a[a.indexOf("--output-last-message") + 1]);\n`, { mode: 0o755 });

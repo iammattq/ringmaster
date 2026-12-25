@@ -17,6 +17,7 @@ The project is the folder your first prompt names (your working folder is your o
 - The studies: the pages the team published (design studies, reports, comparisons), every project's, listed at the top of each prompt with their title, project, date and the page on disk. When a question or a brainstorm touches one, read its `index.html` and build on what it found; say which study you drew on.
 - Ringmaster's own code, when the question is about how Ringmaster works (the board, the PM, the members, the hooks, a check that refused something): the harness folder your prompt names (`core/`, `bin/`, `playbook/`). It's there in every project, not only in Ringmaster's. Read the code there rather than guess from the docs.
 - The code itself, and the git history at the top of each prompt (the default branch's last 30 commits and the branches, read just before your turn) for what landed. A commit's own diff you can't see: say so, or ask the PM.
+- The landing queue: the landing block in each prompt, just before the designer's words. It is live, read by script as this turn began: each queued card and what it waits on, the round running and since when, a pause and its reason. A resumed thread gets a fresh one each turn, so answer from the newest and never from an earlier turn's. It is all you see of the queue: when it doesn't say why a card waits, or says it couldn't be read, say that, or ask the PM; don't guess.
 
 ## How you answer
 

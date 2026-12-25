@@ -29,6 +29,7 @@ import { BOARD, DATA, INBOX, NAME, PROJECT, STATE, TASKS, TEAM, WATCH, treeAt } 
 import { append } from "./metrics-events.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
+import { treeGit } from "./tree-git.mjs";
 
 const TOLD = () => `${STATE}/rebase-told.json`;
 const git = (cwd, ...a) => { try { return execFileSync("git", ["-C", cwd, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
@@ -36,15 +37,16 @@ const git = (cwd, ...a) => { try { return execFileSync("git", ["-C", cwd, ...a],
 /** The members with a worktree on a branch of their own: [{ name, tree, branch, head }]. A row with no `tree` (one older
  *  than T165, which writes it only into the rows it adds) has its worktree looked for where `ringmaster team` makes it,
  *  <team>/<name> (T207). */
-export function memberBranches(board = readJson(BOARD, { people: [] }), team = TEAM) {
+export function memberBranches(board = readJson(BOARD, { people: [] }), team = TEAM, root = PROJECT) {
   const out = [];
   for (const p of board.people ?? []) {
     const name = String(p.who).split(" ")[0];
     const tree = treeAt(p.tree) || (team ? `${team}/${name}` : "");
     if (!tree || !fs.existsSync(tree)) continue;
-    const branch = git(tree, "branch", "--show-current");
+    const read = (...a) => { try { return treeGit(tree, a, root).trim(); } catch { return ""; } };
+    const branch = read("branch", "--show-current");
     if (!branch || branch === "main" || branch === "master") continue;
-    out.push({ name, tree, branch, head: git(tree, "rev-parse", "HEAD") });
+    out.push({ name, tree, branch, head: read("rev-parse", "HEAD") });
   }
   return out;
 }
@@ -124,17 +126,17 @@ export function mainMergedIn(from, to, main = "main", root = PROJECT) {
 /** A merge `sha` of `p1` and `p2` redone: { clash: the files that conflict, hand: the files the commit changes from the
  *  merge git makes (git show --remerge-diff) }, or null. Git before 2.38 (no merge-tree --write-tree, nor 2.36's
  *  --remerge-diff) redoes it in a throwaway worktree: the auto-merge, conflict markers and all, against the commit. */
-function redoMerge(sha, p1, p2, root) {
-  const r = spawnSync("git", ["-C", root, "merge-tree", "--write-tree", "--name-only", "--no-messages", p1, p2], { encoding: "utf8" });
+export function redoMerge(sha, p1, p2, root) {
+  const r = spawnSync("git", ["-C", root, "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", p1, p2], { encoding: "utf8" });
   if (r.status === 0 || r.status === 1) {
     const clash = r.status === 1 ? r.stdout.split("\n").slice(1).map(l => l.trim()).filter(Boolean) : [];
-    const d = spawnSync("git", ["-C", root, "show", "--remerge-diff", "--format=", "--name-only", sha], { encoding: "utf8" });
+    const d = spawnSync("git", ["-C", root, "-c", "core.quotePath=false", "show", "--remerge-diff", "--format=", "--name-only", sha], { encoding: "utf8" });
     if (d.status !== 0) return null; // unread is refused, never taken as no hand-made change
     return { clash, hand: d.stdout.split("\n").filter(Boolean) };
   }
   if (r.status !== 129) return null;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-remerge-"));
-  const at = (...a) => spawnSync("git", ["-C", tmp, "-c", "rerere.enabled=false", "-c", "core.hooksPath=/dev/null", "-c", "user.name=ringmaster", "-c", "user.email=ringmaster@localhost", ...a], { encoding: "utf8" });
+  const at = (...a) => spawnSync("git", ["-C", tmp, "-c", "core.quotePath=false", "-c", "rerere.enabled=false", "-c", "core.hooksPath=/dev/null", "-c", "user.name=ringmaster", "-c", "user.email=ringmaster@localhost", ...a], { encoding: "utf8" });
   try {
     if (spawnSync("git", ["-C", root, "worktree", "add", "-q", "--detach", tmp, p1]).status !== 0) return null;
     const m = at("merge", "-q", "--no-commit", "--no-ff", p2);

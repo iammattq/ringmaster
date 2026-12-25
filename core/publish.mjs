@@ -30,12 +30,40 @@ import fs from "node:fs";
 import path from "node:path";
 import { projectPaths } from "./paths.mjs";
 import { findNames, isBinary } from "./private-check.mjs";
-import { checkPush, optionsFor } from "./pre-push.mjs";
+import { addressOf, checkPush, optionsFor } from "./pre-push.mjs";
 
 /** "owner/name" for a GitHub URL (https, ssh:// or git@ form, with or without .git); else the URL as given. */
 export function ghRepo(url) {
   const m = /github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(String(url));
   return m ? `${m[1]}/${m[2]}` : String(url);
+}
+
+/** Where the path `p` leads (T996): every link on the way followed, for what isn't there yet too, and each folder in the
+ *  letters it has on disk (a Mac finds it by others). */
+export const led = (p) => { try { return fs.realpathSync.native(p); } catch { return p === path.dirname(p) ? p : path.join(led(path.dirname(p)), path.basename(p)); } };
+/**
+ * What's wrong with a config's `publicRepo`, "" for nothing (T996): it comes with a cloned repo and goes to git and gh, where
+ * one starting with "-" is an option and "ext::<command>" runs a command. So it's a GitHub owner/name, a repo's https or
+ * ssh address, or a folder's full path; not a folder in the project at `root`, whose own hooks a push there would run.
+ */
+export function publicRepoProblem(repo, root) {
+  if (repo == null || repo === "") return "";
+  const s = typeof repo === "string" ? repo.trim() : "";
+  const not = (why) => `"publicRepo" in its .ringmaster/config.json ${why}`;
+  if (path.isAbsolute(s)) {
+    const under = (p, top) => (p + path.sep).startsWith(top + path.sep), at = path.resolve(s);
+    // git follows a link before the ".." after it, so where one leads can't be told from its text; /proc/self/cwd is
+    // whatever folder git runs in
+    const bad = /\p{C}/u.test(s) || s.split("/").includes("..") || [at, led(at)].some((p) => /^\/(proc|dev)(\/|$)/.test(p) || under(p, root) || under(p, led(root)));
+    if (bad) return not("isn't a folder outside the project");
+    // nor in anything git checked out, such as a member's worktree: a repo among its files has hooks a push there runs
+    for (let d = led(at); ; d = path.dirname(d)) {
+      if (fs.existsSync(path.join(d, ".git"))) return not(`is a folder in ${d}, which Git checked out: its files could be a repo with commands of its own`);
+      if (d === path.dirname(d)) return "";
+    }
+  }
+  const url = /^(https?|ssh):\/\/(\w[^/@]*@)?[a-z0-9][\w.-]*(:\d+)?\/./i, scp = /^(\w[\w.-]*@)?[a-z0-9][\w.-]*:(?![:-]|\/\/)./i;
+  return !/[\p{C}\s]/u.test(s) && (addressOf(s) !== s || url.test(s) || scp.test(s)) ? "" : not("isn't a GitHub owner/name or a repo's address");
 }
 
 const ver = (t) => { const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(t)); return m ? m.slice(1).map(Number) : null; };
@@ -250,7 +278,10 @@ export function checksState(list, required = REQUIRED) {
  *   log?: (s: string) => void, check?: object }} o
  */
 export function publish(o) {
-  const { root, tag, repo, author, notes, names, work, gh = "gh", title = tag, dry = false, finish = false, log = () => {} } = o;
+  const wrong = publicRepoProblem(o.repo, o.root);
+  if (wrong) throw new Error(`${wrong}: nothing was published`);
+  const repo = addressOf(o.repo.trim());
+  const { root, tag, author, notes, names, work, gh = "gh", title = tag, dry = false, finish = false, log = () => {} } = o;
   const did = [], R = ghRepo(repo), branch = branchOf(tag);
   const ghRun = (...a) => spawnSync(gh, a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000 });
   const ghOk = (what, ...a) => {
@@ -271,8 +302,9 @@ export function publish(o) {
   const freshClone = () => {
     fs.rmSync(work, { recursive: true, force: true });
     fs.mkdirSync(work, { recursive: true });
-    const clone = path.join(work, "public");
-    execFileSync("git", ["clone", "-q", "--no-tags", "--branch", "main", repo, clone], { env, stdio: ["ignore", "pipe", "pipe"] });
+    const clone = path.resolve(work, "public");
+    // from the empty folder: clone takes a folder here named like the address ("git@github.com:o/r") over the address
+    execFileSync("git", ["clone", "-q", "--no-tags", "--branch", "main", "--", repo, clone], { cwd: work, env, stdio: ["ignore", "pipe", "pipe"] });
     return clone;
   };
 
@@ -287,7 +319,7 @@ export function publish(o) {
   const config = projectPaths(root).config;
   const required = releaseRequired(root, tag, config);
 
-  const remoteTag = git(root, "ls-remote", "--tags", repo, `refs/tags/${tag}`) !== "";
+  const remoteTag = git(root, "ls-remote", "--tags", "--", repo, `refs/tags/${tag}`) !== "";
   const hasRelease = () => ghRun("release", "view", tag, "--repo", R).status === 0;
   const makeRelease = () => {
     if (hasRelease()) return;
@@ -302,7 +334,7 @@ export function publish(o) {
 
   // the public code never goes back a version: a newer version tag there (on its head or anywhere) refuses this one
   if (!remoteTag) {
-    const tags = git(root, "ls-remote", "--tags", repo).split("\n").map(l => l.split(/\s+/)).filter(([h, r]) => r && !r.endsWith("^{}"));
+    const tags = git(root, "ls-remote", "--tags", "--", repo).split("\n").map(l => l.split(/\s+/)).filter(([h, r]) => r && !r.endsWith("^{}"));
     const ahead = tags.map(([h, r]) => ({ h, t: r.replace(/^refs\/tags\//, "") })).filter(x => newer(x.t, tag));
     if (ahead.length) {
       const top = ahead.sort((a, b) => (newer(a.t, b.t) ? -1 : 1))[0].t;

@@ -73,6 +73,7 @@ import { busyFor, busyLabels } from "./busy.mjs";
 import { assignFile as slotAssignFile, pending, slotClaude, slotLoop, slotPid, slotUnit } from "./slots.mjs";
 import { handoffs } from "./board/progress.mjs";
 import { proc } from "./proc.mjs";
+import { treeGit } from "./tree-git.mjs";
 import { boardNeeds, dropScratch, noteLoose, tidyScratch } from "./scratch.mjs"; // it imports this one too: used only when a function runs
 
 export const REGISTRY = STATE + "/sessions.json";
@@ -281,7 +282,7 @@ function descendants(pid) {
   for (let q = [pid]; q.length;) { const p = q.shift(); for (const [c, pp] of map) if (pp === p) { out.push(c); q.push(c); } }
   return out;
 }
-const dirty = (tree) => { try { return execFileSync("git", ["-C", tree, "status", "--porcelain"], { encoding: "utf8" }).split("\n").filter(Boolean).length; } catch { return 0; } };
+const dirty = (tree) => { try { return treeGit(tree, ["status", "--porcelain"]).split("\n").filter(Boolean).length; } catch { return 0; } };
 
 /**
  * What a registered session is doing now.

@@ -402,6 +402,9 @@ const waitWords = (w) => {
   if (w.on === "conflict") return conflict;
   if (w.on === "guard") return "the merge guard";
   if (w.on === "card") return w.card + (w.versions?.length ? ` (which ${waitsWords(w.versions)})` : "") + (conflict ? ` and ${conflict}` : "");
+  if (w.on === "release") return w.versions?.length ? `the release of ${w.versions.join(", ")}${w.card ? ` (it holds ${w.card}'s commits)` : ""}` : "a release";
+  if (w.on === "checkout") return "the main checkout (it tested green, but main couldn't move there)";
+  if (w.on === "landing") return "the landing itself, which failed (the next round tries again)";
   return w.on === "pc" ? "the PC" : w.on === "laptop" ? "the laptop" : w.on === "checks" ? "its PR's checks" : w.on === "main" ? "a main that passes" : w.on === "paused" ? "the pause (ringmaster suite resume)" : `its ${w.on}`;
 };
 /** Rings the PM once for each queued card that has waited on the same thing longer than the limit (T531 step 4): at the
@@ -963,8 +966,11 @@ function fixWait(h, c, head) {
 }
 
 function queueLabel(h) {
-  if (!h.back && !h.fixing) return heldName(h);
   const on = h.waiting?.on;
+  // T1008: every card says what it waits on, not only a sent-back one. No round has looked at it yet, or its wait is over
+  // and the next round will set a new one: a send-back that has a new go, a pause that was resumed
+  const over = !h.back && (on === "member" || (on === "paused" && !readLanding().paused));
+  if (over || (!h.back && !h.fixing && !on)) return `${heldName(h)} (waiting for the next round)`;
   // Between recording the review and the next guard check, use the local records only.
   if (h.back || on === "reviewer" || on === "checks") {
     const head = movedHead(h);
@@ -978,6 +984,20 @@ function queueLabel(h) {
   const label = on === "guard" && h.reminded ? "waiting for PR update"
     : !on || on === "pc" || on === "laptop" ? "ready" : `waiting for ${waitWords(h.waiting)}`;
   return `${heldName(h)} (${label})`;
+}
+
+/** What `ringmaster suite status` prints (T1008: the asker's landing block is this text too, core/asker.mjs
+ *  landingContext): each queued card with what it waits on, a pause and its reason, the round running and since when (else
+ *  the last one). Read only. */
+export function statusText() {
+  const q = readHeld(), l = readLanding(), out = [];
+  out.push(q.length ? `The landing queue: ${q.map(queueLabel).join("; ")}` : "The landing queue is empty.");
+  if (l.paused) out.push(`${pauseLine(l.paused, q)}: paused by ${l.paused.by ?? "?"} at ${l.paused.at ?? "?"}; no round starts until ringmaster suite resume, and a Good or Merge still queues its card.`);
+  if (l.mainRed && l.state !== "running") out.push(`${pausedLine(l.mainRed, q)}: no round until main's code changes or the files pass again (it failed on its own at ${l.mainRed.at}; each check-in reruns them); a fix reaches main by the designer's ringmaster land <ID> --direct.`);
+  if (l.state === "running") out.push(`Landing now: ${(l.cards ?? []).join(", ")} (${l.step ?? "whole suite"}, since ${l.at})`);
+  else if (l.last) out.push(`Last round (${l.last.at}): ${l.last.landed?.length ? `landed ${l.last.landed.join(", ")}` : "nothing landed"}${l.last.back?.length ? `; sent back ${l.last.back.map(b => `${b.code} (${b.why})`).join(", ")}` : ""}${l.last.why ? `; ${l.last.why}` : ""}`);
+  out.push(`Landing is ${landingOn() ? "on" : "off"} here; the runner is ${runnerLive() ? "going" : "not going"}.`);
+  return out.join("\n");
 }
 
 /** One round of the queue. Returns true when another round should follow at once (something landed or was sent back
@@ -1547,13 +1567,7 @@ if (isMain(import.meta.url)) {
     // never fails the commit: a warning or nothing
     try { const w = commitWarning(process.argv.slice(3)); if (w) console.error(w); } catch {}
   } else if (cmd === "status" || !cmd) {
-    const q = readHeld(), l = readLanding();
-    console.log(q.length ? `The landing queue: ${q.map(queueLabel).join("; ")}` : "The landing queue is empty.");
-    if (l.paused) console.log(`${pauseLine(l.paused, q)}: paused by ${l.paused.by ?? "?"} at ${l.paused.at ?? "?"}; no round starts until ringmaster suite resume, and a Good or Merge still queues its card.`);
-    if (l.mainRed && l.state !== "running") console.log(`${pausedLine(l.mainRed, q)}: no round until main's code changes or the files pass again (it failed on its own at ${l.mainRed.at}; each check-in reruns them); a fix reaches main by the designer's ringmaster land <ID> --direct.`);
-    if (l.state === "running") console.log(`Landing now: ${(l.cards ?? []).join(", ")} (${l.step ?? "whole suite"}, since ${l.at})`);
-    else if (l.last) console.log(`Last round (${l.last.at}): ${l.last.landed?.length ? `landed ${l.last.landed.join(", ")}` : "nothing landed"}${l.last.back?.length ? `; sent back ${l.last.back.map(b => `${b.code} (${b.why})`).join(", ")}` : ""}${l.last.why ? `; ${l.last.why}` : ""}`);
-    console.log(`Landing is ${landingOn() ? "on" : "off"} here; the runner is ${runnerLive() ? "going" : "not going"}.`);
+    console.log(statusText());
   } else if (cmd === "log") {
     const args = process.argv.slice(3), i = args.indexOf("--days"), days = i >= 0 ? Number(args[i + 1]) : 7;
     if (!Number.isInteger(days) || days < 1) { console.error("usage: ringmaster suite log [--days n] [--json]"); process.exit(2); }

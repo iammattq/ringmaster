@@ -59,6 +59,9 @@
 // core/board/actions.mjs settleSort, under the queue's locks; it changes no rule. A run that fails, or that is started
 // again after it was lost (sweepAskers; it pays for no second call), is unsure, so the designer is asked.
 //
+// The landing queue (T1008): every thread turn's and review's prompt has a landing block (landingContext), the text `ringmaster suite status`
+// prints, read by this script just before the call, so a resumed thread never answers from an earlier turn's queue.
+//
 // The asker session itself writes nothing; this script writes the sessions file, the asks and tasks files and the answer, each
 // under one lock (a folder made exclusively), since several threads can be answered at once.
 import { execFileSync, spawn as nodeSpawn } from "node:child_process";
@@ -67,7 +70,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { projectPaths, stateFor } from "./paths.mjs";
+import { PROJECT, projectPaths, stateFor } from "./paths.mjs";
 import { callCodex } from "./asker-codex.mjs";
 import { augmentedPath } from "./pm-config.mjs";
 import { proc } from "./proc.mjs";
@@ -139,7 +142,8 @@ export function harnessDir(env = process.env, home = os.homedir()) {
 /** The claude arguments for one answer: a fresh thread (`session` new) or a resumed one (`resume`). The call runs in
  *  the asker's own folder (askerCwd), the project, its data folder and the previews folder added (--add-dir); a fresh
  *  thread is told where they are. `git` (gitContext) and `studies` (studiesContext, T399) lead every turn's prompt, so a
- *  Respond sees what landed and what was published since. */
+ *  Respond sees what landed and what was published since. `landing` (landingContext, T1008) comes last before the words,
+ *  on every call, a card's and the bare Ask the PM round too. */
 /** A card call (T451, `card` set): CARD-HOST.md in place of ASKER.md, and the card's sheet (`sheet`) first in the prompt. */
 /** Every call's reply is streamed (stream-json with its partial messages): a card's words show as they come (T451), a
  *  question's turn says what the model is doing (T899). Its last event is what `--output-format json` prints alone. */
@@ -147,7 +151,7 @@ export function harnessDir(env = process.env, home = os.homedir()) {
  *  first line, since a sync moves it), except the bare Ask the PM round. */
 /** `budget` (T507, a Fable review): its spending cap in dollars, `--max-budget-usd`; streamed, a run its cap stops still
  *  has what it wrote. */
-export function claudeArgs({ session, resume, model, effort, prompt, project = "", data = "", previews = "", harness = "", git = "", studies = "", card = "", sheet = "", bare = false, budget = 0 }) {
+export function claudeArgs({ session, resume, model, effort, prompt, project = "", data = "", previews = "", harness = "", git = "", studies = "", landing = "", card = "", sheet = "", bare = false, budget = 0 }) {
   const dirs = [...new Set([project, data, previews, harness].filter(Boolean))];
   const home = harness ? `Ringmaster's own code (the harness this board runs on: core/, bin/, playbook/) is at ${harness}.` : "";
   const where = project && !resume ? `The project is at ${project}${data && data !== project ? `; its data folder is ${data}` : ""}. Read them there, giving Read, Grep and Glob a full path.${previews ? ` The studies' pages are in ${previews}, each as <name>/index.html.` : ""}${home ? ` ${home}` : ""}\n\n`
@@ -155,7 +159,7 @@ export function claudeArgs({ session, resume, model, effort, prompt, project = "
   return ["-p", ...(resume ? ["--resume", resume] : ["--session-id", session]), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(budget > 0 ? ["--max-budget-usd", String(budget)] : []),
     "--settings", SETTINGS, "--append-system-prompt-file", card ? CARD_PROMPT_FILE : PROMPT_FILE, "--tools", TOOLS, "--strict-mcp-config",
     ...dirs.flatMap(d => ["--add-dir", d]), "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-    "--", where + (sheet ? sheet + "\n\n" : "") + (git ? git + "\n\n" : "") + (studies ? studies + "\n\n" : "") + prompt];
+    "--", where + (sheet ? sheet + "\n\n" : "") + (git ? git + "\n\n" : "") + (studies ? studies + "\n\n" : "") + (landing ? landing + "\n\n" : "") + prompt];
 }
 /** The studies index for the prompt (T399): every project's study pages (previews.mjs studiesIndex, titled by the
  *  project's study looks where they link one), newest first, one line each: title · project · date · its index.html.
@@ -174,6 +178,24 @@ export function gitContext(project, run = (args) => execFileSync("git", ["-C", p
     const branches = run(["for-each-ref", "--sort=-committerdate", "--count=30", "refs/heads", "--format=%(refname:short) (%(committerdate:relative)): %(subject)"]).trim();
     return `Git, read just now (you have no shell; this is the project's history):\n\nThe last 30 commits on ${main}:\n${log}\n\nBranches, newest first:\n${branches}`;
   } catch { return ""; }
+}
+/** The landing block for the prompt (T1008): what `ringmaster suite status` prints (suite.mjs statusText), read just now;
+ *  one line when landing is off, the queue is empty or it can't be read. Only that text, less any link (a failed check's
+ *  names its PR, maybe in a private repo): the asker is given no state file.
+ *  suite.mjs reads the project its process was started for (launch sets it), so another project's `p` is never answered
+ *  with this one's queue. `load` is loaded at the call: the board's actions load this file, and suite.mjs loads them. */
+export async function landingContext(p, load = () => import("./suite.mjs")) {
+  const head = "The landing queue, read just now";
+  try {
+    if (p.project !== PROJECT) throw new Error("not this process's project");
+    const s = await load();
+    if (!s.landingOn()) return `${head}: landing is off in this project, so there is no queue (a go merges at once).`;
+    // the readers take a broken file for an empty queue: here that would be a wrong answer, so it throws
+    for (const f of [s.HELD(), s.STATEFILE()]) if (fs.existsSync(f)) JSON.parse(fs.readFileSync(f, "utf8"));
+    const l = s.readLanding();
+    if (!s.readHeld().length && l.state !== "running" && !l.paused && !l.mainRed) return `${head}: it is empty; no card waits to land.`;
+    return `${head} (what \`ringmaster suite status\` prints; it replaces any earlier turn's):\n${s.statusText().replace(/ ?\(https?:\/\/[^\s)]*\)|https?:\/\/[^\s)]+/g, "")}`;
+  } catch { return `${head}: it couldn't be read. Say so rather than guess why a card waits.`; }
 }
 /** Where the asker's calls run (T339): a folder of its own in the project's state, not the project, so its sessions
  *  and transcripts (Claude Code files them by folder) are never taken for the PM's. The same folder every call, as a
@@ -286,6 +308,7 @@ function throttle(fn, ms) {
  *  total: answer takes the call's own from it), the whole call and the time to its first words. A card call's prompt
  *  leads with the sheet and the git context in full on a fresh session, and on a resumed one with only the parts that
  *  changed since the session was last sent them (nothing when none did); `a.bare` (the Ask the PM round) sends none.
+ *  `a.landing` (T1008) is sent as it is on every one of them.
  *  A question's call (`a.turn`, its id) writes what the model is doing to that turn's stream file instead (T899): emptied
  *  as the call starts and if it fails; the last line stays until the saved answer takes the file.
  *  `spawn` is node's (the tests stub it). */
@@ -386,7 +409,7 @@ export function callReview(p, a, { spawn = nodeSpawn, env = process.env, bin = f
  * "time", failed? }. A run stopped by its cap or the clock posts what it wrote. Resolves the line. `deps` stubs the call.
  */
 export async function review(p, job, deps = {}) {
-  const call = deps.call ?? ((a) => callReview(p, a));
+  const call = deps.call ?? (async (a) => callReview(p, { ...a, landing: await landingContext(p) }));
   const now = deps.now ?? (() => new Date().toISOString());
   const uuid = deps.uuid ?? (() => crypto.randomUUID());
   const log = deps.log ?? (() => {});
@@ -716,8 +739,8 @@ export async function answer(p, job, deps = {}) {
   if (featurePick && !["claude", "codex"].includes(featurePick.agent)) throw new Error("Unsupported Feature provider");
   const model = featurePick ? featurePick.model : card ? MODEL.question : chosen || (kept?.model ?? (job.brainstorm ? MODEL.brainstorm : MODEL.question));
   const selected = featurePick ? { featurePick } : {};
-  const call = deps.call ?? (a => {
-    a = { ...a, turn: job.id }; // (its stream file's, T899)
+  const call = deps.call ?? (async a => {
+    a = { ...a, turn: job.id, landing: await landingContext(p) }; // (turn: its stream file's, T899)
     if (!featurePick) return callClaude(p, a);
     const env = { ...process.env, PATH: augmentedPath() };
     if (featurePick.agent === "claude")

@@ -66,6 +66,9 @@
 //                 is on main with no changes to tracked files, no staged changes, no merge in progress, and no local
 //                 change or untracked file at a path the branch changes (T215: a refused or failed merge leaves the
 //                 working tree as it found it; a refusing git merge rewinds the tree itself, and can lose files doing it)
+//                 A look the merge rests on (its own, its decide's paired one, or another approved on the branch) must show
+//                 the page as it merges: when the branch's own commits changed a file the page loads since the look was
+//                 checked, it's refused, naming them, until the look is re-taken (T980; ringmaster's own tree only)
 //                 With a dev repository (config devRemote, T321), the branch's PR there is open at the commit being
 //                 merged and both its required checks passed (core/pr.mjs gate, asked of GitHub then; an S merge too).
 //                 Every merge in a project with a public copy (publicRepo, D-T505scope), PR or not: the commit being
@@ -127,8 +130,10 @@ import { finalCodes, leadingCodes } from "./board/progress.mjs";
 import { personOf, readBoardFile, setNow, writeBoardFile } from "./status.mjs";
 import { logPm } from "./pm-log.mjs";
 import { KINDS, addDone, finishTaken, takeKind, withKind } from "./done.mjs";
-import { inMain, mainMergedIn, memberBranches, rebaseNotices } from "./notices.mjs";
-import { approves, lookApproves, stackOf } from "./stack.mjs";
+import { inMain, mainMergedIn, memberBranches, rebaseNotices, redoMerge } from "./notices.mjs";
+import { approves, lookApproves, pressHome, stackOf } from "./stack.mjs";
+import { checkPress, onlyMainMerged } from "./press-sign.mjs";
+import { releaseKept } from "./kept-asks.mjs";
 import { gate, landed, namesAt, readPrs } from "./pr.mjs";
 import { branchTier, briefOf, commentOnlyAt, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { inferArea } from "./fix-area.mjs";
@@ -143,6 +148,7 @@ import { bell } from "./board/actions.mjs";
 import { readLedger } from "./ledger.mjs";
 import { closeAsks } from "./pool.mjs";
 import { waitsWords } from "./version-gate.mjs";
+import { drawnIn, pageFiles } from "./looks.mjs";
 /** The Knowledge documents' step (T865), said. A queue landing's output goes to a log or nowhere, so there the lines the PM
  *  acts on (a file to commit, a warning not given before, an answer's notes) go on the bell too. */
 function sayRules(landing, say) {
@@ -168,6 +174,44 @@ const TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>";
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 class Stop extends Error {}
+
+/** The files the board page loads that `branch`'s own commits changed between a look's checked commit `was` and `full`
+ *  (T980). What main brought in isn't the branch's, and a merge of it counts by its hand-made part (T519). [] in a project
+ *  whose page's files aren't known (looks.mjs pageFiles: only ringmaster's own tree is). */
+function pageChanged(was, full) {
+  if (full.startsWith(was) || !pageFiles(PROJECT, full)) return [];
+  const lines = (...a) => git("-c", "core.quotePath=false", ...a).split("\n").filter(Boolean), range = [`${was}...${full}`, "--not", "main"];
+  let own, differ;
+  try {
+    own = new Set(lines("log", "--no-merges", "--no-renames", "--name-only", "--format=", ...range));
+    for (const l of lines("rev-list", "--merges", "--parents", ...range)) {
+      const [sha, p1, p2, more] = l.split(" "), redone = more ? null : redoMerge(sha, p1, p2, PROJECT);
+      if (!redone) throw new Error(`git couldn't redo the merge ${sha.slice(0, 10)}`);
+      redone.hand.forEach(f => own.add(f));
+    }
+    differ = new Set(lines("diff", "--no-renames", "--name-only", was, full));
+  } catch (e) { throw new Stop(`guard: can't tell what changed on the page since ${was}, the commit the look was checked at (${String(e.stderr || e.message).trim().split("\n")[0]}). Nothing was merged`); }
+  const then = drawnIn(PROJECT, was), now = drawnIn(PROJECT, full);
+  return [...own].filter(f => differ.has(f) && (then(f) || now(f)));
+}
+/** T980 (T954 merged with its page changed after the Good): the looks a merge rests on, its own or its decide's paired one
+ *  and any other approved on `branch`, are refused when no approved one shows the page as it is at `full`. `asked`: the
+ *  branch's looks the designer hasn't answered Good; a paired one of those lets nothing through. */
+function pageGuard(branch, full, looks, asked) {
+  const old = [];
+  let unread;
+  for (const l of looks) {
+    if (!l?.verifiedAt || l.study === true) continue;
+    let files;
+    try { files = pageChanged(String(l.verifiedAt), full); } catch (e) { unread ??= e; continue; } // another look may still show the page
+    if (files.length) old.push({ id: l.id, was: l.verifiedAt, files });
+    else if (!asked.includes(l.id)) return;
+  }
+  if (unread) throw unread;
+  if (!old.length) return;
+  const { id, was, files } = old[0], head = full.slice(0, 10);
+  throw new Stop(`guard: ${id} was checked at ${was}, and ${branch} has since changed ${files.length === 1 ? "a file" : `${files.length} files`} its page loads: ${files.slice(0, 8).join(", ")}${files.length > 8 ? ` and ${files.length - 8} more` : ""}. Re-take the look at ${head} (new captures, then ringmaster looks add … --relook ${id}) and merge once the designer answers it Good${asked.length ? `; not answered Good yet: ${asked.join(", ")}` : ""}. If only a conflict fix with main changed them, --retake ${id} in its place keeps the Good. Nothing was merged`);
+}
 
 // Both direct and queued merges check the pinned commit. _ff repeats --check
 // immediately before landing. --landed only finishes the bookkeeping. `items`: the
@@ -476,6 +520,8 @@ export function merge(argv, say = console.log, carriedHead = null) {
     const pair = isLook ? undefined : (q.look ?? []).find(l => l.for === id);
     if (lookExpect !== undefined && pair) changed(pair.id, lookExpect);
     if (!(isLook ? lookApproves(given[id]) : approves(given[id], item))) throw new Stop(`guard: the designer's answer to ${id} doesn't approve the merge: "${String(given[id]).trim()}"`);
+    // "Merge as is, gaps listed" there puts the branch up for its own merge question (review-gate.mjs)
+    if (item.sendBack === true || pair?.sendBack === true) throw new Stop(`guard: ${id} is a review's send-back question, so its answer merges nothing. Ask the merge on its own decide`);
     return { q, given, item, snapshot, others, waiting, pair: lookExpect !== undefined && !pair && !isLook ? goneLook() : pair };
   };
   // a queued card's own decide (or look alone) gone from the queue before it lands (T684, D-queueclear: `ringmaster answer`
@@ -651,10 +697,18 @@ export function merge(argv, say = console.log, carriedHead = null) {
   // head the reviewer passed (ringmaster reviewed): a look posted before the review passes can't merge unreviewed code.
   if (CONFIG.devRemote && mode !== "landed" && !fixed && !passedTo())
     throw new Stop(`guard: ${branch} has no reviewer pass at its head ${head}${passed ? ` (the review recorded is at ${passed.slice(0, 10)})` : ""}: review it, ringmaster reviewed ${branch} ${head}, then merge`);
+  // the designer's touch (T803): their signature is on this answer, this branch and this head, or one that only merges of
+  // main followed. One the queue already merged isn't asked again: it was asked as it went in
+  if (mode !== "landed") {
+    const press = checkPress("merge", pressHome(), { id, words: given[id], ...(item.gone ? {} : { item }), branch, head: full, carries: (a, b) => onlyMainMerged(PROJECT, a, b) });
+    if (!press.ok) throw new Stop(`guard: ${press.why}. Withdraw ${id} and post it again at ${head}, for the designer to press with their key. Nothing was merged`);
+  }
   if (mode === "direct") {
     const on = tryGit("symbolic-ref", "--short", "HEAD");
     if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
   }
+  // not once it's on main (--landed, or the check it repeats for a carried card)
+  if (mode !== "landed" && !carriedHead) pageGuard(branch, full, [isLook ? item : pair, ...others.map(x => (q.look ?? []).find(l => l.id === x && lookApproves(given[x])))], [...waiting.filter(x => x !== pair?.id && (q.look ?? []).some(l => l.id === x)), ...(pair && !pair.gone && !lookApproves(given[pair.id]) ? [pair.id] : [])]);
   securityGuard(branch, full, mode, isLook ? { look: item } : { decide: item, look: pair });
   rulesGuard(branch, full, mode);
   const ignored = mode === "direct" ? cleanCheckout(full) : "";
@@ -727,7 +781,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
 /** Step 3's clear: the approving pair (none for an S merge) and the branch's other answered items (T773). Returns which of
  *  those others it cleared and which it left (clearMerged). */
 function clearAnswers({ id, snapshot, clears, others, merged }) {
-  if (!clears.length && !others.length) return { cleared: [], left: [] };
+  if (!clears.length && !others.length) { releaseKept(); return { cleared: [], left: [] }; } // clearMerged does it for the rest (T936)
   try { return clearMerged(id, snapshot, clears, others); }
   catch (e) {
     const recovery = e instanceof ChangedDuringMerge

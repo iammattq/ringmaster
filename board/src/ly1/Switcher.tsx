@@ -17,7 +17,7 @@
 // outside the switcher's box (the menu's shape still grows from the name alone) and a tap on it opens the menu too.
 import { duration, ease, recipe, stagger } from '@levain/tokens';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Plus } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Project } from '../../../core/types';
 import { pickProject } from '../api';
@@ -57,7 +57,7 @@ export const RowMarks = ({ p }: { p: Project }) => (
   </span>
 );
 
-export function Switcher({ current, projects }: { current: string; projects: Project[] }) {
+export function Switcher({ current, projects, onAdd }: { current: string; projects: Project[]; /** Add a project (T959), the menu's last row */ onAdd?: () => void }) {
   const reduce = useReducedMotion();
   // `open`: the menu is asked for (its rows are in). `grown`: the surface has the menu's shape; with motion it ends
   // with `open` (the collapse overlaps the rows' leaving); with Reduce Motion it outlasts it by the fade.
@@ -115,7 +115,7 @@ export function Switcher({ current, projects }: { current: string; projects: Pro
       if (e.key === 'ArrowDown' && e.target === button.current) { e.preventDefault(); show(); }
       return;
     }
-    const rows = [...(list.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])], at = rows.indexOf(document.activeElement as HTMLElement), n = rows.length;
+    const rows = [...(list.current?.querySelectorAll<HTMLElement>('.switcher-row') ?? [])], at = rows.indexOf(document.activeElement as HTMLElement), n = rows.length;
     const to = e.key === 'ArrowDown' ? (at + 1) % n : e.key === 'ArrowUp' ? (at <= 0 ? n - 1 : at - 1) : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
     if (to >= 0 && n) { e.preventDefault(); rows[to]!.focus({ preventScroll: true }); }
     // Escape is this menu's alone; Tab leaves it, back to the button
@@ -153,9 +153,9 @@ export function Switcher({ current, projects }: { current: string; projects: Pro
         onAnimationComplete={() => { if (reduce) shrink(); }}>
         <AnimatePresence onExitComplete={shrink}>
           {(reduce ? grown : open) && (
-            <motion.div key="list" ref={list} id={id} role="listbox" aria-label="Project" className="switcher-list" layout={!reduce} layoutDependency={morph}
+            <motion.div key="list" ref={list} className="switcher-list" layout={!reduce} layoutDependency={morph}
               initial={{ opacity: 1 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: reduce ? { duration: 0 } : recipe.contentOut }}>
-              {projects.map((p, i) => (
+              <div id={id} role="listbox" aria-label="Project" className="switcher-options">{projects.map((p, i) => (
                 <motion.button key={p.name} type="button" role="option" aria-selected={p.name === current} tabIndex={-1} data-project={p.name}
                   onClick={e => pick(p.name, e.detail ? 'pointer' : 'key')} className="switcher-row text-[12px]! leading-[20px]!"
                   initial={reduce ? false : { opacity: 0, y: -4 }}
@@ -168,7 +168,14 @@ export function Switcher({ current, projects }: { current: string; projects: Pro
                   <RowMarks p={p} />
                   <span className="check" aria-hidden>{p.name === current && <Check size={14} />}</span>
                 </motion.button>
-              ))}
+              ))}</div>
+              {onAdd && (
+                <motion.button key="add" type="button" tabIndex={-1} data-add-project onClick={e => { close(e.detail ? 'pointer' : 'key'); onAdd(); }} className="switcher-row switcher-add text-[12px]! leading-[20px]!"
+                  initial={reduce ? false : { opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0, transition: { ...recipe.contentIn, delay: s(duration.contentOut + projects.length * stagger) } }}>
+                  <Plus aria-hidden size={14} /><span className="name">Add a project</span>
+                </motion.button>
+              )}
             </motion.div>
           )}
         </AnimatePresence>

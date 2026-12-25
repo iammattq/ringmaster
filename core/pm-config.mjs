@@ -21,6 +21,8 @@ import { DATA, LEDGER, MACHINE_FILE, PROJECT, STATE } from "./paths.mjs";
 import { workerOf } from "./board/options.mjs";
 import { cardCode, readLedger } from "./ledger.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { checkPress, taskFrom } from "./press-sign.mjs";
+import { pressHome } from "./stack.mjs";
 
 export const PM_HARNESSES = ["claude", "agy", "codex"];
 export const WORKER_HARNESSES = ["pm", "claude", "agy", "codex"];
@@ -243,6 +245,8 @@ export function workerDecide({ sections = [], bells = [], unqueued = [], id, age
   if (worker.agent !== agent) return { error: `${entry.id}'s option picks ${workerNames[worker.agent] ?? worker.agent}, not ${requested} ("${option}").` };
   const m = String(model ?? "").toLowerCase();
   if (worker.model && m && worker.model !== m) return { error: `${entry.id}'s option names the model ${worker.model}, not ${m} ("${option}").` };
+  const press = checkPress("pm-config", pressHome(project), { id: entry.id, words, card });
+  if (!press.ok) return { error: `${press.why}. ${ask}` };
   return { entry, option, worker, words, namesModel: !!worker.model && (!m || worker.model === m) };
 }
 
@@ -292,10 +296,16 @@ export const decideSources = () => {
 /**
  * A taken card's worker at a fresh start (T782): a pick set from a decide (`pickDecide`, by `next pick`) counts only while
  * that decide still holds for the card as it is now (workerDecide: the designer's press stamps the card's text). Otherwise the card
- * goes back to the board default: its agent, model, effort and pick marks dropped, with `why` saying so.
+ * goes back to the board default: its agent, model, effort and pick marks dropped, with `why` saying so. So does one marked
+ * as picked by the designer in New task or in a thread whose press isn't signed (T803).
  */
 export function heldPick(card, sources = decideSources()) {
-  if (!card?.pickDecide) return { card };
+  if (!card?.pickDecide) {
+    if (card?.agentBy !== "designer" && card?.modelBy !== "designer") return { card };
+    const { agent, model, effort, agentBy: _ab, modelBy: _mb, ...rest } = card;
+    const press = checkPress("pm-config", pressHome(), { task: { id: card.id, text: card.question ? taskFrom(card.question) : card.text, pick: { agent, model, effort } } });
+    return press.ok ? { card } : { card: rest, why: `${card.id}'s worker pick doesn't count, so it starts on the board default: ${press.why}` };
+  }
   // the same cards next pick refuses: a closed or finished card has nothing to start, a renamed one isn't the decide's card
   const gone = card.closed ? "it is closed" : card.finished ? "it is finished" : card.was ? `it was taken as ${card.was}` : "";
   const ok = gone ? { error: gone } : sources.error ? { error: sources.error } : workerDecide({ ...sources, id: card.pickDecide, agent: card.agent, model: card.model, codes: [card.id], card });

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { pmAsks } from "./helpers/rounds-ask";
 
 const CORE = path.resolve(__dirname, "../core");
 let dir: string, repo: string, work: number[];
@@ -37,7 +38,7 @@ type Found = number | [line: number, tag: string];
 /** One run of the review as the member, Codex reporting a finding at each line, tagged as a repeat where it says so. */
 function round(...found: Found[]) {
   fs.writeFileSync(dir + "/out.md", found.map(f => [f].flat() as [number, string?]).map(([n, tag], i) => `# Finding ${i + 1}\n\n${tag ? `**Repeat of:** ${tag}\n\n` : ""}**Location:** ${at(n)}\n\n**Impact:** Bad.\n`).join("\n") || "No findings");
-  return cmd(false, "security-review", "T1");
+  return pmAsks(cmd(false, "security-review", "T1"), data("."), item => cmd(true, "ask", item));
 }
 const accept = (...n: number[]) => n.forEach(x => ok(cmd(true, "security-review", "T1", "--accept", head(), String(x), "Not worth a fix.")));
 const verdict = (...a: string[]) => cmd(true, "security-review", "T1", "--verdict", head(), ...a);
@@ -58,6 +59,7 @@ beforeEach(() => {
   fs.mkdirSync(repo + "/.ringmaster/tasks", { recursive: true });
   put("config.json", { name: "proj" });
   put("taken.json", [{ id: "T1", tier: "H", agent: "claude" }]);
+  put("settings.json", { pm: { harness: "codex" } }); // whose reviewer is Codex (T970)
   put("decisions.json", { decide: [], look: [] });
   fs.writeFileSync(dir + "/codex", `#!${process.execPath}\nconst fs = require("fs"), a = process.argv.slice(2);\nfs.copyFileSync(${JSON.stringify(dir + "/out.md")}, a[a.indexOf("--output-last-message") + 1]);\n`, { mode: 0o755 });
   fs.writeFileSync(repo + "/.gitignore", ".ringmaster/\n");

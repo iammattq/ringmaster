@@ -84,6 +84,48 @@ describe("pm-guard", () => {
     expect(guard({})).toContain("L7 (stale: feature/t7");
   });
 
+  it("passes a stale look the PM parked, or one a newer look replaces; one that is neither still fails the gate (T980)", () => {
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    git("checkout", "-q", "-b", "feature/t8");
+    git("commit", "-q", "--allow-empty", "-m", "the look's head");
+    const was = git("rev-parse", "HEAD").trim();
+    // the branch is rebuilt as another commit, as T958's was
+    git("reset", "-q", "--hard", "main");
+    git("commit", "-q", "--allow-empty", "-m", "T8 in one commit");
+    const now = git("rev-parse", "HEAD").trim();
+    for (const f of ["a", "b", "before"]) write(`${repo}/${f}.png`, f);
+    const old = { id: "L8", title: "The page", branch: "feature/t8", verifiedAt: was, screenshot: "a.png", target: "before.png" };
+    const queue = (...look: object[]) => write(data("decisions.json"), { decide: [], look, run: [] });
+    const park = (text: string) => write(state + "/parked-answers.json", { L8: { text, why: "the branch is being rebuilt", at: new Date().toISOString() } });
+    queue(old);
+    expect(guard({})).toContain("L8 (stale: feature/t8");
+    // parked: quiet while the answer it was parked on stands, and not once that answer changes
+    write(data("decisions-answers.json"), { L8: "Good" });
+    park("Good");
+    expect(guard({})).toBe("");
+    write(data("decisions-answers.json"), { L8: "Needs work: the gap" });
+    expect(guard({})).toContain("L8 (stale: feature/t8");
+    // a park left behind with no answer on the board holds nothing
+    write(data("decisions-answers.json"), {});
+    expect(guard({})).toContain("L8 (stale: feature/t8");
+    write(state + "/parked-answers.json", {});
+    // replaced: its re-look shares its picture, which L-T958 was named for every turn
+    const next = { ...old, id: "L8b", verifiedAt: now, relook: { of: "L8", base: was } };
+    queue(old, next);
+    expect(guard({})).toBe("");
+    // a re-look of another branch, or from another commit than this look's, replaces nothing
+    queue(old, { ...next, branch: "main", verifiedAt: git("rev-parse", "main").trim() });
+    expect(guard({})).toContain("L8 (stale: feature/t8");
+    queue(old, { ...next, relook: { of: "L8", base: now } });
+    expect(guard({})).toContain("L8 (stale: feature/t8");
+    // the newer look is still held to the gate itself
+    queue(old, { ...next, screenshot: "gone.png" });
+    const g = guard({});
+    expect(g).toContain("L8b (screenshot gone.png not found");
+    expect(g).not.toContain("L8 (");
+  });
+
   it("leaves an answer to a member's permission prompt to its hook (HF6)", () => {
     write(data("decisions.json"), { decide: [], look: [], run: [{ id: "P-eng7-42", what: "w", commands: ["git push"], auto: "permission" }] });
     write(data("decisions-answers.json"), { "P-eng7-42": "Allow" });

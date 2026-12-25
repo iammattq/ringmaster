@@ -1,0 +1,65 @@
+connect -connect start
+connect-failed -connect failed
+connect-approve -connect approve
+product -board sample
+build -board sample -page build
+menu -board sample -menu yes
+knowledge -board sample -tab knowledge
+metrics -board sample -tab metrics
+settings -board sample -tab settings
+card-building -board sample -page build -sheet card:T42
+card-review -board sample -page build -sheet card:T41
+card-sent-back -board sample -page build -sheet card:T45
+card-landed -board sample -page build -sheet card:T38
+card-building-details -board sample -page build -sheet card:T42 -details yes
+card-review-details -board sample -page build -sheet card:T41 -details yes
+card-sent-back-details -board sample -page build -sheet card:T45 -details yes
+card-landed-details -board sample -page build -sheet card:T38 -details yes
+card-queued-details -board sample -page build -sheet card:T47 -details yes
+station-queued -board sample -page build -sheet station:Queued
+station-building -board sample -page build -sheet station:Building
+station-checks -board sample -page build -sheet station:PR-checks
+station-landing -board sample -page build -sheet station:Landing-CI
+station-review -board sample -page build -sheet station:Review -history yes
+station-ready -board sample -page build -sheet station:Ready
+station-release -board sample -page build -sheet station:Release
+station-deploy -board sample -page build -sheet station:Deploy
+station-prod -board sample -page build -sheet station:Prod
+release -board sample -page build -sheet station:Release -release yes
+release-confirm -board sample -page build -sheet station:Release -release yes -confirm yes
+deploy-confirm -board sample -page build -sheet station:Deploy -confirm yes
+map-busy -board sample -page build -map busy
+map-stopped -board sample -page build -map stopped
+map-fold -board sample -page build -map fold -zoom 1.8 -station 2
+map-near -board sample -page build -map busy -zoom 2.6 -station 1
+map-landing -board sample -page build -map busy -station 4
+map-stopped-prod -board sample -page build -map stopped -station 7
+map-pm -board sample -page build -map busy -pm open
+knowledge-read -board sample -tab knowledge -read routes
+knowledge-notes -board sample -tab knowledge -read v1.4.0
+metrics-latest -board sample -tab metrics -at latest-release-v1-4-0
+metrics-supporting -board sample -tab metrics -at supporting-figures
+metrics-month -board sample -tab metrics -metrics month
+metrics-models -board sample -tab metrics -metrics month -at tokens-by-model
+metrics-hourly -board sample -tab metrics -metrics month -at cost-per-session-hour
+metrics-cards -board sample -tab metrics -metrics month -at done-to-main
+settings-computers -board sample -tab settings -at computers
+settings-keys -board sample -tab settings -at keys
+settings-app -board sample -tab settings -at this-app
+settings-computer -board sample -tab settings -computer pc
+ideas -board sample
+ideas-new -board sample -ask yes
+ideas-box -board sample -fill box
+ideas-list -board sample -panel list
+ideas-chat -board sample -idea Q14
+ideas-summary -board sample -idea Q11
+foryou-decide -board sample -sheet foryou -item D-12
+foryou-look -board sample -sheet foryou -item L-T39
+foryou-note -board sample -sheet foryou -item L-T39 -fill box
+foryou-undo -board sample -sheet foryou -item D-12 -press 1
+foryou-key -board sample -sheet foryou -item D-12 -touch yes -press 0
+foryou-run -board sample -sheet foryou -item R-7
+foryou-answer -board sample -sheet foryou -item Q16
+market -board sample -page market
+market-report -board sample -page market -report F-20
+market-held -board sample -page market -report F-21

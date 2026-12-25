@@ -97,7 +97,8 @@ import { inferArea } from "./fix-area.mjs";
 import { checkSecurityReview, outsideFindings, outsideRefusal } from "./security-review.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { mainMergedIn } from "./notices.mjs";
-import { lookApproves, stackRefusal } from "./stack.mjs";
+import { lookApproves, pressHome, stackRefusal } from "./stack.mjs";
+import { checkPress, onlyMainMerged } from "./press-sign.mjs";
 
 /** Everything wrong with a question or a look, said in one refusal (T887: seven asks in a row were each refused for one more
  *  thing): the one problem as it reads, or a numbered list. `problems` keeps them apart. */
@@ -327,7 +328,7 @@ function resolveIn(tree, from, spec) {
 }
 /** Whether a file can change what a look in `root` shows at `head`: board/ less its capture scripts, and in ringmaster's
  *  tree every file the page loads (T366). */
-function drawnIn(root, head) {
+export function drawnIn(root, head) {
   const page = pageFiles(root, head);
   return f => RENDERED.test(f) || !!page?.has(f);
 }
@@ -446,9 +447,11 @@ export function gateFailures(queue = readJson(QUEUE, {}), { state = STATE, ...at
   for (const id of stale) {
     const answer = String(answers?.[id] ?? "").trim();
     if (!good.has(id) && !(lookApproves(answer) && parked?.[id]?.text === answer)) continue;
+    const look = queue.look.find(l => l.id === id);
+    // excused only on the designer's own signed Good at the head it shows (T803)
+    if (!checkPress("looks", pressHome(project.root), { id, words: "Good", item: look, head: look.verifiedAt, carries: (a, b) => onlyMainMerged(project.root, a, b) }).ok) continue;
     // Staleness short-circuits the picture checks. Hold the picture to the commit it
     // showed when approved, so a later fix doesn't make a valid screenshot too old.
-    const look = queue.look.find(l => l.id === id);
     const why = lookProblem({ ...look, branch: look.verifiedAt }, queue.look, project);
     if (why) bad[id] = why;
     else delete bad[id];
@@ -881,6 +884,8 @@ function retake(json, capture, id) {
   for (const key of ["id", "branch"]) if (input[key] !== undefined && input[key] !== old[key])
     throw new Error(`--retake cannot change ${id}'s ${key}: post a new look`);
   const head = retakeHead(old);
+  const press = checkPress("looks --retake", pressHome(), { id, words: "Good", item: old, branch: old.branch, head, carries: (a, b) => onlyMainMerged(REPO, a, b) });
+  if (!press.ok) throw new Error(`${press.why}: post a new look`);
   // Run the usual add checks without colliding with this row or its pairing. Only the pictures
   // and stamp change. In particular, keep the original question and asked time.
   const target = input.target === undefined ? old.target : input.target;
