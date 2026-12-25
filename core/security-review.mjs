@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Cross-provider review of committed containment changes. Run in the card's worktree.
+// Safety review of committed containment changes, by the PM's own reviewer (T970, reviewerFor). Run in the card's worktree.
 // The PM's reviewer reads the whole report. Heading counts and --fixed are statistics only.
-// After three rounds that each found something new, another waits for the designer's "One more round" (T904), unless the
-// last round counts as clear (T916, clearRound). A point already ruled on that Codex tags as such isn't new (T920, REPEAT).
+// After three rounds that each found something new, another waits for the designer's "One more round" (T904), on a
+// question that the PM asks from a draft in its inbox (T963), unless the last round counts as clear (T916, clearRound).
+// A point already ruled on that Codex tags as such isn't new (T920, REPEAT).
 // A round whose every finding the PM accepted (--accept) or, on a minor one, the designer dismissed is none of the three (T935, roundsOf).
 // Minor points (disputed, recommending a dismissal) are settled by the merge question's own Merge press (T924, minorRuling).
 // --status prints a card's round, how many count toward the three and the verdict at its newest head, and writes nothing (T935).
@@ -14,16 +15,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DATA, TAKEN, TASKS, PROJECT, STATE, LEDGER, QUEUE, ANSWERS, memberMarked, needProject } from "./paths.mjs";
 import { answerOption, cardCode, isLookNote, isUnknown, readLedger } from "./ledger.mjs";
-import { isMain, readJson, stateFile, writeJson, writeState } from "./queue-lib.mjs";
+import { appendState, isMain, readJson, stateFile, writeJson, writeState } from "./queue-lib.mjs";
 import { assignedCodes, takenCard } from "./tiers.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { readEvents } from "./metrics-events.mjs";
 import { needsReview } from "./containment-paths.mjs";
 import { createHash } from "node:crypto";
 import { limitRefusal, usageFile } from "./codex-member.mjs";
+import { pmConfigOf } from "./pm-config.mjs";
 import { baseOf, inMain } from "./notices.mjs";
 import { recOption } from "./board/rec.mjs";
-import { approves } from "./stack.mjs";
+import { approves, pressHome } from "./stack.mjs";
+import { checkPress } from "./press-sign.mjs";
+import { letsThrough } from "./board/press-touch.mjs";
 import { stampOf } from "./merge-heads.mjs";
 import { questionDigest } from "./knowledge-docs.mjs";
 
@@ -37,6 +41,12 @@ const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encodi
 // Include both sides of renames and keep unusual filenames intact.
 const changedFiles = (cwd, base, head) => git(cwd, "diff", "--no-renames", "--name-only", "-z", base, head, "--").split("\0");
 
+/** The provider that reviews under a PM on `harness` (T970): Claude's built-in /security-review for a Claude PM, whoever
+ *  built the card; for any other, Codex with the security-auditor steps (Gemini has no read-only review run here). */
+export const reviewerFor = harness => harness === "claude" ? "claude" : "codex";
+
+/** What `branch` at `head` needs reviewed, or null. `provider`: the PM's reviewer, by the configured PM (pmConfigOf), which a
+ *  member's run and the merge check read alike; RINGMASTER_PM_HARNESS is set only in the PM's own session. */
 export function reviewTarget(cwd, branch, head, takenFile = TAKEN) {
   let base;
   try { base = git(cwd, "merge-base", "main", head); }
@@ -56,7 +66,7 @@ export function reviewTarget(cwd, branch, head, takenFile = TAKEN) {
   const [author] = agents;
   if (agents.size !== 1 || !["claude", "codex", "agy"].includes(author))
     throw new Error(`${branch}: cannot determine a single author for security review`);
-  return { ids, branch, head, base, author, provider: author === "claude" ? "codex" : "claude" };
+  return { ids, branch, head, base, author, provider: reviewerFor(pmConfigOf(DATA).harness) };
 }
 
 const digest = text => createHash("sha256").update(text).digest("hex");
@@ -310,6 +320,14 @@ const wordsOf = text => text.replace(/^#+\s*[a-z]+(?:\s+\d+)?[\s:.–—-]*/i, "
 /** The number a report gives its finding ("Finding 2"), else its place in it, from 1. */
 const numberOf = (name, i) => Number(/\d+/.exec(name)?.[0] ?? i + 1);
 
+/** Whether an answer that lets something through has the designer's signature (T803); one that doesn't needs none. */
+function touched(want) {
+  if (!letsThrough(want.words)) return true;
+  const press = checkPress("security-review", pressHome(), want);
+  if (!press.ok) console.error(press.why);
+  return press.ok;
+}
+
 /** What the answer to the dispute question `id` rules: { id: the question answered, ruling: "dismissed" | "to be fixed" | "" }. */
 function disputeRuling(id, ledger) {
   const { id: on, answer } = answerTo(id, ledger);
@@ -318,6 +336,8 @@ function disputeRuling(id, ledger) {
 }
 
 const GAPS = "Merge with the gaps";
+/** T946: the buttons of a rounds question, which ringmaster ask holds one asked by hand to. */
+export const ROUND_BUTTONS = [GAPS, MORE, "Stop"];
 /** When the queued decide or the cleared one `id` was asked, or "". */
 const askedAt = (id, events) => String((readJson(QUEUE, {}).decide ?? []).find(d => d.id === id)?.asked ?? events.findLast(e => e.kind === "answered" && e.id === id)?.asked ?? "");
 const noImages = text => String(text ?? "").replace(/\nImages: [^\n]+$/, "").trim();
@@ -341,14 +361,14 @@ function minorRuling(v, r, ledger = LEDGER) {
   const named = (d, press) => Boolean(d) && shown(press, d) && !minorRefusal(v.minor, d, Boolean(v.outside?.length));
   const queued = (q.decide ?? []).filter(d => here(stampOf(d, q)) && since(d)).map(d => {
     const press = pressOn(bells, d.id, d.asked), said = noImages(given[d.id]), kept = keptCopy(d), old = unkept(d, kept);
-    return { id: d.id, asked: d.asked, ...(old || kept?.supersedes === d.supersedes ? { supersedes: d.supersedes, replaces: kept?.replaces } : {}), old, named: named(d, press), at: press?.at ?? "~", said: answerOption(said, d.options ?? []), own: press?.designer === true && noImages(press.text) === said, merges: approves(said, d) };
+    return { id: d.id, asked: d.asked, ...(old || kept?.supersedes === d.supersedes ? { supersedes: d.supersedes, replaces: kept?.replaces } : {}), old, named: named(d, press), at: press?.at ?? "~", said: answerOption(said, d.options ?? []), own: press?.designer === true && noImages(press.text) === said && touched({ id: d.id, words: said, item: d, branch: r.branch, head: r.head }), merges: approves(said, d) };
   });
   const sections = readLedger(ledger), done = events.filter(e => e.kind === "answered");
   const cleared = done.filter(e => here(e) && since(e)).map(e => {
     const press = pressOn(bells, e.id, e.asked, e.cleared), kept = keptCopy(e), old = unkept(e, kept), pressed = noImages(press?.text);
     // sent back in words the PM filed counts too, over a press before them: only a dismissal needs the press
     const back = answerOption(filedAnswer(e, done, sections), [RECS.fix]), filed = back && !answerOption(pressed, [RECS.fix]);
-    return { id: e.id, asked: e.asked, cleared: e.cleared, supersedes: old ? sections.flatMap(s => s.entries).findLast(x => x.supersededBy === e.id)?.id : kept?.supersedes, replaces: kept?.replaces, old, named: old ? !press?.decideChanged : named(kept, press), at: filed ? e.cleared : press?.at ?? e.cleared, said: filed ? back : pressed, own: press?.designer === true, merges: e.approved === true };
+    return { id: e.id, asked: e.asked, cleared: e.cleared, supersedes: old ? sections.flatMap(s => s.entries).findLast(x => x.supersededBy === e.id)?.id : kept?.supersedes, replaces: kept?.replaces, old, named: old ? !press?.decideChanged : named(kept, press), at: filed ? e.cleared : press?.at ?? e.cleared, said: filed ? back : pressed, own: press?.designer === true && touched({ id: e.id, words: pressed, until: e.cleared, ...(kept ? { item: kept } : {}), branch: r.branch, head: r.head }), merges: e.approved === true };
   });
   const asks = [...cleared, ...queued];
   // each step is to the posting its question replaced, which its copy names (T944), else the last one under that id asked
@@ -376,58 +396,123 @@ function minorRuling(v, r, ledger = LEDGER) {
   if (v.minor.some(m => (r.places ?? []).some(p => p.repeat && sameFinding(p, m)))) return { id: "", ruling: "" };
   const ids = r.ids ?? [r.id], card = readLines().filter(x => "costUsd" in x && (x.ids ?? [x.id]).some(id => ids.includes(id)));
   for (const id of ids) for (const first of roundsIds(id, card.length)) {
-    const { id: on, answer } = answerTo(first, ledger, true, roundsIds(id, Math.max(...card.map(x => x.count ?? 0))));
-    if (!answerOption(answer, [GAPS]) || !standing(pressOn(bells, on, askedAt(on, events)), events)) continue;
+    const { id: on, answer, past } = answerTo(first, ledger, true, roundsIds(id, Math.max(...card.map(x => x.count ?? 0))));
+    if (!answerOption(answer, [GAPS]) || !standing(past ? pressOn(bells, on, past.asked, past.cleared) : pressOn(bells, on, askedAt(on, events)), events, past)) continue;
     // a question that replaced it is about the round the first one was: none may have ended in between
-    if ([first, on].every(q => { const asked = askedAt(q, events); return asked && card.findLast(x => ended(x) <= asked)?.digest === r.digest; })) return { id: on, ruling: "dismissed" };
+    if ([first, on].every(q => { const asked = q === on && past ? past.asked : askedAt(q, events); return asked && card.findLast(x => ended(x) <= asked)?.digest === r.digest; })) return { id: on, ruling: "dismissed" };
   }
   return { id: "", ruling: "" };
 }
 
 const ASKED = path.join(STATE, "security-asked"), SINCE = "since.json";
 const askedName = ({ id, asked }) => digest(`${id}:${asked}`) + ".json";
+/** The file `name` of the kept questions, by stateFile's rules for their folder as well as for the file (T949): the project's
+ *  state folder may itself be a link leading outside. */
+const askedFile = name => { stateFile(STATE, path.basename(ASKED)); return stateFile(ASKED, name); };
 /** T944: keeps a question, about to go up, as it is asked: the event its clearing logs has none of its words, its feature,
- *  nor what it replaced (`replaces`: when that posting was asked). By its id and time, so another one under that id is not
+ *  nor what it replaced (`replaces`: when that posting was asked, the newest one about a safety review where the name has
+ *  been used for that and for something else, T949). By its id and time, so another one under that id is not
  *  it. The first one kept says since when. Written by stateFile's rules: it throws with nothing written through a link. */
 export function keepAsked(item) {
-  if (!fs.existsSync(stateFile(ASKED, SINCE))) writeState(ASKED, SINCE, { since: item.asked });
-  writeState(ASKED, askedName(item), { ...item, ...(item.supersedes ? { replaces: askedAt(item.supersedes, readEvents(DATA)) } : {}) });
+  if (!fs.existsSync(askedFile(SINCE))) writeState(ASKED, SINCE, { since: item.asked });
+  writeState(ASKED, askedName(item), { ...item, ...(item.supersedes ? { replaces: safetyChain(item.supersedes).findLast(p => p.id === item.supersedes)?.asked || askedAt(item.supersedes, readEvents(DATA)) } : {}) });
 }
 /** The question `d` (queued, or a cleared one's event) as keepAsked kept it, or null. */
-const keptCopy = d => readJson(stateFile(ASKED, askedName(d)), null);
+const keptCopy = d => readJson(askedFile(askedName(d)), null);
+/** The copies keepAsked kept of the question `id`, one for each time it was asked: one withdrawn since left no event.
+ *  Read by stateFile's rules, as keptCopy does: it throws on a copy that is a link leading outside. */
+function copiesOf(id) {
+  askedFile(SINCE);
+  let names = [];
+  try { names = fs.readdirSync(ASKED); } catch { /* nothing asked yet */ }
+  return names.filter(n => /^[0-9a-f]{64}\.json$/.test(n)).map(n => readJson(askedFile(n), null)).filter(kept => kept?.id === id);
+}
 /** Whether `d`, with no copy `kept`, was asked before copies were kept: its answer counts as it did then. */
 function unkept(d, kept) {
-  const file = stateFile(ASKED, SINCE);
+  const file = askedFile(SINCE);
   return !kept && (!fs.existsSync(file) || String(d.asked ?? "") < String(readJson(file, {})?.since ?? ""));
 }
-/** What the ledger has as the answer of the cleared posting `e`, one of the events `done`, without its images. The ledger
- *  has a line for each time an id was cleared, in order within a feature: this one's is as far from the last there as its
- *  event is. One with no feature is filed under General, unless the PM named another; with no copy, any line may be its. */
-function filedAnswer(e, done, sections) {
-  const of = x => { const kept = keptCopy(x); return kept && String(kept.feature ?? "General").toLowerCase(); }, feature = of(e);
+/** The ledger's line for the cleared posting `e`, one of the events `done`, or undefined. The ledger has a line for each time an
+ *  id was cleared, in order within a feature: this one's is as far from the last there as its event is. The event says the
+ *  feature it was filed under (T949); one from before that is taken to be under its question's own, or General with none,
+ *  and with no copy of the question any line may be its. */
+function filedLine(e, done, sections) {
+  const of = x => { const asked = x.feature === undefined ? keptCopy(x) : x; return asked && String(asked.feature ?? "General").toLowerCase(); }, feature = of(e);
   const lines = list => list.flatMap(s => s.entries).filter(x => x.id === e.id), own = lines(sections.filter(s => s.feature.toLowerCase() === feature));
   const later = done.filter(x => x.id === e.id && x.cleared > e.cleared && (!own.length || of(x) === feature)).length;
-  return (own.length ? own : lines(sections)).at(-1 - later)?.answer?.split(" · Images: ", 1)[0] ?? "";
+  return (own.length ? own : lines(sections)).at(-1 - later);
 }
+const bare = answer => answer?.split(" · Images: ", 1)[0] ?? "";
+/** What the ledger has as the answer of the cleared posting `e` (filedLine), without its images. */
+const filedAnswer = (e, done, sections) => bare(filedLine(e, done, sections)?.answer);
 /** Whether the board's press `b` was on the question `d` in the words it has. A page from before T885 says no words. */
 const shown = (b, d) => !b?.decideChanged && (!b?.question || b.question === questionDigest(d));
 
-/** T944: whether the press `b` is on the last posting of its question, while that was up and in the words it was asked in. One
- *  cleared from before keepAsked has none to compare. */
-function standing(b, events) {
+/** T944: whether the press `b` is on the last posting of its question, or on the cleared one `past` (T949), while that was up
+ *  and in the words it was asked in. One cleared from before keepAsked has none to compare. */
+function standing(b, events, past) {
   if (!b || b.decideChanged) return false;
-  const open = (readJson(QUEUE, {}).decide ?? []).find(d => d.id === b.id), log = events.findLast(e => e.kind === "answered" && e.id === b.id);
-  const d = open ?? (log && keptCopy(log));
-  return !(b.at < askedAt(b.id, events)) && (Boolean(open) || !(b.at > log?.cleared)) && (!d || shown(b, d));
+  const open = !past && (readJson(QUEUE, {}).decide ?? []).find(d => d.id === b.id), log = past ?? events.findLast(e => e.kind === "answered" && e.id === b.id);
+  const d = open || (log && keptCopy(log));
+  return !(b.at < (past ? past.asked : askedAt(b.id, events))) && (Boolean(open) || !(b.at > log?.cleared)) && (!d || shown(b, d));
 }
-/** T944: every question that replaced `id`, one after another: by the queue, the ledger, and the questions as they were asked, for one
- *  answered and cleared while `id` is still up. Not through one in `others` (answerTo's). */
-function replacements(id, ledger, events, others = []) {
-  const links = [...(readJson(QUEUE, {}).decide ?? []).map(d => [d.supersedes, d.id]), ...readLedger(ledger).flatMap(s => s.entries).map(e => [e.id, e.supersededBy]),
-    ...events.filter(e => e.kind === "answered").map(e => [keptCopy(e)?.supersedes, e.id])];
-  const all = new Set([id]);
-  for (const x of all) for (const [was, by] of links) if (was === x && by && !others.includes(by)) all.add(by);
-  return [...all].slice(1);
+/** Which question replaced which, as [from, by]: by the queue, the ledger, and the questions as they were asked. */
+const linksOf = (ledger, queued, done) => [...queued.map(d => [d.supersedes, d.id]), ...readLedger(ledger).flatMap(s => s.entries).map(e => [e.id, e.supersededBy]), ...done.map(e => [keptCopy(e)?.supersedes, e.id])];
+/** T944: the question `root` and every one that replaced it, one after another: by the queue, the ledger, and the questions as they were
+ *  asked, for one answered and cleared while the one it replaced is still up. Not through one in `others` (answerTo's).
+ *  { ids, has, pressed, past, after }. A name can be used again for another matter (T949), so what counts is a posting of it, by when it was
+ *  asked: `has(id, asked)` says whether that one is in the chain, `pressed(b)` whether the press `b` was on one that is, and
+ *  `past(id)` is the cleared posting to read when a later one isn't in it, else undefined, and `after(id, by)` the question that
+ *  replaced `id` in it, where its ledger line names `by`: the ledger marks every line of a name, whichever posting was replaced. Only a posting whose kept copy
+ *  shows it replaced none of these is left out: one with no copy counts, and so does every posting of `root`. */
+function chainOf(root, ledger, events, others = []) {
+  const queued = readJson(QUEUE, {}).decide ?? [], done = events.filter(e => e.kind === "answered"), was = new Map();
+  const links = linksOf(ledger, queued, done);
+  const ids = new Set([root]);
+  for (const x of ids) for (const [from, by] of links) if (from === x && by && !others.includes(by)) ids.add(by);
+  // every posting of `id`, withdrawn ones too, oldest first: { asked, kept }
+  const postings = id => {
+    if (!was.has(id)) {
+      const kept = new Map(copiesOf(id).map(k => [k.asked, k])), asked = [...done, ...queued].filter(x => x.id === id && x.asked).map(x => x.asked);
+      was.set(id, [...new Set([...kept.keys(), ...asked])].sort().map(at => ({ asked: at, kept: kept.get(at) })));
+    }
+    return was.get(id);
+  };
+  const has = (id, asked) => {
+    const kept = id !== root && postings(id).find(p => p.asked === asked)?.kept;
+    if (!kept) return true;
+    // the ledger ties the name to the chain, not a posting of it: this one, when no other can be the one it means
+    if (!ids.has(kept.supersedes)) return !postings(id).some(p => p.asked !== asked && (!p.kept || ids.has(p.kept.supersedes)));
+    return !(kept.replaces && kept.replaces < asked) || has(kept.supersedes, kept.replaces);
+  };
+  const pressed = b => { if (b.id === root) return true; const on = postings(b.id).findLast(p => p.asked <= b.at); return !on || has(b.id, on.asked); };
+  const past = id => {
+    const cleared = done.filter(e => e.id === id), last = queued.find(d => d.id === id) ?? cleared.at(-1);
+    return last && !has(id, last.asked) ? cleared.findLast(e => has(id, e.asked)) : undefined;
+  };
+  const after = (id, by) => {
+    const asked = by ? postings(by) : [];
+    if (!by || !asked.length || asked.some(p => has(by, p.asked))) return by;
+    return done.findLast(e => e.id !== id && ids.has(e.id) && keptCopy(e)?.supersedes === id && has(e.id, e.asked))?.id;
+  };
+  return { ids: [...ids], has, pressed, past, after };
+}
+/** T949 (D-T949m): the postings, oldest first, of the safety questions `id` is one of: a card's rounds or dispute question and those
+ *  that replaced it, { id, asked, title, open }, on the board (`open`) or answered. [] when none of them is `id`'s, nor one `id`
+ *  replaced and was then withdrawn: a withdrawn one isn't among them, as it has no answer. `asked` is "" for one from before that was kept. */
+export function safetyChain(id, ledger = LEDGER) {
+  const queued = readJson(QUEUE, {}).decide ?? [], events = readEvents(DATA), done = events.filter(e => e.kind === "answered"), links = linksOf(ledger, queued, done);
+  const copies = copiesOf(id), up = new Set([id, ...copies.map(k => k.supersedes).filter(Boolean)]);
+  for (const x of up) for (const [from, by] of links) if (by === x && from) up.add(from);
+  const known = [...done, ...queued], entries = readLedger(ledger).flatMap(s => s.entries), titles = new Map(entries.map(e => [e.id, e.title]));
+  const title = x => x.title ?? keptCopy(x)?.title ?? titles.get(x.id) ?? "";
+  const all = [...entries.filter(e => !known.some(x => x.id === e.id)), ...known].map(x => ({ id: x.id, asked: String(x.asked ?? ""), open: queued.includes(x), title: title(x) }));
+  const found = new Set();
+  for (const root of [...up].filter(x => /^D-[a-z]+\d+[a-z]?(?:rounds|security)/i.test(x))) {
+    const chain = chainOf(root, ledger, events), mine = all.filter(p => chain.ids.includes(p.id) && chain.has(p.id, p.asked));
+    if (mine.some(p => p.id === id || copies.some(k => k.supersedes === p.id && (!k.replaces || k.replaces === p.asked)))) mine.forEach(p => found.add(p));
+  }
+  return [...found].sort((a, b) => a.asked < b.asked ? -1 : a.asked > b.asked ? 1 : 0);
 }
 
 const sameFinding = (a, b) => a.name === b.name && String((a.refs ?? []).map(r => r.at)) === String(b.at);
@@ -580,24 +665,33 @@ function roundsOf(ids, lines, ledger = LEDGER) {
 }
 
 /** The designer's answer to the decide `id`, or to the newest one that replaced it (T921), on the board or filed, without
- *  its images: { id, open, answer, ids }, `id` the one read, `ids` every one on the way to it. Decides that replace each other in a loop have no answer. On a
+ *  its images: { id, open, answer, ids, past, press }, `id` the one read, `ids` every one on the way to it. Decides that replace each other in a loop have no answer. On a
  *  replacement only the designer's own words from the board page count: the PM can file its own words there, since
  *  answer.mjs keeps only the rounds question's first id for the designer. With `own` (T924) that holds for the first id too.
- *  A question in `others` replaced it for a later round, so it isn't followed there (T935). */
+ *  A question in `others` replaced it for a later round, so it isn't followed there (T935). `past` (T949): the cleared posting
+ *  read, when that name has been used since for a question that replaced none of these; `press` is the last press on the posting read. */
 function answerTo(id, ledger = LEDGER, own = false, others = []) {
-  const queued = readJson(QUEUE, {}).decide ?? [], entries = readLedger(ledger).flatMap(s => s.entries), seen = new Set();
+  const queued = readJson(QUEUE, {}).decide ?? [], sections = readLedger(ledger), entries = sections.flatMap(s => s.entries), seen = new Set(), bells = bellAnswers(BELLS);
+  const root = id, events = readEvents(DATA);
+  let chain; // only once something replaced it
+  const tied = () => chain ??= chainOf(root, ledger, events, others);
   for (;;) {
-    const open = queued.some(d => d.id === id), filed = entries.filter(e => e.id === id);
-    const entry = filed.find(e => !e.supersededBy) ?? filed.at(-1);
+    const past = seen.size ? tied().past(id) : undefined, open = !past && queued.some(d => d.id === id), filed = entries.filter(e => e.id === id);
+    const entry = past ? filedLine(past, events.filter(e => e.kind === "answered"), sections) : filed.find(e => !e.supersededBy) ?? filed.at(-1);
     // the ledger marks a line replaced only once the new decide's answer is filed: until then the queue says so
-    const next = queued.findLast(d => d.supersedes === id && d.id !== id && !others.includes(d.id))?.id ?? (open || others.includes(entry?.supersededBy) ? undefined : entry?.supersededBy);
+    const next = queued.findLast(d => d.supersedes === id && d.id !== id && !others.includes(d.id) && tied().has(d.id, d.asked))?.id ?? (open || !entry?.supersededBy || others.includes(entry.supersededBy) ? undefined : tied().after(id, entry.supersededBy));
     if (next && !seen.has(id)) { seen.add(id); id = next; continue; }
+    const press = past ? pressOn(bells, id, past.asked, past.cleared) : bells.findLast(b => b.id === id);
     const said = next ? "" : open ? readJson(ANSWERS, {})[id] : entry?.answer;
-    const answer = typeof said === "string" ? said.split(" · Images: ", 1)[0] : "";
-    if (!answer || !seen.size && !own) return { id, open, answer, ids: [...seen, id] };
+    const given = typeof said === "string" ? bare(said) : "", item = past ? keptCopy(past) : queued.find(d => d.id === id);
+    // it was signed as replacing the question it names, which is another of the chain's when the name was asked again (T949)
+    const named = !item && seen.size ? keptCopy(events.findLast(e => e.kind === "answered" && e.id === id) ?? {})?.supersedes : undefined;
+    const answer = given && touched({ id, words: noImages(given), ...(past ? { until: past.cleared } : {}), ...(item ? { item } : entry ? { title: entry.title, ...(seen.size ? { supersedes: named && tied().ids.includes(named) ? named : [...seen].at(-1) } : {}) } : {}) }) ? given : "";
+    const read = { id, open, ids: [...seen, id], past, press };
+    if (!answer || !seen.size && !own) return { ...read, answer };
     // the same words, as the ledger keeps them (one line, images apart): an older press on a reused id doesn't count
-    const words = t => String(t ?? "").replace(/\nImages: [^\n]+$/, "").replace(/\s+/g, " ").trim(), last = bellAnswers(BELLS).findLast(b => b.id === id);
-    return { id, open, ids: [...seen, id], answer: last?.designer === true && words(last.text) === words(answer) ? answer : "" };
+    const words = t => String(t ?? "").replace(/\nImages: [^\n]+$/, "").replace(/\s+/g, " ").trim();
+    return { ...read, answer: press?.designer === true && words(press.text) === words(answer) ? answer : "" };
   }
 }
 
@@ -642,11 +736,13 @@ function goOn(ids, from, since, ledger) {
     const log = events.findLast(e => e.id === b.id), one = t => noImages(t).replace(/\s+/g, " ");
     if (!standing(b, events) || one(now) !== one(b.text)) return false;
     // refused since on a question that replaced it, though this one is still up
-    if (replacements(b.id, ledger, events).some(x => refusals(x, ledger).some(r => !(r.at < b.at)))) return false;
-    if (!open && entry.supersededBy || queued.some(d => d.supersedes === b.id)) return false;
+    const chain = chainOf(b.id, ledger, events);
+    if (chain.ids.slice(1).some(x => refusals(x, ledger, chain).some(r => !(r.at < b.at)))) return false;
+    if (!open && entry.supersededBy || queued.some(d => d.supersedes === b.id && d.id !== b.id)) return false;
     // a merge question's own is about the merge: by its branch or its look's, or the log's word once it is cleared
     const merge = open ? open.branch || open.kind || stampOf(open, q) : !log || log.branch || log.merge;
-    return !merge && !/^merge\b/i.test(title) && /\b(?:safety|security)\b/i.test(title) && ids.some(c => cardCode(b.id) === c.toUpperCase());
+    return !merge && !/^merge\b/i.test(title) && /\b(?:safety|security)\b/i.test(title) && ids.some(c => cardCode(b.id) === c.toUpperCase())
+      && touched({ id: b.id, words: noImages(b.text), ...(open ? { item: open } : { title }) });
   })?.id ?? "";
 }
 
@@ -667,24 +763,38 @@ function roundLines(id, data = DATA) {
   return lines;
 }
 
-/** T944: every answer other than "One more round" to the question `id`, on each posting of it, { id, said, at, open, closes }:
+/** T944: every answer other than "One more round" to the question `id`, on each posting of it in `chain` (chainOf), { id, said, at, open, closes }:
  *  the designer's presses, one pressed over since too (whether that later press counts is the caller's to say), and what the board or
  *  the ledger has. `at` is "" for one whose time isn't known; `closes`: it is a button, not own words on a question that
  *  was asked again ("What's going on here?"), which close nothing. */
-function refusals(id, ledger) {
-  const up = (readJson(QUEUE, {}).decide ?? []).find(d => d.id === id), open = Boolean(up), one = t => noImages(t).replace(/\s+/g, " "), sections = readLedger(ledger);
+function refusals(id, ledger, chain) {
+  const up = (readJson(QUEUE, {}).decide ?? []).find(d => d.id === id && chain.has(id, d.asked)), open = Boolean(up), one = t => noImages(t).replace(/\s+/g, " "), sections = readLedger(ledger);
   const bells = bellAnswers(BELLS).filter(b => b.id === id), done = readEvents(DATA).filter(e => e.kind === "answered" && e.id === id);
-  const lines = done.length ? done.map(e => [filedAnswer(e, done, sections), e.cleared, e.asked]) : sections.flatMap(s => s.entries).filter(e => e.id === id).map(e => [e.answer?.split(" · Images: ", 1)[0], ""]);
+  const lines = done.length ? done.filter(e => chain.has(id, e.asked)).map(e => [filedAnswer(e, done, sections), e.cleared, e.asked]) : sections.flatMap(s => s.entries).filter(e => e.id === id).map(e => [e.answer?.split(" · Images: ", 1)[0], ""]);
   const filed = [...lines, ...(open ? [[readJson(ANSWERS, {})[id], "", up.asked]] : [])]
     // its time is its press's, never that of the same words on an earlier posting
     .map(([said, by, since]) => ({ said: one(said), at: bells.findLast(b => one(b.text) === one(said) && b.at >= (since ?? "") && (!by || b.at <= by))?.at ?? by }));
-  return [...bells.filter(b => b.designer === true).map(b => ({ said: one(b.text), at: b.at })), ...filed]
+  return [...bells.filter(b => b.designer === true && chain.pressed(b)).map(b => ({ said: one(b.text), at: b.at })), ...filed]
     .filter(x => x.said && !answerOption(x.said, [MORE])).map(x => ({ id, ...x, open, closes: Boolean(answerOption(x.said, ["Stop", GAPS])) }));
 }
 
+/** The PM's inbox file for the drafts of rounds questions (T963): kept-asks.mjs's KEPT_INBOX, the harness's own (not imported:
+ *  it loads reviewed.mjs, which loads this file; a test holds the two equal). */
+export const DRAFTS_INBOX = "kept.jsonl";
+/** Leaves the rounds question `item` about the round read at `head` in the PM's inbox, once: again only when it has been asked since
+ *  (and answered to no use, or withdrawn) and is needed anew. The line begins with the id and the buttons, since a check-in cuts it. */
+function draftRounds(item, { head, found, data }) {
+  const inbox = path.join(data, "inbox"), file = stateFile(inbox, DRAFTS_INBOX);
+  let had = [];
+  try { had = fs.readFileSync(file, "utf8").split("\n").map(l => { try { return JSON.parse(l); } catch { return null; } }); } catch { /* none yet */ }
+  if (had.some(l => l?.draft?.id === item.id && l.head === head && !copiesOf(item.id).some(kept => kept.asked > l.at))) return;
+  const text = `${item.id} is yours to ask: ${item.options.map(o => `"${o}"`).join(", ")}. Found last: ${found}. ${item.rec ? `Suggested rec: ${item.rec}. ` : ""}Post this line's draft (in ${file}) with ringmaster ask, its q and rec in your own words.`;
+  appendState(inbox, DRAFTS_INBOX, JSON.stringify({ at: new Date().toISOString(), kind: "notice", text, head, draft: item }) + "\n");
+}
+
 /** T904: throws when `id`'s cards have had their rounds and the designer hasn't answered "One more round" to the question
- *  at this count, which it puts on the board the first time. Another round with new findings raises the count, so it needs
- *  another answer; a failed run or one with nothing new uses none. Returns why it asked nothing when the last round counts
+ *  at this count. The PM asks it, in its own words, from the draft this leaves in its inbox (T963). Another round with new
+ *  findings raises the count, so it needs another answer; a failed run or one with nothing new uses none. Returns why it asked nothing when the last round counts
  *  as clear (T916); an answer the designer gave stands before that. A round ruled on in full (T935, roundsOf's `left`) is none
  *  of theirs: it leaves the answer about the round before it standing, and asks nothing itself. A "Stop", or any other
  *  answer than another round, stands on whichever of the questions that replaced each other it was given, until a later
@@ -696,26 +806,27 @@ function capRounds(id, { ids, head }, { cwd, data, tasks, ledger }) {
   const last = rounds.at(-1), qs = roundsIds(ids[0], count), q = qs.at(-1), asks = qs.map(x => answerTo(x, ledger, false, qs)).reverse(), { open, id: up } = asks[0];
   // the question at this count, or the last answered one since the newest round that counts; one from before it only when the
   // designer pressed something else than another round after that round had ended
-  const stands = ({ id, answer }, i) => answer.trim() && (count - i >= number || !answerOption(answer.trim(), [MORE]) && bellAnswers(BELLS).findLast(b => b.id === id)?.at > ended(newest));
-  const { id: on, answer: said } = asks.find(stands) ?? asks[0], events = readEvents(DATA), press = bellAnswers(BELLS).findLast(b => b.id === on);
+  const stands = ({ answer, press }, i) => answer.trim() && (count - i >= number || !answerOption(answer.trim(), [MORE]) && press?.at > ended(newest));
+  const { id: on, answer: said, past, press } = asks.find(stands) ?? asks[0], events = readEvents(DATA);
   // a "One more round" pressed on an earlier posting of it, on other words than it has, or on a later question of its id
   // that replaced none of these, is no answer (T944)
   const now = (readJson(QUEUE, {}).decide ?? []).find(d => d.id === on) ?? events.filter(e => e.kind === "answered" && e.id === on).map(keptCopy).at(-1);
-  const strays = Boolean(now) && !qs.includes(on) && !asks.some(a => a.ids.includes(now.supersedes));
-  const answer = answerOption(said.trim(), [MORE]) && (strays || press?.designer === true && !standing(press, events)) ? "" : said.trim();
+  const chains = asks.map(a => chainOf(a.ids[0], ledger, events, qs));
+  const strays = !past && Boolean(now) && !qs.includes(on) && !chains.some(c => c.ids.includes(on) && c.ids.includes(now.supersedes));
+  const answer = answerOption(said.trim(), [MORE]) && (strays || press?.designer === true && !standing(press, events, past)) ? "" : said.trim();
   const unneeded = [...new Set(asks.filter(a => a.open && !a.answer.trim()).map(a => a.id))].map(x => ` ${x} isn't needed any more: the PM takes it off the board (ringmaster withdraw ${x} "<why>").`).join("");
-  const from = newest ? ended(newest) : "", when = x => bellAnswers(BELLS).findLast(b => b.id === x)?.at ?? "";
+  const from = newest ? ended(newest) : "";
   const more = answerOption(answer, [MORE]), pressed = press?.designer === true ? press.at : undefined;
   // the refusals since the newest round that counts, on any question on the way to the ones read, that no later press for
   // another round lifts; one with no time stands, but for own words filed on a question that was then asked again
-  const held = asks.flatMap((a, i) => [...new Set([...a.ids, ...a.ids.flatMap(x => replacements(x, ledger, events, qs))])].flatMap(x => refusals(x, ledger)).filter(x => x.at ? x.at > from : count - i >= number))
+  const held = asks.flatMap((a, i) => { const chain = chains[i]; return chain.ids.flatMap(x => refusals(x, ledger, chain)).filter(x => x.at ? x.at > from : count - i >= number); })
     .filter(x => !(more && (x.at ? pressed > x.at : !x.open && !x.closes))).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
   if (more && !held.length) { // the button, alone or with a note
     if (unneeded) console.log(`The designer's "${MORE}" on ${on} still stands: every finding since is ruled on.${unneeded}`);
     return;
   }
   // after the round it is about, and after any answer here ("Stop"), whose time must be known
-  const told = when(on), no = answer && !more ? { id: on, said: answer } : held.findLast(x => x.closes) ?? (more ? held.at(-1) : undefined);
+  const told = press?.at ?? "", no = answer && !more ? { id: on, said: answer } : held.findLast(x => x.closes) ?? (more ? held.at(-1) : undefined);
   const go = answer && !told || held.some(x => !x.at) ? "" : goOn(ids, from, [from, told, ...held.map(x => x.at)].sort().at(-1), ledger);
   if (go) {
     console.log(`The designer's "${MORE}" on ${go} is the go for this round.${unneeded}`);
@@ -739,16 +850,19 @@ function capRounds(id, { ids, head }, { cwd, data, tasks, ledger }) {
     try { const text = fs.readFileSync(report(tasks, last.id), "utf8"); if (digest(text) === last.digest) again = leftOut(last, text, { data, ledger }); } catch { /* a report that is gone: every finding is named */ }
     const others = last.places?.filter(p => !again.some(a => a.name === p.name));
     const found = (others?.length ? others : last.places)?.map(p => p.name + (placed(p) ? ` at ${placed(p)}` : "")) ?? [`${last.findings} finding${last.findings === 1 ? "" : "s"}`];
-    const md = report(tasks, last.id), before = roundsBefore(q, ledger);
+    const places = found.join("; ") || "nothing", md = report(tasks, last.id);
     const item = { id: q, feature: `${ids[0]} safety rounds`, title: `The safety review keeps finding something new: what next? (${ids[0]})`,
-      q: `${left} rounds of the safety review each found something new. The last one: ${found.join("; ") || "nothing"}.${since ? ` The ${later} ${since === 1 ? "hasn't" : "haven't"} been checked.` : ""}\n\n`
+      q: `${left} rounds of the safety review each found something new. The last one: ${places}.${since ? ` The ${later} ${since === 1 ? "hasn't" : "haven't"} been checked.` : ""}\n\n`
         + `Merge with the gaps merges the code that round read, with these points open${since ? `, without the ${later}` : ""}. One more round checks the code as it is now, and asks you again if that finds something new. Stop closes the card.`,
-      options: [GAPS, MORE, "Stop"], ...(own === undefined ? {} : { rec: own ? `${MORE}: ${own} commit${own === 1 ? "" : "s"} of this card's own made since may fix these points` : `${GAPS}: no commit of this card's own touches those files since` }), wake: true,
-      noBranch: "The PM asks its own merge question on the answer", newBecause: `Round ${count} found something new.`, ...(before ? { supersedes: before } : {}), ...(fs.existsSync(md) ? { link: md } : {}) };
-    const asked = spawnSync(process.execPath, [fileURLToPath(new URL("./ask.mjs", import.meta.url)), JSON.stringify(item)], { cwd, encoding: "utf8" });
-    if (asked.status !== 0) throw new Error(`${id} has had ${left} rounds with new findings, and the designer's choice couldn't be put on the board: ${failWords(asked.stderr)}. ${stop} and tell the PM (report.sh blocked)`);
+      options: ROUND_BUTTONS, ...(own === undefined ? {} : { rec: own ? `${MORE}: ${own} commit${own === 1 ? "" : "s"} of this card's own made since may fix these points` : `${GAPS}: no commit of this card's own touches those files since` }), wake: true,
+      noBranch: "The PM asks its own merge question on the answer", newBecause: `Round ${count} found something new.`, ...(fs.existsSync(md) ? { link: md } : {}) };
+    try {
+      const before = roundsBefore(q, ledger) ?? safetyChain(q, ledger).at(-1)?.id;
+      draftRounds({ ...item, ...(before ? { supersedes: before } : {}) }, { head: last.head, found: places, data });
+    }
+    catch (e) { throw new Error(`${id} has had ${left} rounds with new findings, and the draft of ${q} couldn't be left in the PM's inbox: ${e.message}. ${stop} and tell the PM (report.sh blocked)`); }
   }
-  throw new Error(`${id} has had ${left} rounds with new findings: another needs the designer's "${MORE}" on ${open ? on : q}, ${open ? "still open" : "now"} on the board. ${stop}, then report.sh blocked with ${open ? on : q}`);
+  throw new Error(`${id} has had ${left} rounds with new findings: another needs the designer's "${MORE}" on ${open ? `${on}, still open on the board` : `${q}, which the PM asks (its draft is in the PM's inbox)`}. ${stop}, then report.sh blocked with ${open ? on : q}`);
 }
 
 const BELLS = [path.join(DATA, "bell.jsonl"), path.join(STATE, "bell.jsonl")];
@@ -777,13 +891,15 @@ export function designerDecide(id, { codes = [], provider, ledger = LEDGER, bell
   const names = c => cardCode(e.id) === c.toUpperCase() || new RegExp(`(^|[^A-Za-z0-9])${esc(c)}(?![A-Za-z0-9])`, "i").test(e.title);
   if (!codes.some(names)) throw new Error(`${id} isn't about ${codes.join(", ") || "this card"}: its id or title must name the card`);
   const last = bellAnswers(bells).findLast(b => b.id === id);
-  const words = String(last?.text ?? "").trim();
+  const words = noImages(last?.text); // an image's name isn't the designer's word, and isn't signed
   if (!words) throw new Error(`${id} has no answer from the designer on the board (bell.jsonl)`);
   if (last.designer !== true) throw new Error(`${id}'s answer on the board didn't come from the board page (no designer stamp on its bell line)`);
   if (!NAMES[provider]?.test(words)) throw new Error(`the designer's answer on ${id} ("${words.slice(0, 80)}") doesn't name ${provider} as the reviewer`);
   // naming, not choosing: an answer naming another reviewer too ("Claude instead of Codex") leaves the pick to the PM
   const others = Object.keys(NAMES).filter(n => n !== provider && NAMES[n].test(words));
   if (others.length) throw new Error(`the designer's answer on ${id} ("${words.slice(0, 80)}") is ambiguous: it names ${[provider, ...others].join(" and ")}. Ask a decide whose answer names one reviewer`);
+  const press = checkPress("security-review", pressHome(), { id, words, title: e.title }); // the title may be all that names the card
+  if (!press.ok) throw new Error(press.why);
   return { answer: e.answer, words };
 }
 
@@ -905,7 +1021,10 @@ export function review(id, { cwd = process.cwd(), data = DATA, tasks = TASKS, ta
     git(clone, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
     const timeout = fileURLToPath(new URL("./timeout.mjs", import.meta.url));
     const t0 = Date.now();
-    const args = provider === "claude" ? [claude, "-p", "/security-review", "--output-format", "json", ...(model ? ["--model", model] : [])]
+    // user settings only (T970): a branch's own security-review skill or command, hooks, CLAUDE.md or .mcp.json would load
+    // from the clone and could replace or steer its reviewer. dontAsk refuses, in its subagents too, whatever the skill
+    // doesn't list (git's reads) or the user's own rules don't allow: no edits, no other commands, no MCP servers
+    const args = provider === "claude" ? [claude, "-p", "/security-review", "--output-format", "json", ...(model ? ["--model", model] : []), "--setting-sources", "user", "--permission-mode", "dontAsk", "--strict-mcp-config"]
       : [codex, "exec", ...(model ? ["-m", model] : []), "--ephemeral", "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only",
         "-c", 'approval_policy="never"', "--output-last-message", path.join(scratch, "result"),
         auditor];
@@ -961,14 +1080,20 @@ function coversBase(reviewed, current, head) {
   return !needsReview(changedFiles(PROJECT, current, head).filter(file => !seen.has(file)));
 }
 
+/** Whether `row`'s provider needs no decide from the designer: the PM's reviewer (T970), or the one the rule before it chose,
+ *  the opposite of the card's author, so a card reviewed under that rule needs no new round. One named on a decide is
+ *  held to that decide first (evidence). */
+const usual = (row, t) => row.provider === t.provider || row.provider === (t.author === "claude" ? "codex" : "claude");
+
 function evidence(t) {
   const row = readLines().findLast(r => r.head === t.head && r.branch === t.branch && t.ids.includes(r.id));
-  // another provider only on a reviewer the designer named, while that decide stands (T763)
+  // another provider than the PM's on a reviewer the designer named counts only while that decide stands (T763), also
+  // when the older rule would have chosen it (T970)
   if (row && row.provider !== t.provider && row.decide && row.author === t.author) {
     try { designerDecide(row.decide, { codes: t.ids, provider: row.provider }); }
     catch (e) { throw new Error(`${row.id}'s ${row.provider} security review was named on ${row.decide}, which no longer counts: ${e.message}. Run ringmaster security-review ${t.ids[0]} in its worktree`); }
   }
-  if (!row || row.author !== t.author || (row.provider !== t.provider && !row.decide) || !coversBase(row.base, t.base, t.head))
+  if (!row || row.author !== t.author || (!usual(row, t) && !row.decide) || !coversBase(row.base, t.base, t.head))
     throw new Error(`missing ${t.provider} security review for ${t.branch} at ${t.head.slice(0, 10)}. Run ringmaster security-review ${t.ids[0]} in its worktree`);
   const md = report(TASKS, row.id);
   // the text checked here is the text sorted: never read again
@@ -1101,8 +1226,9 @@ function recordVerdict(id, head, verdict, ...rest) {
         q: `Dismiss lets it merge; Require a fix sends it back.\n\n${reason}\n\n${which} ${own.length ? "in" : "about"} this change (${against}).`,
         options: [RECS.fix, dismiss], rec: RECS.fix, wake: true,
         newBecause: "The reviewers disagree about this change." };
+      const before = safetyChain(v.decide).at(-1)?.id; // asked already, by a run cut short before its verdict was kept (T949)
       const ask = fileURLToPath(new URL("./ask.mjs", import.meta.url));
-      const result = spawnSync(process.execPath, [ask, JSON.stringify(item)], { stdio: "inherit" });
+      const result = spawnSync(process.execPath, [ask, JSON.stringify({ ...item, ...(before ? { supersedes: before } : {}) })], { stdio: "inherit" });
       if (result.status !== 0) throw new Error("could not post the dispute. Correct the question and retry");
     }
   }

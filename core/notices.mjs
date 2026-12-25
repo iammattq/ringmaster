@@ -29,6 +29,7 @@ import { BOARD, DATA, INBOX, NAME, PROJECT, STATE, TASKS, TEAM, WATCH, treeAt } 
 import { append } from "./metrics-events.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
+import { treeGit } from "./tree-git.mjs";
 
 const TOLD = () => `${STATE}/rebase-told.json`;
 const git = (cwd, ...a) => { try { return execFileSync("git", ["-C", cwd, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
@@ -36,15 +37,16 @@ const git = (cwd, ...a) => { try { return execFileSync("git", ["-C", cwd, ...a],
 /** The members with a worktree on a branch of their own: [{ name, tree, branch, head }]. A row with no `tree` (one older
  *  than T165, which writes it only into the rows it adds) has its worktree looked for where `ringmaster team` makes it,
  *  <team>/<name> (T207). */
-export function memberBranches(board = readJson(BOARD, { people: [] }), team = TEAM) {
+export function memberBranches(board = readJson(BOARD, { people: [] }), team = TEAM, root = PROJECT) {
   const out = [];
   for (const p of board.people ?? []) {
     const name = String(p.who).split(" ")[0];
     const tree = treeAt(p.tree) || (team ? `${team}/${name}` : "");
     if (!tree || !fs.existsSync(tree)) continue;
-    const branch = git(tree, "branch", "--show-current");
+    const read = (...a) => { try { return treeGit(tree, a, root).trim(); } catch { return ""; } };
+    const branch = read("branch", "--show-current");
     if (!branch || branch === "main" || branch === "master") continue;
-    out.push({ name, tree, branch, head: git(tree, "rev-parse", "HEAD") });
+    out.push({ name, tree, branch, head: read("rev-parse", "HEAD") });
   }
   return out;
 }

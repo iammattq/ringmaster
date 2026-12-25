@@ -128,7 +128,9 @@ import { personOf, readBoardFile, setNow, writeBoardFile } from "./status.mjs";
 import { logPm } from "./pm-log.mjs";
 import { KINDS, addDone, finishTaken, takeKind, withKind } from "./done.mjs";
 import { inMain, mainMergedIn, memberBranches, rebaseNotices } from "./notices.mjs";
-import { approves, lookApproves, stackOf } from "./stack.mjs";
+import { approves, lookApproves, pressHome, stackOf } from "./stack.mjs";
+import { checkPress, onlyMainMerged } from "./press-sign.mjs";
+import { releaseKept } from "./kept-asks.mjs";
 import { gate, landed, namesAt, readPrs } from "./pr.mjs";
 import { branchTier, briefOf, commentOnlyAt, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { inferArea } from "./fix-area.mjs";
@@ -476,6 +478,8 @@ export function merge(argv, say = console.log, carriedHead = null) {
     const pair = isLook ? undefined : (q.look ?? []).find(l => l.for === id);
     if (lookExpect !== undefined && pair) changed(pair.id, lookExpect);
     if (!(isLook ? lookApproves(given[id]) : approves(given[id], item))) throw new Stop(`guard: the designer's answer to ${id} doesn't approve the merge: "${String(given[id]).trim()}"`);
+    // "Merge as is, gaps listed" there puts the branch up for its own merge question (review-gate.mjs)
+    if (item.sendBack === true || pair?.sendBack === true) throw new Stop(`guard: ${id} is a review's send-back question, so its answer merges nothing. Ask the merge on its own decide`);
     return { q, given, item, snapshot, others, waiting, pair: lookExpect !== undefined && !pair && !isLook ? goneLook() : pair };
   };
   // a queued card's own decide (or look alone) gone from the queue before it lands (T684, D-queueclear: `ringmaster answer`
@@ -651,6 +655,12 @@ export function merge(argv, say = console.log, carriedHead = null) {
   // head the reviewer passed (ringmaster reviewed): a look posted before the review passes can't merge unreviewed code.
   if (CONFIG.devRemote && mode !== "landed" && !fixed && !passedTo())
     throw new Stop(`guard: ${branch} has no reviewer pass at its head ${head}${passed ? ` (the review recorded is at ${passed.slice(0, 10)})` : ""}: review it, ringmaster reviewed ${branch} ${head}, then merge`);
+  // the designer's touch (T803): their signature is on this answer, this branch and this head, or one that only merges of
+  // main followed. One the queue already merged isn't asked again: it was asked as it went in
+  if (mode !== "landed") {
+    const press = checkPress("merge", pressHome(), { id, words: given[id], ...(item.gone ? {} : { item }), branch, head: full, carries: (a, b) => onlyMainMerged(PROJECT, a, b) });
+    if (!press.ok) throw new Stop(`guard: ${press.why}. Withdraw ${id} and post it again at ${head}, for the designer to press with their key. Nothing was merged`);
+  }
   if (mode === "direct") {
     const on = tryGit("symbolic-ref", "--short", "HEAD");
     if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
@@ -727,7 +737,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
 /** Step 3's clear: the approving pair (none for an S merge) and the branch's other answered items (T773). Returns which of
  *  those others it cleared and which it left (clearMerged). */
 function clearAnswers({ id, snapshot, clears, others, merged }) {
-  if (!clears.length && !others.length) return { cleared: [], left: [] };
+  if (!clears.length && !others.length) { releaseKept(); return { cleared: [], left: [] }; } // clearMerged does it for the rest (T936)
   try { return clearMerged(id, snapshot, clears, others); }
   catch (e) {
     const recovery = e instanceof ChangedDuringMerge

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { pmAsks } from "./helpers/rounds-ask";
 
 const CORE = path.resolve(__dirname, "../core");
 let dir: string, repo: string;
@@ -35,11 +36,13 @@ function fix(...at: number[]) {
   git("add", "."); git("commit", "-qm", `T1 fix ${at.join(" ")}`);
 }
 const finding = (n: number, at: string) => `# Finding ${n}\n\n**Location:** ${at}\n\n**Impact:** Bad.\n`;
+/** The review as the member; the PM posts the rounds question it is refused with. */
+const review = (id: string) => pmAsks(cmd("security-review", [id]), data("."), item => cmd("ask", [item], { RINGMASTER_PM: "1" }));
 /** One run of the review as the member, its stand-in reviewer reporting a finding at each place. */
 function round(...places: string[]) {
   fs.writeFileSync(dir + "/out.json", JSON.stringify({ is_error: false, total_cost_usd: 1, duration_ms: 1, result: places.map((p, i) => finding(i + 1, p)).join("\n") || "No findings." }));
   fs.rmSync(dir + "/spawned", { force: true });
-  return cmd("security-review", ["T1"]);
+  return review("T1");
 }
 const ran = () => fs.existsSync(dir + "/spawned");
 const at = (n: number) => `core/permission.mjs:${n}`;
@@ -68,7 +71,7 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("three rounds with new findings", () => {
-  it("refuses the fourth run and asks the designer once, however often it is tried", () => {
+  it("refuses the fourth run, and the PM has one question to ask, however often it is tried", () => {
     three();
     expect(questions()).toEqual([]);
     for (const _ of [1, 2]) {
@@ -88,7 +91,7 @@ describe("three rounds with new findings", () => {
 
   it("asks though the finding names a file by a word the board refuses", () => {
     round(at(20)); fix(20); round(at(40)); fix(40); round("trust.mjs");
-    expect(round(at(80)).stderr).toContain("D-T1rounds3, now on the board");
+    expect(round(at(80)).stderr).toContain("D-T1rounds3, which the PM asks");
     expect(questions()).toHaveLength(1);
   });
 
@@ -103,12 +106,12 @@ describe("three rounds with new findings", () => {
     git("branch", "-m", "t1-t2-cards");
     put("taken.json", [{ id: "T1", tier: "H", agent: "codex" }, { id: "T2", tier: "H", agent: "codex" }]);
     three();
-    expect(cmd("security-review", ["T2"]).status).toBe(1);
+    expect(review("T2").status).toBe(1);
     expect(rounds()).toHaveLength(3);
     // a round with nothing new under the other card leaves the same question, and its answer, in force
     answer("D-T1rounds3", "One more round");
     round();
-    for (const id of ["T2", "T1"]) expect(cmd("security-review", [id]).status).toBe(0);
+    for (const id of ["T2", "T1"]) expect(review(id).status).toBe(0);
     expect(questions()).toHaveLength(1);
   });
 
@@ -117,7 +120,7 @@ describe("three rounds with new findings", () => {
     put("taken.json", [{ id: "T1", tier: "H", agent: "codex" }, { id: "T2", tier: "H", agent: "codex" }]);
     three();
     git("checkout", "-qb", "t2-alone");
-    expect(cmd("security-review", ["T2"]).status).toBe(1);
+    expect(review("T2").status).toBe(1);
     expect(questions()[0].id).toBe("D-T2rounds3");
   });
 

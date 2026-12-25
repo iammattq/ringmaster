@@ -19,12 +19,19 @@
 // A decide with `branch` needs `kind` (T163, D-T163kind): "fix", "feature" or "breaking", the kind of the done line its
 // merge writes (the release planner bumps by it), so the doorbell's merge on "Merge" carries it with no PM step. A
 // decide a look pairs with (its `for`) may carry it too: the look takes its decide's.
-// A decide with `branch` is refused when the branch is stacked on one (T125) that isn't in main and has no approved merge
-// on the queue (T373): `ringmaster merge` would stop there (core/stack.mjs, the rule its guard applies), naming the base
-// and its state: unmerged, sent back, or no merge on the queue.
+// A decide with `branch` is kept back (T936, core/kept-asks.mjs), its look with it, when the branch is stacked on one (T125)
+// that isn't in main and has no approved merge on the queue (T373): `ringmaster merge` would stop there (core/stack.mjs, the
+// rule its guard applies). It is on no board, and goes up by itself once the base's merge is approved; if that is answered
+// anything else, the PM's inbox says so. It is refused when the base's merge on the queue is already answered without
+// approving it, or the base is no longer a branch and never merged.
 //
 // A card's rounds question (`D-<card>rounds…`) is refused when an earlier one for that card is on the queue or in the
-// ledger and its `supersedes` doesn't name the newest (T935).
+// ledger and its `supersedes` doesn't name the newest (T935). A numbered one (`D-T907rounds4`, `D-T907rounds4b`) offers only
+// the safety review's own buttons (ROUND_BUTTONS), word for word: a reworded one is read as no answer (T946).
+//
+// An id that already asked about a card's safety review (its rounds or dispute question, or one that replaced it) is
+// refused unless `supersedes` names the latest of those questions, which can be the id itself, and on a dispute while a
+// later one of them is still on the board (T949).
 //
 // A decide with a `feature` also prints that feature's open Needs-work notes from looks (T195).
 // When a settled decision it prints is on the same feature and the designer answered it against the PM's rec (another
@@ -75,14 +82,17 @@ import { DATA, LEDGER, MACHINE, PROJECT, QUEUE, STATE, WATCH, needProject, proje
 import { offered, readAskerLines, readChoices, settle, standing } from "./choices.mjs";
 import { formatEntry, isUnknown, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { addRun, fileLink, readJson, writeJson } from "./queue-lib.mjs";
+import { withAnswerLock } from "./answer-lock.mjs";
 import { KINDS } from "./done.mjs";
 import { MERGE_AS_IS } from "./review-gate.mjs";
-import { AREAS, AREA_QUOTED, sendBacks } from "./metrics-events.mjs";
+import { AREAS, AREA_QUOTED, readEvents } from "./metrics-events.mjs";
+import { backsOf, backsRefusal } from "./back-count.mjs";
 import { stackRefusal } from "./stack.mjs";
+import { dropKept, keepBack, merging, releaseKept, stillKept, waitsOn } from "./kept-asks.mjs";
 import { logPm } from "./pm-log.mjs";
 import { inferArea } from "./fix-area.mjs";
 import { Refused, checkPostingReview, collector, commitsSince, jsonFromFile, prepareLook, saveLook } from "./looks.mjs";
-import { keepAsked, outsideFindings, outsideRefusal, roundsBefore } from "./security-review.mjs";
+import { keepAsked, outsideFindings, outsideRefusal, ROUND_BUTTONS, roundsBefore, safetyChain } from "./security-review.mjs";
 import { fullHead } from "./reviewed.mjs";
 import { headOf } from "./merge-heads.mjs";
 import { keepChange, ruleChange, ruleWords } from "./knowledge-docs.mjs";
@@ -107,6 +117,9 @@ needProject();
 }
 // T293: `--look '<look json>'` (with --capture, --relook, --sizes-differ as `looks add` takes them) puts the decide's look up with it
 const argv = process.argv.slice(2), flags = {};
+// T936: `--kept <commit>`, core/kept-asks.mjs asking one it kept back: it is refused rather than kept again, and refused at
+// any other commit than the one its words were checked at
+const fromKept = argv.includes("--kept"), keptHead = fromKept ? argv.splice(argv.indexOf("--kept"), 2)[1] : undefined;
 for (const f of ["--look", "--capture", "--relook", "--sizes-differ"]) {
   const i = argv.indexOf(f);
   if (i < 0) continue;
@@ -160,6 +173,8 @@ const { problems, attempt } = collector(), bad = (why) => { problems.push(why); 
 const refuseAll = () => { if (problems.length) { console.error(new Refused(problems).message); process.exit(1); } };
 // T928: the board runs `verify` on Done, so its command is never one only a file says
 if (fromFile && Object.hasOwn(Object(item), "verify")) bad(`${item.id} not added: it carries "verify", a command the board runs on Done, and a file hides it from the checks on your commands. Pass this item inline: ringmaster ask '<json>'`);
+// T936: nor one read back from the kept questions' file, which holds merge decides alone
+if (fromKept && (!item || (item.kind !== undefined && !KINDS.includes(item.kind)) || Object.hasOwn(Object(item), "verify") || typeof item.branch !== "string" || !item.branch)) { console.error(`${item?.id} not added: --kept takes only a merge question ringmaster ask kept back, with its branch and no "verify"`); process.exit(1); }
 const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
 if (item?.kind === "run") {
   if (flags.look) { console.error("a run item has no look: --look goes with a decide"); process.exit(2); }
@@ -264,6 +279,16 @@ if (notes.length) console.log(`Needs-work notes on ${[...new Set(notes.map(n => 
 // to the answer, so one naming anything else could be answered and never read, or pass over a later Stop
 const before = roundsBefore(item.id);
 if (before && item.supersedes !== before) bad(`${item.id} not added: ${before} already asked about this card's rounds${item.supersedes ? `, after ${item.supersedes} or apart from it` : ""}. If its answer settles this, use that. Otherwise use "supersedes": "${before}", so the answer here counts in its place.`);
+// T949 (D-T949m): a name that already asked about a card's safety review, used again without saying so, is read as another
+// matter: a "Require a fix" or "Stop" on it would count for nothing. A rounds question's own rule, above, links it already
+const chain = before ? [] : attempt(() => safetyChain(item.id), []), asked = chain.at(-1), first = chain.findIndex(p => p.id === item.id), own = p => p.id === item.id;
+// on a dispute, one still up is answered after this one goes up, and the ledger then names it as what replaced both postings
+// of this name. On the rounds every answer is read, by when it was given
+const open = first >= 0 && !chain.some(p => /^D-[a-z]+\d+[a-z]?rounds/i.test(p.id)) && chain.slice(first).find(p => p.open && !own(p));
+if (open) bad(`${item.id} not added: ${item.id} already asked about a card's safety review, and ${open.id}${open.title ? ` ("${open.title}")` : ""}, which came after it, is still on the board. Wait for its answer, or take it off first: ringmaster withdraw ${open.id} "<why>". If this is about something else, give it a new id.`);
+else if (asked && !chain.some(p => p.open && own(p)) && item.supersedes !== asked.id) bad(`${item.id} not added: ${item.id} already asked about a card's safety review, where the latest question is ${asked.id}${asked.title ? ` ("${asked.title}")` : ""}${asked.asked ? `, asked ${asked.asked}` : ""}. If this asks about that again, add "supersedes": "${asked.id}"${asked.id === item.id ? " (its own name is right here)" : ""}, so the answer here counts in its place. If it is about something else, give it a new id.`);
+const buttons = roundButtonsRefusal(item);
+if (buttons) bad(buttons);
 if (!item.supersedes && !String(item.newBecause ?? "").trim()) {
   // the list only when it is the reason (T887): it is what the missing line answers
   console.log(near.length ? "Nearest settled decisions:\n" + near.map(show).join("\n") : `No settled decision near it in ${rel(LEDGER)}.`);
@@ -277,14 +302,15 @@ if (meets && !String(item.q).includes(meets)) item.q = `${String(item.q).trimEnd
 // T239 (finding 9): a repo-relative path that exists becomes its file:// link instead of a refusal
 if (item.link !== undefined) item.link = fileLink(item.link, PROJECT);
 if (item.link !== undefined && !/^(file:\/\/|https?:\/\/)/.test(String(item.link))) bad(`link should be a file:// path or a localhost URL, not ${item.link}`);
+let checked = ""; // the branch's commit every check below is made at, in full: the question goes up for it alone (T936)
 let unlisted; // its safety review's points outside the change, as a look's own check says them
 if (item.branch !== undefined) {
-  // one send-back of a branch with several cards is a line for each, all at one time and for one reason
-  const backs = [...new Map(sendBacks(DATA, item.branch).map(b => [`${b.at} ${b.why}`, b])).values()], miscount = [item.title, item.q, item.rec].map(t => backsRefusal(t, backs, [item.id, item.branch].flatMap(c => /T\d+/i.exec(c)?.[0] ?? []))).find(Boolean);
+  const backs = backsOf(readEvents(DATA), item.branch), miscount = [item.title, item.q, item.rec].map(t => backsRefusal(t, backs, [item.id, item.branch].flatMap(c => /T\d+/i.exec(c)?.[0] ?? []))).find(Boolean);
   if (miscount) bad(`${item.id} not added: ${miscount}`);
   const claim = reviewClaim(`${item.title}\n${item.q}\n${item.rec ?? ""}`, backs);
   if (claim) console.log(claim);
-  const head = fullHead(item.branch);
+  const head = checked = fullHead(item.branch);
+  if (fromKept && head !== keptHead) bad(moved(keptHead, head));
   // its look's words count with it (T898); a look that can't be read is refused below
   let look;
   try { look = flags.look && JSON.parse(flags.look); } catch {}
@@ -314,8 +340,10 @@ const q = readJson(QUEUE, null);
 if (!q) { console.error(`can't read ${QUEUE}`); process.exit(1); }
 if (onQueue(q, item.id)) bad(`${item.id} is already on the queue`);
 // T373: a merge decide's branch stacked on one that isn't in main, with no approved merge for it on the queue: its merge would stop
-const stacked = item.branch !== undefined && item.head ? stackRefusal(item.id, item.branch, { q }) : "";
-if (stacked) bad(stacked);
+// (T936) while that approval can still come, the question is kept back instead, and goes up by itself on it
+const stacked = item.branch !== undefined && item.head ? stackRefusal(item.id, item.branch, { q: merging(q) }) : "";
+const waits = stacked && !fromKept ? waitsOn(item.branch, q) : null;
+if (stacked && !waits) bad(stacked);
 item.asked = new Date().toISOString(); // when it was asked, for the metrics log's time to answer (T179)
 const withDecide = { ...q, decide: [...(q.decide ?? []), item] };
 if (flags.look) {
@@ -334,28 +362,86 @@ if (flags.look) {
     if (item.branch !== undefined && look.branch !== item.branch) pair.problems.push(`the look's branch is ${look.branch}, but ${item.id} merges ${item.branch}: a merge decide's look shows its own branch (leave "branch" off the look and it takes the decide's)`);
     const made = pair.attempt(() => prepareLook(look, { capture: flags.capture, relook: flags.relook, sizesDiffer: flags["sizes-differ"]?.trim(), q: withDecide }));
     // what the decide was refused for already (its branch's safety review, its stacked base) isn't said again for its look
-    const said = new Set([...problems, unlisted ?? ""].map(p => p.replaceAll(item.id, "·")));
+    const said = new Set([...problems, unlisted ?? "", ...(waits ? [stackRefusal(item.id, item.branch, { q })] : [])].map(p => p.replaceAll(item.id, "·")));
     const more = pair.problems.filter(p => !said.has(p.replaceAll(look.id, "·")));
     if (more.length) throw new Refused(more);
     return made;
   });
   if (problems.length > own) problems.push(`${item.id} not added either: a decide and its look go up together or not at all. Fix the look and ask again.`);
   refuseAll();
+  if (waits) keptBack();
   attempt(() => keepAsked(item));
   refuseAll();
-  saveLook(prepared, withDecide);
+  post(fresh => saveLook(prepared, fresh), prepared.look.id);
 } else {
   refuseAll();
   if (item.branch !== undefined) { const w = boardWarning(item); if (w) console.log(w); }
+  if (waits) keptBack();
   attempt(() => keepAsked(item));
   refuseAll();
-  writeJson(QUEUE, tidyLooks(withDecide));
+  post(fresh => writeJson(QUEUE, tidyLooks(fresh)));
 }
 // T865: the rule change is kept only once its question is up, so a refused one leaves nothing behind
 try { keepChange(projectPaths(PROJECT), item, change); }
 catch (e) { console.error(`${item.id} is on the queue, but its rule change wasn't kept (${e.message}): withdraw it and ask again`); process.exitCode = 1; }
 logPm(`Asked the designer ${item.id}: ${item.title}`, "waiting");
 console.log(`${item.id} added`);
+
+/** T936: the refusal of a question whose branch took a commit since its words were checked at `from`. */
+function moved(from, to) {
+  return `${item.id} not added: ${item.branch} moved from ${String(from ?? "").slice(0, 10) || "nothing"} to ${to.slice(0, 10) || "nothing"} since it was checked. Ask again for the commit it has now`;
+}
+
+/** T936: puts the question up with `write`, given the queue as it is now with it on: read and written under the answer lock,
+ *  so an answer or another question that came while the checks ran stays. What they read off the queue is asked again there. */
+function post(write, lookId) {
+  let locked = false;
+  const put = () => withAnswerLock(QUEUE, () => {
+    locked = true;
+    const now = readJson(QUEUE, null);
+    if (!now) throw new Error(`can't read ${QUEUE}`);
+    const taken = [item.id, lookId].find(id => id && onQueue(now, id));
+    if (taken) throw new Error(`${taken} is already on the queue`);
+    const blocked = item.branch !== undefined && item.head ? stackRefusal(item.id, item.branch, { q: merging(now) }) : "";
+    if (blocked) throw new Error(blocked);
+    const head = item.branch !== undefined ? fullHead(item.branch) : checked;
+    if (head !== checked) throw new Error(moved(checked, head));
+    if (fromKept && !stillKept(JSON.parse(argv[0]), flags, checked)) throw new Error(`${item.id} not added: it isn't what is kept back any more, as it was asked again`);
+    write({ ...now, decide: [...(now.decide ?? []), item] });
+    // under the same lock, so that one that went up is never still kept, to go up again once it is answered
+    try { if (item.branch !== undefined) dropKept(item); }
+    catch (e) { console.error(`${item.id} is on the queue, but one kept back wasn't taken off: ${e.message}`); }
+  }, 10);
+  // exit 3: it isn't refused, only not put up now (kept-asks.mjs keeps it)
+  attempt(() => { try { put(); } catch (e) { if (locked) throw e; console.error(`${item.id} not added: ${e.message}`); process.exit(3); } });
+  refuseAll();
+}
+
+/** T936: keeps the question back as it was given, and ends. */
+function keptBack() {
+  try { keepBack({ id: item.id, branch: item.branch, head: checked, ...waits, item: JSON.parse(argv[0]), flags }); }
+  catch (e) { console.error(`${item.id} not added: it waits for ${waits.base}'s merge and couldn't be kept back (${e.message}). Ask again`); process.exit(1); }
+  console.log(`${item.id} kept back, on no board: ${waits.why}. It goes up by itself once that merge is approved; if it isn't, your inbox says so (ringmaster show ${item.id} has it till then)`);
+  releaseKept(); // the approval may have come while this ran
+  process.exit(0);
+}
+
+/** T946 (D-T943rounds3: "Drop fault 5, fix the other two, one more round" gave no round): why a card's numbered rounds
+ *  question can't go up with its options, naming the button each wrong one stands for (all of them when its words hold
+ *  none), or "". Any of the buttons may be left out, but not all: the board would offer Yes and No. */
+function roundButtonsRefusal(d) {
+  if (!/^D-[a-z]+\d+[a-z]?rounds\d+[a-z]?$/i.test(String(d.id ?? ""))) return "";
+  const quoted = list => list.map(b => `"${b}"`).join(" or "), has = (o, b) => new RegExp(`\\b${b}\\b`, "i").test(String(o));
+  // the board draws no buttons from a bare string
+  if (d.options !== undefined && !Array.isArray(d.options)) return `${d.id} not added: its options are a list, drawn from ${quoted(ROUND_BUTTONS)}, not ${JSON.stringify(d.options)}`;
+  const options = d.options ?? [];
+  const wrong = options.filter(o => !ROUND_BUTTONS.includes(o)).map(o => {
+    const meant = ROUND_BUTTONS.filter(b => has(o, b));
+    return `${JSON.stringify(o)} should be ${quoted(meant.length ? meant : ROUND_BUTTONS)}`;
+  });
+  if (options.length && !wrong.length) return "";
+  return `${d.id} not added: a safety rounds question offers only the safety review's own buttons, word for word, or their answer isn't read. ${wrong.length ? wrong.join("; ") : `It has no options: use ${quoted(ROUND_BUTTONS)}`}. Say what the round covers or leaves out in the question's text (q)`;
+}
 
 /** T293: a merge decide whose branch touches what the board renders (board/, not its capture scripts) and has no look:
  *  the warning that its merge will want one, naming the one-step form; "" when the branch touches nothing rendered. */
@@ -382,49 +468,6 @@ function reviewClaim(text, backs) {
   const logged = `${rounds.length} review${rounds.length > 1 ? "s" : ""}: ${rounds.join(", ")}`;
   if (backs.length && n > 1) return `Warning: it says "${said}", but ${backs.length} send-back${backs.length > 1 ? "s are" : " is"} logged for this branch (${backs.map(b => b.at?.slice(0, 16).replace("T", " ")).join(", ")}): the logged rounds are "${logged}". Say that instead (ringmaster withdraw, then ask again).`;
   return `Logged for this branch: "${logged}" (send-backs from the metrics log, then this pass). It says "${said}": copy the logged rounds if they differ.`;
-}
-
-/**
- * T925 (D-T915m said one send-back with two logged, D-T907m three with four): why a merge question's words can't go up with
- * the number of send-backs they state, or "". Every send-back logged for the branch counts, the designer's own too.
- * Many cards are about send-backs, so a number is read only where the questions that went up state their own branch's:
- * after its review in the same sentence ("Review passed after two send-backs"), after the card ("This card has had", "It
- * was", or one of `codes`), or opening the sentence ("One send-back (a typo)", "Sent back twice, then passed"). Not in a
- * rule ("I ask you after three send-backs", "Review stops at three send-backs"), a sentence that names another card, another
- * count ("3 of 550 past send-backs") or a stretch ("three times since your Good").
- * A plain number must be the log's. Parts ("one send-back for pictures", "two review send-backs") with no plain number
- * beside them must add up to it, and never to more. "More than three" needs four, "at least three" and "past three" (the playbook's limit) three.
- */
-function backsRefusal(text, backs, codes = []) {
-  const words = { no: 0, zero: 0, one: 1, single: 1, once: 1, two: 2, twice: 2, three: 3, thrice: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
-  const N = "\\d+|no|zero|one|single|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve", all = String(text ?? "");
-  const stated = new RegExp(`(?:\\b(past|over|more than|at least)\\s+|(?<![\\w,.]))(${N})\\s+((?:(?!(?:an?|the|to|on|per|for|in|more|past|real|old)\\b)[\\w'-]+\\s+){0,2}?)send-?\\s?backs?\\b`
-    + `|\\bsent\\s+(?:(?:it|this|(?:the|this)\\s+(?:card|branch))\\s+)?back\\s+(?:(once|twice|thrice)\\b|(${N})\\s+times?\\b)`, "gi");
-  const has = who => new RegExp(`(?:${who})\\s+(?:is|was|were|has|had|took|needed)(?:\\s+(?:had|been|taken))?(?:\\s+already)?\\s*$`, "i");
-  const card = has(["\\bthis(?:\\s+(?:card|branch|one))?", ...codes.map(c => `\\b${c}`)].join("|")), it = has("\\bthere|\\bit|\\bthe\\s+(?:card|branch)");
-  const said = [];
-  let rest = all; // the text without the numbers read so far
-  for (const m of all.matchAll(stated)) {
-    const before = all.slice(0, m.index).split(/[.!?]\s|\n/).at(-1), after = all.slice(m.index + m[0].length);
-    if (new RegExp(`\\b(?:${N}|out|most|many|some|none|all)\\s+of\\s*$`, "i").test(before) || /\b(?:asks?|when|whenever|if|until|counts?|every|each|would|stops?|ends?|allows?|refuses|waits)\b|\bat\s*$/i.test(before) || /^(?:,\s*\d|\s+(?:since|(?:on|per)\s+(?:a|any|each|one)?\s*card)\b)/i.test(after)) continue;
-    const opens = /^[\s\-*(]*(?:merge:)?\s*$/i.test(before) && /^\s*(?:$|[,(:;.)]|(?:used|so far|then|and|plus|for|by|over)\b)/i.test(after);
-    // a sentence that names another card ("D-T915m's review passed after one send-back") is about that one, unless "this
-    // card" or its own code has the number
-    const own = (before.match(/\bT\d+/gi) ?? []).every(c => codes.some(o => o.toLowerCase() === c.toLowerCase()));
-    if (!opens && !card.test(before) && !(own && (/\breview(?:s|ed|er|ers)?\b|\bpassed\b|\bhas\s+(?:already\s+)?been\s*$/i.test(before) || it.test(before)))) continue;
-    const n = (m[2] ?? m[4] ?? m[5]).toLowerCase();
-    said.push({ words: m[0].trim(), n: words[n] ?? Number(n), least: m[1], part: !!m[3]?.trim() || /^\s+(?:for|by|over|from)\b/i.test(after),
-      // "two for review, one send-back for pictures": the first number isn't read, so there is no sum to hold to the log
-      more: new RegExp(`\\b(?:${N})\\s+(?:(?:for|by|from)\\b|(?:review|designer|checks?|pictures?|conflict)\\b(?!\\s+(?:rounds?|passes)))`, "i").test(rest.slice(m.index - before.length, m.index)) });
-    rest = rest.slice(0, m.index) + " ".repeat(m[0].length) + rest.slice(m.index + m[0].length);
-  }
-  const logged = backs.length, plain = said.filter(x => !x.least && !x.part), parts = said.filter(x => !x.least && x.part && x.n > 0); // "no designer send-backs" adds nothing
-  const sum = parts.reduce((n, x) => n + x.n, 0);
-  const wrong = said.find(x => x.least && logged < x.n + (/^(?:more|over)/i.test(x.least) ? 1 : 0)) ?? plain.find(x => x.n !== logged) ?? parts.find(x => x.n > logged)
-    ?? (sum > logged || (sum < logged && parts.length && !plain.length && !parts.some(x => x.more)) ? parts[0] : null);
-  if (!wrong) return "";
-  const why = Object.entries(Object.groupBy(backs, b => b.why ?? "no reason logged")).map(([w, l]) => `${l.length} ${w}`).join(", ");
-  return `it says "${wrong.words}", but the log has ${logged} send-back${logged === 1 ? "" : "s"} for this branch${why ? ` (${why})` : ""}. Say ${logged}`;
 }
 
 /**

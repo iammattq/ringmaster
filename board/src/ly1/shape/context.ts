@@ -18,6 +18,10 @@ export interface ShapeValue {
   fresh: boolean
   /** how many times New was pressed: each press focuses the new idea's box; opening Idea view doesn't */
   newAsked: number
+  /** the first-feature guide is on its first step (T960): the + window opens on Feature */
+  guideAdd?: boolean
+  /** how many times the guide's own button asked for the + window */
+  addAsked?: number
   /** a new idea's first message while it waits for the board to have the idea, kept while Idea view is away (T866) */
   started: Started | null
   setStarted: Dispatch<SetStateAction<Started | null>>

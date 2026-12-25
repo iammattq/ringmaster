@@ -45,7 +45,7 @@ export type RestartView =
   | { kind: 'offer' }
   | { kind: 'stuck'; stuck: PmStuck }
   | { kind: 'running'; text: string; short: string }
-  | { kind: 'done'; forced?: boolean }
+  | { kind: 'done'; forced?: boolean; start?: boolean }
   | { kind: 'stopped'; why: string }
   | null;
 type Running = 'asked' | 'waiting' | 'handoff' | 'restarting' | 'ending' | 'opening';
@@ -64,7 +64,10 @@ const RECENT_MS = 2 * 60_000, STALE_MS = 60_000;
 export const restartOffered = (pm: PmVitals) => !!pm.stuck || (pm.tokens ?? 0) >= RED;
 export function restartView(pm: PmVitals, now: number): RestartView {
   const r = pm.restart;
-  if (r) {
+  // Start the PM's record (T954): its steps are StartPm's (startView), only its end shows here
+  if (r?.start) {
+    if (r.step === 'done' && pm.state !== 'down' && now - Date.parse(r.updated) < RECENT_MS) return { kind: 'done', start: true };
+  } else if (r) {
     const age = now - Date.parse(r.updated || r.at);
     if (r.step in RESTART_STEP) {
       if (age < STALE_MS) { const k = r.step as Running; return { kind: 'running', text: RESTART_STEP[k], short: RESTART_SHORT[k] }; }
@@ -76,6 +79,44 @@ export function restartView(pm: PmVitals, now: number): RestartView {
   if (pm.stuck) return { kind: 'stuck', stuck: pm.stuck };
   return restartOffered(pm) ? { kind: 'offer' } : null;
 }
+
+/** Start the PM (T954): what the strip shows under its head. Offered with no PM running; its steps while the board opens
+ *  the window (`opened`: it named the window's unit, or OPENED_MS passed: where there is no systemd nothing names it, and
+ *  one that didn't open has said so by then); why, once it stopped. Null while a PM runs, or a restart opens one. */
+export type StartView = { kind: 'offer' } | { kind: 'starting'; opened: boolean } | { kind: 'stopped'; why: string } | null;
+const OPENED_MS = 7000;
+export function startView(pm: PmVitals | null, now: number): StartView {
+  if (!pm) return { kind: 'offer' };
+  if (pm.state !== 'down') return null;
+  const r = pm.restart;
+  if (!r || r.step === 'done') return { kind: 'offer' };
+  const running = r.step in RESTART_STEP, stale = running && now - Date.parse(r.updated) >= STALE_MS;
+  if (!r.start) return running && !stale ? null : { kind: 'offer' };
+  if (stale) return { kind: 'stopped', why: 'Nothing heard from the board for a minute.' };
+  if (running) return { kind: 'starting', opened: !!r.unit || now - Date.parse(r.at) >= OPENED_MS };
+  // the launcher's words are a restart's (core/pm-restart.mjs): here there was no PM before it
+  return { kind: 'stopped', why: (r.why || 'It stopped').replace(/^The restart failed/, 'The start failed').replace(/\bfresh PM/g, 'PM') };
+}
+/** Start the PM's press, on the page it was pressed on: the start's record when it was pressed (startKey), when the board
+ *  took it (Infinity until its reply), and why it didn't. */
+export type StartPress = { seen: string; sent: number; why: string };
+/** From the reply until the vitals carry the board's first step (the reply has it; a few seconds at most). */
+const SENT_MS = 6000;
+export const startKey = (pm: PmVitals | null) => (pm?.restart ? `${pm.restart.at} ${pm.restart.step}` : '');
+/** No reply came to a press: the board may have taken it, so this offers no command to run by hand. */
+export const START_UNHEARD = 'Nothing heard from the board, so the PM may be starting: look for its window on your computer before you press again.';
+/** A press with no network: it never left this screen. */
+export const START_OFFLINE = "This screen is offline, so nothing was sent to the board: press again once it's back.";
+/** startView with this page's own press on top: starting from the press on, and a refusal only until the board has
+ *  something newer to say (the PM ran, or a start's record moved on). */
+export function startShown(pm: PmVitals | null, press: StartPress | null, now: number): StartView {
+  const view = startView(pm, now), same = press?.seen === startKey(pm);
+  if (!press || !view || view.kind === 'starting' || (view.kind === 'stopped' && !same)) return view;
+  if (now - press.sent < SENT_MS) return { kind: 'starting', opened: false };
+  return press.why && same ? { kind: 'stopped', why: press.why } : view;
+}
+/** The state's word, "starting" while Start the PM runs (T954). */
+export const pmWord = (pm: PmVitals, now = Date.now()) => (startView(pm, now)?.kind === 'starting' ? 'starting' : PM_STATE[pm.state].word);
 
 /** "14:53" today, "24 Nov 14:53" before: the designer's clock. */
 const clock = (ms: number) => {

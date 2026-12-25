@@ -58,6 +58,7 @@ describe("the scratch project", () => {
     expect(m).toMatchObject({ pc: "the-pc", pcInfo: ".the-pc.json", pcLockDir: ".slots" });
     expect(JSON.parse(fs.readFileSync(`${s.state}/pc-down.json`, "utf8")).since).toMatch(/^\d{4}-\d\d-\d\dT/);
     expect(m.remoteHost).toBeUndefined();
+    expect(m.scratch).toBe(true); // ringmaster phone refuses here (T956)
     expect(m.terminal).toBe(s.term);
     expect(fs.readFileSync(s.term, "utf8")).toContain(`tmux -L ${s.sock} new-window`);
     expect(fs.existsSync(`${s.harness}/current/core/init.mjs`)).toBe(true);

@@ -12,11 +12,12 @@
 // on Product, Knowledge, Metrics and a picked project; focus goes back to the icon.
 import { duration, ease, instant, motion as motionFor, recipe } from '@levain/tokens';
 import { AnimatePresence, animate, motion, useDragControls, useIsPresent, useMotionValue, useReducedMotion, type PanInfo, type TargetAndTransition, type Variants } from 'framer-motion';
-import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Project } from '../../../core/types';
-import { pickProject } from '../api';
+import { openAddProject } from '../add-project/AddProject';
+import { DEMO, pickProject } from '../api';
 import { Logo } from './faces';
 import { StatusIcon } from './status';
 import { PRODUCT, VIEW_NAMES } from './pageTitle';
@@ -152,11 +153,13 @@ export function MenuTop({ onClose }: { onClose: () => void }) {
  *  above the pills Knowledge and Metrics don't show), Knowledge (T871), Metrics, Usage (the bar's ring), Notifications (the bar's bell), Theme, Version. The projects: a way back, then every
  *  project as the bar's switcher lists them (its working ring, its marks, the current one checked). Each row 44 px or
  *  more. Version is the small type a card's meta uses, its value muted. */
-export function MenuRows({ release, themeButton, onBoard, onMarket, onKnowledge, onMetrics, projects, current, usage, bell, view, onView, onPick, variants }: MenuProps & {
+export function MenuRows({ release, themeButton, onBoard, onMarket, onKnowledge, onMetrics, projects, current, usage, bell, view, onView, onPick, onAdd, variants }: MenuProps & {
   /** which list shows (T237): the menu or the projects */
   view: MenuView; onView: (view: MenuView) => void;
   /** a project tapped in the projects list */
   onPick: (name: string) => void;
+  /** Add a project (T959), the projects list's last row; with it one project has the list too */
+  onAdd?: () => void;
   /** each row's part in the panel's cascade (T206, T226: ROW); none under Reduce Motion */
   variants?: Variants;
 }) {
@@ -185,6 +188,7 @@ export function MenuRows({ release, themeButton, onBoard, onMarket, onKnowledge,
           </span>
         </Button>
       ))}
+      {onAdd && <Button {...v(projects.length + 2)} key="add" data-menu-row="add-project" type="button" onClick={onAdd} className={'type-body text-left !justify-start ' + row}><Plus aria-hidden size={18} className="shrink-0" /><span>Add a project</span></Button>}
     </>
   );
   const name = <span className="min-w-0 truncate text-[var(--color-text-muted)]">{current}</span>;
@@ -192,7 +196,7 @@ export function MenuRows({ release, themeButton, onBoard, onMarket, onKnowledge,
   return (
     <>
       {top}{divider}
-      {projects.length > 1
+      {projects.length > 1 || onAdd
         ? <Button {...v(1)} key="projects" data-menu-row="projects" type="button" aria-label={`Projects: ${current}`} onClick={() => onView('projects')} className={'type-body text-left ' + row}>
             <span className="shrink-0">Projects</span><span className="inline-flex min-w-0 items-center gap-3xs">{name}<ChevronRight aria-hidden size={18} className="shrink-0 text-[var(--color-text-muted)]" /></span>
           </Button>
@@ -351,7 +355,8 @@ export function PhoneMenu({ open, onClose, under, ...rows }: MenuProps & {
               <div ref={inner} data-menu-rows className={'flex flex-col gap-sm px-sm pb-md pt-[var(--rm-top)]' + (scrolls ? ' overflow-y-auto overscroll-contain' : ' touch-pan-x touch-pinch-zoom')}
                 style={{ maxHeight: '100dvh' }}>
                 <MenuRows {...rows} variants={mo.row} view={view} onView={setView}
-                  onPick={name => { if (name !== rows.current) pickProject(name); onClose(); }} />
+                  onPick={name => { if (name !== rows.current) pickProject(name); onClose(); }}
+                  onAdd={DEMO ? undefined : () => { onClose(); openAddProject(); }} />
               </div>
             </motion.div>
           </motion.div>

@@ -4,6 +4,7 @@
 // core/reply.mjs). Nothing reads it yet; the release snapshot (M4) will.
 //
 //   {at, kind: "answered", id, code, asked, answered, merge, rec, tag, approved}
+//   {at, kind: "withdrawn", id, branch}               a merge question taken off the board unanswered (core/withdraw.mjs, T936)
 //   {at, kind: "back", code, member, branch, why}     why (T376): BACK_WHY, `--why` on `ringmaster reply --back`
 //                                                     (required since T467; before it, none given logged review)
 //   {at, kind: "back", code, member, branch, why: "conflict", notice: "rebase"}   the harness's own "main moved, rebase"
@@ -51,7 +52,7 @@
 // was opened with and where each came from.
 //
 //   {at, kind: "launched", codes, member, branch, agent, model, modelFrom, effort, effortFrom, why?, tier, resume,
-//    experiment?, side?}
+//    experiment?, side?, touches?}
 //
 // Pull requests (T321): each merge PR on the dev repository opened, merged and closed (core/pr.mjs); the board counts
 // them per day, week and month (core/board/prs.mjs).
@@ -152,6 +153,7 @@ export const REFUSAL_RULES = {
   "context-cap": "the PM's context is over a cap",
   "promise": "a promise in chat (from now on, going forward, I should have)",
   "ask-in-chat": "an ask left in chat, not on the queue",
+  "backs-in-chat": "a card's send-backs miscounted in chat (T964)",
   "ask-off-topic": "an /ask answer that turns to other news",
   // the tool check (core/tool-guard.mjs): role pm or member, by whose session
   "asker-tools": "the asker reaching past its read-only tools",
@@ -162,6 +164,7 @@ export const REFUSAL_RULES = {
   "agents-max": "the PM over its running sub-agents",
   "ask-in-terminal": "the PM's AskUserQuestion",
   "idle-notice": "the PM asking for idle notices",
+  "double-send": "the PM's SendMessage to a member ringmaster reply just delivered to (T965)",
   "brief-by-hand": "a new brief written by hand, not ringmaster new-task",
   "board-by-hand": "team-status.json written by hand",
   "releases-by-hand": "releases.json written by hand",

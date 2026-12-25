@@ -119,6 +119,7 @@ import { alarmEnds, alarmType, append, boardHandovers, incident, readEvents, wat
 import { laptopLoad, pinnedItem, topProcs, twoInARow } from "./load.mjs";
 import { DATA } from "./paths.mjs";
 import { tail } from "./transcript.mjs";
+import { treeGit } from "./tree-git.mjs";
 import { summary as codexSummary } from "./codex.mjs";
 import { agyOf, allowanceWords } from "./agy-member.mjs";
 import { codexOf, allowanceWords as codexWords } from "./codex-member.mjs";
@@ -291,8 +292,8 @@ function transcriptAt(tree) {
 /** Last commit time (ms), branch, and newest uncommitted file's mtime (ms) in a worktree. */
 function gitAt(tree) {
   try {
-    const [ct, branch] = execFileSync("git", ["-C", tree, "log", "-1", "--format=%ct%x09%D"], { encoding: "utf8" }).trim().split("\t");
-    const dirty = execFileSync("git", ["-C", tree, "status", "--porcelain"], { encoding: "utf8" }).split("\n").filter(Boolean).slice(0, 40);
+    const [ct, branch] = treeGit(tree, ["log", "-1", "--format=%ct%x09%D"]).trim().split("\t");
+    const dirty = treeGit(tree, ["status", "--porcelain"]).split("\n").filter(Boolean).slice(0, 40);
     let edited = 0;
     for (const l of dirty) { try { edited = Math.max(edited, fs.statSync(`${tree}/${l.slice(3).replace(/^"|"$/g, "")}`).mtimeMs); } catch {} }
     return { commit: Number(ct) * 1000, edited, branch: (branch ?? "").replace(/^HEAD -> /, "").split(",")[0] || "detached" };

@@ -6,12 +6,15 @@
 //                                     pulse every few seconds
 //   POST /api/action?project=<name>   a BoardAction; replies ActionReply. A task with a model needs x-board-key: a live key.
 //                                     x-board-press: <id> (T908) is applied once, however often it is sent
+//                                     428 { sign } (T803): the press approves something and needs a passkey's touch: nothing
+//                                     was done; it comes again with `signed`, or `unsigned` and why
 //   GET  /api/card-chat?project=&id=  a card's chat (T451): CardChatReply; while a reply streams, the live socket gets
 //                                     { type: "card-chat-delta", id, text } with its text so far
 //   GET  /api/knowledge?project=&slug=   a saved concept (T508), <knowledge dir>/<slug>.md as plain text; or a release's
 //                                        notes (T536): slug releases/<version> or releases/index, nothing else under it
 //   GET  /api/knowledge-docs?project=    the Knowledge documents (T859, core/knowledge-docs.mjs readDocs), by subject, each with
-//                                        its rules, sources and open questions: { ok, documents }; a badly formed one has `error`
+//                                        its rules, sources, open questions and domain: { ok, documents, domains? }, `domains`
+//                                        the project's own, when it has a list; a badly formed document has `error`
 //   GET  /api/file?project=&path=     an image or video a queue item names (a look's screenshot or target, an item's
 //                                     link): only those paths, only those types (checked by their bytes), with range
 //                                     requests so a video can seek
@@ -31,6 +34,12 @@
 //                                     own collector's cache (T188, core/board/usage-collect.mjs; the fixture folder when
 //                                     RINGMASTER_USAGE_DIR is set): { claude, codex }, each trimmed, or null while it has
 //                                     none (core/board/usage.mjs)
+//   GET  /api/repos                   the git repos this computer could add as a project (T959, core/setup/projects.mjs): { ok,
+//                                     computer, where: "~/Projects", repos: [{ folder, project: its name here or null }] }
+//   POST /api/add-project             { folder } from that list: `ringmaster init` in it; { ok, project }. Needs x-board-key
+//                                     once a project is served
+//   GET  /api/hello                   what this Ringmaster is (T955), with or without a project: Hello, { version, release,
+//                                     computer, projects: [{ name, pmRunning }] }; the page asks it when it has no board to show
 //   GET  /api/feedback?project=       the feedback intake (T819, core/board/feedback.mjs), on Ringmaster's own project only (404
 //                                     elsewhere): { ok, reports }, each report's checked fields and evidence, none of its words; why one is held
 //                                     (`held`, `failed`) only with x-board-key
@@ -67,18 +76,24 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { FEEDBACK, HARNESS, MACHINE, PROJECT, lookAt, projectPaths, stateFor } from "../paths.mjs";
+import { FEEDBACK, HARNESS, MACHINE, MACHINE_FILE, PROJECT, lookAt, projectPaths, stateFor } from "../paths.mjs";
 import { recentSteps } from "./worker.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
-import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, WENT_WRONG, applyOnce, imageFile, imageKind, isPlainText, isText, pageWords, pressedBefore, saveImage, saveText, tooBig, videoKind } from "./actions.mjs";
+import { PROJECTS_FOLDER, UNREADABLE, addProject, listed, repos } from "../setup/projects.mjs";
+import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, WENT_WRONG, applyOnce, imageFile, imageKind, isPlainText, isText, pageWords, pressedBefore, saveImage, saveText, tooBig, touchOf, videoKind } from "./actions.mjs";
+import { keysShown, newKey, touch } from "./press-touch.mjs";
+import { openShown } from "./press-open.mjs";
+import { enforced, pressKeys, pressRows } from "../press-sign.mjs";
 import { pulse } from "./pulse.mjs";
 import { check as notifyCheck, checkRepeats, silence, silenceUntil, workItems } from "./notify.mjs";
 import { desktopOn, desktopSender } from "./desktop.mjs";
 import { pushChannel, pushDir, subjectFor, subscribe, unsubscribe } from "./push.mjs";
 import { askerOn, sweepAskers } from "../asker.mjs";
-import { projects, readState, warmUp } from "./state.mjs";
+import { pmSession } from "./pm.mjs";
+import { machine, projects, readState, releaseOf, warmUp } from "./state.mjs";
 import { countFeedback, hasFeedback, listFeedback, quoteOf, syncHeld } from "./feedback.mjs";
 import { openProjectStudy, previewsDir, previewUrl, published } from "../previews.mjs";
 import { accept, message } from "./ws.mjs";
@@ -241,7 +256,7 @@ const KEY_GRACE_MS = Number(process.env.RINGMASTER_BOARD_KEY_GRACE_MS || 15_000)
  * Starts the server. Returns { port, close() } once it listens.
  * @param {{ port?: number, dist?: string, pulseMs?: number, shareMs?: number }} [o]
  */
-export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 3000), senders = null, desktopSend = null, pushLib = null, readOnly = false, project = "", plusRegistered = false, onUpdate = null, remoteHost = MACHINE.remoteHost ?? "", port = Number(process.env.RINGMASTER_BOARD_PORT || MACHINE.port || 4777), dist = process.env.RINGMASTER_BOARD_DIST || `${HARNESS}/current/board/dist`, pulseMs = Number(process.env.RINGMASTER_BOARD_PULSE_MS || 3000), usage = null, shareMs = Number(process.env.RINGMASTER_BOARD_SHARE_MS || 3000) } = {}) {
+export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 3000), senders = null, desktopSend = null, pushLib = null, readOnly = false, project = "", plusRegistered = false, onUpdate = null, remoteHost = MACHINE.remoteHost ?? "", port = Number(process.env.RINGMASTER_BOARD_PORT || MACHINE.port || 4777), dist = process.env.RINGMASTER_BOARD_DIST || `${HARNESS}/current/board/dist`, pulseMs = Number(process.env.RINGMASTER_BOARD_PULSE_MS || 3000), usage = null, shareMs = Number(process.env.RINGMASTER_BOARD_SHARE_MS || 3000), readKeys = pressKeys } = {}) {
   /** The projects served: the registered ones, else the one this was started in. */
   const one = (root) => [{ name: projectPaths(root).name, root: path.resolve(root) }];
   // --project serves that one alone; with --plus-registered, beside the registered ones (a switch-over: a project served
@@ -297,9 +312,21 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     return w.done ? null : w.ready;
   };
   /** Builds a project's state, always from its files as they are now. */
+  /** What /keys shows for a project: the keys, and what was approved there without one (T803). `save`: the ticked codes. */
+  const keysNow = (root, save = []) => {
+    const keys = readKeys(), shown = { ...keysShown(keys, save), open: [] };
+    try { return keys.state === "ok" ? { ...shown, open: openShown(root, keys) } : shown; } catch (e) { return { ...shown, openError: pageWords(e, "the board can't read its files") }; }
+  };
+  /** How many open approvals wait for a confirming touch, once the project's cut-over refuses them; 0 before it. A record
+   *  that can't be read never stops the board: /keys says why. */
+  const unsignedOpen = (root) => {
+    const keys = readKeys();
+    try { return keys.state === "ok" && enforced(keys, root) ? openShown(root, keys).length : 0; } catch (e) { console.error(`board: the open approvals can't be read: ${e.code ?? e.message}`); return 0; }
+  };
   const build = (root) => {
     const from = performance.now(), w = warm.get(root);
-    const { at, ...rest } = read(root), body = JSON.stringify(rest), last = kept.get(root);
+    const { at, ...plain } = read(root), left = unsignedOpen(root), rest = left ? { ...plain, unsignedOpen: left } : plain;
+    const body = JSON.stringify(rest), last = kept.get(root);
     const text = `${body.slice(0, -1)},"at":${JSON.stringify(at)}}`;
     let msg;
     const k = { n: last?.body === body ? last.n : (last?.n ?? 0) + 1, body, text, msg: () => msg ??= message(`{"type":"state","state":${text}}`), time: performance.now(), watched: watchers.has(root), stale: false };
@@ -316,6 +343,11 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   /** Something was written: no kept state is served again. A press on one project shows in every other's switcher, so all. */
   const outdate = (root) => { for (const [r, k] of kept) if (root === undefined || r === root) k.stale = true; };
   let updating = false, inFlight = 0, taken = 0; // taken: every write this server took, for the hand-over
+  /** What this Ringmaster is, with no project needed (T955). @returns {import("../types").Hello} */
+  const hello = () => ({
+    version: VERSION, release: releaseOf(readJson(path.join(HARNESS, "sync.json"), null)?.commit), computer: os.hostname().split(".")[0], boardTheme: machine().boardTheme ?? null,
+    projects: all().map(p => ({ name: p.name, pmRunning: !!pmSession(projectPaths(p.root)) })),
+  });
   const pick = (url) => { const name = url.searchParams.get("project"), list = all(); return name ? list.find(p => p.name === name) : list[0]; };
   const clients = new Map(); // root -> Set<socket>
   const has = new WeakMap(); // socket -> the `n` of the state it was sent last
@@ -475,6 +507,14 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         if (month !== null && !monthParam(month)) return json(res, 400, { ok: false, error: "month must be YYYY-MM" });
         return json(res, 200, readMonth({ dir: usageDaysDir(), projects: all(), ...(month ? { month } : end ? { end } : {}) }));
       }
+      if (url.pathname === "/api/hello" && req.method === "GET") return json(res, 200, hello());
+      if (url.pathname === "/api/repos" && req.method === "GET") {
+        const not = addsNone(all());
+        if (not) return json(res, not[0], { ok: false, error: not[1] });
+        try { return json(res, 200, { ok: true, computer: os.hostname().split(".")[0], where: PROJECTS_FOLDER.slice(0, -1), repos: repos(all()) }); }
+        catch (e) { return json(res, 500, { ok: false, error: pageWords(e, `The folders in ${PROJECTS_FOLDER.slice(0, -1)} can’t be read`) }); }
+      }
+      if (url.pathname === "/api/add-project" && req.method === "POST") return addApi(req, res);
       const proj = pick(url);
       if (!proj) return json(res, 404, { ok: false, error: "no such project" });
       // done to main for the project (T525): Metrics' Releases tile and Month chart; Month's window (`end`, `month`)
@@ -619,7 +659,9 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         return;
       }
       if (url.pathname === "/api/version" && req.method === "GET") return json(res, 200, { version: VERSION, current: currentVersion(), pages: [...pages.values()] });
-      if (url.pathname === "/api/action" && req.method === "POST") {
+      if (url.pathname === "/api/press-keys" && req.method === "GET") return json(res, 200, keysNow(proj.root, url.searchParams.getAll("save")));
+      // /api/press-keys (T803) takes a new key to show on /keys; /api/touch takes an action and only says whether it needs one
+      if (["/api/action", "/api/touch", "/api/press-keys"].includes(url.pathname) && req.method === "POST") {
         if (!originOk(req) || !String(req.headers["content-type"] ?? "").startsWith("application/json")) return json(res, 403, { ok: false, error: "not from the board" });
         if (readOnly) return json(res, 403, { ok: false, error: "the board is read-only", state: read(proj.root) });
         inFlight++; taken++;
@@ -631,6 +673,8 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         const take = () => {
           let a, error;
           try { a = JSON.parse(body); } catch (e) { error = `bad action: ${e.message}`; }
+          if (url.pathname === "/api/press-keys") { error ??= newKey(a, String(req.headers.origin ?? "")); return json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true, ...keysNow(proj.root) }); }
+          if (url.pathname === "/api/touch") return json(res, 200, { ok: true, touch: !error && readKeys().state !== "none" && touchOf(proj.root, a, readKeys()).lines.length > 0 });
           // its kind, never its words, for the journal (T908)
           const named = typeof a?.kind === "string" && /^[a-z-]{1,30}$/.test(a.kind) ? `action ${a.kind}` : "action";
           job(named, proj.name, () => {
@@ -640,7 +684,15 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
             // T908: a press sent again (its ID was seen) was already taken, so it is answered as it was then, whatever its key
             const id = String(req.headers["x-board-press"] ?? ""), before = error ? null : pressedBefore(proj.root, id, a);
             if (before === null && !live && req.headers["x-board-key-wait"]) return json(res, 409, { ok: false, error: "the page's key is out of date" });
-            if (!error) try { error = before ?? applyOnce(proj.root, a, { designer, live }, id); } finally { outdate(); }
+            // T803: an approval waits for a touch of the designer's key. Nothing is done or kept yet, so the same press comes again
+            let touched = {};
+            if (!error && before === null) {
+              const keys = readKeys(), of = keys.state === "none" ? { lines: [] } : touchOf(proj.root, a, keys), { data } = projectPaths(proj.root);
+              touched = touch({ keys, project: proj.root, a, ...of, origin: req.headers.origin, rows: of.lines.length && a.signed ? pressRows(data) : [] });
+              if (touched.sign) return json(res, 428, { ok: false, error: "This approval needs a touch of your key", sign: touched.sign });
+              error = touched.error;
+            }
+            if (!error) try { error = before ?? applyOnce(proj.root, a, { designer, live, signed: touched.signed, unsigned: touched.unsigned, lines: touched.lines }, id); } finally { outdate(); }
             // the page reads nothing from this reply (T912): each item seen cost a whole build
             if (a?.kind === "viewed") return json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true });
             const answer = () => {
@@ -695,6 +747,46 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       outdate();
       push(proj.root);
       json(res, 200, { ok: true, until: until > Date.now() ? new Date(until).toISOString() : null });
+    });
+  }
+
+  let adding = false;
+  /** Why this board, serving `served`, adds no projects, and so lists no repos either (T959): [status, words], or null when it does. */
+  const addsNone = (served) => {
+    if (readOnly) return [403, "the board is read-only"];
+    if (project && !plusRegistered) return [409, "This board shows one project only"];
+    if (served.length) return null;
+    // none served, so no page has a key: only a computer that lists no project yet goes without one
+    const known = listed(MACHINE_FILE);
+    return !known ? [403, UNREADABLE] : known.length ? [403, "This computer’s projects can’t be opened, so none can be added from the board. Run ringmaster init in the repo’s folder"] : null;
+  };
+  /** Add a project (T959): POST /api/add-project { folder }, a name from GET /api/repos, JSON from the board's page. Replies
+   *  { ok, project, warning? }, its name on the board, which serves it at once: the machine's config is read anew each time. With a
+   *  project served the page has a live key, and must send it; with none (the welcome) there is no socket to have sent one,
+   *  and addsNone lets only a computer that lists no project past. */
+  function addApi(req, res) {
+    const no = (code, error) => { req.resume(); return json(res, code, { ok: false, error }); };
+    if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) return no(415, "JSON only");
+    let body = "";
+    req.on("data", (d) => { body += d; if (body.length > 1e4) req.destroy(); });
+    req.on("end", () => {
+      let v;
+      try { v = JSON.parse(body); } catch { return json(res, 400, { ok: false, error: "bad request" }); }
+      const served = all(), not = addsNone(served);
+      if (not) return json(res, not[0], { ok: false, error: not[1] });
+      if (served.length && !keys.has(String(req.headers["x-board-key"] ?? ""))) return json(res, 403, { ok: false, error: "Projects are added on the board. Reload it and try again" });
+      if (adding) return json(res, 409, { ok: false, error: "Another project is being added. Try again in a moment" });
+      adding = true;
+      inFlight++; taken++; // a hand-over waits for it, whether or not the page does
+      addProject(v?.folder, served).then((r) => {
+        if (!r.ok) return json(res, 400, r);
+        const now = all().find((p) => fs.realpathSync(p.root) === r.root);
+        if (!now) return json(res, 500, { ok: false, error: "It was set up, but the board can’t open it: its log says why" });
+        outdate();
+        for (const root of clients.keys()) push(root); // every open board's project menu
+        json(res, 200, { ok: true, project: now.name, ...(r.warning ? { warning: r.warning } : {}) });
+      }).catch((e) => { if (!res.headersSent) json(res, 500, { ok: false, error: pageWords(e, WENT_WRONG) }); })
+        .finally(() => { adding = false; inFlight--; });
     });
   }
 

@@ -1,21 +1,38 @@
 // @vitest-environment jsdom
-// T948: Knowledge's documents in a container for each domain the board gives: closed at first, its count on it, a domain
+// T948: a Knowledge document names its domain in its own header, and the project's knowledge/domains.json lists them
+// (core/knowledge-docs.mjs); the daily check tells the PM of one that names none, or one that isn't there. On the board the
+// documents are in a container for each domain: closed at first, its count on it, a domain
 // with no document greyed with nothing to open. What you open is kept by project; with no domains it is one list, as T871's
 // test has it. How they look, light and dark: board/e2e/t948.mjs, on the PC.
 import fs from "node:fs";
 import path from "node:path";
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-// @ts-expect-error: plain ES module
-import { parseDoc } from "../core/knowledge-docs.mjs";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { domainProblems, run } from "../core/knowledge-check.mjs";
+import { domainOf, parseDoc, readDocs, readDomains } from "../core/knowledge-docs.mjs";
+import { withFields } from "../core/okf.mjs";
+import { projectPaths } from "../core/paths.mjs";
+
+/** The scratch folder: core/paths.mjs reads where the machine config is once, at import. */
+const dir = await vi.hoisted(async () => {
+  const [fs, os, path] = await Promise.all([import("node:fs"), import("node:os"), import("node:path")]);
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-t948-"));
+  Object.assign(process.env, { RINGMASTER_CONFIG: at + "/machine.json", RINGMASTER_STATE_ROOT: at + "/states", RINGMASTER_PROJECT: at + "/none" });
+  for (const k of ["RINGMASTER_PROJECT_CONFIG", "RINGMASTER_PROJECT_CONFIG_ROOT"]) delete process.env[k];
+  return at;
+});
+afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const DIR = path.join(import.meta.dirname, "../board/e2e/fixture/knowledge");
 const STATE = JSON.parse(fs.readFileSync(path.join(DIR, "../ideas.json"), "utf8"));
 const DOMAINS = [{ key: "mechanics", name: "Mechanics" }, { key: "platform", name: "Platform" }, { key: "audio", name: "Audio" }];
 const IN: Record<string, string> = { levels: "mechanics", "light-and-mirrors": "mechanics", sound: "audio" }; // saving is in none
-const documents = (): Any[] => fs.readdirSync(DIR).sort().map(f => parseDoc(fs.readFileSync(path.join(DIR, f), "utf8"), f.slice(0, -3))).map(d => ({ ...d, domain: IN[d.slug] }));
+/** The fixture's documents, each with its header, as files: [slug, text]. */
+const FILES = fs.readdirSync(DIR).sort().map(f => [f.slice(0, -3), fs.readFileSync(path.join(DIR, f), "utf8")] as const)
+  .map(([slug, text]) => [slug, withFields(text, [["type", "rules"], ["domain", IN[slug] ?? ""]])] as const);
+const documents = (): Any[] => FILES.map(([slug, text]) => parseDoc(text, slug));
 
 let reply: Any, root: Root | undefined, K: typeof import("../board/src/Knowledge"), D: typeof import("../board/src/KnowledgeDomains");
 beforeAll(async () => {
@@ -38,6 +55,108 @@ const press = (sel: string) => act(async () => $(sel)!.click());
 const head = (key: string) => $(`[data-domain="${key}"] [data-domain-head]`);
 const toggle = async (key: string) => { const was = head(key)!.getAttribute("aria-expanded"); await press(`[data-domain="${key}"] [data-domain-head]`); await settle(() => was === "false" || !$(`#domain-${key}`)); };
 const rows = (key: string) => $$(`[data-domain="${key}"] [data-doc-row]`).map(r => r.dataset.docRow);
+
+let repo: string, n = 0;
+const p = () => projectPaths(repo) as Any;
+const put = (rel: string, v: unknown) => { const f = path.join(repo, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === "string" ? v : JSON.stringify(v)); };
+const LIST = ".ringmaster/knowledge/domains.json", DOCS = ".ringmaster/knowledge/documents/";
+beforeEach(() => { repo = path.join(dir, `proj${++n}`); put(".ringmaster/config.json", { name: `proj${n}`, dataDir: ".ringmaster", knowledge: "private" }); });
+
+describe("a document's domain", () => {
+  it("is its header's, quoted or not; none for no header, no line, and a line that can't be read", () => {
+    const of = (header: string) => domainOf(`---\ntype: rules\n${header}---\n# A\n`);
+    expect([of("domain: audio\n"), of('domain: "audio" # sound\n'), of("domain:  audio \n")]).toEqual(["audio", "audio", "audio"]);
+    for (const h of ["", "domain:\n", "domain: [audio]\n", "domain: @audio\n", "domain: audio\ndomain: art\n"]) expect(of(h), h).toBe("");
+    expect(domainOf("# A\n\ndomain: audio\n")).toBe("");
+  });
+  it("comes with the document, one with an error too, and changes nothing else that is read of it", () => {
+    const [slug, text] = FILES.find(([s]) => s === "sound")!;
+    expect(parseDoc(text, slug)).toMatchObject({ domain: "audio", error: "" });
+    expect({ ...parseDoc(text, slug), domain: "" }).toEqual(parseDoc(withFields(text, [["domain", ""]]), slug));
+    const bad = parseDoc(text.replace("## Rules", "## Other"), slug);
+    expect(bad.error).not.toBe(""); expect(bad.domain).toBe("audio");
+  });
+});
+
+describe("the project's domains", () => {
+  it("are its list's keys and names in its order, given with its documents; no list gives none", () => {
+    for (const [slug, text] of FILES) put(`${DOCS}${slug}.md`, text);
+    expect(readDocs(p())).not.toHaveProperty("domains");
+    put(LIST, { domains: DOMAINS.map(d => ({ ...d, definition: "What it is." })) });
+    const got = readDocs(p()) as Any;
+    expect(got.domains).toEqual(DOMAINS);
+    expect(Object.fromEntries(got.documents.map((d: Any) => [d.slug, d.domain]))).toEqual({ ...IN, saving: "" });
+  });
+  it.each([
+    ["not JSON", "{", /isn't JSON/], ["no list", "{}", /no list/], ["null", "null", /no list/],
+    ["a key that isn't one", { domains: [{ key: "A b", name: "A" }] }, /domain 1 /], ["no name", { domains: [DOMAINS[0], { key: "art", name: " " }] }, /domain 2 /],
+    ["a key twice", { domains: [DOMAINS[0], DOMAINS[0]] }, /domain 2 /], ["an empty entry", { domains: [null] }, /domain 1 /], ["too big", " ".repeat(1 << 19), /can't be read/],
+  ])("one that can't be read is no domains, and the documents are still listed: %s", (_, list, why) => {
+    put(DOCS + "sound.md", FILES.find(([s]) => s === "sound")![1]); put(LIST, list);
+    expect(readDomains(p())).toEqual({ domains: [], error: expect.stringMatching(why) });
+    expect(readDocs(p())).toMatchObject({ ok: true, documents: [{ slug: "sound" }] });
+    expect(domainProblems(p())).toEqual([{ file: LIST, why: expect.stringMatching(why) }]);
+  });
+  it("are never read through a link", () => {
+    put("elsewhere/domains.json", { domains: DOMAINS }); fs.mkdirSync(path.join(repo, ".ringmaster/knowledge"));
+    for (const link of [fs.symlinkSync, fs.linkSync]) {
+      link(path.join(repo, "elsewhere/domains.json"), path.join(repo, LIST));
+      expect(readDomains(p())).toEqual({ domains: [], error: expect.stringMatching(/isn't a plain file/) });
+      fs.unlinkSync(path.join(repo, LIST));
+    }
+    fs.rmdirSync(path.join(repo, ".ringmaster/knowledge")); fs.symlinkSync(path.join(repo, "elsewhere"), path.join(repo, ".ringmaster/knowledge"));
+    expect(readDomains(p())).toEqual({ domains: [], error: expect.stringMatching(/plain folder/) });
+  });
+});
+
+describe("the daily check", () => {
+  const day = 25 * 3600 * 1000, T0 = Date.parse("2026-12-24T10:00:00Z"), file = (slug: string) => `${DOCS}${slug}.md`;
+  const told = () => { const f = path.join(repo, ".ringmaster/inbox/knowledge.jsonl"); return (fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().split("\n").map(l => JSON.parse(l).text as string) : []).filter(t => t.startsWith("Knowledge domains")); };
+  beforeEach(() => { for (const [slug, text] of FILES) put(file(slug), text); fs.writeFileSync(p().queue, "{}"); });
+  it("names a document with no domain and one whose domain isn't in the list, once, and again when that changes", () => {
+    put(LIST, { domains: DOMAINS });
+    put(file("sound"), withFields(FILES.find(([s]) => s === "sound")![1], [["domain", "noise"]]));
+    expect(domainProblems(p())).toEqual([{ file: file("saving"), why: "it has no domain" }, { file: file("sound"), why: `its domain isn't in ${LIST}` }]);
+    expect(() => run(repo, { now: T0 })).not.toThrow();
+    expect(told()).toEqual([`Knowledge domains: 2 files to fix (nothing is blocked): ${file("saving")} (it has no domain), ${file("sound")} (its domain isn't in ${LIST})`]);
+    run(repo, { now: T0 + day }); expect(told()).toHaveLength(1);
+    put(file("sound"), FILES.find(([s]) => s === "sound")![1]);
+    run(repo, { now: T0 + 2 * day }); expect(told()[1]).toMatch(/: 1 file to fix .*saving\.md \(it has no domain\)$/);
+    put(file("saving"), withFields(FILES.find(([s]) => s === "saving")![1], [["domain", "platform"]]));
+    run(repo, { now: T0 + 3 * day }); expect(told()).toHaveLength(2);
+  });
+  it("says nothing of a project with no list, until a document names a domain", () => {
+    for (const [slug, text] of FILES) put(file(slug), withFields(text, [["domain", ""]]));
+    run(repo, { now: T0 }); expect(domainProblems(p())).toEqual([]); expect(told()).toEqual([]);
+    put(file("sound"), FILES.find(([s]) => s === "sound")![1]);
+    expect(domainProblems(p())).toEqual([{ file: file("sound"), why: `its domain isn't in ${LIST}` }]);
+  });
+  it("never quotes a file, as another one's words could be behind it; a folder that can't be read is told, never taken as all well", () => {
+    put(LIST, { domains: DOMAINS }); put("elsewhere/other.md", "---\ntype: rules\ndomain: private words\n---\n# Other\n");
+    for (const [link, why] of [[fs.symlinkSync, "it has no domain"], [fs.linkSync, `its domain isn't in ${LIST}`]] as const) {
+      fs.unlinkSync(path.join(repo, file("saving"))); link(path.join(repo, "elsewhere/other.md"), path.join(repo, file("saving")));
+      expect(domainProblems(p())).toEqual([{ file: file("saving"), why }]);
+    }
+    fs.renameSync(path.join(repo, DOCS), path.join(repo, "elsewhere/documents")); fs.symlinkSync(path.join(repo, "elsewhere/documents"), path.join(repo, DOCS.slice(0, -1)));
+    expect(domainProblems(p())).toEqual([{ file: DOCS.slice(0, -1), why: expect.stringMatching(/isn't a plain folder/) }]);
+    expect(() => run(repo, { now: T0 })).toThrow(/plain folder/); expect(told()).toEqual([expect.stringMatching(/: 1 file to fix .*isn't a plain folder/)]);
+  });
+  it("names one that has another error too, and one with no header", () => {
+    put(LIST, { domains: DOMAINS }); put(file("saving"), "# Saving\n");
+    expect(domainProblems(p())).toEqual([{ file: file("saving"), why: "it has no domain" }]);
+  });
+});
+
+it("the board draws what core reads: each document in the domain its header names", async () => {
+  for (const [slug, text] of FILES) put(`${DOCS}${slug}.md`, text);
+  put(LIST, { domains: DOMAINS });
+  reply = JSON.parse(JSON.stringify(readDocs(p())));
+  await load();
+  for (const key of ["mechanics", "audio"]) await toggle(key);
+  expect([rows("mechanics"), rows("audio")]).toEqual([["levels", "light-and-mirrors"], ["sound"]]);
+  expect($('[data-domain="platform"]')!.dataset.empty).toBe("true");
+});
+
 beforeEach(() => { localStorage.clear(); doc = null; reply = { ok: true, documents: documents(), domains: DOMAINS }; });
 afterEach(close);
 

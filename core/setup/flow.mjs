@@ -7,6 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { undoCommands as undoAgents } from '../launchd.mjs';
 import { checks as machineChecks, run as runQuietly } from './checks.mjs';
+import { PROJECTS_FOLDER } from './projects.mjs';
 import { clock, diff, later, SLOW } from './term.mjs';
 import { clockText, moving, render, rowRoom, scrolled, wrap } from './ui.mjs';
 
@@ -426,7 +427,7 @@ export async function firstProject(ui, { env, root, home = homedir(), cwd = proc
   const exec = io.exec ?? ((c, a) => runQuiet(c, a, env));
   const fs = io.fs ?? { existsSync, statSync, readdirSync };
   const here = await exec('git', ['-C', cwd, 'rev-parse', '--show-toplevel']);
-  const start = here.code === 0 && here.out !== root ? tilde(here.out, home) : '~/Projects/';
+  const start = here.code === 0 && here.out !== root ? tilde(here.out, home) : PROJECTS_FOLDER;
   let value = start;
   const changes = [];
   for (;;) {

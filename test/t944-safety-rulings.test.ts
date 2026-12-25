@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { questionDigest } from "../core/knowledge-docs.mjs";
+import { pmAsks } from "./helpers/rounds-ask";
 
 const CORE = path.resolve(__dirname, "../core");
 let dir: string, repo: string, work: number[];
@@ -39,7 +40,7 @@ const finding = (n: number, where: string) => `# Finding ${n}\n\n**Location:** $
 /** One run of the review as the member, its stand-in reviewer reporting a finding at each place. */
 function round(...places: string[]) {
   fs.writeFileSync(dir + "/out.json", JSON.stringify({ is_error: false, total_cost_usd: 1, duration_ms: 1, result: places.map((p, i) => finding(i + 1, p)).join("\n") || "No findings." }));
-  return cmd(false, "security-review", "T1");
+  return pmAsks(cmd(false, "security-review", "T1"), data("."), item => cmd(true, "ask", item));
 }
 const verdict = (rec: string) => run("security-review", "T1", "--verdict", head(), "disputed", "--rec", rec, "A real but slight point.");
 /** Three rounds, each with a finding at a new place; a fix after each but the last. */
@@ -271,7 +272,7 @@ describe("One more round counts only as a press on this posting of the question 
     up(run("answer", "D-T1fix"));
     up(run("ask", JSON.stringify({ ...GO, feature: "T1 safety", q: "It found another.", options: ["One more round", "Stop"], rec: "Stop", wake: true, newBecause: "new", noBranch: "nothing merges on it" })));
     up(run("answer", "D-T1fix", "One more round"));
-    expect(round(at(80)).stderr).toContain("D-T1rounds3, now on the board");
+    expect(round(at(80)).stderr).toContain("D-T1rounds3, which the PM asks");
   });
 
   it("nor one on words that have changed since, or that the page showed out of date", () => {
@@ -280,7 +281,7 @@ describe("One more round counts only as a press on this posting of the question 
     const bell = fs.readFileSync(data("bell.jsonl"), "utf8"), last = JSON.parse(bell.trim().split("\n").at(-1)!);
     const stamped = (extra: object) => fs.writeFileSync(data("bell.jsonl"), JSON.stringify({ ...last, ...extra }) + "\n");
     stamped({ question: "0".repeat(64) });
-    expect(round(at(80)).stderr).toContain("D-T1rounds3, now on the board");
+    expect(round(at(80)).stderr).toContain("D-T1rounds3, which the PM asks");
     stamped({ decideChanged: true });
     expect(round(at(80)).stderr).toContain("D-T1rounds3, still open");
     stamped({});
@@ -294,7 +295,7 @@ describe("One more round counts only as a press on this posting of the question 
     const stamped = (q: object) => fs.writeFileSync(data("bell.jsonl"), JSON.stringify({ ...last, question: questionDigest(q as any) }) + "\n");
     stamped({ ...item, q: "Something else." });
     up(run("answer", "D-T1fix"));
-    expect(round(at(80)).stderr).toContain("D-T1rounds3, now on the board");
+    expect(round(at(80)).stderr).toContain("D-T1rounds3, which the PM asks");
     stamped(item);
     up(round(at(80)));
   });
@@ -304,7 +305,7 @@ describe("One more round counts only as a press on this posting of the question 
     asked(GO, "One more round: only the last fix");
     put("decisions-answers.json", {});
     up(run("answer", "D-T1fix", "One more round"));
-    expect(round(at(80)).stderr).toContain("D-T1rounds3, now on the board");
+    expect(round(at(80)).stderr).toContain("D-T1rounds3, which the PM asks");
   });
 });
 
@@ -467,7 +468,7 @@ describe("the self-review's points", () => {
     post("D-T1rounds3"); press("D-T1again", "Stop"); up(run("answer", "D-T1again"));
     press("D-T1rounds3", "One more round");
     up(round(at(80))); fix(80);
-    expect(round(at(100)).stderr).toContain("D-T1rounds4, now on the board");
+    expect(round(at(100)).stderr).toContain("D-T1rounds4, which the PM asks");
     post("D-T1rounds4", { meets: "D-T1again: another fix has landed since" }); up(run("answer", "D-T1again", "Stop"));
     expect(round(at(100)).stderr).toContain('"Stop" on D-T1again');
   });

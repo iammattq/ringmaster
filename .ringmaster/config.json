@@ -14,7 +14,8 @@
   "publicRepo": "https://github.com/iammattq/ringmaster",
   "publicAuthor": "iammattq <2602204+iammattq@users.noreply.github.com>",
   "pushAllow": [
-    "/^someone@elsewhere\\.org$/"
+    "/^someone@elsewhere\\.org$/",
+    "/^laptop\\.tail1234\\.ts\\.net$/"
   ],
   "devRemote": "https://github.com/iammattq/ringmaster-dev",
   "localChecks": [{"name": "Private-data scan"}],
