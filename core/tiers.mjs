@@ -910,8 +910,9 @@ if (isMain(import.meta.url)) {
   try {
     if (cmd === "tier" && branch && tasks.length) console.log(teamTier(branch, tasks));
     else if (cmd === "pick" && branch && tasks.length) {
-      // a decide's pick (T782) counts only while that decide still holds: re-checked at every start, fresh or resumed
-      const taken = readJson(TAKEN, []).map(t => { if (!t?.pickDecide) return t; const h = heldPick(t); if (h.why) console.error(`ringmaster team: ${h.why}`); return h.card; });
+      // a decide's pick (T782) counts only while that decide still holds, and the designer's own only as signed (T803):
+      // re-checked at every start, fresh or resumed
+      const taken = readJson(TAKEN, []).map(t => { const h = heldPick(t); if (h.why) console.error(`ringmaster team: ${h.why}`); return h.card; });
       const p = teamPick(branch, tasks, taken); console.log(`${p.agent}\n${p.model}\n${p.effort}\n${p.modelBy}\n${p.agentBy}\n${p.codes.join(", ")}`); }
     else if (cmd === "untaken" && branch && tasks.length) refuseUntaken(branch, tasks);
     else if (cmd === "small" && branch && tasks.length) console.log(smallBriefs(branch, tasks).join("\n"));

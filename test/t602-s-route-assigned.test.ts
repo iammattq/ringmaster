@@ -226,7 +226,8 @@ describe("the S merge reads the assigned cards (T602)", () => {
     execFileSync("git", ["init", "-q", "-b", "main", repo]);
     write(path.join(repo, ".gitignore"), ".ringmaster/\n");
     commit(repo, "board/src/a.tsx", lines(10, "a"), "start");
-    commit(repo, "core/next.mjs", NEXT, "the queue");
+    commit(repo, "core/withdraw.mjs", NEXT, "the queue");
+    commit(repo, "core/next.mjs", NEXT, "a file the safety review watches");
     commit(repo, "core/pm-guard.mjs", NEXT, "the guard");
     write(data("config.json"), { name: "proj", dataDir: ".ringmaster", suite: "true" });
     write(data("decisions.json"), { decide: [], look: [], run: [] });
@@ -276,23 +277,29 @@ describe("the S merge reads the assigned cards (T602)", () => {
     expect(git("log", "-1", "--format=%s", "main")).toBe("Merge t160-t162-again: small fixes: Fix 1; Fix 2; Fix 3 (T160, T161, T162)");
   });
 
-  it("a comment-only change to a harness file merges as S; a code change there, or a guard file's comments, doesn't", () => {
-    write(data("taken.json"), ["T170", "T171", "T172"].map(id => ({ id, text: id, at: "t", tier: "S" })));
+  it("a comment-only change to a harness file merges as S; a code change there, or a guard file's comments, doesn't; a watched file's waits for its safety review", () => {
+    write(data("taken.json"), ["T170", "T171", "T172", "T173"].map(id => ({ id, text: id, at: "t", tier: "S" })));
     const comments = member("eng1", "fix/t170");
-    commit(comments, "core/next.mjs", NEXT.replace("// the queue", "// the queue, in order\n\n// (one card a line)").replace("// one more", "// the next one"), "T170: say what next does");
+    commit(comments, "core/withdraw.mjs", NEXT.replace("// the queue", "// the queue, in order\n\n// (one card a line)").replace("// one more", "// the next one"), "T170: say what withdraw does");
     run("reviewed", ["fix/t170", head(comments)]);
     const ok = merge(["fix/t170"]);
     expect(ok.code, ok.err).toBe(0);
-    expect(git("log", "-1", "--format=%s", "main")).toBe("Merge t170: Say what next does (T170)");
+    expect(git("log", "-1", "--format=%s", "main")).toBe("Merge t170: Say what withdraw does (T170)");
 
     const code = member("eng2", "fix/t171");
-    commit(code, "core/next.mjs", NEXT.replace("a + 1", "a + 2"), "T171: a code change");
+    commit(code, "core/withdraw.mjs", NEXT.replace("a + 1", "a + 2"), "T171: a code change");
     run("reviewed", ["fix/t171", head(code)]);
-    expect(merge(["fix/t171"]).err).toMatch(/isn't a small fix: it touches harness paths \(core\/next\.mjs\)/);
+    expect(merge(["fix/t171"]).err).toMatch(/isn't a small fix: it touches harness paths \(core\/withdraw\.mjs\)/);
 
     const guard = member("eng3", "fix/t172");
     commit(guard, "core/pm-guard.mjs", NEXT.replace("// one more", "// the next one"), "T172: a guard comment");
     run("reviewed", ["fix/t172", head(guard)]);
     expect(merge(["fix/t172"]).err).toMatch(/isn't a small fix: it touches guard files \(core\/pm-guard\.mjs\)/);
+
+    // small, but on the safety review's watched list (core/containment-paths.mjs; next.mjs since T803): the review comes first
+    const watched = member("eng4", "fix/t173");
+    commit(watched, "core/next.mjs", NEXT.replace("// one more", "// the next one"), "T173: a watched file's comment");
+    run("reviewed", ["fix/t173", head(watched)]);
+    expect(merge(["fix/t173"]).err).toMatch(/missing codex security review for fix\/t173/);
   });
 });

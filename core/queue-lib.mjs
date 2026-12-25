@@ -149,7 +149,7 @@ export function addRun(queueFile, item) {
     if (!q) return false;
     q.run = Array.isArray(q.run) ? q.run : [];
     if (q.run.some(r => r.id === item.id)) return false;
-    q.run.push({ ...item, asked: new Date().toISOString() });
+    q.run.push({ ...item, asked: item.asked ?? new Date().toISOString() });
     writeJson(queueFile, q);
     return true;
   });

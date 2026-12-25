@@ -2,7 +2,7 @@
 // The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, FeedbackQuote, FeedbackReply, FeedbackReport, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, StoryReply, UploadReply } from '../../core/types';
+import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, FeedbackQuote, FeedbackReply, FeedbackReport, Hello, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, StoryReply, UploadReply } from '../../core/types';
 /** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan. */
 type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases };
 import { apply, pmAnswer } from './apply.mjs';
@@ -13,6 +13,8 @@ import { sampleIdeas, sampleLanded, sampleMetrics, sampleVersions } from './samp
 import { oneCard } from '../../core/board/onecard.mjs';
 import { ACTION_TIMEOUT_MS, keepLive, LOAD_TIMEOUT_MS, lostLine, passDelta, PRESS_AGAIN_MS, PRESS_RETRY, retryAfter, type Lost } from './connection';
 import { silenceUntil } from '../../core/board/silence.mjs';
+import { unsignedFor, withTouch } from './passkey';
+import { START_OFFLINE, START_UNHEARD } from './vitals';
 
 /** The preview build (`pnpm build:demo`): a frozen snapshot, no server, actions applied in memory and lost on reload. */
 export const DEMO = import.meta.env.MODE === 'demo' || import.meta.env.MODE === 'sample';
@@ -276,6 +278,16 @@ export function isState(v: unknown): v is BoardState {
     && !!s.queue && Array.isArray(s.queue.decide) && Array.isArray(s.queue.look)
     && Array.isArray(s.todo) && Array.isArray(s.next) && !!s.work && Array.isArray(s.work.people);
 }
+/** What this Ringmaster is (T955, GET /api/hello), asked when it has no board to show; null from a server before the
+ *  route. Rejects when none answers (a proxy's own page is no answer either). */
+async function askHello(): Promise<Hello | null> {
+  const h = await (await fetch('/api/hello', { signal: timeout(LOAD_TIMEOUT_MS) })).json() as Hello | null;
+  return h && Array.isArray(h.projects) && typeof h.computer === 'string' ? h : null;
+}
+/** The first load's rejection while there's no board yet but the server answers: asked again, and no error. */
+const NOT_YET = 'no board yet';
+/** The server's refusal of a project it doesn't have (core/board/server.mjs, after its `pick`). */
+const UNKNOWN = 'no such project';
 /** What the page says for a reply that isn't a board. */
 const notABoard = (v: unknown) => (v && typeof v === 'object' && typeof (v as { error?: unknown }).error === 'string' ? (v as { error: string }).error : "The board server's reply wasn't a board");
 
@@ -313,6 +325,14 @@ export function told(fn: () => unknown, away = false, at?: string): Promise<{ ok
   try { fn(); } finally { telling = null; }
   return t.result ?? Promise.resolve({ ok: false });
 }
+/** Whether an answer needs a touch of the designer's key (T803): asked at the press, and nothing is done. False when it can't be asked: the press finds out as it goes. */
+export async function needsTouch(a: BoardAction, at?: string): Promise<boolean> {
+  if (DEMO) return false;
+  try {
+    const r = await fetch('/api/touch' + (at ? `?project=${encodeURIComponent(at)}` : ''), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS) });
+    return r.ok && ((await r.json()) as { touch?: boolean }).touch === true;
+  } catch { return false; }
+}
 /** The browser says there's no network: an action fails at once instead of hanging. */
 const offlineNow = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 
@@ -345,6 +365,10 @@ async function reach<T>(once: () => Promise<Response>): Promise<{ status: number
 
 export type Board = {
   state: BoardState | null;
+  /** This Ringmaster has no projects (T955): what it is, for the welcome screen, until its first project's board arrives. */
+  hello: Hello | null;
+  /** At the welcome: why the first project's board isn't here though the server answers; null when nothing is wrong. */
+  unopened: string | null;
   live: Live | null;
   /** The live socket is open (updates arrive by themselves). */
   connected: boolean;
@@ -367,6 +391,8 @@ export type Board = {
   restartPm: () => Promise<string>;
   /** Restart anyway (T172): "" when the board took it, else why not. */
   restartPmForce: () => Promise<string>;
+  /** Start the PM (T954): "" when the board took it, else why not. */
+  startPm: () => Promise<string>;
   /** Switch PM harness/model/effort (`pm-harness` action): "" when the board took it, else why not. */
   switchPmHarness: (pick: { harness: 'claude' | 'agy' | 'codex'; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; restart?: boolean }) => Promise<string>;
   /** Silence (T187): `key`'s repeat alerts stop for an hour, four, until 08:00, or start again (off); the item stays.
@@ -390,6 +416,10 @@ export function useBoard(): Board {
   const [connected, setConnected] = useState(false);
   const [lost, setLost] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<string | null>(null);
+  const [hello, setHello] = useState<Hello | null>(null);
+  const [unopened, setUnopened] = useState<string | null>(null);
+  // the reply the welcome first showed on: the page runs that version, whatever serves its first board later
+  const welcomed = useRef<Hello | null>(null);
   // A whole-board reply can undo a second click just like a socket push (T715). Hold the
   // newest snapshot until the last optimistic action settles. Replaying the changes instead
   // could apply a move or add an option pick twice if the server already included it.
@@ -492,21 +522,59 @@ export function useBoard(): Board {
       receive(s);
       setTarget(null);
       if (!name) defaultName = s.project.name;
-      version = s.version ?? '';
-      setLoaded(s.version ?? null);
+      version = (welcomed.current ? welcomed.current.version : s.version) ?? '';
+      welcomed.current = null;
+      setHello(null);
+      setUnopened(null);
+      setLoaded(version || null);
       return true;
+    };
+    /** The first load: a board, or (T955) with no projects the welcome screen, asked again until the first one is there. */
+    const ask = async () => {
+      const r = await fetch('/api/state' + qFor(name), { signal: timeout(LOAD_TIMEOUT_MS) });
+      // at the welcome, a reply that isn't JSON (a board that can't be built) is no board: the check says if the server's there
+      const s: unknown = await r.json().catch(e => { if (!welcomed.current) throw e; return null; });
+      if (stop || isState(s)) return first(s);
+      // the check unanswered: whether there are projects isn't known, so it's asked again
+      const h = await askHello().catch(e => { throw welcomed.current ? e : notABoard(s); });
+      if (stop) return false;
+      if (h && !h.projects.length) {
+        if (!welcomed.current) { welcomed.current = h; setLoaded(h.version); }
+        setHello(h);
+        setUnopened(null);
+        setError(null);
+        throw NOT_YET;
+      }
+      const has = !!h && (!name || h.projects.some(p => p.name === name));
+      // the project came between the two requests
+      if (has && notABoard(s) === UNKNOWN) { setError(null); throw NOT_YET; }
+      // not the welcome's to answer: the reply says why, as it did before
+      if (!welcomed.current) return first(s);
+      // the first project came, and the address names another: its board, at the bare address. What else it names (an item
+      // to open, an idea, a document) is the other project's too, and IDs repeat: only how the page looks stays
+      if (h && !has) {
+        const u = new URL(location.href);
+        for (const k of [...u.searchParams.keys()]) if (!['mode', 'theme', 'debug'].includes(k)) u.searchParams.delete(k);
+        history.replaceState(null, '', u);
+        setName('');
+        return false;
+      }
+      // the server answers, the project's board doesn't open: said in the server's own words
+      setUnopened(notABoard(s));
+      setError(null);
+      throw NOT_YET;
     };
     // a switch has the state already (the check above); the first load asks, and asks again until it has one
     const ready = prefetched.current?.name === name ? prefetched.current.state : null;
     prefetched.current = null;
     if (ready && !first(ready)) return () => { stop = true; };
     const end = keepLive({
-      load: ready ? null : () => fetch('/api/state' + qFor(name), { signal: timeout(LOAD_TIMEOUT_MS) }).then(r => r.json()).then(first),
+      load: ready ? null : ask,
       // ?v= tells the server which version this page runs, so `ringmaster doctor` can list open pages
       open: () => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/live${qFor(name)}${qFor(name) ? '&' : '?'}v=${encodeURIComponent(version)}`),
       onMessage,
       onConnected: up => { if (up) setError(null); setConnected(up); },
-      onLoadError: e => setError(String(e)),
+      onLoadError: e => { if (e !== NOT_YET) setError(String(e)); },
       win: window,
       doc: document,
     });
@@ -537,14 +605,20 @@ export function useBoard(): Board {
     flying++;
     try {
       const id = pressId(), to = pressTo(current.current, at);
+      const without = away ? 'away' : unsignedFor(a);
+      let body: object = without ? { ...a, unsigned: without } : a;
       // the key is read at each try: a new server's socket brings a new one
-      const post = (waits: boolean, going: boolean) => reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id, ...(liveKeys[at] ? { 'x-board-key': liveKeys[at] } : {}), ...(waits ? { 'x-board-key-wait': '1' } : {}) }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS), ...(going ? { keepalive: true } : {}) }));
+      const post = (waits: boolean, going: boolean) => reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id, ...(liveKeys[at] ? { 'x-board-key': liveKeys[at] } : {}), ...(waits ? { 'x-board-key-wait': '1' } : {}) }, body: JSON.stringify(body), signal: timeout(ACTION_TIMEOUT_MS), ...(going ? { keepalive: true } : {}) }));
       // T885: with a key that died with its socket (a dropped link, a restarted server) the server does nothing and says 409;
       // the action goes again with the new socket's key. Never asked for by a page that is going, or for a project no
       // longer shown: no new key would come
       const key = liveKeys[at];
       let r = await post(!away && at === shown, away);
       if (r.status === 409) r = await post(false, await newKey(at, key));
+      // T803: a press that approves something goes again with the designer's touch
+      const sent = await withTouch(a, r, signed => { body = signed; return post(false, false); });
+      if ('r' in sent) r = sent.r;
+      else { r = { status: 400, reply: { ok: false, error: sent.error } as ActionReply }; if (!revert && undo.after) setState(s => (s === undo.after ? undo.before : s)); }
       const { reply } = r;
       // a reply that lands after a switch belongs to the project left behind
       if (load !== loads.current) return { ok: reply.ok === true };
@@ -585,19 +659,26 @@ export function useBoard(): Board {
   }, [receive]); // eslint-disable-line react-hooks/exhaustive-deps -- `send` reads refs and setters only, as tell did
   const act = useCallback(async (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => (await tell(a, optimistic, revert)).ok, [tell]);
 
-  /** Restart PM (T50) or Restart anyway (T172): "" when the board took it, else why not. */
-  const restartAction = useCallback(async (kind: 'restart' | 'pm-restart-force'): Promise<string> => {
-    if (DEMO) return kind === 'restart' ? sampleRestart(setLive) : sampleForce(setLive);
+  /** Restart PM (T50), Restart anyway (T172) or Start the PM (T954): "" when the board took it, else why not. */
+  const restartAction = useCallback(async (kind: 'restart' | 'pm-restart-force' | 'pm-start'): Promise<string> => {
+    if (DEMO) return kind === 'restart' ? sampleRestart(setLive) : kind === 'pm-start' ? sampleStart(setLive) : sampleForce(setLive);
+    if (kind === 'pm-start' && offlineNow()) return START_OFFLINE; // nothing is sent
     const load = loads.current;
     try {
-      const id = pressId(), to = pressTo(current.current);
-      const { reply } = await reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id }, body: JSON.stringify({ kind } satisfies BoardAction) }));
+      const id = pressId(), to = pressTo(current.current), at = shown, start = kind === 'pm-start';
+      // Start the PM opens an agent's window, so it carries the page's key, and waits for a new one as `send` does (T885)
+      const post = (waits: boolean) => reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id, ...(start && liveKeys[at] ? { 'x-board-key': liveKeys[at] } : {}), ...(waits ? { 'x-board-key-wait': '1' } : {}) }, body: JSON.stringify({ kind } satisfies BoardAction), ...(start ? { signal: timeout(ACTION_TIMEOUT_MS) } : {}) }));
+      const key = liveKeys[at];
+      let r = await post(start);
+      if (r.status === 409) { await newKey(at, key); r = await post(false); }
+      const { reply } = r;
       if (load === loads.current && isState(reply.state)) receive(reply.state);
       return reply.ok ? '' : reply.error;
-    } catch (e) { return String(e); }
+    } catch (e) { return kind === 'pm-start' ? START_UNHEARD : String(e); } // no reply, or none that reads: it may have been taken
   }, [receive]);
   const restartPm = useCallback(() => restartAction('restart'), [restartAction]);
   const restartPmForce = useCallback(() => restartAction('pm-restart-force'), [restartAction]);
+  const startPm = useCallback(() => restartAction('pm-start'), [restartAction]);
   const switchPmHarness = useCallback(async (pick: { harness: 'claude' | 'agy' | 'codex'; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; restart?: boolean }): Promise<string> => {
     const body = { kind: 'pm-harness', ...pick } satisfies BoardAction;
     if (DEMO) {
@@ -651,7 +732,7 @@ export function useBoard(): Board {
     } catch { return null; }
   }, [receive]);
 
-  return { state, live, connected, loaded, error, lost, dismissLost, act, tell, fresh, restartPm, restartPmForce, switchPmHarness, silence, view, switching: target };
+  return { state, hello, unopened, live, connected, loaded, error, lost, dismissLost, act, tell, fresh, restartPm, restartPmForce, startPm, switchPmHarness, silence, view, switching: target };
 }
 
 /** The preview's Restart PM (no server, no PM): `?restartrefuse` refuses as a member's open question would; else the
@@ -678,6 +759,18 @@ function sampleForce(setLive: (f: (l: Live | null) => Live | null) => void): Pro
     [5000, () => step('done', { state: 'idle', since: Date.now(), tokens: 24_000, cost: 0.04, compactions: 0 })],
   ];
   for (const [ms, f] of plan) setTimeout(f, ms);
+  return Promise.resolve('');
+}
+
+/** The preview's Start the PM (T954; `?pm=none` has none running): the window, then a PM; `?startrefuse` refuses as a
+ *  machine with no terminal would. */
+function sampleStart(setLive: (f: (l: Live | null) => Live | null) => void): Promise<string> {
+  if (new URLSearchParams(location.search).has('startrefuse')) return Promise.resolve("The machine config has no terminal, so the board can't open the PM's window: run ringmaster pm in the project's folder");
+  const at = new Date().toISOString();
+  const step = (s: NonNullable<PmVitals['restart']>['step'], pm: Partial<PmVitals> = {}, unit?: string) => setLive(l => (l ? { ...l, at: Math.round(Date.now() / 1000), pm: { state: 'down', since: Date.parse(at), tokens: null, cost: null, ...pm, restart: { at, updated: new Date().toISOString(), step: s, forced: true, start: true, ...(unit ? { unit } : {}) } } } : l));
+  step('opening');
+  setTimeout(() => step('opening', {}, 'sample-app-pm-1'), 1500);
+  setTimeout(() => step('done', { state: 'working', since: Date.now(), tokens: 24_000, cost: 0.04 }), 6000);
   return Promise.resolve('');
 }
 

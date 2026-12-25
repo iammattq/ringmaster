@@ -250,7 +250,8 @@ describe("the hand-off (T185)", () => {
   });
   it("main.tsx: no state draws nothing of its own (the startup page shows), the error goes to it", () => {
     expect(main).not.toContain("Loading the board…");
-    expect(main).toContain("useStartup(!!state, !state && error ? 'The board server isn’t answering: ' + error : null);\n  if (!state) return null;");
+    // with no projects (T955) the welcome stands in for the board; its own checks are in test/t955-welcome-page.test.ts
+    expect(main).toContain("const ready = !!state || !!hello;\n  useStartup(ready, !ready && error ? 'The board server isn’t answering: ' + error : null);\n  if (!state) return hello ? <Welcome hello={hello} lost={!!error} unopened={unopened} /> : null;");
     // the PC check's crash on the first state (?throw=page), above the column Guards
     expect(main).toContain("  maybeThrow('page');\n  // T174");
   });

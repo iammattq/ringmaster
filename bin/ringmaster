@@ -670,6 +670,7 @@ case "$cmd" in
   codex) exec node "$core/codex.mjs" "$@" ;;
   security-review) exec node "$core/security-review.mjs" "$@" ;;
   review-ask) exec node "$core/review-gate.mjs" "$@" ;;
+  press-check) exec node "$core/press-check.mjs" "$@" ;; # the doorbell's (T803): not in the usage
   frames) exec node "$core/frames.mjs" "$@" ;;
   setup) exec node "$core/setup/main.mjs" "$@" ;;
   page) exec node "$core/page.mjs" "$@" ;;

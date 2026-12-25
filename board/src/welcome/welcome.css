@@ -1,0 +1,23 @@
+/* The welcome screen (T955): T952's study, `no-projects`. One column under the board's own bar. */
+.rmb .welcome { min-height: 100dvh; display: flex; flex-direction: column; background: var(--color-surface-canvas); color: var(--color-text-default); }
+.rmb .welcome > header { display: flex; align-items: center; gap: var(--spacing-2xs); min-height: calc(3.5rem + var(--rm-top)); padding: var(--rm-top) var(--spacing-md) 0; }
+.rmb .welcome > main { flex: 1; width: 100%; max-width: 32rem; margin: 0 auto; padding: var(--spacing-lg) var(--spacing-md); padding-bottom: calc(var(--spacing-lg) + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: var(--spacing-md); }
+.rmb .welcome h1 { margin: 0; font-size: 1.5rem; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; overflow-wrap: anywhere; }
+.rmb .welcome p { margin: 0; overflow-wrap: anywhere; }
+.rmb .welcome .lead { margin-top: calc(var(--spacing-xs) * -1); font-size: 1rem; line-height: 1.5; color: var(--color-text-muted); text-wrap: pretty; }
+.rmb .welcome-steps { margin: 0; padding: 0; list-style: none; border-radius: var(--radius-lg); background: var(--rm-card); box-shadow: var(--rm-edge); }
+.rmb .welcome-step { display: flex; align-items: center; gap: var(--spacing-xs); min-height: 3.25rem; padding: 0.625rem var(--spacing-md); font-size: 0.9375rem; }
+.rmb .welcome-step + .welcome-step { border-top: 1px solid var(--color-border-subtle); }
+.rmb .welcome-step > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rmb .welcome-step small { display: block; font-size: 0.8125rem; line-height: 1.4; color: var(--color-text-muted); }
+.rmb .welcome-step[data-mark='todo'] { color: var(--color-text-muted); }
+.rmb .welcome-step[data-mark='done'] .ic.st { color: var(--color-success-fg); }
+.rmb .welcome-add { display: flex; flex-direction: column; gap: var(--spacing-xs); font-size: 0.875rem; line-height: 1.45; color: var(--color-text-muted); }
+.rmb .welcome-add code { color: var(--color-text-default); }
+@media (max-width: 767px) {
+  .rmb .welcome > main { padding-top: var(--spacing-xs); }
+  /* Copy, a thumb's size */
+  .rmb .welcome-add li { align-items: center; }
+  .rmb .welcome-add button { min-width: 2.75rem; min-height: 2.75rem; }
+}
+@media (min-width: 768px) { .rmb .welcome > main { padding-top: 12vh; } }

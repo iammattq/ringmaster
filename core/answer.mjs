@@ -26,7 +26,8 @@
 // `ringmaster ask` and `looks add`; null on an item from before T179 or added elsewhere), merge whether it carries a branch
 // (a decide also when its paired look does, or it carries a done line's kind; false for an approving answer the landing
 // cleared beside the one that merged it, T773: it wasn't the merge's go, core/metrics.mjs approvalToMainMin), tag how the
-// answer stood to the rec (as decided.md records it), approved by merge.mjs's own rule (a run item has none). A review send-back's decide and its
+// answer stood to the rec (as decided.md records it), approved by merge.mjs's own rule (a run item has none) and, once the
+// project's cut-over has passed, only on the designer's own signed press (T803): words typed here approve nothing. A review send-back's decide and its
 // look (`sendBack: true`, T485) log merge false and sendBack true.
 // A look answered with anything but a bare "Good" (T195: "Needs work: <notes>", "Good: <notes>") goes in the ledger too,
 // under the look's feature (else --feature, else "General"), so new-task's Settled, the PM's session start, ask and
@@ -38,7 +39,9 @@
 import { ANSWERS, ANSWER_IMAGES, DATA, LEDGER, PROJECT, QUEUE, STATE, needProject, projectPaths, rel, tidyLooks } from "./paths.mjs";
 import { bucketOf, record, recText, supersede } from "./ledger.mjs";
 import { keep, stampOf } from "./merge-heads.mjs";
-import { approves, lookApproves } from "./stack.mjs";
+import { approves, lookApproves, pressHome } from "./stack.mjs";
+import { checkPress } from "./press-sign.mjs";
+import { touchLines } from "./board/press-touch.mjs";
 import { withAnswerLock } from "./answer-lock.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { finalCodes, leadingCodes } from "./board/progress.mjs";
@@ -49,6 +52,7 @@ import { designerHold } from "./board/actions.mjs"; // (it imports this file too
 import { isMain, localIso, readJson, stateFile, writeJson, writeState } from "./queue-lib.mjs";
 import { codesOf, readHeld } from "./suite.mjs";
 import { answerWarning } from "./knowledge-docs.mjs";
+import { releaseKept } from "./kept-asks.mjs";
 
 /** The safety review's rounds question (security-review.mjs capRounds): "D-T899rounds9". */
 const ROUNDS = /^D-[A-Z]+\d+[a-z]?rounds\d+$/i;
@@ -67,7 +71,7 @@ An approved merge isn't cleared here: ringmaster merge does it once it has lande
 
 if (isMain(import.meta.url)) {
   needProject();
-  try { withAnswerLock(QUEUE, () => manual(process.argv.slice(2))); }
+  try { withAnswerLock(QUEUE, () => manual(process.argv.slice(2))); releaseKept(); }
   catch (e) { console.error(e.message); process.exitCode = e.status ?? 1; }
 }
 
@@ -118,7 +122,7 @@ function manual(args) {
 // approving decide's look included. id is null for an S merge. Throws when the clear after the merge would be refused
 // (T932), so nothing merges with its approval left on the board.
 export function mergeAnswers(id, branch) {
-  return withAnswerLock(QUEUE, () => {
+  const read = withAnswerLock(QUEUE, () => {
     const q = readJson(QUEUE, {}), given = readJson(ANSWERS, {});
     const pair = id && q.look?.find(l => l.for === id)?.id;
     const about = onBranch(branch, q, given, pair ? [pair] : []).filter(x => x.id !== id);
@@ -127,6 +131,8 @@ export function mergeAnswers(id, branch) {
     if (id || others.length) clearable(STATE);
     return { q, given, others, waiting, snapshot: snapshot(id, q, given, others) };
   });
+  releaseKept(); // the approval a stacked card's merge question waits for may be among them (T936)
+  return read;
 }
 
 // The branch an item is about: its own, or that of the decide or look it is paired with.
@@ -163,7 +169,7 @@ export class ChangedDuringMerge extends Error {
 // (`ringmaster answer` cleared it) is skipped.
 // Returns the others it cleared, and those it left: { id, why }.
 export function clearMerged(id, before, ids, others = []) {
-  return withAnswerLock(QUEUE, () => {
+  const done = withAnswerLock(QUEUE, () => {
     const q = readJson(QUEUE, {}), cleared = [], left = [];
     // the approving pair's rows come first, told by place: another item may have become the pair's look meanwhile
     const now = snapshot(id, q, readJson(ANSWERS, {}), others), pairs = now.length - others.length;
@@ -182,6 +188,8 @@ export function clearMerged(id, before, ids, others = []) {
     for (const x of ids) clear(x, { landed: true });
     return { cleared, left };
   });
+  releaseKept(); // its branch is in main now (T936)
+  return done;
 }
 
 // What a landed branch still has on the board (T773): { id, answer }, answer "" for none.
@@ -298,6 +306,10 @@ function clear(id, { typed, expected, featureArg, landed = false, other = false,
   if (kind !== "run") keep(item, q); // the head a merge was asked at stays known to the tool guard
   // the head it was answered at, on the metrics log (T571: a Hold keeps the passed-PR alarm cleared until the head moves)
   const stamp = kind === "run" ? null : stampOf(item, q);
+  // whether it approves, and the designer signed it (T803): asked while the question is still here to check it against
+  const approved = kind !== "run" && (kind === "look" ? lookApproves(answer) : approves(answer, item));
+  const press = (approved && merge) || touchLines(PROJECT, q, [{ id, words }], () => null).length
+    ? checkPress("answer", pressHome(), { id, words, item, ...(stamp ? { branch: stamp.branch } : {}) }) : { ok: true };
   // the designer's own words on the board, before they leave: the metrics log's answered time is when the board took them
   // (T605), not now (a Merge or a Good is cleared when the landing queue lands it, minutes or hours later)
   const boardWords = String(given[id] ?? "").trim();
@@ -308,15 +320,15 @@ function clear(id, { typed, expected, featureArg, landed = false, other = false,
     const now = new Date().toISOString();
     // the board's bell line for these words (the data folder's bell, or the state folder's for an unregistered project);
     // none (an answer the PM typed, a line past the tail read) falls back to now
-    const approved = kind === "look" ? lookApproves(answer) : approves(answer, item);
     const answered = givenAt([`${DATA}/bell.jsonl`, `${STATE}/bell.jsonl`], id, boardWords, item.asked ?? null) ?? now;
     return {
     kind: "answered", id, code: codeOf(item) ?? (pair ? codeOf(pair) : forDecide ? codeOf(forDecide) : null), asked: item.asked ?? null, answered, cleared: now,
     merge: merge && !(other && approved), ...(item.branch || pair?.branch || forDecide?.branch ? { branch: item.branch || pair?.branch || forDecide?.branch } : {}), ...(stamp?.head ? { head: stamp.head } : {}), ...(sendBack ? { sendBack: true } : {}), rec: item.rec ? recText(item.rec) : null, tag: bucket,
-    ...(kind === "run" ? {} : { approved }),
+    ...(kind === "run" ? {} : { approved: approved && press.ok }),
     };
   });
   say(kind === "decide" || noted ? `${id} recorded in ${rel(LEDGER)} and cleared` : `${id} cleared`);
+  if (!press.ok) say(`${id} is recorded as words only, not as an approval: ${press.why}`);
   // T906: a sorted card's question (`sorts`) cleared while its card, which the designer's own answer lets go (board/actions.mjs
   // answeredSort), still waits: the words weren't their press, or were on the board and weren't carried out (T929)
   if (typeof item.sorts === "string") {

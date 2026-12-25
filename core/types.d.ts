@@ -28,7 +28,7 @@ export type Decision = { id: string; /** A few words for the list; the full ques
 /** A look passes the gate (core/looks.mjs) only with all four of branch, verifiedAt, screenshot and target. */
 export type Look = { id: string; title?: string; what: string; link?: string; links?: Link[]; branch?: string; verifiedAt?: string; screenshot?: string; target?: string; /** The decide this look shows (a visual decision): the board pins the look over it, and the two are answered in one batch. */ for?: string; /** A re-look (T152): the earlier look whose screenshot it reuses (or its own id), and the commit counted from: the screenshot may predate the head while no commit since `base` touches board/. */ relook?: { of: string; base: string }; /** Why the look has no before image to pair with (T176): a brand-new screen; its `what` carries the why too. */ noBefore?: string; /** The target is a design the work copies, not main's before (T242): the board names it Reference, not Before. */ reference?: boolean; /** A motion look's recording (T221): a .webm, .mp4 or .gif the card plays, muted and looping, the screenshot its poster. */ recording?: string; /** An image card's look (T420): a capture of the picture in the real card at phone size. */ phone?: string; /** An image card's look whose link is a page (T420): a static image of it. */ still?: string; /** A look's choices (T239, without `for`): Good answers with `rec`, one of them; another option answers with its own words. */ options?: string[]; rec?: string; /** A study look (T297): a page the designer opens from `link`, its preview address; no screenshot, target or branch. */ study?: true; /** The branch's PR (T321), added by the board's server. */ pr?: PullRequest; /** The card's concepts (T509: its brief's Concepts: line), set by `ringmaster looks add`. */ concepts?: LookConcept[] }
 /** A concept on a look (T509, core/concepts.mjs lookConcepts): its diff on the branch, or the member's report line. `intent`: a change to what the game does, called out at the top of the look. */
-export type LookConcept = { file: string; card: string; status: 'updated' | 'unchanged' | 'proposed' | 'not updated'; words: string; intent?: boolean; diff?: string; changesEdited?: true; private?: true }
+export type LookConcept = { file: string; card: string; status: 'updated' | 'unchanged' | 'proposed' | 'not updated'; words: string; intent?: boolean; diff?: string; /** The header is seen to already: the board leaves none of the diff's lines out as one (T939). A look from before has none. */ whole?: true; changesEdited?: true; private?: true }
 /** Something only the designer can run: the commands, in order, each copied with one press. */
 export type Run = { id: string; title?: string; what: string; commands: string[]; note?: string; links?: Link[]; auto?: string; /** The PM's context warning (W-pm-context, T47): its context in tokens when it was raised; the board shows the live reading when it has one. */ context?: number; /** false: an alarm the designer can't answer "Not now" (the PM's context card at red, T101) */ dismiss?: false; /** The Not now key in place of the title (a member's silence alarm, T101): a dismissal holds while this stays the same. */ snooze?: string; /** "warning": amber, a warning not an alarm (D334); else an alarm, red */ tone?: "warning";
   /** Answer buttons in place of Done: a member's permission prompt (auto "permission", core/permission.mjs, HF6) has Allow / Deny. */ options?: string[];
@@ -156,6 +156,8 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   /** pressed Start on a to-do (taken off todo.json; this line carries it) */
   | { kind: 'start'; text: string; id?: string; images?: string[]; question?: string }
   /** took a queued line off someone's queue and back onto the to-do list */
+  /** Approvals given without a touch, confirmed with one (T803): `text` names them, `press` is its row in the press record */
+  | { kind: 'confirm'; text: string; press?: string }
   | { kind: 'cancel'; text: string; whose: string; id?: string; /** the project the card came off (T782 round 4): a pick matches a cancel by project and card */ project?: string }
   /** moved a To do or Queued line up or down past `other` (the line it now sits above or below, as the board shows
    *  the list); `list` names which (lines before it was added are Queued) */
@@ -271,6 +273,8 @@ export type PmRestart = {
    *  stuck PM's Claude (SIGTERM, SIGKILL after 10 s), `opening` a fresh `ringmaster pm` window, then `done` or `stopped`.
    *  `unit`: the fresh window's systemd unit, once it opened */
   forced?: true; unit?: string
+  /** T954, Start the PM: opened with no PM running, so nothing was ended (`ending` passes at once) */
+  start?: true
 }
 /** What the board shows beside the people: the PM's running sub-agents, each person's latest inbox line, and how many team builds run. */
 export type Extra = { agents: Agent[]; inbox: Record<string, { at: string; kind: string; text: string }>; builds: number }
@@ -285,8 +289,22 @@ export type Sync = { hash?: string; commit?: string; ok?: boolean; error?: strin
 //   WS   /api/live             LiveMessage: first the page's `key` (T566), then a fresh `state` whenever a data file changes, a `pulse` every few seconds
 //   POST /api/action           a BoardAction as JSON; replies ActionReply. A page that asks to wait gets a 409, nothing done,
 //                              when its key's socket is gone: it sends the action again with its new key (T885)
+//   GET  /api/hello            Hello: takes no project, and answers with none (T955)
 //   POST /api/upload           a to-do's image, its bytes as the body; replies UploadReply (core/board/server.mjs has the limits)
 //   GET  /api/attachment?path= a to-do's image, by its path in `Todo.images`
+
+/** What a Ringmaster is (T955, GET /api/hello), whether or not it has a project. */
+export type Hello = {
+  /** Its harness release's hash, or null from a checkout; a board state's `version`. */
+  version: string | null
+  /** The release tag behind it ("v0.61.0"), or null. */
+  release: string | null
+  /** The computer it runs on, its host name's first part. */
+  computer: string
+  /** The machine's levain theme, as in a board's state. */
+  boardTheme: string | number | null
+  projects: { name: string; pmRunning: boolean }[]
+}
 
 /** A registered project, for the switcher (shown only when there is more than one). In `projects`, each carries its
  * alert marks (core/board/state.mjs `alerts`): its Your work items the designer hasn't viewed (T252), and those blocked plus the alarms. */
@@ -675,6 +693,8 @@ export type FeedbackQuote = { ok: true; id: string; quote: true; from: string; w
 export type BoardState = {
   /** The feedback intake's counts (T819), on Ringmaster's own project only. */
   feedback?: { held: number; new: number }
+  /** Approvals still open that no key signed, once the project's cut-over refuses them (T803); absent at none. */
+  unsignedOpen?: number
   workers?: Record<string, WorkerActivity>
   project: Project
   projects: Project[]
@@ -762,8 +782,9 @@ export type BoardState = {
    *  item with none is left out. Absent from a server before it. */
   origins?: Record<string, Origin[]>
   /** The revision of each decide and the card its id names, as this state shows them, by decide id (T782,
-   *  core/board/actions.mjs cardRevs); the page sends it back as it is. Before T885 a decide naming no card on the board
-   *  was left out. Absent from a server before it. */
+   *  core/board/actions.mjs cardRevs), and of each look and permission prompt with the commit it is for (T803,
+   *  shownRevs); the page sends it back as it is. Before T885 a decide naming no card on the board was left out. Absent
+   *  from a server before it. */
   cardRevs?: Record<string, string>
   /** The categories (T213, core/categories.mjs) for a card's label menu, and each Queued or In progress card's by its
    *  code (next.json and taken.json). Absent from a server before it. */
@@ -928,6 +949,8 @@ export type CardChatReply = { ok: true; id: string; lines: CardChatLine[]; /** T
  *            question or blocker is unanswered, with no PM or an old doorbell, or while one runs   no bell
  *   pm-restart-force  Restart anyway (T172): a stuck PM's Claude ended and a fresh `ringmaster pm` window opened, its steps in
  *            <state>/pm-restart.json (forced); refused unless the PM is stuck, its pid is its Claude, and a terminal is set   no bell
+ *   pm-start  Start the PM (T954): a `ringmaster pm` window opened, its steps in <state>/pm-restart.json (forced, start); refused
+ *            while a PM runs or its window is open, while a start or restart runs, or with no terminal set   no bell
  *   release-go     Release on the release dialog (T87): `version` must be the cut (Releases.cut), with the `lines` it showed; releases.json cut and
  *                  made ready with `go`, a pre-T636 "Cut" item answered; once per version   bell: release-go
  *   release-hold   Keep adding on the release dialog (T307): `version` (the next version's number in the plan) back to planned and
@@ -988,6 +1011,8 @@ export type BoardAction =
   | { kind: 'worker-harness'; harness: WorkerHarness }
   /** the laptop's Notifications switch (T108): `desktopNotify` in <data>/settings.json; no bell */
   | { kind: 'desktop-notify'; on: boolean }
+  /** Confirm on /keys (T803): `items` are OpenApproval keys, signed with one touch. Bell: confirm */
+  | { kind: 'confirm'; items: string[] }
   /** Your work items the designer has viewed (T252): face up a second, or opened; the switcher's blue mark skips them */
   | { kind: 'viewed'; ids: string[] }
   /** a question for the PM (T49), answered without acting */
@@ -1068,10 +1093,21 @@ export type BoardAction =
   /** Restart anyway (T172): only for a stuck PM (PmVitals.stuck); the board ends its Claude and opens a fresh `ringmaster pm`
    *  window (<state>/pm-restart.json, forced); no bell */
   | { kind: 'pm-restart-force' }
+  /** Start the PM (T954): only with no PM running; the board opens a `ringmaster pm` window (<state>/pm-restart.json, start); no bell */
+  | { kind: 'pm-start' }
   /** Switch the PM's harness/model/effort (`pm` in <data>/settings.json); when `restart` is true and a PM runs, hands off / restarts onto it. */
   | { kind: 'pm-harness'; harness: PmHarness; model?: string; effort?: Effort; restart?: boolean }
 export type UploadReply = { ok: true; image: string } | { ok: false; error: string }
-export type ActionReply = { ok: true; state: BoardState } | { ok: false; error: string; state: BoardState }
+export type ActionReply = { ok: true; state: BoardState } | { ok: false; error: string; state: BoardState; /** with a 428 (T803) */ sign?: Sign }
+/** What a press that approves something has the designer's passkey sign (core/board/press-touch.mjs): `payload` the text, `challenge` its hash, `allow` the keys registered for this address; `trial`: a press without it is still taken. */
+export type Sign = { payload: string; challenge: string; rpId: string; allow: string[]; trial: boolean }
+/** What the browser gave for it, base64url. */
+export type Signed = { payload: string; id: string; authenticatorData: string; clientDataJSON: string; signature: string }
+/** GET /api/press-keys: the keys root has saved, those made here and not saved yet, and the command that saves them. */
+export type KeysShown = { state: 'none' | 'bad' | 'ok'; why?: string; keys: ShownKey[]; waiting: ShownKey[]; command?: string; /** approvals still open that no key signed, this project's */ open: OpenApproval[]; /** why they can't be read */ openError?: string }
+/** One of them (core/board/press-open.mjs): `key` names it in a confirm; `pressed`: the record has the designer's unsigned press for these words */
+export type OpenApproval = { key: string; id: string; title: string; words: string; why: string; pressed: boolean; /** the question's own text */ q?: string; /** what it merges, with its commit */ branch?: string; /** what a permission prompt runs */ commands?: string[] }
+export type ShownKey = { id: string; name: string; origin: string; code: string }
 
 /** One reply in stats/replies.jsonl (T475): a message.id of a transcript, once (key: message.id alone; a resumed or forked session copies earlier messages). */
 export type Reply = {

@@ -16,6 +16,9 @@
 //
 // PreToolUse on SendMessage, PM only: no idle notices. The inbox (core/report.sh) and the watchdog say when a member
 // finishes or stalls, so `notify_when_idle` only adds turns to the PM's context.
+// Nor a second copy (T965, D-rev071): for REPLIED_MS after `ringmaster reply` wrote a line the member's hook or mailbox
+// shows it (the line's `by`), a SendMessage to that member is refused while that line is its inbox's latest (repliedTo).
+// One the member still hasn't been shown after SHOWING_MS lets it through, and a designer's stop is never refused.
 //
 // PreToolUse on Bash, every session, every project (D260, T298): nothing heavy on the laptop, the designer's working
 // machine, while the PC is up (D262), and the laptop's own runs one at a time.
@@ -130,7 +133,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BOARD, CONFIG, DATA, FEEDBACK, INBOX, PROJECT, STATE, TASKS, TEAM, memberMarked, rel } from "./paths.mjs";
+import { BOARD, CLAUDE_SESSIONS, CONFIG, DATA, FEEDBACK, INBOX, NAME, PROJECT, STATE, TASKS, TEAM, memberMarked, rel } from "./paths.mjs";
 export { memberMarked };
 import { isMain } from "./queue-lib.mjs";
 import { pcDown } from "./heavy.mjs";
@@ -1126,15 +1129,19 @@ function commandEnd(code, from) {
   }
   return code.length;
 }
-/** The cards (T562), and the board's records of the designer's presses and threads (T782 round 3). */
+/** The cards (T562), and the board's records of the designer's presses and threads (T782 round 3), of their answers
+ *  (merge.mjs reads a Merge there; with the temporary file of a write, queue-lib.mjs writeJson) and of what they decided
+ *  (ledger.mjs writes it in place), T950. */
 const CARDS = ["next.json", "taken.json"];
-const RECORDS = ["bell.jsonl", "questions.json", "unqueued.json"];
+const ANSWERS = /decisions-answers\.json(?:\.\d+\.tmp)?/;
+const RECORDS = ["bell.jsonl", "questions.json", "unqueued.json", ANSWERS, "decided.md"];
 /** The board's press record in a project's state folder (T910; board/actions.mjs pressesFile), the copy it puts beside it
  *  when it can't be read, and the temporary file of a write (queue-lib.mjs writeJson: the writer's process number). */
 const PRESSES = /presses\.json(?:\.unreadable|\.\d+\.tmp)?/;
 /** A protected name as a regex source, and whether a file's whole name is it: a name, or a pattern (PRESSES). */
 const nameSource = (n) => n instanceof RegExp ? n.source : n.replace(/[.]/g, "\\.");
 const isNamed = (n, base) => new RegExp(`^(?:${nameSource(n)})$`).test(base);
+const isRecord = (base) => RECORDS.some(n => isNamed(n, base));
 /** Whether a path with wildcards or braces can expand to `name`; null for one that can't be read. It walks the pattern
  *  once, keeping every place in the name it may have reached, so no pattern takes long; one over 1,024 characters matches
  *  anything. `dots`: whether a wildcard takes the dot a hidden name starts with, as it does in some shells. */
@@ -1287,10 +1294,13 @@ function outsideData(word, command, data = DATA) {
  *  that no shell or interpreter reads (a brief's text) is only data, and a target that is an absolute path under /tmp
  *  (the scratchpad) (`cp next.json /tmp/next.json`, `git show main:next.json > $S/next.json`) is a copy taken out. */
 export const writesCards = (command, data = DATA) => writesFiles(command, data, CARDS);
-/** Whether a shell command writes the board's records, bell.jsonl or questions.json, by hand (T782 round 3): the same
+/** Which of the board's records (RECORDS) a shell command writes by hand, "" if none (T782 round 3, T950): the same
  *  reading as the cards'. The designer's stamped presses live there (a worker pick, pm-config.mjs workerDecide), so only
  *  the board server and the harness's own commands write them. */
-export const writesRecords = (command, data = DATA, state = STATE, cwd = PROJECT) => writesFiles(command, data, RECORDS, recordScope(command, data, state, cwd));
+export const writesRecords = (command, data = DATA, state = STATE, cwd = PROJECT) => {
+  const hit = writesFiles(command, data, RECORDS, recordScope(command, data, state, cwd));
+  return hit === ANSWERS || isNamed(ANSWERS, hit) ? "decisions-answers.json" : hit;
+};
 /** Where a shell word naming a record is the board's (T782 round 3 back 4), as editsBoardFile reads a file tool's path:
  *  in the data or state folder (resolved from the session's cwd), or in a folder named as a data folder is (this one's
  *  basename, private, .ringmaster: another project's board); a bare name only with the cwd there, or after a cd into
@@ -1422,7 +1432,7 @@ const WRAPPERS = new Set(["sudo", "env", "command", "builtin", "exec", "time", "
 function shellRecordWrite(line, names, scope) {
   for (const sub of substitutions(line)) { const hit = shellRecordWrite(sub, names, scope); if (hit) return hit; }
   const clean = w => unquote(w).replace(/^(\$\(|\(|`|\{)+/, "").replace(/[)`;]+$/, "");
-  const rec = w => { const t = clean(w), b = path.basename(t); return (scope.holds ? scope.holds(t) : names.includes(b) && scope.at(t)) ? b : ""; };
+  const rec = w => { const t = clean(w), b = path.basename(t); return (scope.holds ? scope.holds(t) : names.some(n => isNamed(n, b)) && scope.at(t)) ? b : ""; };
   // a write through a link to the record (T910); rm, mv and ln act on the link itself
   const through = w => rec(w) || (scope.leads?.(clean(w)) ? path.basename(clean(w)) : "");
   for (const part of recordCommands(line)) {
@@ -1539,7 +1549,7 @@ export function takesBoardKey(command) {
 }
 export const PICK_BY_POST = `Don't post a task with a model to the board's /api/action: that is the designer's New task, and a card's model (Fable above all) is the designer's pick on the board (D-T562fable). ringmaster next add "<text>" [--model opus|sonnet|haiku] queues a card; ask the designer on the board for Fable.`;
 export const BOARD_KEY = `Don't open the board's live socket or send its page key (x-board-key) from a shell: the key is the board page's proof that New task's model is the designer's pick (T566, D-T562fable). ringmaster next add "<text>" [--model opus|sonnet|haiku] queues a card; ask the designer on the board for Fable.`;
-export const RECORDS_BY_HAND = `Don't write bell.jsonl, questions.json, unqueued.json or presses.json (its .unreadable copy and temporary file too) by hand: they hold the designer's own presses and threads from the board page, the cards taken off the queue (a worker pick reads them, T782), and which presses the board has already taken, so that none is done twice or lost (T910). The board server and ringmaster's commands write them (ringmaster ask, answer, reply, next unqueue …). Reading them, or a copy out to /tmp, is fine.`;
+export const RECORDS_BY_HAND = `Don't write bell.jsonl, questions.json, unqueued.json, decisions-answers.json, decided.md or presses.json (its .unreadable copy and temporary file too) by hand: they hold the designer's own presses and threads from the board page, the cards taken off the queue (a worker pick reads them, T782), the designer's answers and decisions (a merge reads them, T950), and which presses the board has already taken, so that none is done twice or lost (T910). The board server and ringmaster's commands write them (ringmaster ask, answer, reply, next unqueue …). A correction to a line in decided.md goes to the designer as a run item with the exact command. Reading them, or a copy out to /tmp, is fine.`;
 export const CARDS_BY_HAND = `Don't write next.json or taken.json by hand (a card's model is the designer's pick on the board, D-T562fable): ringmaster next add|take|hold|unhold|category|close|unqueue changes the queue and the taken cards. Reading them is fine.`;
 
 /** The PM's refusals for a hand write of the board file and of the release plan: a shell write's, and a file tool's
@@ -1550,7 +1560,7 @@ export const REPAIR = "A repair no command does goes to the designer as a run it
 const FILE_TOOLS = ["Edit", "Write", "MultiEdit"];
 /** Which of the two files a file tool call (Edit, Write, MultiEdit) writes (T345): "board" for the board file, by its
  *  basename as writesBoard reads it; "releases" for releases.json in the data folder; "cards" for next.json or
- *  taken.json there (T562); "records" for bell.jsonl or questions.json there or in the state folder (T782 round 3), and
+ *  taken.json there (T562); "records" for one of RECORDS there or in the state folder (T782 round 3, T950), and
  *  for the press record in a project's state folder (T910); "" for anything else. */
 export function editsBoardFile(tool, file, cwd = PROJECT, board = BOARD, data = DATA, state = STATE, root = STATE_ROOT) {
   if (!FILE_TOOLS.includes(tool) || !file) return "";
@@ -1559,9 +1569,9 @@ export function editsBoardFile(tool, file, cwd = PROJECT, board = BOARD, data = 
   if (path.basename(f) === "releases.json" && data && real(path.dirname(f)) === real(data)) return "releases";
   if (CARDS.includes(path.basename(f)) && data && real(path.dirname(f)) === real(data)) return "cards";
   // and the state folder's bell: the board's before the project is registered (board/actions.mjs bellFile)
-  if (RECORDS.includes(path.basename(f)) && [data, state].some(d => d && real(path.dirname(f)) === real(d))) return "records";
+  if (isRecord(path.basename(f)) && [data, state].some(d => d && real(path.dirname(f)) === real(d))) return "records";
   // another project's board, as the shell check reads it: a folder named private or .ringmaster (round 4)
-  if (RECORDS.includes(path.basename(f)) && ["private", ".ringmaster"].includes(path.basename(path.dirname(f)))) return "records";
+  if (isRecord(path.basename(f)) && ["private", ".ringmaster"].includes(path.basename(path.dirname(f)))) return "records";
   if (isPress(f, state, root)) return "records";
   return "";
 }
@@ -2674,6 +2684,45 @@ function ownFolder(input, env = process.env) {
   const own = input.tool_name !== "Bash" ? "" : env.RINGMASTER_CODEX_NAME || pm === "codex" ? input.tool_input?.workdir : env.RINGMASTER_AGY_NAME || pm === "agy" ? input.tool_input?.cwd : "";
   return typeof own === "string" ? own : "";
 }
+/** The member a SendMessage's `to` names, or "" (T965): "<project>-eng5" or "eng5", with or without the " [ref]" ListAgents
+ *  prints, or a session's socket (uds:<dir>/<pid>.sock, what a message from it gives to answer to), whose session name is in
+ *  Claude Code's own record of it. Another project's member keeps its prefix, so it has no inbox here. */
+export function memberTo(to, sessions = CLAUDE_SESSIONS) {
+  let name = String(to ?? "").trim();
+  const sock = /^uds:(.*\/(\d+)\.sock)$/.exec(name);
+  if (sock) {
+    let s = null;
+    try { s = JSON.parse(fs.readFileSync(`${sessions}/${sock[2]}.json`, "utf8")); } catch {}
+    name = s?.messagingSocketPath === sock[1] ? String(s.name ?? "") : "";
+  }
+  name = name.replace(/\s+\[[^\]]*\]$/, "");
+  if (NAME && name.startsWith(`${NAME}-`)) name = name.slice(NAME.length + 1);
+  return /^[A-Za-z0-9][\w.-]*$/.test(name) ? name : "";
+}
+/** How long after a reply a SendMessage to the same member counts as its second copy (T965). */
+export const REPLIED_MS = 5 * 60_000;
+/** How long a reply the member hasn't been shown yet still counts as on its way: its hook waits for the next tool call. */
+export const SHOWING_MS = 60_000;
+/** T965: the member `to` names and how the PM's reply reached it ({ who, by, at }), when its latest inbox line is that
+ *  reply, under REPLIED_MS old, shown by its hook or mailbox (`by`, core/reply.mjs); else null. Any later line lets the
+ *  SendMessage through: the member's own (it may have asked again), or a harness notice the PM is told to send on. A
+ *  card-chat note's line is the board's, not the PM's. A designer's stop never counts: better told twice than late. `by` is how the reply was due to be shown; the count of shown lines
+ *  (STATE/member-notes, the hook's and the mailbox's) says that it was. One not shown after SHOWING_MS, or whose mailbox
+ *  reports an error, lets the SendMessage through: it may never have arrived. */
+export function repliedTo(to, { inbox = INBOX, sessions = CLAUDE_SESSIONS, state = STATE, now = Date.now() } = {}) {
+  const who = memberTo(to, sessions);
+  if (!who) return null;
+  const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
+  let last = null, count = 0;
+  try { const lines = fs.readFileSync(`${inbox}/${who}.jsonl`, "utf8").split("\n").filter(Boolean); count = lines.length; last = JSON.parse(lines.at(-1)); } catch { return null; }
+  if (last?.kind !== "answer" || last.cardNote || last.stop || !["hook", "mailbox"].includes(last.by)) return null;
+  const at = Date.parse(last.at), age = now - at;
+  if (!(age >= 0 && age < REPLIED_MS)) return null;
+  const shown = read(`${state}/member-notes/${who}.json`)?.n >= count;
+  if (!shown && (age >= SHOWING_MS || (last.by === "mailbox" && read(`${state}/mailbox/${who}.json`)?.error))) return null;
+  // the time as parsed, never the line's own text: Date.parse takes words in brackets, and this goes into a refusal
+  return { who, by: last.by, at: new Date(at).toISOString() };
+}
 /** Whose session a member's tool call is (T376, the refused event's `who`): the asker; an agy member or a slot by name;
  *  else the team folder its cwd is in (<team>/<name>/…); else its folder's name. */
 export function whoseSession(cwd = "", env = process.env, team = TEAM) {
@@ -2752,6 +2801,10 @@ async function main() {
   if (input.tool_name === "AskUserQuestion" && isPm) return deny("ask-in-terminal", ASK_ON_BOARD);
   if (input.tool_name === "SendMessage" && isPm && t.notify_when_idle) {
     return deny("idle-notice", "No idle notices for the PM: members report done, blocked and questions themselves (core/report.sh), and the watchdog flags anyone silent. Send it again without notify_when_idle.");
+  }
+  if (input.tool_name === "SendMessage" && isPm) {
+    const got = repliedTo(t.to);
+    if (got) return deny("double-send", `Not sent: ringmaster reply already delivered to ${got.who} at ${got.at} (${got.by === "hook" ? "its hook shows it on its next tool call" : "its mailbox puts it in as its next prompt"}), so this would be a second copy. If you have something new to add, send that alone with ringmaster reply ${got.who} "<what is new>".`);
   }
   // Inside a reviewer sub-agent: its repo's state before its first command, compared at its SubagentStop (T596, D-effqH)
   if (input.tool_name === "Bash" && asReviewer.agent_type === "reviewer") { try { noteReviewerStart(asReviewer); } catch {} }

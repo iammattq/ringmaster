@@ -2,11 +2,13 @@
 // Takes an unanswered item off the designer's queue (T156): a decide, look or run item in decisions.json that is
 // superseded, or that nothing waits on any more. One with an answer is refused: acting on an answer is `ringmaster
 // answer`'s. The why goes on the PM's log (core/pm-log.mjs), as `ask` logs what it adds; the id goes in
-// STATE/bell-cleared.json, so a late bell line for it stays quiet.
+// STATE/bell-cleared.json, so a late bell line for it stays quiet. A merge question's goes on the metrics log too: a stacked
+// card's may be kept back for it (core/kept-asks.mjs, T936).
 //
 //   ringmaster withdraw <id> '<why>'
 import { withAnswerLock } from "./answer-lock.mjs";
 import { ANSWERS, DATA, QUEUE, STATE, needProject, tidyLooks } from "./paths.mjs";
+import { append } from "./metrics-events.mjs";
 import { isMain, readJson, stateFile, writeJson, writeState } from "./queue-lib.mjs";
 import { logPm, pmLogFile } from "./pm-log.mjs";
 
@@ -25,12 +27,15 @@ export function withdraw(q, answers, id) {
 }
 
 /** What a withdrawal leaves besides the queue (the CLI's and the board's, T325): the id in `state`/bell-cleared.json and
- *  the why on the PM's log in `data`. Call it once the queue without `id` is written. */
+ *  the why on the PM's log in `data`, and a merge question's branch on the metrics log there. Call it once the queue without
+ *  `id` is written. */
 export function recordWithdrawal({ state, data }, id, item, why) {
   const cleared = readJson(`${state}/bell-cleared.json`, []);
   writeState(state, "bell-cleared.json", [...(Array.isArray(cleared) ? cleared : []).filter(x => x !== id), id].slice(-500));
   const title = String(item?.title ?? item?.q ?? "").replace(/\s+/g, " ").trim();
   logPm(`Withdrew ${id}${title ? ` (${title})` : ""}: ${why}`, "other", { file: pmLogFile(data) });
+  // what stackOf reads as a merge of its branch (stampOf), less the review's send-back questions, which merge nothing
+  if (item?.branch && (item.head || item.verifiedAt) && !item.sendBack) append(data, { kind: "withdrawn", id, branch: item.branch });
 }
 
 if (isMain(import.meta.url)) {

@@ -7,6 +7,8 @@
 //   .ringmaster/config.json   { name, dataDir }; edit it for roles, install, allowedTools, wholeSuite… (playbook/CONFIG.md)
 //   <data>/decided.md         the decisions ledger (committed)
 //   <data>/tasks/             the briefs (committed)
+//   <data>/knowledge/index.md the top of the knowledge folder (T939, core/okf.mjs; committed); the project's own knowledge/
+//                             gets one too when it's there already and its concepts are public
 //   <data>/decisions.json, decisions-answers.json, team-status.json   the queue, the answers, the board
 //   .ringmaster/.gitignore    keeps the queue, board, to-dos, inbox and watch files out of git (D211), when the data is
 //                             in .ringmaster/
@@ -31,7 +33,7 @@ const add = (rel, text) => {
   const f = path.join(project, rel);
   if (fs.existsSync(f)) return;
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, text);
+  fs.writeFileSync(f, text, { flag: "wx" });
   made.push(rel);
 };
 const json = v => JSON.stringify(v, null, 2) + "\n";
@@ -41,9 +43,15 @@ add(".ringmaster/config.json", json({ name, dataDir }));
 const config = JSON.parse(fs.readFileSync(path.join(project, ".ringmaster/config.json"), "utf8"));
 const data = config.dataDir || ".ringmaster";
 if (path.normalize(data) === ".ringmaster") {
-  add(".ringmaster/.gitignore", ["# volatile: the board writes these all day (D211)", "decisions.json", "decisions-answers.json", "decisions-answer-images.json", "team-status.json",
+  add(".ringmaster/.gitignore", ["# volatile: the board writes these all day (D211)", "decisions.json", "decisions-answers.json", "decisions-answer-images.json", "kept-asks.json", "team-status.json",
     "todo.json", "next.json", "taken.json", "board-ids.json", "watch.json", "bell.jsonl", "questions.json", "question-answers.json", "rule-changes.json", "knowledge-check.json",
     "# the words of an idea's chat (T864): its summary, and the lines kept from it", "ideas.json", "idea-summaries.json", "inbox/", ""].join("\n"));
+  // T936: a project set up before the merge questions kept back had a file
+  const has = fs.readFileSync(path.join(project, ".ringmaster/.gitignore"), "utf8");
+  if (!has.split("\n").some(l => l.trim() === "kept-asks.json")) {
+    (await import("./queue-lib.mjs")).appendState(path.join(project, ".ringmaster"), ".gitignore", `${has && !has.endsWith("\n") ? "\n" : ""}kept-asks.json\n`);
+    made.push(".ringmaster/.gitignore: kept-asks.json");
+  }
 }
 const { writeLedger } = await import("./ledger.mjs");
 const ledger = path.join(project, data, "decided.md");
@@ -52,6 +60,12 @@ add(path.join(data, "tasks/.gitkeep"), "");
 add(path.join(data, "decisions.json"), json({ decide: [], look: [], run: [] }));
 add(path.join(data, "decisions-answers.json"), json({}));
 add(path.join(data, "team-status.json"), json({ updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] }));
+
+const { bundlesOf, rootFile } = await import("./knowledge.mjs");
+const at = projectPaths(project);
+// never outside the project, wherever a link or the data folder's setting leads
+const inside = (dir) => { try { const [top, to] = [project, dir].map((d) => fs.realpathSync.native(d)); return to === top || to.startsWith(top + path.sep); } catch { return false; } };
+for (const b of bundlesOf(at)) { const root = inside(path.dirname(b.dir)) && (b.dir.startsWith(at.data + path.sep) || fs.existsSync(b.dir)) ? rootFile(b) : null; if (root) add(path.relative(project, root.file), root.text); }
 
 const { MACHINE_FILE } = await import("./paths.mjs");
 const { readJson, writeJson } = await import("./queue-lib.mjs");

@@ -16,7 +16,8 @@ describe("the pinned bar (T248)", () => {
   });
   it("desktop: sticky at the top, opaque, its hairline kept, over the cards and under dialogs (z-50) and the menu (z-40)", () => {
     const h = tag(desktop);
-    expect(h).toContain("sticky top-0 z-30");
+    // under the first-feature guide's bar while it's up (T960), else at the top
+    expect(h).toContain("sticky top-[var(--rm-guide,0px)] z-30");
     expect(h).toContain("bg-[var(--color-surface-canvas)]");
     expect(h).toContain("border-b border-[var(--color-border-subtle)]");
     expect(h).toContain("h-[var(--rm-bar)]");

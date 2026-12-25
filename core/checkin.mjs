@@ -48,14 +48,15 @@
 // command at the tested commit; a fail posts none, naming the run's link and its failed step; a run never found or
 // still going past MAC_STALL_MIN is lost. Each settles at once, the first check-in too: its line rings, the record goes,
 // releases.json's `mac` says how it ended and the release-prep/<v> branch is deleted from the dev repo (T511 r1).
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { codexReplyChoices } from "./member-bell.mjs";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { ANSWERS, BOARD, CONFIG, DATA, INBOX, NEXT, PROJECT, projectPaths, QUEUE, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { NOBODY_MIN, cardCode, leadingCodes, progressFor } from "./board/progress.mjs";
-import { addRun, isMain, pastBand, readJson, writeJson } from "./queue-lib.mjs";
+import { addRun, isMain, pastBand, readJson, stateFile, writeJson } from "./queue-lib.mjs";
 import { READY_RUNG, blockerDone, briefOf, finishedCodes, firstOverlap, harnessRoom, holdKey, isCapacityHold, onHarnessLine, outsideReason, overlapAlarms, ownFiles, parseTouches, pmHold, runningBranches, runningCards } from "./tiers.mjs";
 import { flowWatch } from "./flow-watch.mjs";
 import { dirtyCount } from "./pool.mjs";
@@ -879,4 +880,15 @@ if (isMain(import.meta.url) && process.argv[2] === "idle") {
   try { await (await import("./flaky.mjs")).run(PROJECT, { state: process.env.HEAVY_STATE || STATE }); } catch (e) { console.error(e.message); }
   // T865: the Knowledge documents against the ledger, at most once a day; never fails the check-in
   try { (await import("./knowledge-check.mjs")).run(PROJECT); } catch (e) { console.error(`knowledge check: ${e.message}`); }
+  // T936: the merge questions kept back, whose base may have been withdrawn or landed with no answer or merge after it.
+  // On its own: it may ask for 20 seconds, and a check-in is cut off after 15 (core/pm-interactive.mjs), its lines lost;
+  // what it says goes to STATE/kept-asks.log
+  try {
+    if ((await import("./kept-asks.mjs")).keptAsks().length) {
+      const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = fs.constants, log = fs.openSync(stateFile(STATE, "kept-asks.log"), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW);
+      spawn(process.execPath, [fileURLToPath(new URL("./kept-asks.mjs", import.meta.url))], { detached: true, stdio: ["ignore", "ignore", log], env: { ...process.env, RINGMASTER_PROJECT: PROJECT, RINGMASTER_STATE: STATE }, cwd: PROJECT })
+        .on("error", e => console.error(`kept questions: ${e.message}`)).unref();
+      fs.closeSync(log);
+    }
+  } catch (e) { console.error(`kept questions: ${e.message}`); }
 }

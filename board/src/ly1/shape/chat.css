@@ -129,7 +129,7 @@
 .rmb .chat-pane[data-phone] { padding-bottom: var(--chat-foot-h, 7.5rem); }
 .rmb .fab-room:has(.chat-pane[data-phone]) { padding-bottom: 0; }
 /* the + gives way while Chat is the column in view (the chat's own box takes its place) */
-:root[data-chat-in-view] .rmb [data-fab-menu] { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity var(--rm-quick) var(--rm-ease-out), visibility 0s var(--rm-quick); }
+:root[data-chat-in-view] .rmb [data-fab-menu]:not([data-open="true"]) { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity var(--rm-quick) var(--rm-ease-out), visibility 0s var(--rm-quick); }
 .rmb [data-fab-menu] { transition: opacity var(--rm-quick) var(--rm-ease-out); }
 
 /* touch: 44 px hit areas round the small controls, their look unchanged */
@@ -146,10 +146,10 @@
   .rmb .chat-composer button[aria-label='Send']::after { position: absolute; inset: -6px; content: ''; }
 }
 
-/* ---- the Park dialog ---- */
+/* ---- the Park dialog, and /keys ---- */
 /* levain's Checkbox draws its tick white on the accent; the board's accent in dark is light, so the tick takes the
    colour made for content on the accent (a levain gap) */
-[data-park-dialog] label:has(input[type='checkbox']) .text-white { color: var(--color-text-on-accent); }
+:is([data-park-dialog], [data-keys-page]) label:has(input[type='checkbox']) .text-white { color: var(--color-text-on-accent); }
 
 /* This idea's kept lines (T870): the words, cut at three lines, take the chat to them; the tint is the chat's own */
 .rmb .kept-cards { display: flex; flex-direction: column; gap: var(--spacing-3xs); }

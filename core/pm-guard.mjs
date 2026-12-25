@@ -5,7 +5,8 @@
 // more than 15 minutes old (counting only time with work running, T293) with a member whose Claude runs with no now (else it refreshes the PM's line itself, T363), while a queued card waits with no hold, or while a held card's --after cards are all done and it is neither started nor held again (T435). One nudge per stop: if the PM was already sent
 // back once (stop_hook_active), it lets the turn end, so it can't loop; except two checks that refuse every stop (T571): a
 // passed PR nothing on the designer's board names, and a choice offered in a reply's Options with no decide (each has a
-// way out the PM can always take). On an /ask turn it sends back only an answer that turns to other news (T120, T198).
+// way out the PM can always take). On an /ask turn it sends back only an answer that turns to other news (T120, T198) or
+// gives a card the wrong number of send-backs (T964).
 //
 // A project adds its own checks with `extraGuards` in its config: scripts run from the project's root with the hook's
 // input on stdin, each printing one reason per line to send the PM back for (nothing when all is well).
@@ -25,6 +26,7 @@ import { entries, ours, probe } from "./sessions.mjs";
 import { lastContext, lastText, tailSince, turnCalls, turnPrompt, turnStart } from "./transcript.mjs";
 import { heardFrom, limitOf } from "./checkin.mjs";
 import { bellFile, designerHold } from "./board/actions.mjs";
+import { chatBacksRefusal } from "./back-count.mjs";
 import { ASK_FRAME, askPhrase, filedThisTurn, offTopic } from "./pm-asks.mjs";
 import { refreshPmLine } from "./board/pm-line.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
@@ -77,6 +79,14 @@ if (askTurn) {
     if (text) hard.push(["choice-open", text]);
   } catch (e) { console.error(`pm-guard: the open-choice check failed (${e?.message ?? e})`); }
 }
+/** T964 (the PM told the designer twice that T936 had been sent back four times; the log had none): why its last message's
+ *  send-back count is wrong, or "". */
+function wrongBacks(said) {
+  try {
+    const wrong = chatBacksRefusal(said, readEvents(DATA));
+    return wrong && `Your message gives the wrong number of send-backs for ${wrong}, and correct it for the designer in this turn. Safety review rounds aren't send-backs.`;
+  } catch (e) { console.error(`pm-guard: the send-back count check failed (${e?.message ?? e})`); return ""; }
+}
 /**
  * Whether a passed-PR alarm's PR is still open now (T597), read again at the refusal: its branch's tip is in main (a
  * merge by hand, a fast-forward included), or GitHub says the PR isn't open (merged or closed there), clears it; the
@@ -104,13 +114,15 @@ if (input.stop_hook_active) {
 }
 // An /ask turn (the doorbell's frame, T120): the doorbell's guard lets it change nothing, so nothing is sent back for
 // (answers, member asks, the board, the queue, looks, alarms, promises). Every latch stays as it was, so each item
-// comes up at the next turn's end. The one check there is the answer's topic (T198): an answer that turns to other news
-// ("Separately, …") is sent back once to answer only the question.
+// comes up at the next turn's end. The checks there are on the answer's words: one that turns to other news
+// ("Separately, …", T198) or miscounts a card's send-backs (T964) is sent back once.
 if (askTurn) {
-  const turn = offTopic(input.last_assistant_message ?? lastText(input.transcript_path));
-  if (turn) {
-    process.stdout.write(JSON.stringify({ decision: "block", reason: `PM guard: Your answer brings in "${turn}", which the question didn't ask about. Answer only the question; that news goes in its own update on your next turn.` }));
-    refused(DATA, "pm", "pm", ["ask-off-topic"]);
+  const said = input.last_assistant_message ?? lastText(input.transcript_path);
+  const turn = offTopic(said), miscount = wrongBacks(said);
+  const sent = [turn && ["ask-off-topic", `Your answer brings in "${turn}", which the question didn't ask about. Answer only the question; that news goes in its own update on your next turn.`], miscount && ["backs-in-chat", miscount]].filter(Boolean);
+  if (sent.length) {
+    process.stdout.write(JSON.stringify({ decision: "block", reason: "PM guard: " + sent.map(x => x[1]).join(" ") }));
+    refused(DATA, "pm", "pm", sent.map(x => x[0]));
   }
   process.exit(0);
 }
@@ -393,6 +405,8 @@ if (crossed.length && input.session_id) {
   // file it or drop it. (An /ask turn never gets here: nothing can be filed there, and the frame asks for a one-line offer.)
   const ask = askPhrase(said);
   if (ask && !filedThisTurn(turnCalls(input.transcript_path))) refuse("ask-in-chat", `You wrote "${ask}": an ask left in chat is lost there. Put it on the queue in this turn (ringmaster ask '<json>' for a decide, a run item for something the designer runs), or drop the ask from your message.`);
+  const miscount = wrongBacks(said);
+  if (miscount) refuse("backs-in-chat", miscount);
 }
 
 if (why.length) {

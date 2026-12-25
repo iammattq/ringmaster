@@ -87,7 +87,7 @@ Codex takes a single S fix per finish. Ask the PM to split a batch before editin
 
 ## Reporting
 
-All workers report what changed, files, tests added and results, typecheck status, capture pairs, deviations and reasons, and what the PM should verify. Include a `## Security review` section for changes to containment files. Except for S, include `## Self-review` with these answers, corrections and remaining gaps.
+All workers report what changed, files, tests added and results, typecheck status, capture pairs, deviations and reasons, and what the PM should verify. Include a `## Security review` section for changes to containment files. When you say about a safety point that main does it too (or refuses it too), say how you checked: put the exact command (or input) to main's version, not the installed release's, and report what you tried, main's commit and main's answer. Ask a guard about a command, never run it; run anything else only in a throwaway repo and data folder. Until you have, the point stays open (T947). Except for S, include `## Self-review` with these answers, corrections and remaining gaps.
 
 1. Is every brief item and Done requirement met? Give file and line evidence.
 2. Is each report claim supported by the changes and checks?

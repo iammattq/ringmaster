@@ -6,6 +6,8 @@
 // A notes file:
 //   ---
 //   type: release
+//   title: "v0.38.0"
+//   description: "December 6, 2026 · minor release · 12 features, 5 fixes since v0.37.0"
 //   ---
 //
 //   # v0.38.0
@@ -19,6 +21,7 @@
 //
 // The index, knowledge/releases/index.md: every version that has a file, newest first, a link to it with its date and
 // counts.
+import { headerText } from "./okf.mjs";
 
 /** A task code ("T7", "HF2", "CO1a"); F…, D… and Q… are card numbers and decisions, not tasks (core/stats.mjs). */
 const CODE = /\b([A-Z]{1,4}\d+[a-z]?)\b/g;
@@ -108,7 +111,7 @@ export function notesOf(version, lines, { since = null, at = null, timeZone } = 
   };
   const body = [part("breaking", "Breaking"), part("feature", "Features"), part("fix", "Fixes")].filter(Boolean).join("\n")
     || "No features or fixes are on record for this release.\n";
-  return `---\ntype: release\n---\n\n# ${version}\n\n${summary}\n\n${body}`;
+  return `${headerText([["type", "release"], ["title", version], ["description", summary]])}\n# ${version}\n\n${summary}\n\n${body}`;
 }
 
 /**
@@ -120,5 +123,5 @@ export function notesOf(version, lines, { since = null, at = null, timeZone } = 
 export function indexOf(entries, { timeZone } = {}) {
   const cmp = (a, b) => { const x = parse(a.version) ?? [0, 0, 0], y = parse(b.version) ?? [0, 0, 0]; for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return y[i] - x[i]; return 0; };
   const rows = [...entries].sort(cmp).map(e => `- ${[`[${e.version}](${e.version}.md)`, dayWords(e.at, timeZone), countWords(countsOf(e.lines)) || "no lines on record"].filter(Boolean).join(" · ")}`);
-  return `---\ntype: release\n---\n\n# Releases\n\n${rows.length ? rows.join("\n") : "No release has notes yet."}\n`;
+  return `# Releases\n\n${rows.length ? rows.join("\n") : "No release has notes yet."}\n`;
 }
