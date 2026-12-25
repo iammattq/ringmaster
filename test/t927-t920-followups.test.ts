@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { pmAsks } from "./helpers/rounds-ask";
 
 const CORE = path.resolve(__dirname, "../core");
 let dir: string, repo: string;
@@ -45,6 +46,8 @@ function round(...found: Found[]) {
   expect(r.status, r.stderr).toBe(0);
   return r;
 }
+/** A run at the round limit; the PM posts the rounds question it is refused with. */
+const refused = () => pmAsks(cmd(["T1"]), data("."), item => cmd([item], PM, "ask"));
 const verdict = (...a: string[]) => cmd(["T1", "--verdict", head(), ...a], PM);
 const accept = (...a: string[]) => cmd(["T1", "--accept", ...a], PM);
 const answered = (id: string, text: string) => put("decisions-answers.json", { ...json("decisions-answers.json"), [id]: text });
@@ -67,6 +70,7 @@ beforeEach(() => {
   fs.mkdirSync(repo + "/.ringmaster/tasks", { recursive: true });
   put("config.json", { name: "proj" });
   put("taken.json", [{ id: "T1", tier: "H", agent: "claude" }]);
+  put("settings.json", { pm: { harness: "codex" } }); // whose reviewer is Codex (T970)
   put("decisions.json", { decide: [], look: [] });
   fs.writeFileSync(dir + "/codex", `#!${process.execPath}\nconst fs = require("fs"), a = process.argv.slice(2);\nfs.writeFileSync(${JSON.stringify(dir + "/prompt")}, a.at(-1));\nfs.copyFileSync(${JSON.stringify(dir + "/out.md")}, a[a.indexOf("--output-last-message") + 1]);\n`, { mode: 0o755 });
   fs.writeFileSync(repo + "/.gitignore", ".ringmaster/\n");
@@ -138,7 +142,7 @@ describe("a point reopened in a later round", () => {
     expect(merges()).toBe("ok");
     expect(accept(older, "1", "Fine.").stderr).toContain("goes by the ruling of round 1's finding 1");
     fix(60);
-    expect(cmd(["T1"]).stderr).toContain("D-T1rounds3");
+    expect(refused().stderr).toContain("D-T1rounds3");
     answered("D-T1rounds3", "One more round");
     round([at(140), "round 2, finding 1"]);
     expect(prompt()).toContain("- round 2, finding 1 (to be fixed)");
@@ -183,7 +187,7 @@ describe("a clear verdict whose repeat's ruling was taken back", () => {
 
   it("lets no other round run without the designer", () => {
     fix(60);
-    const r = cmd(["T1"]);
+    const r = refused();
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("D-T1rounds3");
     expect(rounds()).toHaveLength(3);
@@ -191,7 +195,7 @@ describe("a clear verdict whose repeat's ruling was taken back", () => {
   });
 
   it("holds no round back once the designer dismisses the point again", () => {
-    expect(cmd(["T1"]).stderr).toContain("D-T1rounds3");
+    expect(refused().stderr).toContain("D-T1rounds3");
     answered(questions()[0].id, "Dismiss the finding");
     fix(60);
     round();
@@ -199,7 +203,7 @@ describe("a clear verdict whose repeat's ruling was taken back", () => {
   });
 
   it("goes on with that round once the PM gives the verdict again", () => {
-    expect(cmd(["T1"]).stderr).toContain("D-T1rounds3");
+    expect(refused().stderr).toContain("D-T1rounds3");
     ok(verdict("clear", "Harmless here."));
     expect(ok(cmd(["T1"])).stdout).toContain("the PM's verdict on the last round");
     expect(rounds()).toHaveLength(3);

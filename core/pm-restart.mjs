@@ -10,13 +10,15 @@
 // `ending` (SIGTERM to the PM's Claude, SIGKILL after TERM_MS), `opening` (a fresh `ringmaster pm` in a new terminal
 // window, through core/open-window: under a systemd user unit where systemd-run is, so it lives outside the board's
 // cgroup; detached where it isn't, T271), then `done` once a fresh PM session is
-// live, or `stopped` with why. The fresh PM starts from its handoff and the board files; the doorbell never acts on
-// these steps (it picks up `asked` alone).
+// live, or `stopped` with why. Every window opened here (Restart anyway's, the watchdog's, Start the PM's) records its
+// process as it comes up (core/pm-window.sh, <state>/pm-start.json), so Start the PM (T967) and the watchdog (T978) see
+// one still syncing. The fresh PM starts from its handoff and the board files; the doorbell never acts on these steps (it
+// picks up `asked` alone).
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMain, readJson, writeState } from "./queue-lib.mjs";
+import { isMain, readJson, stateFile, writeState } from "./queue-lib.mjs";
 import { HARNESS } from "./paths.mjs";
 import { proc } from "./proc.mjs";
 
@@ -137,6 +139,22 @@ export function pmProcess(pid, project, pmName, state, p = proc) {
   return { path: recMatches && typeof rec.path === "string" ? rec.path : "" };
 }
 
+/** What a PM window runs: it records the window, then becomes the command after it (T954, T967). */
+const PM_WINDOW = path.join(path.dirname(fileURLToPath(import.meta.url)), "pm-window.sh");
+/** The PM window opened last, by Start the PM or a restart (T967), as core/pm-window.sh recorded it: { pid, start }, or
+ *  null when none came up. */
+export function windowRecord(state) {
+  const rec = readJson(stateFile(state, "pm-start.json"), null);
+  return rec?.pid && rec.start ? rec : null;
+}
+/** Whether that window is still there (T954). null: none came up. */
+export function startWindow(state, p = proc) {
+  const rec = windowRecord(state);
+  return rec && p.alive(rec.pid, rec.start);
+}
+/** Why a start or a restart stopped when its opener failed (it gave no answer in time) but its window is up: look at it,
+ *  never run a second PM by hand (T954, T978). */
+export const WINDOW_UP = "The window opened but the PM hasn't started yet: look at that window, it may be asking you something";
 /** The window opener (T271). */
 export const OPEN_WINDOW = path.join(path.dirname(fileURLToPath(import.meta.url)), "open-window");
 /** The real world, for forceRestart: signals, processes (core/proc.mjs) and the window opener (core/open-window; its
@@ -205,8 +223,10 @@ async function steps(o, w, rec) {
     if (!(await until(2000, gone))) return write("stopped", `The PM's Claude (pid ${o.pid}) didn't end, even after SIGKILL: end it in its window`);
   }
   write("opening");
-  const unit = unitName(o.name, w.now());
-  const r = await w.run(["--service", unit, "--cwd", o.project, ...(o.path ? ["--env", `PATH=${o.path}`] : []), "--terminal", o.terminal, "--with-e", "--", o.ringmaster, "pm"]);
+  const unit = unitName(o.name, w.now()), before = JSON.stringify(windowRecord(o.state));
+  const r = await w.run(["--service", unit, "--cwd", o.project, ...(o.path ? ["--env", `PATH=${o.path}`] : []), "--terminal", o.terminal, "--with-e", "--", PM_WINDOW, path.resolve(o.state), rec.at, o.ringmaster, "pm"]);
+  // a record that isn't the last window's is this one's: it came up, whatever its opener says
+  if (r.status !== 0 && startWindow(o.state) && JSON.stringify(windowRecord(o.state)) !== before) return write("stopped", WINDOW_UP);
   if (r.status !== 0) return write("stopped", `The fresh PM's window didn't open (${r.error || `exit ${r.status}`}): start it with ringmaster pm`);
   // under a unit where systemd-run is; detached (no unit to name) where it isn't
   const opened = /^unit /.test(r.handle ?? "") ? r.handle.slice(5) : "";

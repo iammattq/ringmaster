@@ -84,6 +84,12 @@
 .rmb .chat-event[data-you] { border-style: solid; border-color: var(--rm-amber); }
 .rmb .chat-open { position: relative; flex-shrink: 0; }
 
+/* the look or decide the badge counts (T982), over the reply box: the event line's amber edge and glyph */
+.rmb .chat-needs { display: flex; align-items: center; gap: var(--spacing-xs); margin-bottom: var(--spacing-xs); padding: var(--spacing-2xs) var(--spacing-sm);
+  border: 1px solid var(--rm-amber); border-radius: var(--radius-lg, 0.5rem); color: var(--color-text-default); }
+.rmb .chat-needs > :is(svg, button) { flex-shrink: 0; }
+.rmb .chat-needs-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; color: var(--color-text-muted); }
+
 /* ---- the foot: the composer and its tools, or a read-only idea's bar ---- */
 .rmb .chat-foot { flex-shrink: 0; padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-3xs); }
 .rmb .chat-composer { display: flex; flex-direction: column; gap: var(--spacing-2xs); }
@@ -127,16 +133,18 @@
 /* the thread's last message clears it; the column runs on under the composer to the page's end (the + is hidden while
    Chat is in view, so its room below the column goes: no band of the page above the composer, T558) */
 .rmb .chat-pane[data-phone] { padding-bottom: var(--chat-foot-h, 7.5rem); }
+/* a prototype's card is last in the thread: its verdict buttons clear the "Top of reply" pill over the foot (T982) */
+.rmb .chat-scroll:has(> [data-prototype-card] [data-verdict]) { padding-bottom: 3.5rem; }
 .rmb .fab-room:has(.chat-pane[data-phone]) { padding-bottom: 0; }
 /* the + gives way while Chat is the column in view (the chat's own box takes its place) */
-:root[data-chat-in-view] .rmb [data-fab-menu] { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity var(--rm-quick) var(--rm-ease-out), visibility 0s var(--rm-quick); }
+:root[data-chat-in-view] .rmb [data-fab-menu]:not([data-open="true"]) { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity var(--rm-quick) var(--rm-ease-out), visibility 0s var(--rm-quick); }
 .rmb [data-fab-menu] { transition: opacity var(--rm-quick) var(--rm-ease-out); }
 
 /* touch: 44 px hit areas round the small controls, their look unchanged */
 @media (pointer: coarse) {
   .rmb .chat-tools { margin-block: -6px; padding-block: 6px; }
-  .rmb .chat-tools button, .rmb .chat-head button, .rmb .chat-rest button { position: relative; }
-  .rmb .chat-tools button::after, .rmb .chat-head button::after, .rmb .chat-rest button::after { position: absolute; inset: -6px 0; content: ''; }
+  .rmb .chat-tools button, .rmb .chat-head button, .rmb :is(.chat-rest, .chat-needs) button { position: relative; }
+  .rmb .chat-tools button::after, .rmb .chat-head button::after, .rmb :is(.chat-rest, .chat-needs) button::after { position: absolute; inset: -6px 0; content: ''; }
   .rmb .chat-open::after { position: absolute; inset: -16px -12px; content: ''; }
   .rmb .chat-job { min-height: 2.75rem; }
   .rmb [data-model-picker]::after { position: absolute; inset: -6px 0; content: ''; }
@@ -146,10 +154,10 @@
   .rmb .chat-composer button[aria-label='Send']::after { position: absolute; inset: -6px; content: ''; }
 }
 
-/* ---- the Park dialog ---- */
+/* ---- the Park dialog, and /keys ---- */
 /* levain's Checkbox draws its tick white on the accent; the board's accent in dark is light, so the tick takes the
    colour made for content on the accent (a levain gap) */
-[data-park-dialog] label:has(input[type='checkbox']) .text-white { color: var(--color-text-on-accent); }
+:is([data-park-dialog], [data-keys-page]) label:has(input[type='checkbox']) .text-white { color: var(--color-text-on-accent); }
 
 /* This idea's kept lines (T870): the words, cut at three lines, take the chat to them; the tint is the chat's own */
 .rmb .kept-cards { display: flex; flex-direction: column; gap: var(--spacing-3xs); }

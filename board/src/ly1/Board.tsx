@@ -12,7 +12,8 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { Clock, Moon, Sun } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { BoardAction, BoardQuestion, BoardState, IdeaOpen, Live, Todo, WorkerHarness } from '../../../core/types';
-import { DEMO, project, told, type Board as BoardApi } from '../api';
+import { openAddProject } from '../add-project/AddProject';
+import { DEMO, needsTouch, project, told, type Board as BoardApi } from '../api';
 import { hasDraft, reloadIfReady } from '../update';
 import { useHold } from '../stack/hold';
 import { droppedLine, stillWaiting, waitingCheck } from '../stack/waiting';
@@ -272,8 +273,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const offline = useOffline(board.connected);
   const notices: NoticeCard[] = noticesFor({
     demo: DEMO, updated, stale: stale && { at: state.work.updated, ago: formatSpan(secondsSince(state.work.updated)) }, sync: state.sync,
-    connected: !offline, error: board.error, doorbell: state.doorbell,
-  }).map(n => (n.key !== 'updated' ? n : { ...n, action: (
+    connected: !offline, error: board.error, doorbell: state.doorbell, unsigned: state.unsignedOpen,
+  }).map(n => (n.key === 'unsigned' ? { ...n, action: <> <a href={`/keys?project=${encodeURIComponent(state.project.name)}`} className="underline underline-offset-2">Look at them</a></> } : n.key !== 'updated' ? n : { ...n, action: (
     <> <button type="button" onClick={() => void reloadIfReady().then(ok => setNotYet(!ok))} className="underline underline-offset-2">Reload</button> (what you've typed is kept){notYet && <span data-not-yet> The new page isn't ready yet; try again in a moment.</span>}</>
   ) }));
   // the theme readout is a debugging aid: ?debug only, at the foot of the bell's popover
@@ -329,7 +330,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     const t = setTimeout(() => setDropped(null), 8000);
     return () => clearTimeout(t);
   }, [dropped]);
-  const holdPress = (key: string, label: string, run: () => unknown, at = project()) => {
+  const holdPress = (key: string, label: string, run: () => unknown, approves?: { id: string; text: string }, at = project()) => {
     heldOn.current = state.project.name;
     // one that didn't go opens its full card, on its own board only; after a switch the bar says it, naming that board
     const failed = (error?: string) => {
@@ -344,6 +345,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     const check = DEMO ? undefined : waitingCheck(key, () => board.fresh(at),
       () => setDropped(droppedLine(key, label) + (project() !== at && at ? ` in ${at}` : '')), () => failed());
     hold.hold(key, label, away => told(run, away, at).then(r => { if (!r.ok) failed(r.error); return r.ok; }), undefined, check);
+    // T803: the touch is the second thought Undo gives, and a phone only asks for its passkey right after a tap
+    if (approves) void needsTouch({ kind: 'answer', ...approves }, at).then(yes => { if (yes) hold.sendNow(key); });
   };
   // an answer's Park:, Drop: and Decided: options (T858), on the last answer of a thread that is an idea's
   const settles = (q: BoardQuestion) => (state.ideas ?? []).some(i => i.id === q.id);
@@ -369,7 +372,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
           press: (key, it, c, alone) => {
             if (c.answer === null || !alone || hasDraft(state.project.name, it.id) || (it.kind === 'look' && !lookedAt.has(key))) return open(key);
             const sends = c.answer;
-            holdPress(key, c.letter ? `${c.letter}. ${c.label}` : c.label, () => m.answer(it.id, sends));
+            holdPress(key, c.letter ? `${c.letter}. ${c.label}` : c.label, () => m.answer(it.id, sends), { id: it.id, text: sends });
           },
         };
         return (
@@ -424,9 +427,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       </motion.span>
     </button>
   );
-  // more than one registered project: the name is the switcher's button (LY4); else plain text
-  const picker = state.projects.length > 1
-    ? <Switcher current={heading} projects={state.projects} />
+  // the name is the switcher's button (LY4), with one project too, for its Add a project (T959); plain text in a sample of one
+  const picker = state.projects.length > 1 || !DEMO
+    ? <Switcher current={heading} projects={state.projects} onAdd={DEMO ? undefined : openAddProject} />
     : <span className="truncate text-[12px]! leading-[20px]! font-semibold!">{heading}</span>;
   // the desktop's brand; the phone's is PhoneBrand (T112: the logo slides away for the menu icon), Shape.tsx's
   const brand = (
@@ -683,8 +686,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // the PM's strip (T137): In progress's, and the PM panel's from the Flow map's stop (T808): the same props, the same controls
   // (the panel's shows the log's newest 20, In progress's its newest 5, and the worker settings' row, T856: In progress has its button)
   const pmStripOf = (all: boolean) => (
-    <PmStrip all={all} log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses}
-      onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onSwitchHarness={board.switchPmHarness}
+    <PmStrip all={all} log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses} project={state.project.name}
+      onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onStart={board.startPm} onSwitchHarness={board.switchPmHarness}
       onWatch={state.hidden?.includes(PM_WATCH) ? () => setWatching(PM_WATCH) : undefined}
       workers={all ? <PoolRow {...poolProps} narrow={narrow} /> : undefined} />
   );

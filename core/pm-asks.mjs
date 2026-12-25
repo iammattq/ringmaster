@@ -56,3 +56,12 @@ const OFF_TOPIC = /(?:^|[.!?]["'”)\]]?[ \t]+|\n)[ \t]*(?:[-*+][ \t]+)?[*_]{0,2
 export function offTopic(answer) {
   return OFF_TOPIC.exec(ownWords(answer))?.[1] ?? "";
 }
+
+/** The team's own words and what to say instead: `ringmaster ask` (core/ask.mjs) refuses a decide that uses one (T223,
+ *  T596). playbook/pm/board.md's "Plain words" table lists the same rows, which test/t980-review-fixes.test.ts checks. */
+export const INTERNAL = {
+  "harness card": "a change to how I work", "H card": "a change to how I work", tier: "size", "look gate": "your look at the pictures",
+  "decide item": "question", "Stop guard": "the check when I stop", doorbell: "the notice that wakes me", trust: "allowed",
+  bypass: "skip", hook: "the check that runs before each of my commands", guard: "the check that runs before each of my commands",
+  worktree: "the member's copy of the code",
+};

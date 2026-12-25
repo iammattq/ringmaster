@@ -191,6 +191,7 @@ describe("the follow-up marker and the holds (T607)", () => {
     expect(r.out).toContain("a follow-up from T1");
     const [card] = read(data("next.json"));
     expect(card).toMatchObject({ text: "rename the helper", from: "T1" });
+    write(data(`tasks/${card.id}-x.md`), `# ${card.id}: x\n`);
     r = next("take", card.id);
     expect(r.code, r.err).toBe(0);
     expect(read(data("taken.json")).find((t: { id: string }) => t.id === card.id)).toMatchObject({ from: "T1" });
@@ -221,6 +222,7 @@ describe("the follow-up marker and the holds (T607)", () => {
     expect(next("add", "the second", "--category", "feature", "--hold", "waits on D-T1m").code).toBe(0);
     const id = read(data("next.json"))[0].id;
     expect(next("unhold", id).code).toBe(0);
+    write(data(`tasks/${id}-x.md`), `# ${id}: x\n`);
     const r = next("take", id, "--as", "QC9");
     expect(r.code, r.err).toBe(0);
     const started = logged("started").at(-1);
@@ -231,7 +233,9 @@ describe("the follow-up marker and the holds (T607)", () => {
     expect(heldSpans("QC9", all)).toEqual([[Date.parse(held.at), Date.parse(all.find((e: { kind: string; on?: unknown }) => e.kind === "held" && e.on === null).at)]]);
     // a take under its own code logs no was
     expect(next("add", "the third", "--category", "feature").code).toBe(0);
-    expect(next("take", read(data("next.json"))[0].id).code).toBe(0);
+    const third = read(data("next.json"))[0].id;
+    write(data(`tasks/${third}-x.md`), `# ${third}: x\n`);
+    expect(next("take", third).code).toBe(0);
     expect(logged("started").at(-1).was).toBeUndefined();
   });
 });

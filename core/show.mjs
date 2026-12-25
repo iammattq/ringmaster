@@ -3,9 +3,10 @@
 // run, or any other list the file holds), found whatever the file's shape: lists under any key, or a list at the top.
 // Its answer, if the designer has given one, is said on stderr, so stdout stays the item alone.
 // Not on the queue (T597): a card (next.json, then taken.json) prints as JSON with its hold said on stderr (reason,
-// --after, merged, since), and a board question (questions.json) prints with its answer and its thread's follow-ups.
+// --after, merged, since), a merge question kept back (T936) prints with what it waits for, and a board question (questions.json) prints with its answer and its thread's follow-ups.
 import { ANSWERS, NEXT, PROJECT, QUEUE, TAKEN, needProject, projectPaths } from "./paths.mjs";
 import { isMain, readJson } from "./queue-lib.mjs";
+import { keptAsks } from "./kept-asks.mjs";
 
 /** The item with `id` in queue `q` and the key of the list it's in ("" for a list at the top), or null. */
 export function findItem(q, id) {
@@ -55,6 +56,9 @@ if (isMain(import.meta.url)) {
   if (!q) { console.error(`ringmaster show: can't read ${QUEUE}`); process.exit(1); }
   const found = findItem(q, id);
   if (!found) {
+    let kept;
+    try { kept = keptAsks().find(e => e.id === id); } catch (e) { console.error(`ringmaster show: ${e.message}`); }
+    if (kept) { console.log(JSON.stringify(kept.item, null, 2)); console.error(`${id}: kept back since ${kept.at}, on no board: ${kept.why}. It goes up by itself once the merge of ${kept.base} is approved`); process.exit(0); }
     const card = findCard(id);
     if (card) { console.log(JSON.stringify(card.card, null, 2)); console.error(cardWords(id, card)); process.exit(0); }
     const p = projectPaths(PROJECT);

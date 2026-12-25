@@ -44,14 +44,15 @@ export function pairAnswers(p: { look: string; decide: string }, look: { verdict
  *  the decide goes with it (T325: the server withdraws it in the same write, core/board/actions.mjs pairEnd). Good goes
  *  on to the decide. */
 export const lookEnds = (verdict: string | null) => verdict?.trim().toLowerCase() === 'needs work';
-/** The revision an open decide was first shown at (T782): kept while its dialog is open, so an edit that arrives under it
- *  doesn't count as seen; null with none open. The same object back when nothing changed. */
-export type ShownRev = { id: string; rev?: string };
-export const holdRev = (was: ShownRev | null, decide: string | null, revs?: Readonly<Record<string, string>>): ShownRev | null =>
-  decide === null ? null : was?.id === decide ? was : { id: decide, rev: revs?.[decide] };
+/** The revision each open item was first shown at (T782), a pair's both: kept while its dialog is open, so an edit that
+ *  arrives under it doesn't count as seen; null with none open. The same object back when nothing changed. */
+export type ShownRev = Readonly<Record<string, string | undefined>>;
+export const holdRev = (was: ShownRev | null, open: readonly string[] | null, revs?: Readonly<Record<string, string>>): ShownRev | null =>
+  open === null ? null : was && Object.keys(was).length === open.length && open.every(id => id in was) ? was
+    : Object.fromEntries(open.map(id => [id, was && id in was ? was[id] : revs?.[id]]));
 /** An answer with the revision its item was shown at: the open one's, else the one on the page now; none, no key. */
 export const withRev = <T extends { id: string }>(a: T, open: ShownRev | null, revs?: Readonly<Record<string, string>>): T & { rev?: string } => {
-  const rev = open?.id === a.id ? open.rev : revs?.[a.id];
+  const rev = open && a.id in open ? open[a.id] : revs?.[a.id];
   return rev ? { ...a, rev } : a;
 };
 /** The decides a batch Send ends (T325), for its optimistic state only: a look in `sent` answered Needs work, whose

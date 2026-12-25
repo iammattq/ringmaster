@@ -1,17 +1,14 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import { expect, it } from "vitest";
-import { CORE, data, dir, env, read, state, write } from "./helpers/harness";
+import { CORE, data, dir, env, read, repo, state, write } from "./helpers/harness";
 import { fakeClaude } from "./helpers/fake-claude";
+import { memberTree } from "./helpers/member-tree";
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000);
 
 it("counts a live member's silence from assignment until the current transcript takes over", () => {
-  const tree = dir + "/eng1";
-  const date = ago(859).toISOString();
-  execFileSync("git", ["init", "-q", "-b", "work", tree]);
-  execFileSync("git", ["-C", tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"],
-    { env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
+  const tree = memberTree(repo, dir + "/eng1", 859, "work");
   // Stand in for the live process independently of the transcript lookup.
   const worker = spawn(fakeClaude(dir), ["60"], { cwd: tree, stdio: "ignore" });
   try {

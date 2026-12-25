@@ -31,7 +31,8 @@
 // A look or decide belongs to an idea when it names the idea's Q ("D-Q715colour", decided.md's rule for an item's id, or
 // the Q in its title) or one of its cards: an open one marks the idea as needing the designer, `itemIdea` maps it to the
 // idea (the idea chip on Your work's items), and its event stays on the idea once the item is cleared from the queue,
-// read from the decisions decided.md keeps (`completed.decisions`).
+// read from the decisions decided.md keeps (`completed.decisions`). The one an Active idea's badge counts is its `needs`
+// (T982), so the opened idea shows the item its badge speaks of.
 import { memo } from "../memo.mjs";
 import { VERDICTS, buildOf, buildWords, isBuilt, keptOf, opensStudy, verdictLocked } from "./idea-extras.mjs";
 import { byCode, finalCodes, namesCode } from "./progress.mjs";
@@ -308,9 +309,13 @@ export function ideasOf(f, now = Date.now()) {
     if (done.state === "done" && cards.some(open)) return { ...done, state: "active", reopened: true };
     return done;
   };
-  const badgeOf = ({ you, running, track, cards, reopened, release, build }) => {
-    if (build) return { badge: buildWords(build, you && (you.kind === "look" ? "Look" : "Decide")), ...(you || isBuilt(build) ? { you: true } : {}) };
-    if (you) return { badge: you.kind === "look" ? "Look needs you" : "Decide needs you", you: true };
+  const badgeOf = ({ you, running, track, cards, reopened, release, build, prototype }) => {
+    // a study posted again while its first look is open: the look its card answers, the newest (prototypeOf)
+    const card = you?.it.study === true && prototype?.look && opensStudy(you.it.link, prototype.study) ? queue.look.find(l => l.id === prototype.look) : null;
+    const it = card ?? you?.it;
+    const needs = you && { needs: { kind: you.kind, id: it.id, title: cut(it.title ?? it.what ?? it.q ?? it.id, CARD_TITLE) } };
+    if (build) return { badge: buildWords(build, you && (you.kind === "look" ? "Look" : "Decide")), ...(you || isBuilt(build) ? { you: true } : {}), ...needs };
+    if (you) return { badge: you.kind === "look" ? "Look needs you" : "Decide needs you", you: true, ...needs };
     if (running) return { badge: "Fable review running" };
     // a Done idea a fix reopened says so in place of the fix's own stage: listed after Queued (the brief's order), an
     // open card would always match Building, In review or Queued first and this would never show
@@ -371,7 +376,7 @@ export function ideasOf(f, now = Date.now()) {
     ideas.push({
       id: q.id, title: first(q.text), ...(said ? { name: said.name, stand: said.stand } : {}), ...st, from: q.brainstorm ? "brainstorm" : "question",
       at: newest(q.at, ...turns(q).flatMap(t => [t.at, t.answer?.at]), ...reviews.flatMap(r => [r.at, r.answer?.at]), ...concepts.map(c => c.at), m?.parked?.at, m?.dropped?.at, m?.verdict?.at, m?.verdict?.reviewed?.at, m?.pickedUp, q.closed, q.archived),
-      ...(st.state === "active" ? badgeOf({ you, running: reviews.some(r => r.running && !r.answer), track, cards, reopened, release, build: st.build }) : {}),
+      ...(st.state === "active" ? badgeOf({ you, running: reviews.some(r => r.running && !r.answer), track, cards, reopened, release, build: st.build, ...prototyped(q.id, m, cards) }) : {}),
       // T633: the PM's last answer in its chat not opened since (`read`, cleared by the designer's next response)
       ...(st.state === "active" && turns(q).at(-1).answer && !q.read ? { unread: true } : {}),
       // T858: the To do note it was picked up from, so the note's open chat goes on as this one's
@@ -402,7 +407,7 @@ export function ideasOf(f, now = Date.now()) {
     const { track, you, release } = cardTrack(cards);
     ideas.push({
       id, title: s.title || s.name, ...st, from: "study", at: newest(s.at, decided?.at, s.archived, m?.parked?.at, m?.dropped?.at, m?.verdict?.at, m?.verdict?.reviewed?.at),
-      ...(st.state === "active" ? badgeOf({ you, running: false, track, cards, reopened, release, build: st.build }) : {}),
+      ...(st.state === "active" ? badgeOf({ you, running: false, track, cards, reopened, release, build: st.build, ...prototyped(id, m, cards) }) : {}),
       ...prototyped(id, m, cards),
       doc: s.url, ...(release ? { release } : {}), cards, messages: 0, track, events: sorted([...cardEvents(cards), ...markEvents(m)]),
     });

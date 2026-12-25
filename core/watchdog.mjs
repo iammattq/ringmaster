@@ -113,12 +113,13 @@ import { briefCodes, leadingCodes } from "./board/progress.mjs";
 import { parkGone, parkedSilence } from "./status.mjs";
 import { healFile, healItem, healPlan, pmRings, queueIds, readHeal, unrungAnswers, unrungItem } from "./doorbell-check.mjs";
 import { augmentedPath } from "./pm-config.mjs";
-import { forceStopped, healStarted, pmFile, pmProcess, readRestart } from "./pm-restart.mjs";
+import { forceStopped, healStarted, pmFile, pmProcess, readRestart, startWindow, windowRecord } from "./pm-restart.mjs";
 import { backTimes, commitTime, pmIdleItem, readPrs, sentBackBranches, stuckPrItems } from "./pr.mjs";
 import { alarmEnds, alarmType, append, boardHandovers, incident, readEvents, watchIncidents } from "./metrics-events.mjs";
 import { laptopLoad, pinnedItem, topProcs, twoInARow } from "./load.mjs";
 import { DATA } from "./paths.mjs";
 import { tail } from "./transcript.mjs";
+import { treeGit } from "./tree-git.mjs";
 import { summary as codexSummary } from "./codex.mjs";
 import { agyOf, allowanceWords } from "./agy-member.mjs";
 import { codexOf, allowanceWords as codexWords } from "./codex-member.mjs";
@@ -291,8 +292,8 @@ function transcriptAt(tree) {
 /** Last commit time (ms), branch, and newest uncommitted file's mtime (ms) in a worktree. */
 function gitAt(tree) {
   try {
-    const [ct, branch] = execFileSync("git", ["-C", tree, "log", "-1", "--format=%ct%x09%D"], { encoding: "utf8" }).trim().split("\t");
-    const dirty = execFileSync("git", ["-C", tree, "status", "--porcelain"], { encoding: "utf8" }).split("\n").filter(Boolean).slice(0, 40);
+    const [ct, branch] = treeGit(tree, ["log", "-1", "--format=%ct%x09%D"]).trim().split("\t");
+    const dirty = treeGit(tree, ["status", "--porcelain"]).split("\n").filter(Boolean).slice(0, 40);
     let edited = 0;
     for (const l of dirty) { try { edited = Math.max(edited, fs.statSync(`${tree}/${l.slice(3).replace(/^"|"$/g, "")}`).mtimeMs); } catch {} }
     return { commit: Number(ct) * 1000, edited, branch: (branch ?? "").replace(/^HEAD -> /, "").split(",")[0] || "detached" };
@@ -489,7 +490,8 @@ if (pcDownItem()) {
 // answered. It catches a doorbell gone deaf (a sync removed its folder at 11:05 on 2026-11-24) or a PM that isn't running.
 // T614 heals it (core/doorbell-check.mjs, healPlan): an answer whose item left the queue clears; a PM that can't ring (gone,
 // or its doorbell not loaded or silent) is restarted, a slow one never; W-unrung-heal when healing fails. Blind (T432) it
-// can't tell a gone PM from one it can't see, so it only raises W-unrung.
+// can't tell a gone PM from one it can't see, so it only raises W-unrung. A PM window still coming up (pm-start.json) is
+// waited for, never doubled (T978).
 {
   const left = unrungAnswers({ answers: ANSWERS, queue: QUEUE, bell: projectPaths(PROJECT).bell, state: STATE, now });
   let marked = left;
@@ -504,13 +506,14 @@ if (pcDownItem()) {
  *  scope of its own under the timer's service, as the board page's build: the service's end kills what's left in its
  *  control group), W-unrung-heal raised. Returns the answers still marked unrung. --dry decides and writes nothing. */
 function unrungHeal(left) {
-  const terminal = MACHINE.terminal ?? "";
+  const terminal = MACHINE.terminal ?? "", win = startWindow(STATE) ? windowRecord(STATE) : null;
   const plan = healPlan({
     left, onQueue: queueIds(QUEUE), heal: readHeal(STATE), restart: readRestart(STATE), rings: pmRings(STATE, proc, now),
-    login: readJson(`${STATE}/pm-login.json`, {})?.run ?? null, terminal, now,
+    login: readJson(`${STATE}/pm-login.json`, {})?.run ?? null, terminal, window: win && { ...win, ageS: proc.ageS(win.pid) }, now,
   });
   let alarm = plan.alarm;
   const dryRun = process.argv.includes("--dry");
+  if (plan.log && !dryRun) console.error(`watchdog: ${plan.log}`);
   if (plan.launch && !dryRun) {
     const pm = readJson(pmFile(STATE), null) ?? {};
     // a live PM is ended only when it is the PM's own process (as Restart anyway checks); the fresh window gets the

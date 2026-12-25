@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A done line on the board (team-status.json `done`, newest first: core/board/completed.mjs places lines under the release
 // line above them), in plain words, naming the code in its final parenthetical ("… (T70, D358)"), and `updated` stamped.
+// A line starting with an open card's number has to name it there too (T995): "T861: … (T900)" is refused.
 // The same line as the newest is added once. The taken cards its final parenthetical names are marked finished
 // (taken.json `finished: {by: "done", at}`, T114): that, not the line, is what takes a card off the started list.
 //
@@ -36,10 +37,11 @@ import path from "node:path";
 import { DATA, PROJECT, QUEUE, TAKEN, TEAM, needProject, projectPaths, tidyLooks } from "./paths.mjs";
 import { QueueBusy, isMain, readJson, withQueueLock, writeJson } from "./queue-lib.mjs";
 import { dropMergedNotes } from "./card-note.mjs";
-import { finalCodes, markFinished } from "./board/progress.mjs";
+import { cardCode, finalCodes, leadingCodes, markFinished } from "./board/progress.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
 import { kindOf } from "./release.mjs";
 import { inferAreaOf } from "./fix-area.mjs";
+import { finishedCodes, runningCards } from "./tiers.mjs";
 import { append, areaWrong, hasRepair, repairEvent, takeArea } from "./metrics-events.mjs";
 
 /** A done line's kinds (T163): what the release planner bumps by. */
@@ -134,6 +136,19 @@ export function finishTaken(codes, by) {
     catch (error) { console.error(`Could not clear held notes for ${id}: ${error.message}`); }
   }
   return marked;
+}
+
+/** The open cards `line` starts with but doesn't name in its final parenthetical (T995): only the parenthetical finishes a
+ *  card, so such a line would leave them In review. "T861: …", "T861 …", after a kind's prefix too. Open: taken, not
+ *  finished or closed, and not named by a merge on main (`finished`: tiers.mjs finishedCodes; the cards from before T114
+ *  have no other mark). */
+export function unnamedCards(line, taken, finished = finishedCodes) {
+  const named = finalCodes(line);
+  const missing = leadingCodes(line.replace(PREFIXED, "")).filter(c => !named.includes(c));
+  if (!missing.length || !Array.isArray(taken)) return [];
+  const over = finished(taken);
+  const open = new Set(runningCards(taken, over).map(cardCode));
+  return missing.filter(c => open.has(c) && !over.has(c));
 }
 
 const textOf = (t) => (typeof t === "string" ? t : typeof t?.text === "string" ? t.text : "");
@@ -252,6 +267,12 @@ if (isMain(import.meta.url)) {
   if (!kind) { console.error(`ringmaster done: say the line's kind: --fix, --feature or --breaking (nothing written)\n${USAGE}`); process.exit(2); }
   try { text = withKind(text, kind); }
   catch (e) { console.error(`ringmaster done: ${e.message} (nothing written)`); process.exit(2); }
+  const unnamed = unnamedCards(text, readJson(TAKEN, []));
+  if (unnamed.length) {
+    const several = unnamed.length > 1;
+    console.error(`ringmaster done: the line starts with ${unnamed.join(" and ")}, still open, and doesn't name ${several ? "them" : "it"} at its end, so ${several ? "they" : "it"} would stay open: end the line with the card${several ? "s" : ""} in brackets: "… (${unnamed.join(", ")})" (nothing written)`);
+    process.exit(2);
+  }
   inferTags(kindOf(text), tags, finalCodes(text));
   const tagWrong = areaWrong(kindOf(text), tags);
   if (tagWrong) { console.error(`ringmaster done: ${tagWrong} (nothing written)\n${USAGE}`); process.exit(2); }

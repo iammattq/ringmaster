@@ -15,7 +15,7 @@ Use `ringmaster show <id>` to read an item, including a Cut item's tag command. 
 
 ### Plain words
 
-`ringmaster ask` refuses a decide whose title, question, options, recommendation or new rule wording uses one of these team words. This is the same list as `INTERNAL` in `core/ask.mjs`: change both together.
+`ringmaster ask` refuses a decide whose title, question, options, recommendation or new rule wording uses one of these team words. This is the same list as `INTERNAL` in `core/pm-asks.mjs`: change both together (a test compares them).
 
 | Team word | Say instead |
 | --- | --- |

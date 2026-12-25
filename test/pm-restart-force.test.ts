@@ -114,7 +114,7 @@ describe("forceRestart: the steps", () => {
     expect(kills).toEqual(["kill 42 SIGTERM"]);
     expect(t.log.find(l => l.startsWith("alive"))).toBe("alive 42 999");
     expect(t.log.filter(l => l.startsWith("open-window"))).toEqual([
-      `open-window --service proj-pm-${Math.floor((NOW + 2000) / 1000)} --cwd /p/proj --env PATH=/a/bin:/usr/bin --terminal ghostty --with-e -- /h/rm/current/bin/ringmaster pm`,
+      `open-window --service proj-pm-${Math.floor((NOW + 2000) / 1000)} --cwd /p/proj --env PATH=/a/bin:/usr/bin --terminal ghostty --with-e -- ${path.resolve(__dirname, "../core/pm-window.sh")} ${state()} ${iso(NOW)} /h/rm/current/bin/ringmaster pm`,
     ]);
     expect(t.steps).toEqual(["ending", "opening"]);
     const r = readRestart(state());

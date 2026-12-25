@@ -4,6 +4,13 @@
 //
 // A document's shape (the first is T787's draft, "Review and landing"):
 //
+//   ---
+//   type: rules                                 the header OKF asks for (T939, core/okf.mjs): between two --- lines at the
+//   title: "Review and landing"                 file's top; the text in quotes. Other keys may be there, and nothing
+//   status: draft                               here reads them. The status is there while the Draft line is
+//   domain: landing                             the key of the domain it belongs to (T948, below)
+//   ---
+//
 //   # Review and landing                        the subject
 //   Draft (…), not in force. Written …          a line above the first ## that starts with "Draft" marks it a draft
 //   ## Rules                                    needed
@@ -19,7 +26,14 @@
 // From that can't be read is an error, never an empty list; so is anything else under these three headings that would be
 // lost or read as something it isn't (a note after a group's rules, another kind of list). A document may have other sections; they aren't returned.
 //
-// A file that doesn't fit is listed with `error` and no rules, and the rest still list.
+// The project's domains (T948), which the board groups its documents under, are <data>/knowledge/domains.json, in the order
+// they are shown: { "domains": [{ "key": "landing", "name": "Review and landing", … }] }. The other keys there (definition,
+// belongs, notBelongs, examples) are for whoever places a document. Moving a document is one edit, of its own `domain:` line.
+// One with no such line, or a key that isn't in the list, is still listed, and the daily check tells the PM
+// (core/knowledge-check.mjs). A project with no list has one plain list of documents.
+//
+// A file that doesn't fit is listed with `error` and no rules, and the rest still list. `index.md` and `log.md` are OKF's
+// contents list and log, never documents: they aren't listed, and rules put in one count as gone (docsBetween).
 //
 // A rule's words change only through a question the designer answers (T865). A rule is named by its document's slug and
 // its bold name, which stays the same when the words change:
@@ -55,7 +69,8 @@
 // Both kept approvals, a change waiting for its card and rule-live.json's, are files any program can write. What stands
 // behind them is the designer's press: the board puts a digest of the document, the rule and its old and new words on its
 // bell line (T895, pressDigest), and an approval counts only for the words its press has. A press with no digest, an
-// ordinary merge's say, approves no rule change.
+// ordinary merge's say, approves no rule change. The bell can be written by hand too, so the press must also be signed by
+// the designer's key (T803, core/press-sign.mjs): logged in the trial, refused once the project's cut-over has passed.
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -64,8 +79,10 @@ import { SLUG, commitPrivate } from "./knowledge.mjs";
 import { appendChange, changeLine } from "./concepts.mjs";
 import { itemCodes } from "./board/origins.mjs";
 import { readLedger } from "./ledger.mjs";
+import { isReserved, readHeader, splitHeader } from "./okf.mjs";
 import { MACHINE, MACHINE_FILE, stateFor } from "./paths.mjs";
 import { bellLines, boardBell } from "./pm-config.mjs";
+import { checkPress } from "./press-sign.mjs";
 import { machineNames, namesRegex } from "./private-check.mjs";
 import { localIso, readJson, updateJson } from "./queue-lib.mjs";
 
@@ -73,10 +90,10 @@ import { localIso, readJson, updateJson } from "./queue-lib.mjs";
  * @typedef {{ id: string, note: string }} Decision
  * @typedef {{ name: string, group: string, text: string, ends: string, study: string, from: Decision[], used: Decision[], in: string[],
  *   status?: string, next?: { decision: string, wording: string, card: string } }} Rule
- * @typedef {{ slug: string, subject: string, draft: boolean, intro: string, error: string,
+ * @typedef {{ slug: string, subject: string, domain: string, draft: boolean, intro: string, error: string,
  *   groups: { name: string, note: string }[], rules: Rule[],
  *   open: { title: string, text: string }[], sources: { path: string, text: string }[] }} KnowledgeDoc
- * `slug` is the file's name without .md; `intro` the lines between the title and the first section; `ends` a date or "";
+ * `slug` is the file's name without .md; `domain` its header's (domainOf); `intro` the lines between the title and the first section; `ends` a date or "";
  * `error` "" when the file is well formed, else what is wrong with it. A rule's `status` and `next` are readDocs's, on a
  * rule whose new wording is decided and not live yet; parseDoc never gives them.
  * @typedef {{ doc: string, id: string, wording: string, was: string, asked: string, codes: string[], branch?: string,
@@ -163,11 +180,26 @@ function ruleOf(text, group) {
   return { rule, problems };
 }
 
+/** How many lines a document's header takes, { lines, why }: none, with the reason, for one that can't be read or that has
+ *  a ## line, as rules between two --- lines are still rules, never a header nobody reads. */
+function headerOf(text) {
+  const { header, lines } = splitHeader(text), why = header === null ? "" : /^##/m.test(header) ? "it has a ## line" : readHeader(header).problems[0] ?? "";
+  return { lines: why ? 0 : lines, why };
+}
+
+/** The key of the domain a document's header puts it in, as written: "" for none, for a line that can't be read, and for two. */
+export function domainOf(text) {
+  const [f, twice] = readHeader(splitHeader(text).header).fields.filter(x => x.key === "domain");
+  return f && !f.bad && !twice ? (f.value ?? "").trim() : "";
+}
+
 /** A document's text, split. `slug` names it when it has no title. Returns a KnowledgeDoc; never throws. `loose`: one that
  *  doesn't fit still gives the rules that can be read in it (for a comparison, never to show). */
 export function parseDoc(text, slug = "", { loose = false } = {}) {
   const problems = [], at = (n, why) => problems.push(`line ${n} ${why}`);
-  const lines = String(text ?? "").replace(/^\uFEFF/, "").replace(/\r/g, "").split("\n").map((t, i) => ({ n: i + 1, text: t }));
+  const plain = String(text ?? "").replace(/^\uFEFF/, "").replace(/\r/g, "");
+  const lines = plain.split("\n").map((t, i) => ({ n: i + 1, text: t })).slice(headerOf(plain).lines);
+  if (headerOf(plain).why) at(1, `starts a header that can't be told from the text under it: ${headerOf(plain).why}`);
   for (const l of lines) if (l.text.includes("<!--")) at(l.n, "has an HTML comment, which would be read as text");
   const head = [], sections = [];
   for (const l of lines) {
@@ -226,23 +258,52 @@ export function parseDoc(text, slug = "", { loose = false } = {}) {
     const m = /^(\S*[/.]\S*?):\s+(.*)$/.exec(b.text);
     return m ? { path: m[1], text: m[2] } : { path: "", text: b.text };
   });
-  const doc = { slug, subject: subject || slug, draft: head.slice(title + 1).some(l => /^[*_>\s]*draft\b/i.test(l.text)), intro, error: problems.join("; "), groups, rules, open, sources };
+  const doc = { slug, subject: subject || slug, domain: domainOf(plain), draft: head.slice(title + 1).some(l => /^[*_>\s]*draft\b/i.test(l.text)), intro, error: problems.join("; "), groups, rules, open, sources };
   return doc.error && !loose ? { ...doc, groups: [], rules: [], open: [], sources: [] } : doc;
 }
 
 /** A plain file's text, checked and read through one open file, so a link put in its place meanwhile isn't followed.
- *  Throws ELOOP for a link; null for a folder or a pipe. */
-function plainText(file) {
+ *  Throws ELOOP for a link; null for a folder or a pipe, and with `own` for a file that has a second name. One over `most`
+ *  bytes throws, unread. */
+export function plainText(file, { own = false, most = Infinity } = {}) {
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-  try { return fs.fstatSync(fd).isFile() ? fs.readFileSync(fd, "utf8") : null; } finally { fs.closeSync(fd); }
+  try {
+    const at = fs.fstatSync(fd);
+    if (!at.isFile() || own && at.nlink !== 1) return null;
+    if (at.size > most) throw new Error(`it is over ${most} bytes`);
+    return fs.readFileSync(fd, "utf8");
+  } finally { fs.closeSync(fd); }
 }
 const NOT_PLAIN = "it isn't a plain file (a link or a folder)";
 /** A file that can't be read as a document at all. */
 const unread = (slug, error) => ({ ...parseDoc("", slug), error });
 
+export const domainsFile = (p) => path.join(p.data, "knowledge", "domains.json");
+/** The most bytes a project's domain list may have. */
+const MAX_DOMAINS = 1 << 18;
+/** Project `p`'s domains in their list's order: { domains: [{ key, name }], error }. No file is no domains and no error; one
+ *  that can't be read, or isn't well formed, is no domains and why. Never throws. A link in place of the list or of its folder is never followed, as for readDocs. */
+export function readDomains(p) {
+  const no = (error) => ({ domains: [], error });
+  let list;
+  try {
+    if (!fs.lstatSync(path.dirname(domainsFile(p))).isDirectory()) return no("its folder isn't a plain folder");
+    const text = plainText(domainsFile(p), { own: true, most: MAX_DOMAINS });
+    if (text === null) return no(NOT_PLAIN);
+    list = JSON.parse(text)?.domains;
+  } catch (e) {
+    if (e.code === "ENOENT") return no("");
+    return no(e.code === "ELOOP" ? NOT_PLAIN : e instanceof SyntaxError ? "it isn't JSON" : `it can't be read (${e.code ?? e.message})`);
+  }
+  if (!Array.isArray(list)) return no("it has no list of domains");
+  const domains = list.map(d => ({ key: d?.key, name: typeof d?.name === "string" ? d.name.trim() : "" }));
+  const bad = domains.findIndex((d, i) => typeof d.key !== "string" || !SLUG.test(d.key) || !d.name || domains.findIndex(x => x.key === d.key) !== i);
+  return bad < 0 ? { domains, error: "" } : no(`domain ${bad + 1} in it needs a name, and a key of its own in lower-case letters, digits and hyphens`);
+}
+
 /**
- * Project `p`'s documents by subject: { ok: true, documents: KnowledgeDoc[] }, none when it has no folder yet; or
- * { ok: false, error } when the folder can't be listed. A link is never followed: a linked folder isn't read, and a
+ * Project `p`'s documents by subject: { ok: true, documents: KnowledgeDoc[], domains? }, none when it has no folder yet,
+ * and `domains` (readDomains) only when it has some; or { ok: false, error } when the folder can't be listed. A link is never followed: a linked folder isn't read, and a
  * linked file is listed with its error.
  */
 export function readDocs(p) {
@@ -250,7 +311,7 @@ export function readDocs(p) {
   let names;
   try {
     for (const d of [path.dirname(dir), dir]) if (!fs.lstatSync(d).isDirectory()) return { ok: false, error: `${path.relative(p.data, d)} isn't a plain folder` };
-    names = fs.readdirSync(dir).filter(n => n.endsWith(".md") && !n.startsWith("."));
+    names = fs.readdirSync(dir).filter(n => n.endsWith(".md") && !n.startsWith(".") && !isReserved(n));
   } catch (e) {
     return e.code === "ENOENT" ? { ok: true, documents: [] } : { ok: false, error: `the documents folder can't be read (${e.code ?? e.message})` };
   }
@@ -267,7 +328,8 @@ export function readDocs(p) {
     const c = decided.find(x => x.doc === d.slug && x.id === r.name);
     if (c) Object.assign(r, { status: DECIDED, next: { decision: c.decision, wording: c.wording, card: c.codes[0] ?? "" } });
   }
-  return { ok: true, documents: documents.sort((a, b) => a.subject.localeCompare(b.subject) || a.slug.localeCompare(b.slug)) };
+  const { domains } = readDomains(p);
+  return { ok: true, documents: documents.sort((a, b) => a.subject.localeCompare(b.subject) || a.slug.localeCompare(b.slug)), ...(domains.length ? { domains } : {}) };
 }
 
 /** Whether an option changes the rule: it starts with Merge or Yes. Never the option the question recommends, as a merge's
@@ -327,7 +389,7 @@ export function withWording(text, doc, { id, wording, decision, supersedes }) {
   if (!want) throw new Error("the rule's new wording is empty");
   const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "", eol = text.includes("\r\n") ? "\r\n" : "\n";
   const lines = text.replace(/^\uFEFF/, "").replace(/\r/g, "").split("\n");
-  const start = lines.findIndex(l => /^##\s+rules\s*$/i.test(l)) + 1;
+  const top = headerOf(lines.join("\n")).lines, start = lines.findIndex((l, i) => i >= top && /^##\s+rules\s*$/i.test(l)) + 1;
   const after = lines.slice(start).findIndex(l => /^##\s/.test(l));
   const section = lines.slice(start, after < 0 ? undefined : start + after).map((t, i) => ({ n: start + i, text: t }));
   const b = blocks(section).find(x => x.item && x.text.startsWith(`**${id}**`));
@@ -347,6 +409,10 @@ export function withWording(text, doc, { id, wording, decision, supersedes }) {
 /** Document `slug`'s text, or an Error saying why not; a link is never followed. */
 export function docText(p, slug) {
   if (!SLUG.test(String(slug ?? ""))) throw new Error(`${JSON.stringify(slug)} isn't a document's name (its file in knowledge/documents, without .md)`);
+  return fileText(p, slug);
+}
+/** docText for a name that is known to be one: a document's, or one OKF reserves. */
+function fileText(p, slug) {
   const dir = docsDir(p);
   let text;
   try {
@@ -404,9 +470,10 @@ function unapproved(p, b, question, words) {
   return b.ruleDigest === words ? "" : "the designer's answer was to other words, or to another rule (or to this one when it read otherwise)";
 }
 
-/** The designer's answer to question `id`, on the queue (`item`) or off it with ledger line `e`: { answer, press, unread, why }.
+/** The designer's answer to question `id`, on the queue (`item`) or off it with ledger line `e`: { answer, press, unread, unsigned, why }.
  *  `why`: what keeps it from approving, "" when it does: the newest press since `since` must be a yes to `question` and to
- *  `words` (unapproved), and the queue or the ledger must have the same. `unread`: the board's answers can't be read whole. */
+ *  `words` (unapproved), and the queue or the ledger must have the same. `unread`: the board's answers can't be read whole.
+ *  `unsigned`: all that holds, but the press has no good signature and the project's cut-over has passed (T803). */
 function approval(p, id, { item, e, since = -Infinity, question, words }, { answers, pressed }) {
   const answer = String((item ? answers?.[id] : e.answer) ?? "").trim();
   let press = null, unread = "";
@@ -414,7 +481,8 @@ function approval(p, id, { item, e, since = -Infinity, question, words }, { answ
   catch (err) { unread = `the board's answers can't be read whole (${err.message})`; }
   const why = unread || unapproved(p, press, question, words) || (item && answer !== press.text ? "the answer on the queue isn't the one last pressed on the board" : "")
     || (!item && !says(answer) ? `the ledger has its answer as "${oneLine(answer).slice(0, 120)}"` : "");
-  return { answer, press, unread, why };
+  const touch = why ? null : checkPress("knowledge-docs", { project: p.project, data: p.data, state: stateFor(p.name) }, { id, words: press.text, rule: words, ...(item ? { item } : {}) });
+  return { answer, press, unread, unsigned: touch?.ok === false, why: why || (touch?.ok === false ? touch.why : "") };
 }
 
 /** Why `live`, rule-live.json's for rule `id`'s words in `doc` going from `was` to `now`, doesn't count; "" when it does: each
@@ -441,7 +509,8 @@ function liveUnproven(p, live, { doc, id, was, now }, at) {
  *  this very question was asked, when it is a stamped press of a yes (unapproved, whose reason is `why`); words the PM
  *  gives `ringmaster answer` never are. As for the security review, a line written into the bell by hand isn't caught.
  *  `no`: a plain no. `altered`: the kept change isn't the one the question was asked with, so nothing approves it.
- *  `unread`: the board's answers can't be read whole, so a later no can't be ruled out: "asked" until they can. */
+ *  `unread`: the board's answers can't be read whole, so a later no can't be ruled out: "asked" until they can.
+ *  `unsigned`: "asked" too, in the ledger or not, until the designer confirms it with a touch (T803). */
 function stateOf(p, c, at) {
   const { queue, ledger, asked } = at;
   const over = { state: "", answer: "" };
@@ -454,8 +523,9 @@ function stateOf(p, c, at) {
   if (!c.asked || (item && item.asked !== c.asked)) return over;
   if (item && asked[c.decision].question !== questionDigest(item)) return altered("the question on the queue isn't as it was asked");
   if (item && !String(at.answers?.[c.decision] ?? "").trim()) return { state: "asked", answer: "" };
-  const { answer, press, unread, why } = approval(p, c.decision, { item, e, since: Date.parse(c.asked), question: asked[c.decision].question ?? "", words: wordsDigest(c.doc, c.id, c.was, c.wording) }, at);
+  const { answer, press, unread, unsigned, why } = approval(p, c.decision, { item, e, since: Date.parse(c.asked), question: asked[c.decision].question ?? "", words: wordsDigest(c.doc, c.id, c.was, c.wording) }, at);
   if (unread && (item || says(answer))) return { state: "asked", answer, unread: true, why: unread };
+  if (unsigned) return { state: "asked", answer: press.text, unsigned, why };
   if (!why) return { state: "decided", answer: press.text };
   return { state: item ? "asked" : "", answer, why, no: press?.designer === true && !!press.option && !says(press.option) };
 }
@@ -474,6 +544,9 @@ function standing(p) {
   // one replaced by a decided change to the same rule is over, whether or not the ledger says so yet
   return all.map(c => (all.some(x => x.state === "decided" && replaces(x, c)) ? { ...c, state: "", altered: false } : c));
 }
+/** The approved changes not written yet, one the cut-over refuses for want of a signature with them (core/board/press-open.mjs);
+ *  `words`: the digest a touch on one signs. */
+export const approvedChanges = (p) => standing(p).filter(c => c.state === "decided" || c.unsigned).map(c => ({ ...c, words: wordsDigest(c.doc, c.id, c.was, c.wording) }));
 const decidedChanges = (p) => standing(p).filter(c => c.state === "decided");
 
 /**
@@ -493,7 +566,7 @@ export function ruleChange(p, item) {
   const before = readChanges(p).find(c => c.decision === item.id);
   if (now.from.some(d => d.id === item.id) || (before && (before.doc !== r.doc || before.id !== r.id || before.wording !== wording))) throw new Error(`${item.id} was asked before with other words: give this one a new id, so an old page's answer can't approve it`);
   const open = standing(p).find(c => c.state && c.decision !== item.id && c.decision !== item.supersedes && c.doc === r.doc && c.id === r.id);
-  if (open) throw new Error(`${open.decision} already changes the rule ${r.id} (${open.state === "decided" ? "decided, not live yet" : open.unread ? open.why : "not answered yet"}): ${open.state === "decided" ? `add "supersedes": "${open.decision}" if this replaces it, or ask once it is live` : "withdraw it first, or wait for its answer"}`);
+  if (open) throw new Error(`${open.decision} already changes the rule ${r.id} (${open.state === "decided" ? "decided, not live yet" : open.unread ? open.why : open.unsigned ? "approved without a touch" : "not answered yet"}): ${open.state === "decided" ? `add "supersedes": "${open.decision}" if this replaces it, or ask once it is live` : open.unsigned ? "the designer can confirm it on the board's page /keys" : "withdraw it first, or wait for its answer"}`);
   if (![].concat(item.options ?? []).some(says)) throw new Error('only pressing an option that starts with "Merge" or "Yes" changes the rule, and the question has none: name one of them so');
   if (leaks(p, [item.id, r.id, wording, r.card, ...itemCodes(item)].join(" "))) throw new Error("the new wording (or the question's id) names a private project, and this project's documents are public: say it in other words");
   const codes = r.card ? [r.card] : itemCodes(item);
@@ -610,20 +683,21 @@ export function ruleRefusals(p, before, after) {
   return out;
 }
 
-/** The documents that differ between tree-ish `from` ("" for none) and `to` in the repo at `cwd`, whose
+/** The documents that differ between tree-ish `from` and `to` ("" for none) in the repo at `cwd`, whose
  *  documents are in its folder `dir`: { before, after }, as ruleRefusals takes them. Only a plain file is a document, as
- *  the board reads them (a link is none, whatever it points at). Throws when git can't say. */
+ *  the board reads them (a link is none, whatever it points at; nor is an index.md or a
+ *  log.md, so rules one held in `from` have to be in a document in `to`). Throws when git can't say. */
 export function docsBetween(cwd, dir, from, to) {
   const run = (...a) => execFileSync("git", ["-C", cwd, "--literal-pathspecs", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20 });
-  const base = from || run("hash-object", "-t", "tree", "/dev/null").trim();
-  const raw = run("diff-tree", "-r", "--raw", "--no-abbrev", "--no-renames", "-z", base, to, "--", dir);
+  const [a, b] = [from, to].map((at) => at || run("hash-object", "-t", "tree", "/dev/null").trim());
+  const raw = run("diff-tree", "-r", "--raw", "--no-abbrev", "--no-renames", "-z", a, b, "--", dir);
   const before = {}, after = {}, parts = raw.split("\0");
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const [modeA, modeB, a, b] = parts[i].slice(1).split(" "), rel = path.posix.relative(dir, parts[i + 1]);
     if (!rel.endsWith(".md") || rel.includes("/")) continue;
     const blob = (mode, sha) => (/^100/.test(mode) ? run("cat-file", "blob", sha) : null);
     before[rel.slice(0, -3)] = blob(modeA, a);
-    after[rel.slice(0, -3)] = blob(modeB, b);
+    after[rel.slice(0, -3)] = isReserved(rel) ? null : blob(modeB, b);
   }
   return { before, after };
 }
@@ -665,14 +739,14 @@ export function treeRules(p, from, to, cwd = p.project) {
   const [old, dir] = [was, now].map(inRepo);
   if (old && from) entries(cwd, from, old);
   if (dir) entries(cwd, to, dir);
-  const disk = docsDir({ data: was }), onDisk = (slug) => (fs.existsSync(path.join(disk, `${slug}.md`)) ? docText({ ...p, data: was }, slug) : null);
+  const disk = docsDir({ data: was }), onDisk = (slug) => (fs.existsSync(path.join(disk, `${slug}.md`)) ? ((isReserved(slug) ? fileText : docText)({ ...p, data: was }, slug)) : null);
   if (was === now) {
     if (!dir) return [];
     const { before, after } = docsBetween(cwd, dir, from, to);
     for (const slug of Object.keys(before)) if (before[slug] === null && !git(cwd, "ls-files", "--", `${dir}/${slug}.md`)) before[slug] = onDisk(slug);
     return ruleRefusals(p, before, after);
   }
-  const before = old && from ? docsBetween(cwd, old, "", from).after : {}, after = dir ? docsBetween(cwd, dir, "", to).after : {};
+  const before = old && from ? docsBetween(cwd, old, from, "").before : {}, after = dir ? docsBetween(cwd, dir, "", to).after : {};
   // the documents in force, where git doesn't keep them in this repo: the folder `from` names, never the one `to` does
   if (!Object.keys(before).length && !fs.existsSync(was)) throw new Error(`the data folder moves from ${path.relative(base, was)}, which isn't there to compare its rules with`);
   for (const f of fs.existsSync(disk) ? fs.readdirSync(disk) : []) if (f.endsWith(".md")) before[f.slice(0, -3)] ??= onDisk(f.slice(0, -3));
@@ -689,6 +763,7 @@ export const branchRules = (p, sha) => {
 /** What the PM is told when `c`'s question got an answer that doesn't approve it. */
 const notChanged = (c) => `rules: warning: ${c.id} in ${c.doc} isn't changed by ${c.decision}: ${c.why || "it has no answer from the board"}. ${c.unread
   ? "Once they can be, the next merge tries again"
+  : c.unsigned ? "The designer can confirm it with one touch on the board's page /keys; the next merge then writes it"
   : "Only pressing one of its options that starts with Merge or Yes changes the rule: ask again, with a new id, if it should change"}`;
 
 /** The warning for decide `id`, just cleared with an answer (core/answer.mjs); "" when it carried no change, approved it,

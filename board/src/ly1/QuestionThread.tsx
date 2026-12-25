@@ -16,6 +16,7 @@ import { CARD_DELTA, type CardDelta } from '../connection';
 import { DialogBody } from '../dialog';
 import { Markdown } from '../markdown';
 import { settles } from '../../../core/board/options.mjs';
+import { readHeader, splitHeader } from '../../../core/okf.mjs';
 import { AnswerOptions, parseOptions, type ActKind, type MakeKind, type OptionActs } from '../options';
 import { lastOf } from '../apply.mjs';
 import { FromRule, passageOf, type Passage } from '../passage';
@@ -145,8 +146,8 @@ export function conceptState(c: BoardConcept): { state: string; label: string } 
  */
 /** A concept's frontmatter type and its body, for reading: the type shows as a caption, the frontmatter itself never does. */
 export function conceptBody(text: string): { type: string; body: string } {
-  const f = /^---\n([\s\S]*?)\n---\n+/.exec(text);
-  return f ? { type: /^type:\s*(\S+)/m.exec(f[1])?.[1] ?? '', body: text.slice(f[0].length) } : { type: '', body: text };
+  const { header, body } = splitHeader(text);
+  return header === null ? { type: '', body: text } : { type: readHeader(header).fields.find(f => f.key === 'type')?.value ?? '', body: body.replace(/^\n+/, '') };
 }
 
 function ConceptText({ text }: { text: string }) {
