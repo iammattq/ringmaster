@@ -62,7 +62,12 @@ const run = (script: string, ...a: string[]) => {
   return { code: r.status, said: r.stdout + r.stderr };
 };
 /** A card made from the rule, queued: being sorted. */
-const sorting = () => { expect(act({ kind: "task", text: "Say it better", passage: FROM })).toBe(""); return next().at(-1); };
+const sorting = () => {
+  expect(act({ kind: "task", text: "Say it better", passage: FROM })).toBe("");
+  const made = next().at(-1);
+  write(data(`tasks/${made.id}-x.md`), `# ${made.id}: x\n`);
+  return made;
+};
 /** One whose question is up: { id, ask }. */
 const asked = () => {
   const { id } = sorting();
@@ -187,6 +192,7 @@ describe("a hold that waits for the designer", () => {
     for (const words of ["one", "two", "three"]) act({ kind: "task", text: words });
     const [a, b, c] = next().map((x: { id: string }) => x.id);
     for (const id of [a, b, c]) expect(run("next", "hold", id, "waits for your answer to D-T1").code).toBe(0);
+    write(data(`tasks/${a}-x.md`), `# ${a}: x\n`);
     expect(run("next", "take", a).code).toBe(0);
     expect(run("next", "unhold", b).code).toBe(0);
     expect(act({ kind: "nudge", id: c }, false)).toBe("");

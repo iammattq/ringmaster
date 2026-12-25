@@ -1,6 +1,6 @@
 // A look and the decide it's `for`, pinned as one slot in Your work and answered in one batch (T36, board/src/pairs.ts).
 import { describe, expect, it } from "vitest";
-import { NEEDS_WORDS, lookOnly, lookEnds, needsWords, pairAnswers, pairCanSend, pairEnded, pairIds, pairStack, pairStart, pairUp, withNotes } from "../board/src/pairs";
+import { NEEDS_WORDS, holdRev, lookOnly, lookEnds, needsWords, pairAnswers, pairCanSend, pairEnded, pairIds, pairStack, pairStart, pairUp, withNotes, withRev } from "../board/src/pairs";
 import { endsPair, pairEnd } from "../core/board/actions.mjs";
 
 const decide = (id: string) => ({ kind: "decide" as const, id, d: { id, q: "?" } });
@@ -132,5 +132,18 @@ describe("Needs work on a paired look ends the pair (T325)", () => {
     expect(pairEnded(q(), {}, [{ id: "L2", text: "Needs work: x" }])).toEqual([]);
     expect(pairEnded(q(), { D1: "Merge" }, [{ id: "L1", text: "Needs work: x" }])).toEqual([]);
     expect(pairEnded(q(), {}, [{ id: "L1", text: "Needs work: x" }, { id: "D1", text: "Merge" }])).toEqual([]);
+  });
+});
+
+describe("the revision an answer says was read (T782, T803)", () => {
+  it("is the one its item opened with, for both of a pair, and the page's now for one not open", () => {
+    const held = holdRev(null, ["L1", "D1"], { L1: "a", D1: "b" }), now = { L1: "a2", D1: "b2", D2: "c2" };
+    expect(holdRev(held, ["L1", "D1"], now)).toBe(held);
+    for (const [id, rev] of [["L1", "a"], ["D1", "b"], ["D2", "c2"]] as const) expect(withRev({ id }, held, now)).toEqual({ id, rev });
+    // a look that joins the open decide: the decide keeps its own
+    expect(holdRev(holdRev(null, ["D1"], { D1: "b" }), ["L1", "D1"], now)).toEqual({ L1: "a2", D1: "b" });
+    expect(holdRev(held, null, now)).toBeNull();
+    // opened with none: never the newer one
+    expect(withRev({ id: "P1" }, holdRev(null, ["P1"], {}), { P1: "d" })).toEqual({ id: "P1" });
   });
 });

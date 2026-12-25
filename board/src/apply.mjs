@@ -189,6 +189,12 @@ export function apply(state, a, now = new Date().toISOString()) {
       s.pm.restart = { at: now, updated: now, step: 'ending', forced: true };
       break;
     }
+    case 'pm-start': {
+      // Start the PM (T954): only with none running; the server's steps follow, here it starts opening
+      if (s.pm) return { error: s.pm.restart?.start && s.pm.state === 'down' ? 'The PM is already starting' : 'The PM is already running' };
+      s.pm = { state: 'down', since: Date.parse(now), tokens: null, cost: null, restart: { at: now, updated: now, step: 'opening', forced: true, start: true } };
+      break;
+    }
     case 'pool': {
       if (!Number.isInteger(a.size) || a.size < 1 || a.size > 10) return { error: 'the worker count is a whole number from 1 to 10' };
       s.pool = a.size;

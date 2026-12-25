@@ -1,0 +1,20 @@
+/* Settings (T957), over add-project.css, whose screen, column and rows it has. The text sizes and colours are its own. */
+.rmb .settings h1 { margin: 0; font-size: 1.5rem; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; }
+.rmb .settings > main { padding-bottom: calc(var(--spacing-lg) + env(safe-area-inset-bottom, 0px)); }
+.rmb .settings section { display: flex; flex-direction: column; gap: var(--spacing-md); }
+.rmb .settings h2 { margin: 0; font-size: 1rem; line-height: 1.5; font-weight: 600; }
+.rmb .settings .lead { margin-top: calc(var(--spacing-sm) * -1); font-size: 0.875rem; line-height: 1.5; color: var(--color-text-muted); text-wrap: pretty; }
+.rmb .settings .add-project-list li { font-size: 0.9375rem; }
+.rmb .settings .add-project-list small { font-size: 0.8125rem; line-height: 1.4; color: var(--color-text-muted); }
+.rmb .settings :is(.add-project-note, .add-project-else) { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-xs); font-size: 0.875rem; line-height: 1.45; color: var(--color-text-muted); }
+.rmb .settings .add-project-else { align-items: stretch; }
+.rmb .settings .add-project-else code { color: var(--color-text-default); }
+.rmb .settings .add-project-error { color: var(--rm-red); text-align: left; }
+.rmb .settings .add-project-list.kept li { gap: var(--spacing-xs); min-height: 3.75rem; padding-right: var(--spacing-xs); }
+.rmb .settings .ask { flex: none; display: flex; gap: var(--spacing-3xs); }
+@media (max-width: 767px) { .rmb .settings .add-project-list button { min-height: 2.75rem; } }
+/* on a phone every row is two lines tall and has no icon, which leaves a name its line beside Keep and Remove: no row moves when it asks */
+@media (max-width: 767px) {
+  .rmb .settings .add-project-list.kept li { min-height: 5.0625rem; }
+  .rmb .settings .add-project-list li > svg { display: none; }
+}

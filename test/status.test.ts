@@ -148,7 +148,7 @@ describe("every reader of a row's tree takes both forms", () => {
       try {
         // a name other than the folder's, which memberAt falls back on
         expect(memberAt(t + "/", { people: [{ who: "lev (x)", tree: row }] })).toBe("lev");
-        expect(memberBranches({ people: [{ who: "eng7", tree: row }] }, "")).toEqual([expect.objectContaining({ name: "eng7", tree: t, branch: "feature/f" })]);
+        expect(memberBranches({ people: [{ who: "eng7", tree: row }] }, "", repo)).toEqual([expect.objectContaining({ name: "eng7", tree: t, branch: "feature/f" })]);
         const s = staleRows({ size: 3, board: { people: [{ who: "eng7", tree: row }] }, live: [t + "/sub"] });
         expect(s.keep).toEqual([{ name: "eng7", why: "a Claude session is running in its worktree" }]);
       } finally { process.chdir(was); }

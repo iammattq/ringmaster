@@ -194,8 +194,10 @@ export function briefOf(id) {
 /** The Touches of a card's brief in the data folder. Only a small fix's (tier S, or a paragraph taken as anything but H,
  *  T934) may name them in a sentence alone; any other brief needs a line of its own that names a path. Then every Touches
  *  in it counts (T923: one in its Target was lost, and a card on the same file started beside it). */
-function cardTouches({ id, tier }) {
-  const text = id ? briefOf(id) : "", small = tier === "S" || (tier !== "H" && isSmallText(ownWords(text)));
+const cardTouches = ({ id, tier }) => (id ? briefTouches(briefOf(id), tier) : []);
+/** cardTouches' reading of a brief's `text`, for a card of `tier`. */
+function briefTouches(text, tier) {
+  const small = tier === "S" || (tier !== "H" && isSmallText(ownWords(text)));
   return small || parseTouches(text, { own: true }).length ? parseTouches(text, { every: true }) : [];
 }
 /** A card's Touches: its own `touches` and its brief's. */
@@ -216,14 +218,14 @@ export const branchFiles = (branch) => git("diff", "--name-only", `main...${bran
 
 /* ---------------- running cards on the same files (T765) ---------------- */
 
-const changed = (range) => git("diff", "--name-only", "--no-renames", range).split("\n").filter(Boolean);
+const changed = (range, run = git) => run("diff", "--name-only", "--no-renames", range).split("\n").filter(Boolean);
 
 /** The files a branch changes itself: against main, and against `base` too while it's stacked on one, so neither its
  *  base's files nor what a merge of main brought in count. A rename counts as both its names. */
-export function ownFiles(branch, base = liveBase(branch)) {
-  const files = changed(`main...${branch}`);
+export function ownFiles(branch, base = liveBase(branch), run = git) {
+  const files = changed(`main...${branch}`, run);
   if (!base) return files;
-  const past = new Set(changed(`${base}...${branch}`));
+  const past = new Set(changed(`${base}...${branch}`, run));
   return files.filter(f => past.has(f));
 }
 
@@ -855,26 +857,84 @@ export function teamPick(branch, tasks, taken = readJson(TAKEN, [])) {
   return { agent: agents[0] ?? "", model: models[0] ?? "", effort: efforts[0] ?? "", modelBy, agentBy, codes };
 }
 
-/** next.json's cards, for a check that can't pass on a queue it didn't read: no file is an empty queue; one that can't be
- *  read, or isn't a list, throws. */
-function queueOrThrow() {
-  const no = (why) => new Error(`${NEXT} ${why}, so whether the card is still in Queued can't be checked: nothing started. Repair it, then start the member`);
+/** The cards in `file` (next.json, taken.json), for a check that can't pass on a list it didn't read: no file is an empty
+ *  list; one that can't be read, or isn't a list, throws, saying `what` can't be checked. */
+function listOrThrow(file, what) {
+  const no = (why) => new Error(`${file} ${why}, so ${what} can't be checked: nothing started. Repair it, then start the member`);
   let list;
-  try { list = JSON.parse(fs.readFileSync(NEXT, "utf8")); }
+  try { list = JSON.parse(fs.readFileSync(file, "utf8")); }
   catch (e) { if (e.code === "ENOENT") return []; throw no(e instanceof SyntaxError ? "isn't JSON" : `can't be read (${e.code ?? e.message})`); }
   if (!Array.isArray(list)) throw no("isn't a list");
   return list;
 }
+/** `git`, for the same checks: a command that fails throws, where git() answers "". */
+function gitOrThrow(...a) {
+  try { return execFileSync("git", ["-C", PROJECT, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20 }).trim(); }
+  catch (e) { throw new Error(`git ${a[0]} failed (${String(e.stderr || e.message).trim().split("\n")[0]}), so what is running beside the card can't be checked: nothing started. Repair it, then start the member`); }
+}
+const queueOrThrow = () => listOrThrow(NEXT, "whether the card is still in Queued");
+const takenOrThrow = () => listOrThrow(TAKEN, "what is running beside the card");
 
 /** Throws when a card of a fresh start's tasks is still in Queued and not taken (T897): its member would build a card the
  *  board shows as waiting, outside the harness line's count and every overlap check. */
-export function refuseUntaken(branch, tasks, { taken = readJson(TAKEN, []), queue = queueOrThrow() } = {}) {
+export function refuseUntaken(branch, tasks, { taken = takenOrThrow(), queue = queueOrThrow() } = {}) {
   const has = (list, c) => Array.isArray(list) && list.some(t => t?.id === c && !t.closed && !t.finished);
   // every code a paragraph starts with ("T7, T8: …"), where the rest of team reads only the first, and a branch's brief's
   // title, which the rest doesn't trust: here one more code can only refuse
   const more = tasks.flatMap(t => { const r = readTask(t, branch); return r.paragraph ? leadingCodes(r.text) : briefCodes(t, r.text); });
   const ids = [...new Set([...codesOf(branch, tasks), ...more])].filter(c => has(queue, c) && !has(taken, c));
   if (ids.length) throw new Error(`${ids.join(" and ")} ${ids.length === 1 ? "is" : "are"} still in Queued, so nothing counts ${ids.length === 1 ? "it" : "them"} as started: take ${ids.length === 1 ? "it" : "each"} first (${ids.map(c => `ringmaster next take ${c} --tier <S|V|L|H>`).join("; ")}), then start the member`);
+}
+
+/** What one of `ringmaster team`'s tasks starts: { ids, touches }, its cards and the files its brief and they name. */
+function startOf(branch, task, taken) {
+  const ids = codesOf(branch, [task]);
+  return { ids, touches: [...new Set([...briefTouches(readTask(task, branch).text, takenCard(ids[0], taken)?.tier), ...ids.flatMap(c => allTouches(takenCard(c, taken) ?? { id: c }))])] };
+}
+/** The files a launch's tasks name, for its stamp (core/stamps.mjs): a later start reads them there (T962). */
+export const launchTouches = (branch, tasks, taken = readJson(TAKEN, [])) => [...new Set(tasks.flatMap(t => startOf(branch, t, taken).touches))];
+/** The Touches a running card was launched with on `branch`, by its latest stamp that has them. A launch from before T962
+ *  has none: its card's own Touches and its brief in tasks/ are read then, as they are beside a stamp too. */
+const stampedTouches = (branch, id, events) => events.filter(e => e?.kind === "launched" && e.branch === branch && e.codes?.includes(id) && Array.isArray(e.touches)).at(-1)?.touches ?? [];
+
+/** `branch` and every branch it is stacked on, through `base` when it isn't recorded as stacked yet. */
+function stackOf(branch, base = liveBase(branch)) {
+  const out = new Set([branch]);
+  for (let b = base; b && !out.has(b); b = liveBase(b)) out.add(b);
+  return out;
+}
+
+/**
+ * Throws when a fresh start's Touches overlap a running card's, as refreshHolds works overlaps out (T962: T954 and T955
+ * started beside T803 on core/board/actions.mjs, and nothing said so). A running card is one with a branch
+ * (runningBranches): one only taken counts once it starts, or two taken together would each refuse the other. What it
+ * touches is what its branch changes itself (ownFiles, so not its base's files) and its Touches, those it was launched
+ * with included (stampedTouches). Left out: the branches this one is stacked on (`base`, ringmaster team's --base, and
+ * that one's own), whose changes it holds, and those stacked on it; never another card on the same base. A brief whose
+ * cards all run on this branch already is no new overlap, nor is one whose cards all run on the branch it is compared
+ * with; each other brief of a batch is checked. Git failing refuses the start: an empty answer would read as nothing
+ * running.
+ */
+export function refuseOverlap(branch, tasks, { base = "", taken = takenOrThrow(), events = readEvents(DATA), running = runningBranches({ running: runningCards(taken), events }) } = {}) {
+  const here = running.filter(x => x.branch === branch).flatMap(x => x.ids);
+  const starts = tasks.map(t => startOf(branch, t, taken)).filter(s => s.touches.length && !(s.ids.length && s.ids.every(c => here.includes(c))));
+  if (!starts.length) return;
+  gitOrThrow("for-each-ref", "refs/heads"); // the branch lookups above read a git that fails as no such branch
+  const under = stackOf(branch, base || undefined);
+  const shared = running.filter(x => !under.has(x.branch) && !stackOf(x.branch).has(branch)).flatMap(x => {
+    const theirs = [...ownFiles(x.branch, x.base, gitOrThrow), ...x.ids.flatMap(c => [...allTouches(takenCard(c, taken)), ...stampedTouches(x.branch, c, events)])];
+    const hits = starts.filter(s => !(s.ids.length && s.ids.every(c => x.ids.includes(c))))
+      .map(s => ({ ids: s.ids, files: s.touches.map(p => firstOverlap([p], theirs)).filter(Boolean) })).filter(h => h.files.length);
+    return hits.length ? [{ ...x, ids: hits.flatMap(h => h.ids), files: [...new Set(hits.flatMap(h => h.files))], name: x.ids.join("+") }] : [];
+  });
+  if (!shared.length) return;
+  const more = (fs) => (fs.length > OVERLAP_FILES ? `, +${fs.length - OVERLAP_FILES} more` : "");
+  const who = shared.map(x => `${x.name} (${x.branch}) on ${x.files.slice(0, OVERLAP_FILES).join(", ")}${more(x.files)}`).join(" and ");
+  // a base helps only when it holds every one of them, and what this start is stacked on already
+  const on = shared.find(x => { const s = stackOf(x.branch); return shared.every(y => s.has(y.branch)) && (!base || s.has(base)); });
+  const wait = `once ${shared.map(x => x.name).join(" and ")} ${shared.length > 1 ? "land" : "lands"}`;
+  const ids = [...new Set(shared.flatMap(x => x.ids))];
+  throw new Error(`${ids.join("+") || branch}'s Touches overlap running work: ${who}. Nothing started: ${on ? `stack it with --base ${on.branch}${on.built ? "" : ` once ${on.name} is done`}, or run this again ${wait}` : `run this again ${wait}`}`);
 }
 
 /**
@@ -903,17 +963,20 @@ export function smallBriefs(branch, tasks) {
 
 //   node core/tiers.mjs tier <branch> <task…>    the tier team opens the member with ("" for none)
 //   node core/tiers.mjs pick <branch> <task…>    agent, model, effort, modelBy, agentBy, card IDs
-//   node core/tiers.mjs untaken <branch> <task…>   refuses (exit 1) when one of their cards is still in Queued
+//   node core/tiers.mjs untaken <branch> <task…> [--base <branch>]   refuses (exit 1) when one of their cards is still in
+//                                                Queued, or names a file a running card changes (T962), --base's aside
 //   node core/tiers.mjs small <branch> <task…>   an S card's brief files, one a line (paragraphs written to tasks/)
 if (isMain(import.meta.url)) {
   const [cmd, branch, ...tasks] = process.argv.slice(2);
+  const base = cmd === "untaken" && tasks.at(-2) === "--base" ? tasks.splice(-2)[1] : "";
   try {
     if (cmd === "tier" && branch && tasks.length) console.log(teamTier(branch, tasks));
     else if (cmd === "pick" && branch && tasks.length) {
-      // a decide's pick (T782) counts only while that decide still holds: re-checked at every start, fresh or resumed
-      const taken = readJson(TAKEN, []).map(t => { if (!t?.pickDecide) return t; const h = heldPick(t); if (h.why) console.error(`ringmaster team: ${h.why}`); return h.card; });
+      // a decide's pick (T782) counts only while that decide still holds, and the designer's own only as signed (T803):
+      // re-checked at every start, fresh or resumed
+      const taken = readJson(TAKEN, []).map(t => { const h = heldPick(t); if (h.why) console.error(`ringmaster team: ${h.why}`); return h.card; });
       const p = teamPick(branch, tasks, taken); console.log(`${p.agent}\n${p.model}\n${p.effort}\n${p.modelBy}\n${p.agentBy}\n${p.codes.join(", ")}`); }
-    else if (cmd === "untaken" && branch && tasks.length) refuseUntaken(branch, tasks);
+    else if (cmd === "untaken" && branch && tasks.length) { refuseUntaken(branch, tasks); refuseOverlap(branch, tasks, { base }); }
     else if (cmd === "small" && branch && tasks.length) console.log(smallBriefs(branch, tasks).join("\n"));
     else { console.error("usage: node core/tiers.mjs tier|pick|untaken|small <branch> <task…>"); process.exit(2); }
   } catch (e) { console.error(`ringmaster team: ${e.message}`); process.exit(1); }

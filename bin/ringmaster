@@ -42,8 +42,9 @@
 #                                 Codex for a card on its budget (3 runs at medium unless its brief's Codex: line says),
 #                                 the pick gate after its first run, and the usage limit (core/codex.mjs)
 #   ringmaster security-review <ID> [--fixed <n> | --reviewer claude|codex[:<model>] --decide <D-id>] | --tally
-#                                 the built-in /security-review on an H card's branch at done; --reviewer (PM only): the reviewer the designer
-#                                 named on an answered decide, in place of the default; --tally: cost and catches (core/security-review.mjs)
+#                                 the safety review of a card's branch at done, by the PM's reviewer (a Claude PM: /security-review;
+#                                 else Codex); --reviewer (PM only): the one the designer named on an answered decide, in place of
+#                                 the default; --tally: cost and catches (core/security-review.mjs)
 #   ringmaster board [--read-only] [--project <dir> [--plus-registered]]
 #                                 the web board, on localhost (machine config `port`, default 4777); --read-only writes
 #                                 nothing, --project serves that project alone, --config <file> reads its config from
@@ -54,6 +55,10 @@
 #   ringmaster previews publish <name> <folder> [--card <id>] [--note "<what it found>"]   a study page (the folder holds index.html) into the previews folder as
 #                                 <name>, replacing it; prints its address on the tailnet (T297); records the project and card (T399) and the note (T400)
 #   ringmaster previews note <name> "<what it found>"   adds or changes a study's one-line note (T400; "" removes it)
+#   ringmaster phone              the board on your phone (T956): sets up tailscale serve and remoteHost where they aren't yet, checks
+#                                 the board answers there, then shows its address and a QR code to scan (core/phone.mjs)
+#   ringmaster join-line [linux|mac]   the line to paste on another computer so it can run jobs (T986): downloads one script from one
+#                                 public commit, checks it and runs it only if it matches (core/join/)
 #   ringmaster page [--json]      which board page is served: its commit and build time, and whether it is main's head (core/page.mjs)
 #   ringmaster doctor [--plain]   which version the harness, the board, its open pages and each PM's doorbell run; on a
 #                                 terminal with no flags it opens `ringmaster setup --doctor`, --plain (or a pipe) the text
@@ -297,7 +302,7 @@ sync() {
     tmp="$(mktemp -d "$harness/releases/.new.XXXXXX")"
     git -C "$src" archive "$ref" "${parts[@]}" | tar -x -C "$tmp"
     step "the check of the new harness copy"
-    for f in bin/ringmaster core/paths.mjs core/queue-lib.mjs core/pm-guard.mjs core/tool-guard.mjs core/session-context.mjs core/pre-compact.mjs core/compact-steer.mjs core/pm-compactions.mjs core/pm-restart.mjs core/open-asks.mjs core/looks.mjs core/merge-heads.mjs \
+    for f in bin/ringmaster core/paths.mjs core/queue-lib.mjs core/pm-guard.mjs core/tool-guard.mjs core/session-context.mjs core/pre-compact.mjs core/compact-steer.mjs core/pm-compactions.mjs core/pm-restart.mjs core/pm-window.sh core/open-window core/open-asks.mjs core/looks.mjs core/merge-heads.mjs \
              core/ledger.mjs core/timeout.mjs core/detach.mjs core/swap.mjs core/proc.mjs core/answer.mjs core/reply.mjs core/review-gate.mjs core/ask.mjs core/next.mjs core/env.mjs core/machine.mjs core/watchdog.mjs core/team.sh core/report.sh \
              core/sessions.mjs core/pool.mjs core/busy.mjs core/checkin.mjs core/merge.mjs core/done.mjs core/notices.mjs core/member-notes.mjs core/member.mjs core/member-cap.mjs core/commit-hook.mjs core/pre-push.mjs core/rule-guard.mjs core/private-check.mjs core/status.mjs core/heavy.mjs core/laptop.mjs core/codex.mjs core/security-review.mjs core/stats.mjs core/metrics.mjs core/release.mjs core/version.mjs core/doorbell-check.mjs core/board/server.mjs core/board/state.mjs core/board/actions.mjs core/board/completed.mjs \
              core/board/ids.mjs core/board/ws.mjs core/board/pulse.mjs core/board/asks.mjs core/board/pm.mjs core/board/notify.mjs core/board/desktop.mjs core/board/push.mjs core/transcript.mjs \
@@ -670,6 +675,7 @@ case "$cmd" in
   codex) exec node "$core/codex.mjs" "$@" ;;
   security-review) exec node "$core/security-review.mjs" "$@" ;;
   review-ask) exec node "$core/review-gate.mjs" "$@" ;;
+  press-check) exec node "$core/press-check.mjs" "$@" ;; # the doorbell's (T803): not in the usage
   frames) exec node "$core/frames.mjs" "$@" ;;
   setup) exec node "$core/setup/main.mjs" "$@" ;;
   page) exec node "$core/page.mjs" "$@" ;;
@@ -678,6 +684,8 @@ case "$cmd" in
     [ "${1:-}" = --plain ] && shift
     exec node "$core/doctor.mjs" "$@" ;;
   previews) exec node "$core/previews.mjs" "$@" ;;
+  phone) exec node "$core/phone.mjs" "$@" ;;
+  join-line) exec node "$core/join/line.mjs" "$@" ;;
   close) [ -n "${1:-}" ] || die "usage: ringmaster close <name> [--force]"; exec node "$core/sessions.mjs" close "$@" ;;
   sessions) exec node "$core/sessions.mjs" "$@" ;;
   report) exec "$core/report.sh" "$@" ;;

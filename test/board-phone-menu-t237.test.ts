@@ -69,6 +69,8 @@ describe("the menu covers the bar (T237)", () => {
 describe("everything the bar holds is a row (T237)", () => {
   it("main: the bar's row, the divider, Projects, Product, Knowledge, Metrics, Usage, Notifications, Theme, Version", () => {
     expect([...html().matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "board", "knowledge", "metrics", "usage", "notify", "theme", "version"]);
+    // Settings (T957) is there when the board can show it, not in the sample
+    expect([...html({ onSettings: () => {} }).matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1]).slice(-3)).toEqual(["theme", "settings", "version"]);
   });
   it("Usage and Notifications hold the bar's ring and bell, on the right as Theme holds its toggle", () => {
     expect(html()).toMatch(/data-menu-row="usage"[^>]*>[\s\S]*Usage[\s\S]*data-usage-slot/);

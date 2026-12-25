@@ -1055,11 +1055,13 @@ export function projectStart(root) {
 export const BENCH_INBOX = "bench.jsonl";
 /** tool-guard.mjs's REVIEWER_INBOX (T596): the reviewer comparisons, the harness's too (a test holds the two equal). */
 export const REVIEWER_INBOX = "reviewer.jsonl";
+/** kept-asks.mjs's KEPT_INBOX (T936): the merge questions kept back that never went up, the harness's too (a test holds the two equal). */
+export const KEPT_INBOX = "kept.jsonl";
 /** The members' inbox lines in folder `dir`, each with `who` (its file's name). The harness's own file (bench.jsonl, a
  *  later bench's lines for the PM: bench-later.mjs) isn't a member's and is left out (T528). */
 export function inboxOf(dir) {
   let files = [];
-  try { files = fs.readdirSync(dir).filter(f => f.endsWith(".jsonl") && f !== BENCH_INBOX && f !== REVIEWER_INBOX); } catch {}
+  try { files = fs.readdirSync(dir).filter(f => f.endsWith(".jsonl") && f !== BENCH_INBOX && f !== REVIEWER_INBOX && f !== KEPT_INBOX); } catch {}
   return files.flatMap(f => lines(`${dir}/${f}`).map(l => ({ ...l, who: f.slice(0, -6) })));
 }
 

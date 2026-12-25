@@ -96,6 +96,7 @@ describe("tiers at take (T104 step 1)", () => {
     expect(bad.code).toBe(2);
     expect(read(data("next.json")).map((x: { id: string }) => x.id)).toEqual(["T11"]);
     // without --tier: as before, no tier
+    write(data("tasks/T11-x.md"), "# T11: x\n");
     run("next", ["take", "T11"]);
     expect("tier" in read(data("taken.json"))[1]).toBe(false);
   });

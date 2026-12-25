@@ -38,6 +38,9 @@
 // when a new file joins; what rang is kept in the snapshot's alerts.overlaps. A card stacked on the other is quiet.
 // A card taken NOBODY_MIN (30) minutes ago that the board's state marks `nobody` (T784, board/progress.mjs: no member, no
 // branch ahead of main, no now line) rings once per take (`nobodyLines`); what rang is kept in the snapshot's alerts.nobody.
+// A card In review (board/ideas.mjs `inReview`) REVIEW_STALE_MIN (180) minutes after its member's done with nothing on it
+// (T995, `reviewLines`) rings once, until it leaves Review or something opens on it: a look, a decide, a run, a merge
+// question kept back, a pull request, a landing entry, one of the PM's reviewers, another member. A running safety review leaves no record, so it isn't checked.
 // A member idle IDLE_FINISHED_MIN minutes after its card landed or closed (T561, `idleWatch`), slot registry or not, gets
 // one run item asking the designer to close it (never twice per member and card; it never closes one itself).
 // `node core/checkin.mjs idle [--dry]` lists who it flags now.
@@ -48,22 +51,26 @@
 // command at the tested commit; a fail posts none, naming the run's link and its failed step; a run never found or
 // still going past MAC_STALL_MIN is lost. Each settles at once, the first check-in too: its line rings, the record goes,
 // releases.json's `mac` says how it ended and the release-prep/<v> branch is deleted from the dev repo (T511 r1).
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { codexReplyChoices } from "./member-bell.mjs";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { ANSWERS, BOARD, CONFIG, DATA, INBOX, NEXT, PROJECT, projectPaths, QUEUE, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
 import { branchCodes } from "./board/origins.mjs";
-import { NOBODY_MIN, cardCode, leadingCodes, progressFor } from "./board/progress.mjs";
-import { addRun, isMain, pastBand, readJson, writeJson } from "./queue-lib.mjs";
+import { cardCode, leadingCodes, progressFor } from "./board/progress.mjs";
+import { ideasOf } from "./board/ideas.mjs";
+import { addRun, isMain, pastBand, readJson, stateFile, writeJson } from "./queue-lib.mjs";
 import { READY_RUNG, blockerDone, briefOf, finishedCodes, firstOverlap, harnessRoom, holdKey, isCapacityHold, onHarnessLine, outsideReason, overlapAlarms, ownFiles, parseTouches, pmHold, runningBranches, runningCards } from "./tiers.mjs";
 import { flowWatch } from "./flow-watch.mjs";
 import { dirtyCount } from "./pool.mjs";
+import { isTree, treeGit } from "./tree-git.mjs";
 import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks, publicResult } from "./publish.mjs";
 import { heldVersion, releaseItem } from "./board/release-item.mjs";
 import { releasesFor } from "./release.mjs";
 import { readPrs, sentBackBranches, GH_CALL_MS, pollChecks, retryUnrun } from "./pr.mjs";
 import { codesOf, kickLanding, readHeld, reviveLanding, ringStuck } from "./suite.mjs";
+import { keptAsks } from "./kept-asks.mjs";
 import { openAsks } from "./asker.mjs";
 import { dueWatches, readEvents } from "./metrics-events.mjs";
 import { longParks, parkedSilence, readBoardFile, writeBoardFile } from "./status.mjs";
@@ -73,7 +80,7 @@ const STALE_MIN = 15;
 const cut = (t, n = 160) => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 const short = w => String(w).split(" ")[0];
 function git(tree, ...a) {
-  try { return execFileSync("git", ["-C", tree, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
+  try { return treeGit(tree, a).trim(); } catch { return ""; }
 }
 function lines(file) {
   try { return fs.readFileSync(file, "utf8").split("\n").filter(Boolean); } catch { return []; }
@@ -203,7 +210,7 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
     const who = short(p.who);
     people[who] = p.now || "";
     const tree = treeAt(p.tree);
-    if (tree && fs.existsSync(tree)) heads[who] = { tree, branch: git(tree, "branch", "--show-current"), head: git(tree, "rev-parse", "HEAD") };
+    if (tree && isTree(tree)) heads[who] = { tree, branch: git(tree, "branch", "--show-current"), head: git(tree, "rev-parse", "HEAD") };
   }
   let files = [];
   try { files = fs.readdirSync(INBOX).filter(f => f.endsWith(".jsonl")); } catch {}
@@ -280,17 +287,21 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   const shared = overlapAlarms(runningBranches({ running, members, events, inbox: boxes }), previous.overlaps);
   if (Object.keys(shared.seen).length) seen.overlaps = shared.seen;
   // a taken card nobody is on (T784), as the board's state marks it: once per take
-  const waited = running.filter(t => now - Date.parse(t.at) >= NOBODY_MIN * 60000);
-  let nobody = { seen: previous.nobody ?? {}, lines: [] };
+  let nobody = { seen: previous.nobody ?? {}, lines: [] }, review = { seen: previous.review ?? {}, lines: [] };
   try {
-    const stages = !waited.length ? {} : progressFor(projectPaths(PROJECT), {
-      now, held: readHeld(), landing: readJson(`${STATE}/landing.json`, null), work: board, queue, answers, next: queued, taken: waited,
+    const progress = !running.length ? {} : progressFor(projectPaths(PROJECT), {
+      now, held: readHeld(), landing: readJson(`${STATE}/landing.json`, null), work: board, queue, answers, next: queued, taken: running,
       registry: readJson(`${STATE}/sessions.json`, {})?.members ?? [], git: {},
-    }).stages;
-    nobody = nobodyLines({ running, stages, now }, previous.nobody);
-  } catch (e) { console.error(`checkin: the taken cards nobody is on weren't checked (${e.message})`); }
+    });
+    nobody = nobodyLines({ running, stages: progress.stages, now }, previous.nobody);
+    // a card In review with nothing on it (T995): once, until it leaves Review or something opens on it
+    const done = (Array.isArray(board.done) ? board.done : []).map(t => ({ text: String(t?.text ?? t ?? "") }));
+    const { inReview } = ideasOf({ next: queued, taken: running, queue, answers, progress, completed: { lines: done, releases: [] } }, now);
+    review = reviewLines({ inReview, running, facts: progress.facts, busy: onCard({ queue, parked, queued, agents: w.agents, now }), now }, previous.review);
+  } catch (e) { console.error(`checkin: the taken cards nobody is on and the cards In review weren't checked (${e.message})`); }
   if (Object.keys(nobody.seen).length) seen.nobody = nobody.seen;
-  alerts.push(...alarms, ...flow.lines, ...shared.lines, ...nobody.lines);
+  if (Object.keys(review.seen).length) seen.review = review.seen;
+  alerts.push(...alarms, ...flow.lines, ...shared.lines, ...nobody.lines, ...review.lines);
   return { alerts: seen, ...(waits ? { waits } : {}), at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, levels, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, holdKeys, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
 }
 
@@ -307,6 +318,41 @@ export function nobodyLines({ running = [], stages = {}, now = Date.now() }, pre
     if (!previous[key]) lines.push(`alarm: ${code} was taken ${Math.floor((now - Date.parse(t.at)) / 60000)} min ago and nobody is on it: start it, hold it, or unqueue it (it's off the queue: ringmaster next close ${id} "<why>", then next add to hold it)`);
   }
   return { seen, lines };
+}
+
+/** How long a card may sit In review with nothing on it before it rings (T995). */
+export const REVIEW_STALE_MIN = 180;
+/** A PM's reviewer older than this ended without a word (tool-guard.mjs RUN_LIMIT_MS), or watch.json is an old one. */
+const REVIEWER_MIN = 60;
+
+/** The cards In review with nothing on them (T995): `inReview` is the board's (ideasOf), `facts` its progression's, `busy(card)`
+ *  whether something is open on it. A line per card REVIEW_STALE_MIN past its member's done; a rung one stays in `seen`
+ *  until it leaves Review or something opens on it, so it can ring again after that. */
+export function reviewLines({ inReview = [], running = [], facts = {}, busy = () => false, now = Date.now() }, previous = {}) {
+  const seen = {}, lines = [];
+  for (const card of inReview) {
+    // `next close` takes the id the card was taken as (nobodyLines); one that isn't taken has nothing to close
+    const t = running.find(x => cardCode(x) === card.id);
+    // no doneAt: another member has the card since that done (progress.mjs factsOf), so it isn't left
+    const min = (now - Date.parse(facts[card.id]?.doneAt)) / 60000;
+    if (!t || !Number.isFinite(min) || busy(card)) continue;
+    if (!previous[card.id] && !(min > REVIEW_STALE_MIN)) continue;
+    seen[card.id] = previous[card.id] ?? new Date(now).toISOString();
+    if (!previous[card.id]) lines.push(`alarm: ${card.id} in Review ${Math.floor(min / 60)}h with nothing open on it: close it (ringmaster next close ${/\s/.test(t.id) ? JSON.stringify(t.id) : t.id} "<why>"), or post what it waits for`);
+  }
+  return { seen, lines };
+}
+
+/** Whether something is open on a card In review (T995): a look, decide or run naming it, until it leaves the queue (one
+ *  answered waits on the PM, whom the Stop guard tells); a merge question kept back (kept-asks.mjs); an open pull request, at an older head too; a landing entry, a sent-back one too (it has
+ *  its own ring); one of the PM's reviewers running for it (watch.json `agents`); its member parked; or queued again. */
+function onCard({ queue, parked, queued, agents, now }) {
+  const open = [...["decide", "look", "run"].flatMap(k => Array.isArray(queue[k]) ? queue[k] : []).filter(it => it?.id), ...keptAsks().map(e => ({ ...e.item, id: e.id, branch: e.branch }))];
+  const landing = new Set(readHeld().flatMap(codesOf));
+  const pulls = new Set(Object.entries(readPrs()).filter(([, pr]) => pr?.state === "open").flatMap(([branch, pr]) => [...branchCodes(branch), ...(Array.isArray(pr.codes) ? pr.codes : [])]));
+  const reviewers = (Array.isArray(agents) ? agents : []).filter(a => now - Date.parse(a?.at) < REVIEWER_MIN * 60000);
+  return ({ id, who }) => landing.has(id) || pulls.has(id) || (who && parked.includes(short(who))) || queued.some(t => cardCode(t) === id)
+    || open.some(it => names(it, id)) || reviewers.some(a => names({ title: a.description }, id));
 }
 
 /** The open PRs' checks (pollChecks), and the landing queue's runner (T517) started when cards wait and none is
@@ -879,4 +925,15 @@ if (isMain(import.meta.url) && process.argv[2] === "idle") {
   try { await (await import("./flaky.mjs")).run(PROJECT, { state: process.env.HEAVY_STATE || STATE }); } catch (e) { console.error(e.message); }
   // T865: the Knowledge documents against the ledger, at most once a day; never fails the check-in
   try { (await import("./knowledge-check.mjs")).run(PROJECT); } catch (e) { console.error(`knowledge check: ${e.message}`); }
+  // T936: the merge questions kept back, whose base may have been withdrawn or landed with no answer or merge after it.
+  // On its own: it may ask for 20 seconds, and a check-in is cut off after 15 (core/pm-interactive.mjs), its lines lost;
+  // what it says goes to STATE/kept-asks.log
+  try {
+    if ((await import("./kept-asks.mjs")).keptAsks().length) {
+      const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = fs.constants, log = fs.openSync(stateFile(STATE, "kept-asks.log"), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW);
+      spawn(process.execPath, [fileURLToPath(new URL("./kept-asks.mjs", import.meta.url))], { detached: true, stdio: ["ignore", "ignore", log], env: { ...process.env, RINGMASTER_PROJECT: PROJECT, RINGMASTER_STATE: STATE }, cwd: PROJECT })
+        .on("error", e => console.error(`kept questions: ${e.message}`)).unref();
+      fs.closeSync(log);
+    }
+  } catch (e) { console.error(`kept questions: ${e.message}`); }
 }

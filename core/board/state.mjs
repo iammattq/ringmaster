@@ -27,7 +27,7 @@ import { pmVitals } from "./pm.mjs";
 import { detectHarnesses, featureDefault, pmConfigOf, workerHarnessOf } from "../pm-config.mjs";
 import { pmLogFile, readPmLog } from "../pm-log.mjs";
 import { questionsFor, settleIdeas } from "./questions.mjs";
-import { bell, cardRevs, isViewed, pruneViewed, readViewed, viewedFile } from "./actions.mjs";
+import { bell, shownRevs, isViewed, pruneViewed, readViewed, viewedFile } from "./actions.mjs";
 import { poolNames, poolSize, poolSource } from "../pool.mjs";
 import { askedFor, readAsked, releasesFor, releaseWarning } from "../release.mjs";
 import { landingLine, landingProgress } from "../landing-line.mjs";
@@ -56,8 +56,9 @@ export function teamOf(work, p) {
   return { ...work, people: [...people, ...pool.filter(n => !have.has(n)).map(who => ({ who }))] };
 }
 
-/** The machine file, read fresh each time (it's small): a project registered while the board runs shows without a restart. */
-const machine = () => readJson(MACHINE_FILE, {});
+/** The machine file, read fresh each time (it's small): a project registered while the board runs shows without a restart.
+ *  One that holds no settings (T975: `null`, a list) counts as none, as one that can't be read does. */
+export const machine = () => { const m = readJson(MACHINE_FILE, {}); return m && typeof m === "object" && !Array.isArray(m) ? m : {}; };
 
 /** The release the running harness includes (T108): the newest v* tag behind sync.json's commit in the machine's source
  *  checkout ("v0.3.0"), or null (no tag behind it, no commit, no checkout). Cached per source and commit, as the board
@@ -94,9 +95,10 @@ export function studiesOf(p, looks = { decide: [], look: [], run: [], ...readJso
   return { studies, studiesArchived: archived, studiesDecided: decided };
 }
 
-/** The registered projects that have a config, as { name, root }. */
+/** The registered projects that have a config, as { name, root }: none while the machine's list of them isn't one (T975). */
 export function projects() {
-  return (machine().projects ?? []).filter(p => fs.existsSync(`${p}/.ringmaster/config.json`)).map(root => ({ name: projectPaths(root).name, root })).filter(wellNamed);
+  const listed = machine().projects;
+  return (Array.isArray(listed) ? listed : []).filter(p => fs.existsSync(`${p}/.ringmaster/config.json`)).map(root => ({ name: projectPaths(root).name, root })).filter(wellNamed);
 }
 
 const stacks = new Map();
@@ -339,7 +341,7 @@ export function readState(root, { readOnly = false, later } = {}) {
   const { ids, todo, next } = numberAll(p, { write: !readOnly });
   const queue = { decide: [], look: [], run: [], ...readJson(p.queue, {}) };
   // a look that fails the gate (core/looks.mjs gateFor, the PM guard's rule too) isn't shown: the board says why instead
-  const bad = gateFor(p, queue);
+  const bad = gateFor(p, queue), asked = { ...queue };
   if (Object.keys(bad).length) { queue.hidden = bad; queue.look = queue.look.filter(l => !(l.id in bad)); }
   // each merge card's PR (T321)
   Object.assign(queue, withPrs(queue, stateFor(p.name)));
@@ -432,8 +434,9 @@ export function readState(root, { readOnly = false, later } = {}) {
     evals: readEvals(p.data),
     origins: originsFor(p, { queue, next, taken, work }),
     categories: categoriesOf(p, next, taken),
-    // each decide's card as this state shows it (T782 round 6): the page sends it back with the answer
-    cardRevs: cardRevs(queue.decide, { next, taken, todo }),
+    // each question as this state shows it (T782 round 6, T803): the page sends it back with the answer. From the queue
+    // with its hidden looks: the server reads them too, and a decide's commit can be its look's
+    cardRevs: shownRevs(asked, { next, taken, todo }),
     at: new Date().toISOString(),
   });
 }

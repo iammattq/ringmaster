@@ -10,7 +10,7 @@
 import type { RefObject } from 'react';
 import type { PmVitals } from '../../../core/types';
 import { PM_PANEL_ID, pmWorking } from '../ly1/PmPanel';
-import { PM_STATE } from '../vitals';
+import { pmWord } from '../vitals';
 import { useMap } from './Arrange';
 import { layout } from './layout';
 import { elapsed } from './model';
@@ -20,13 +20,13 @@ export interface FlowPm { vitals: PmVitals | null; open: boolean; onToggle: () =
 
 const TONE = { working: 'good', waiting: 'late', down: 'idle', idle: 'idle' } as const;
 /** PmVitals' word for the state ("working", "waiting on you"), capitalised as a station's caption is */
-const word = (pm: PmVitals) => PM_STATE[pm.state].word.replace(/^./, c => c.toUpperCase());
+const word = (pm: PmVitals, now: number) => pmWord(pm, now).replace(/^./, c => c.toUpperCase());
 
 /** The stop's caption: the PM's state and how long it has been in it ("Working · 4m"), as a station's "In progress · 2h". */
 export function pmCaption(pm: PmVitals | null, now = Date.now()) {
   if (!pm) return 'Not running';
   const time = elapsed((now - pm.since) / 60000);
-  return time ? word(pm) + ' · ' + time : word(pm);
+  return time ? word(pm, now) + ' · ' + time : word(pm, now);
 }
 
 export function PmStop({ pm, phone, radius }: { pm: FlowPm; phone: boolean; radius: number }) {

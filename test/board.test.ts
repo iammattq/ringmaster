@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { imageKind } from "../core/board/actions.mjs";
+import { newCode, redeem } from "../core/board/devices.mjs";
 import { augmentedPath } from "../core/pm-config.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -18,6 +19,8 @@ let logged = "";
 const put = (f: string, v: unknown) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === "string" ? v : JSON.stringify(v, null, 2)); };
 const read = (f: string) => JSON.parse(fs.readFileSync(f, "utf8"));
 const data = (rel: string) => path.join(repo, ".ringmaster", rel);
+/** The cookie of a phone approved on this board (T957). */
+const phone = () => `__Host-ringmaster=${redeem(dir + "/state/.devices", newCode(dir + "/state/.devices"), { name: "iPhone" })!.token}`;
 const bells = () => { try { return fs.readFileSync(data("bell.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
 
 function env(extra: Record<string, string> = {}) {
@@ -1402,12 +1405,12 @@ describe("the PM's vitals for the header (T31)", () => {
       expect((await act({ kind: "pm-restart-force" })).json.error).toBe("A restart is already running");
       await until(() => !alive());
       // the window (core/open-window, T271): systemd-run --user outside the board, in the project, with the board's
-      // augmented PATH (not pm.json's untrusted path), the terminal running ringmaster pm
+      // augmented PATH (not pm.json's untrusted path), the terminal running ringmaster pm, recorded by pm-window.sh (T967)
       await until(() => fs.existsSync(dir + "/systemd-run.args"));
       const args = fs.readFileSync(dir + "/systemd-run.args", "utf8").trim().split("\n");
       expect(args.slice(0, 4)).toEqual(["--user", "--quiet", "--collect", "--unit"]);
       expect(args[4]).toMatch(/^proj-pm-\d+$/);
-      expect(args.slice(5)).toEqual([`--working-directory=${repo}`, `--setenv=PATH=${augmentedPath()}`, "ghostty", `--working-directory=${repo}`, "-e", dir + "/h/current/bin/ringmaster", "pm"]);
+      expect(args.slice(5)).toEqual([`--working-directory=${repo}`, `--setenv=PATH=${augmentedPath()}`, "ghostty", `--working-directory=${repo}`, "-e", ROOT + "/core/pm-window.sh", dir + "/state/proj", r.json.state.pm.restart.at, dir + "/h/current/bin/ringmaster", "pm"]);
       // no PM session until the fresh one is live: the vitals say down, with the step
       await until(async () => (await state())?.restart?.step === "opening");
       expect(await state()).toMatchObject({ state: "down", tokens: null, cost: null, restart: { step: "opening", forced: true } });
@@ -1751,9 +1754,9 @@ describe("read-only (the switch-over's step 2)", () => {
 describe("the phone over Tailscale (RM3): the tailnet name only when configured", () => {
   const TS = "laptop.example-tail.ts.net";
   const restart = async (machine: object) => { child?.kill(); put(dir + "/machine.json", { designer: "Sam", projects: [repo], ...machine }); await serve(); };
-  const sock = (host: string, origin: string) => new Promise<string>(r => {
+  const sock = (host: string, origin: string, cookie: string) => new Promise<string>(r => {
     const k = Buffer.from("0123456789abcdef").toString("base64");
-    const q = http.request({ host: "127.0.0.1", port, path: "/api/live", headers: { host, origin, connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": k } });
+    const q = http.request({ host: "127.0.0.1", port, path: "/api/live", headers: { host, origin, cookie, connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": k } });
     q.on("upgrade", (_res, s) => { s.destroy(); r("open"); });
     q.on("response", () => r("refused"));
     q.on("error", () => r("refused"));
@@ -1766,19 +1769,20 @@ describe("the phone over Tailscale (RM3): the tailnet name only when configured"
 
   it("accepts it as Host (with or without :443) and as an https Origin, for reads, actions and the socket; never another name", async () => {
     await restart({ remoteHost: TS });
-    expect((await req("GET", "/api/state", { headers: { host: TS } })).status).toBe(200);
-    expect((await req("GET", "/api/state", { headers: { host: TS.toUpperCase() + ":443" } })).status).toBe(200);
-    expect((await req("GET", "/", { headers: { host: TS } })).status).toBe(200);
-    expect((await req("POST", "/api/action", { body: { kind: "todo", text: "from the phone" }, headers: { host: TS, origin: `https://${TS}` } })).status).toBe(200);
+    const cookie = phone();
+    expect((await req("GET", "/api/state", { headers: { host: TS, cookie } })).status).toBe(200);
+    expect((await req("GET", "/api/state", { headers: { host: TS.toUpperCase() + ":443", cookie } })).status).toBe(200);
+    expect((await req("GET", "/", { headers: { host: TS, cookie } })).status).toBe(200);
+    expect((await req("POST", "/api/action", { body: { kind: "todo", text: "from the phone" }, headers: { host: TS, origin: `https://${TS}`, cookie } })).status).toBe(200);
     expect(read(data("todo.json")).map((t: any) => t.text)).toContain("from the phone");
-    expect(await sock(TS, `https://${TS}`)).toBe("open");
+    expect(await sock(TS, `https://${TS}`, cookie)).toBe("open");
     // another name, a look-alike, plain http from it, or another site: refused
-    expect((await req("GET", "/api/state", { headers: { host: "other.example-tail.ts.net" } })).status).toBe(421);
-    expect((await req("GET", "/api/state", { headers: { host: TS + ".evil.example" } })).status).toBe(421);
-    expect((await req("GET", "/api/state", { headers: { host: TS + ":8080" } })).status).toBe(421);
-    expect((await req("POST", "/api/action", { body: { kind: "todo", text: "x" }, headers: { host: TS, origin: `http://${TS}` } })).status).toBe(403);
-    expect((await req("POST", "/api/action", { body: { kind: "todo", text: "x" }, headers: { host: TS, origin: "https://evil.example" } })).status).toBe(403);
-    expect(await sock(TS, "https://evil.example")).toBe("refused");
+    expect((await req("GET", "/api/state", { headers: { host: "other.example-tail.ts.net", cookie } })).status).toBe(421);
+    expect((await req("GET", "/api/state", { headers: { host: TS + ".evil.example", cookie } })).status).toBe(421);
+    expect((await req("GET", "/api/state", { headers: { host: TS + ":8080", cookie } })).status).toBe(421);
+    expect((await req("POST", "/api/action", { body: { kind: "todo", text: "x" }, headers: { host: TS, origin: `http://${TS}`, cookie } })).status).toBe(403);
+    expect((await req("POST", "/api/action", { body: { kind: "todo", text: "x" }, headers: { host: TS, origin: "https://evil.example", cookie } })).status).toBe(403);
+    expect(await sock(TS, "https://evil.example", cookie)).toBe("refused");
     // localhost still works as before
     expect((await req("GET", "/api/state")).status).toBe(200);
   });
@@ -2322,12 +2326,12 @@ describe("client errors (T62)", () => {
     expect(events()).toHaveLength(1);
   });
 
-  it("takes the phone's, through tailscale serve", async () => {
+  it("takes an approved phone's, through tailscale serve", async () => {
     const TS = "laptop.tail1234.ts.net";
     child?.kill(); child = null;
     put(dir + "/machine.json", { designer: "Sam", projects: [repo], remoteHost: TS });
     await serve();
-    expect((await post(report, { host: TS, origin: `https://${TS}` })).status).toBe(200);
+    expect((await post(report, { host: TS, origin: `https://${TS}`, cookie: phone() })).status).toBe(200);
   });
 
   it("refuses another site, a form's body, a report too big and one that isn't a report", async () => {

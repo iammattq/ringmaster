@@ -10,9 +10,13 @@
 // the published tree (tracked in a repo that has `publicRepo`), naming the fix.
 //
 // The draft (questions.mjs addSummary, the Brainstorm's own session writes it) has this shape, and Save checks it
-// (`conceptProblems`): frontmatter with `type` only (mechanic, study or tool), `# Title`, then `## What it is`, `## Why`,
+// (`conceptProblems`): a header with a `type` (mechanic, study or tool), `# Title`, then `## What it is`, `## Why`,
 // `## Still open`, `## Changes` with one line `<date> · <Q id> · created from the Brainstorm`. The first concept,
-// private/knowledge/ideas.md, is the model.
+// private/knowledge/ideas.md, is the model. Saving adds the header's `title`, from the `# Title`; any other key is kept.
+//
+// The folder is an OKF bundle (T939, core/okf.mjs): `index.md` and `log.md` are its contents and its history, never a
+// concept, so neither is a slug. `ringmaster init` and the first private save write its top index.md (`rootFile`); a
+// public save can't, as its branch may change the concept's file alone.
 //
 // Save (the board's `concept-save`) keeps the edited text in <data>/concepts.json under the draft's id ({ slug, text,
 // question, at }) and rings the PM; `concept save` takes the newest unsaved entry for that slug and writes it:
@@ -47,16 +51,17 @@ import path from "node:path";
 import os from "node:os";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { isReserved, readHeader, rootIndex, splitHeader, withFields } from "./okf.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { MACHINE_FILE, projectPaths } from "./paths.mjs";
 
 export const TYPES = ["mechanic", "study", "tool"];
 export const SECTIONS = ["What it is", "Why", "Still open", "Changes"];
-/** A slug: a file name with no path in it. */
-export const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** A slug: a file name with no path in it, and not one OKF reserves (index, log). */
+export const SLUG = /^(?!(?:index|log)$)[a-z0-9][a-z0-9-]{0,63}$/;
 /** A concept's file in a project's repo (public), and its branch. */
-export const CONCEPT_FILE = /^knowledge\/[a-z0-9][a-z0-9-]{0,63}\.md$/;
-export const CONCEPT_BRANCH = /^knowledge\/([a-z0-9][a-z0-9-]{0,63})$/;
+export const CONCEPT_FILE = /^knowledge\/(?!(?:index|log)\.md$)[a-z0-9][a-z0-9-]{0,63}\.md$/;
+export const CONCEPT_BRANCH = /^knowledge\/((?!(?:index|log)$)[a-z0-9][a-z0-9-]{0,63})$/;
 /** A release's notes (T536): the slug the board serves ("releases/v0.38.0", "releases/index"), the file in a public
  *  project's repo, and the branch a public project's notes merge from (D-T536pub). */
 export const NOTES_SLUG = /^releases\/(index|v\d+\.\d+\.\d+)$/;
@@ -74,6 +79,17 @@ export const readSaves = (p) => { const s = readJson(savesFile(p), {}); return s
 const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 const tryGit = (cwd, ...args) => { try { return git(cwd, ...args); } catch { return null; } };
 const real = (d) => { try { return fs.realpathSync(d); } catch { return path.resolve(d); } };
+/** The bare Git repo a git run in `data` would find, or "" (T975): one with no .git, whose HEAD and settings lie among the
+ *  folder's own files, so a cloned project can carry one. Git runs commands those settings name. Looked for
+ *  here, since git has a setting against them only from 2.38 on. */
+export function bareRepo(data) {
+  for (let at = real(data); ; at = path.dirname(at)) {
+    const has = (f) => fs.lstatSync(path.join(at, f), { throwIfNoEntry: false });
+    if (has(".git")?.isFile() || has(".git/HEAD")) return "";
+    if (has("HEAD") && (has("objects") || has("commondir"))) return at;
+    if (at === path.dirname(at)) return "";
+  }
+}
 
 /**
  * D-T508save: the one concept file a diff changes, or "" when it changes anything else. `raw` is `git diff --raw
@@ -164,19 +180,57 @@ export function knowledgeOf(p) {
   return { mode, dir: path.join(p.data, "knowledge"), error: "" };
 }
 
-/** The frontmatter block and the body after it: { fields: [[key, value]], body } (none: fields empty, body the text). */
+/** The OKF bundles of project `p`: [{ dir, parts }], `parts` what each holds ("concepts", "releases", "documents"). The
+ *  documents are always in the data folder; a public project's concepts and release notes are a bundle of their own. */
+export function bundlesOf(p) {
+  const own = path.join(p.data, "knowledge"), { dir } = knowledgeOf(p);
+  return !dir || dir === own ? [{ dir: own, parts: ["concepts", "releases", "documents"] }] : [{ dir, parts: ["concepts", "releases"] }, { dir: own, parts: ["documents"] }];
+}
+/** Whether git has an index.md for folder `dir` (which may be gone from disk) in the checkout's commit or on main, where a
+ *  private save commits (commitPrivate); with `staged`, in git's index too. */
+function indexInGit(dir, staged) {
+  let at = dir;
+  while (!fs.existsSync(at) && at !== path.dirname(at)) at = path.dirname(at);
+  const rel = path.join(path.relative(at, dir), "index.md");
+  return ["HEAD", "refs/heads/main", "refs/remotes/origin/main"].some(ref => tryGit(at, "cat-file", "-e", `${ref}:./${rel}`) !== null)
+    || (staged && !!tryGit(at, "ls-files", "--", rel));
+}
+/** The top index.md that bundle `b` is missing, { file, text }; null when something is there already, git has one that is
+ *  only gone from disk (a new one would replace its words), or the folder is a link (nothing is written through one). */
+export function rootFile(b) {
+  const file = path.join(b.dir, "index.md");
+  if (linkedDir(b.dir)) return null;
+  try { fs.lstatSync(file); return null; } catch (e) { return e.code === "ENOENT" && !indexInGit(b.dir, true) ? { file, text: rootIndex(b.parts) } : null; }
+}
+/** Whether git's index has no index.md for folder `dir`, or has the very file that is on disk there: committing the file
+ *  takes nothing staged away (T951). No when git can't say. */
+function stagedAsIs(dir) {
+  const staged = tryGit(dir, "ls-files", "-s", "--", "index.md");
+  return staged === "" || (!!staged && staged === `100644 ${tryGit(dir, "hash-object", "--no-filters", "index.md")} 0\tindex.md`);
+}
+/** rootFile for the private folder a save writes in, written: its path, for the save's commit, or [] for none. One that an
+ *  earlier save wrote and couldn't commit goes with this one's, unless another one is staged. */
+function addRoot(p, dir) {
+  const b = bundlesOf(p).find(x => x.dir === dir), file = path.join(dir, "index.md"), root = rootFile(b);
+  if (root) fs.writeFileSync(root.file, root.text, { flag: "wx" });
+  else if (linkedDir(dir) || !fs.existsSync(file) || notPlain(file) || fs.readFileSync(file, "utf8") !== rootIndex(b.parts) || indexInGit(dir, false) || !stagedAsIs(dir)) return [];
+  return [file];
+}
+
+/** The header's fields and the body after it: { fields: [[key, value]], body } (none: fields empty, body the text); a
+ *  value that isn't text (a list, nothing) is "". */
 export function frontmatter(text) {
-  const m = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(String(text ?? ""));
-  if (!m) return { fields: [], body: String(text ?? "") };
-  const fields = m[1].split("\n").map(l => /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(l)).filter(Boolean).map(x => [x[1], x[2].trim()]);
-  return { fields, body: String(text).slice(m[0].length) };
+  const { header, body } = splitHeader(text);
+  return { fields: readHeader(header).fields.map(f => [f.key, f.value ?? ""]), body };
 }
 /** The concept's title: its first `# ` line. */
 export const titleOf = (text) => /^#[ \t]+(.+?)\s*$/m.exec(frontmatter(text).body)?.[1] ?? "";
-/** A slug from a title: lower case, words joined by hyphens, at most 6 words and 64 characters. */
+/** A slug from a title: lower case, words joined by hyphens, at most 6 words and 64 characters; "the-index" for a name
+ *  OKF reserves. */
 export function slugOf(title) {
   const words = String(title ?? "").toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
-  return words.slice(0, 6).join("-").slice(0, 64).replace(/-+$/, "");
+  const slug = words.slice(0, 6).join("-").slice(0, 64).replace(/-+$/, "");
+  return isReserved(slug) ? `the-${slug}` : slug;
 }
 
 /** The `## <name>` sections of a body, in order: [{ name, lines }]. */
@@ -206,16 +260,16 @@ export function draftOf(reply, fallback = "mechanic") {
   return `---\ntype: ${TYPES.includes(type) ? type : fallback}\n---\n\n${body.trim()}\n`;
 }
 
-/** What's wrong with a concept's shape, as plain lines (none: it's fine). */
+/** What's wrong with a concept's shape, as plain lines (none: it's fine). Its header may have any other key (OKF), but
+ *  has to be readable. The three types are ours, for what we save: OKF takes any. */
 export function conceptProblems(text) {
   const t = String(text ?? ""), out = [];
   if (t.length > CONCEPT_MAX) out.push(`it is ${t.length.toLocaleString("en-CA")} characters; the most is ${CONCEPT_MAX.toLocaleString("en-CA")}`);
   const { fields, body } = frontmatter(t);
+  out.push(...readHeader(splitHeader(t).header).problems.map(w => `its frontmatter can't be read: ${w}`));
   const type = fields.find(([k]) => k === "type")?.[1];
   if (!type) out.push(`its frontmatter needs a type (${TYPES.join(", ")})`);
   else if (!TYPES.includes(type)) out.push(`type ${type} isn't one of ${TYPES.join(", ")}`);
-  const extra = fields.map(([k]) => k).filter(k => k !== "type");
-  if (extra.length) out.push(`its frontmatter has only type for now (not ${extra.join(", ")})`);
   if (!titleOf(t)) out.push("it needs a # Title");
   const have = sections(body).map(s => s.name.toLowerCase());
   const missing = SECTIONS.filter(s => !have.includes(s.toLowerCase()));
@@ -243,12 +297,19 @@ export function withChanges(old, text) {
   const was = changesOf(old), norm = (l) => l.replace(/\s+/g, " ").trim();
   const fresh = changesOf(text).map(l => l.replace(/\bcreated from\b/, "updated from")).filter(l => !was.some(w => norm(w) === norm(l)));
   const lines = [...was, ...fresh];
-  const t = String(text).replace(/\n*$/, "\n");
+  const all = String(text).replace(/\n*$/, "\n"), { body: t } = splitHeader(all);
   const at = t.search(/^##[ \t]+changes[ \t]*$/im);
   const head = at < 0 ? t.trimEnd() + "\n\n" : t.slice(0, at);
   const rest = at < 0 ? "" : t.slice(at).replace(/^.*\n/, "");
   const after = rest.search(/^##[ \t]/m);
-  return `${head}## Changes\n\n${lines.join("\n")}\n${after < 0 ? "" : "\n" + rest.slice(after)}`;
+  return `${all.slice(0, all.length - t.length)}${head}## Changes\n\n${lines.join("\n")}\n${after < 0 ? "" : "\n" + rest.slice(after)}`;
+}
+
+/** The file a save writes over `old` ("" for a new one): withChanges, with the header's `title` from the `# Title` (one
+ *  written in the header stands) and every other key of either kept, the new text's first. */
+export function savedConcept(old, text) {
+  const fields = frontmatter(text).fields, has = (k) => fields.find(([x]) => x === k)?.[1];
+  return withFields(withChanges(old, text), [["type", has("type")], ["title", has("title") || titleOf(text)]], old);
 }
 
 /** The commit trailer line, when the project has one. */
@@ -260,6 +321,7 @@ const trailer = (p) => (p.config?.commitTrailer ? `\n\n${p.config.commitTrailer}
  *  would be pushed and released). */
 export function commitPrivate(p, file, msg, deps = {}) {
   const files = [file].flat();
+  if (bareRepo(p.data)) return ""; // one since setup looked (T975)
   const top = tryGit(p.data, "rev-parse", "--show-toplevel");
   if (!top) return "";
   if (real(top) === real(p.project)) {
@@ -336,6 +398,7 @@ export function saveConcept(p, slug, deps = {}) {
   if (where.error) fail(where.error);
   const problems = conceptProblems(entry.text);
   if (problems.length) fail(`the concept isn't in shape: ${problems.join("; ")}`);
+  const over = (old) => { try { return savedConcept(old, entry.text); } catch (e) { return fail(e.message); } };
   const rel = `knowledge/${slug}.md`, msg = `Concept ${slug}: saved from ${entry.question ?? "a Brainstorm"}`;
   if (where.mode === "private") {
     const file = path.join(where.dir, `${slug}.md`);
@@ -344,9 +407,9 @@ export function saveConcept(p, slug, deps = {}) {
     let old = "";
     try { old = fs.readFileSync(file, "utf8"); } catch {}
     fs.mkdirSync(where.dir, { recursive: true });
-    fs.writeFileSync(file, withChanges(old, entry.text));
+    fs.writeFileSync(file, over(old));
     let commit = "";
-    try { commit = commitPrivate(p, file, msg, deps); } catch (e) { fail(e.message); }
+    try { commit = commitPrivate(p, [file, ...addRoot(p, where.dir)], msg, deps); } catch (e) { fail(e.message); }
     mark({ saved: { at: now(), rel, file, ...(commit ? { commit } : {}) }, error: undefined });
     return { line: `saved: ${file}${old ? " (updated)" : ""}${commit ? `, commit ${commit}` : ""}` };
   }
@@ -358,7 +421,7 @@ export function saveConcept(p, slug, deps = {}) {
     return { line: `saved: ${entry.branch.name} at ${was.slice(0, 10)} is merged into main already; marked saved` };
   }
   // public: on its branch, then merged by the project's normal path; Save is the go (the entry, at this head)
-  const r = commitBranch(p, slug, (old) => withChanges(old, entry.text), msg);
+  const r = commitBranch(p, slug, over, msg);
   if (!r.sha) { mark({ saved: { at: now(), rel, file: path.join(p.project, rel) }, error: undefined }); return { line: `saved: ${rel} is already this text on main` }; }
   mark({ branch: { at: now(), name: r.branch, commit: r.sha }, error: undefined });
   const out = [`branch: ${r.branch} at ${r.sha.slice(0, 10)}: ${rel}`];
@@ -487,7 +550,7 @@ export function saveNotes(p, files, { versions, msg }, deps = {}) {
     if (linked) throw new Error(`${linked} isn't a plain file (a link or a folder): move it away, then run it again`);
     fs.mkdirSync(sub, { recursive: true });
     files.forEach((f, i) => fs.writeFileSync(paths[i], f.text));
-    const commit = commitPrivate(p, paths, msg, deps);
+    const commit = commitPrivate(p, [...paths, ...addRoot(p, where.dir)], msg, deps);
     return { mode: "private", files: paths, commit, lines: [`notes: ${sub}${commit ? `, commit ${commit}` : " (nothing new to commit)"}`] };
   }
   // public (D-T536pub): Release is the go for its notes page, as Save is for a concept

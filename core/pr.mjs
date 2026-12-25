@@ -17,6 +17,8 @@
 //       In a project with a public copy (`publicRepo`, D-T505scope), it refuses a branch that brings a private
 //       project's name onto main (T505: the release's name check, on the laptop, before anything is pushed;
 //       core/pre-push.mjs branchNames), naming file:line and the fix.
+//       A card's first PR is refused before the push when the "Private-data scan" would fail on it (T980): the same scan of
+//       the branch's commits (core/release-scan.mjs), so a hit is known before the PR and its checks, not after them.
 //       D-T508save: a concept branch knowledge/<slug> (`ringmaster concept save` makes it) with the designer's Save
 //       recorded at its head (<data>/concepts.json, core/knowledge.mjs saveAt) and a diff against main of that one plain
 //       file (conceptOnly) runs no check: "Test suite" is posted passed as "a concept only" (the Save is the go). Its name
@@ -65,6 +67,7 @@ import { branchCodes } from "./board/origins.mjs";
 import { ghRepo, ghTimeout, prChecks, REQUIRED } from "./publish.mjs";
 import { checker, mask } from "./private-check.mjs";
 import { branchNames, namesRefusal, optionsFor, repoKey } from "./pre-push.mjs";
+import { scan } from "./release-scan.mjs";
 import { append, refused } from "./metrics-events.mjs";
 import { failedFiles } from "./flaky.mjs";
 import { conceptDiff, notesDiff, saveAt } from "./knowledge.mjs";
@@ -329,6 +332,22 @@ export function namesAt(branch, sha, what = `${branch} not pushed, no PR opened 
   return namesRefusal(what, hits);
 }
 
+/** The "Private-data scan" on what `sha` brings onto main, before the branch's first PR (T980): "" when clean, else the
+ *  refusal (each hit as commit file:line), logged as a refused event (rule "pr-private-data"). It needs no list of this
+ *  machine's names. A scan that can't run throws: nothing is pushed unchecked. */
+export function scanAt(branch, sha) {
+  let hits;
+  try { hits = scan(PROJECT, git("merge-base", "refs/heads/main", sha), sha); }
+  catch (e) { throw new Error(`${branch} not pushed, no PR opened: the private-data scan couldn't run (${String(e.message).split("\n")[0]})`); }
+  if (!hits.length) return "";
+  refused(DATA, "pm", "pm", "pr-private-data");
+  const max = 40, lines = hits.slice(0, max).map(h => `  ${h.commit} ${h.file}${h.line ? `:${h.line}` : ""}: ${h.kind}${h.found ? ` "${h.found}"` : ""}: ${h.text}`);
+  if (hits.length > max) lines.push(`  … and ${hits.length - max} more`);
+  return `${branch} not pushed, no PR opened: the private-data scan finds ${hits.length} private thing${hits.length === 1 ? "" : "s"} in its commits, and would fail on the PR:\n${lines.join("\n")}\n`
+    + "The scan reads each commit, so a new commit that takes a line out doesn't clear the commit that added it. Send it back to its member. With no review, look or go on the branch yet, they amend the commit named. With one, its commits stay as they are: they put the work, without the private thing, in new commits on a new branch from main, and that is reviewed. "
+    + 'A deliberate exception goes in "pushAllow" in .ringmaster/config.json (a path glob, or "/regex/" tested on what was found).';
+}
+
 /** `pr open`: see the header. Returns the record. */
 export function open(branch, { codes: given, title, log = console.log } = {}) {
   const dev = devOf();
@@ -344,6 +363,9 @@ export function open(branch, { codes: given, title, log = console.log } = {}) {
     : notes.length ? { file: notes.length === 1 ? notes[0] : `${notes.length} files under knowledge/releases/`, what: "release notes only", skipped: "notes", by: "D-T536pub" } : null;
   const named = namesAt(branch, sha);
   if (named) throw new Error(named);
+  // the first PR only: a branch whose PR is open is scanned by its check after each push, as before (T980)
+  const found = readPrs()[branch]?.state === "open" ? "" : scanAt(branch, sha);
+  if (found) throw new Error(found);
   const codes = given?.length ? given : branchCodes(branch);
   const commits = tryGit("log", "--reverse", "--format=%s", `main..${sha}`).split("\n").filter(Boolean);
   if (!commits.length) throw new Error(`${branch} has nothing main doesn't (at ${sha.slice(0, 10)}): no PR to open`);

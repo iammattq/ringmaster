@@ -63,6 +63,7 @@ const SPIN = ['◜', '◝', '◞', '◟'];
  * Draws `page` at `t` ms on a `cols` x `rows` screen. A page:
  *   { step: '1 of 5 · checks', title, shownAt (ms: the box starts tracing in), rows: [{ label, found, state, at }],
  *     body: [{ text, kind: 'text' | 'cmd' | 'note' | 'ask' }], log: [lines], keys }
+ * A row can be a { head } over the ones after it, a { gap }, or { text } alone, a command shown whole (T975).
  * A row's state is 'todo', 'run', 'ok', 'warn', 'need', 'fail' or 'skip'; `at` is when it got there (for its pop).
  */
 export function render(page, t, cols, rows, { reduced = false } = {}) {
@@ -237,6 +238,7 @@ function drawRow(s, r, x, y, w, labelW, since, t, reduced) {
   // a group's name (the doctor's three, T277), and the line for rows scrolled out of the box
   if (r.head) { s.put(x + 1, y, r.head, mix(FAINT, CREAM, a), true); return; }
   if (r.more) { s.put(x + 3, y, r.more, mix(FAINT, DIM, a)); return; }
+  if (r.text != null) { s.put(x + 3, y, r.text, mix(FAINT, TEXT, a)); return; }
   const pop = reduced ? 0 : 1 - ease((t - (r.at ?? -1e9)) / TIMING.pop);
   let mark = '·', mc = DIM, lc = TEXT, fc = DIM;
   if (r.state === 'run') { mark = reduced ? '◌' : SPIN[Math.floor(t / TIMING.spin) % 4]; mc = CREAM; }
