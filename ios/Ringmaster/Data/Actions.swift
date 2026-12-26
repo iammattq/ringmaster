@@ -10,6 +10,8 @@ enum Press: Encodable, Equatable, Sendable {
     case answer(Answered)
     /// A look and the decide it shows, in one.
     case answers([Answered])
+    /// What waited for Face ID, all in one (Product/Approvals.swift): the board refuses all of it when one of its questions changed.
+    case tray([Answered])
     case idea(text: String, images: [String])
     /// Straight to Queued, for the project's usual worker.
     case task(text: String, images: [String])
@@ -37,7 +39,7 @@ enum Press: Encodable, Equatable, Sendable {
     /// card made for a named worker.
     var mayNeedKey: Bool {
         switch self {
-        case .answer, .answers: true
+        case .answer, .answers, .tray: true
         case let .make(made, _, option): made != .idea && option != nil
         default: false
         }
@@ -48,7 +50,8 @@ enum Press: Encodable, Equatable, Sendable {
     var needsSocket: Bool { switch self { case .mark(.start, _): true; case .idea, .task, .ask, .reply, .mark: false; default: true } }
 
     /// The items it answers.
-    var answered: [String] { switch self { case let .answer(a): [a.id]; case let .answers(all): all.map(\.id); default: [] } }
+    var answered: [String] { answers.map(\.id) }
+    var answers: [Answered] { switch self { case let .answer(a): [a]; case let .answers(all), let .tray(all): all; default: [] } }
 
     private struct Key: CodingKey, ExpressibleByStringLiteral {
         var stringValue: String; var intValue: Int? { nil }
@@ -66,6 +69,7 @@ enum Press: Encodable, Equatable, Sendable {
         switch self {
         case let .answer(a): try c.encode("answer", forKey: "kind"); try a.encode(to: encoder)
         case let .answers(all): try c.encode("answers", forKey: "kind"); try c.encode(all, forKey: "answers")
+        case let .tray(all): try c.encode("answers", forKey: "kind"); try c.encode(all, forKey: "answers"); try c.encode(true, forKey: "tray")
         case let .idea(text, images): try words("question", text, images); try c.encode(true, forKey: "brainstorm")
         case let .task(text, images): try words("task", text, images)
         case let .ask(text, images): try words("question", text, images)
@@ -104,9 +108,10 @@ struct NeedsKey: Error {}
 
 /// The calls beside `BoardSource`'s own that answering needs. Both sources have them.
 protocol AnswerSource: BoardSource {
-    /// Whether the board wants the designer's key for this press. Nothing is done by asking.
-    func needsKey(_ press: Press, project: String) async throws -> Bool
-    func press(_ press: Press, project: String) async throws -> BoardState
+    /// Whether the board wants the designer's key for this press, and what this app's is to sign. Nothing is done by asking.
+    func touch(_ press: Press, project: String) async throws -> Touch
+    /// `signed`: this phone's signature for it, when it needed one.
+    func press(_ press: Press, signed: Signed?, project: String) async throws -> BoardState
     /// What a Drop of this idea, or of one study of it, would delete now. Fails with why when it can't be dropped.
     func dropAsk(_ id: String, study: String?, project: String) async throws -> DropAsk
     /// Keeps a picture or a text with the project, and gives the path an answer names it by.
@@ -124,9 +129,9 @@ struct BoardFile: Hashable, Sendable {
 }
 
 extension LiveSource: AnswerSource {
-    private struct Said: Decodable { var touch: Bool?; var image: String?; var reports: [FeedbackReport]? }
+    private struct Said: Decodable { var image: String?; var reports: [FeedbackReport]? }
 
-    private func ask(_ path: String, _ query: [String: String], project: String, body: Data? = nil, type: String = "application/json", keyed: Bool = false, timeout: Double = 20) async throws -> (Data, HTTPURLResponse) {
+    func ask(_ path: String, _ query: [String: String], project: String, body: Data? = nil, type: String = "application/json", keyed: Bool = false, timeout: Double = 20) async throws -> (Data, HTTPURLResponse) {
         let items = [URLQueryItem(name: "project", value: project)] + query.map { URLQueryItem(name: $0.key, value: $0.value) }
         var request = URLRequest(url: address.url(path, items), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         if let body { request.httpMethod = "POST"; request.httpBody = body; request.setValue(type, forHTTPHeaderField: "content-type") }
@@ -136,15 +141,13 @@ extension LiveSource: AnswerSource {
     }
 
     /// Fails unless the board says yes or no: a press that may need the key is never sent on a guess.
-    func needsKey(_ press: Press, project: String) async throws -> Bool {
+    func touch(_ press: Press, project: String) async throws -> Touch {
         let (data, http) = try await ask("/api/touch", [:], project: project, body: JSONEncoder().encode(press))
-        let said: Said = try Self.read(data, http)
-        guard let touch = said.touch else { throw BoardError.notRingmaster }
-        return touch
+        return try Self.read(data, http)
     }
-    func press(_ press: Press, project: String) async throws -> BoardState {
+    func press(_ press: Press, signed: Signed?, project: String) async throws -> BoardState {
         if press.needsSocket { _ = try await newKey(project, not: nil, within: 5) } // the first socket may still be opening
-        return try await send(.press(press), project: project)
+        return try await send(.press(press, signed), project: project)
     }
     func dropAsk(_ id: String, study: String?, project: String) async throws -> DropAsk {
         let (data, http) = try await ask("/api/idea-drop", ["id": id].merging(study.map { ["study": $0] } ?? [:]) { $1 }, project: project)
@@ -173,27 +176,41 @@ extension LiveSource: AnswerSource {
 }
 
 extension Board {
-    enum Outcome: Equatable { case done; /** Nothing was sent: the board's page at this address takes it, with the key. */ case key(URL) }
+    enum Outcome: Equatable {
+        case done
+        /// Nothing was sent: the board's page at this address takes it, with the key.
+        case key(URL)
+        /// Nothing was sent: the designer closed what this phone was to sign.
+        case unsigned
+    }
 
-    /// Does a press, unless the board wants the designer's key for it: then nothing is sent, and the answer is the page
-    /// to open in Safari. A failed check sends nothing either. It goes to the project that was open when it was pressed.
+    /// Does a press. When the board wants the designer's key for it, this phone's own signs it, once what it signs was shown
+    /// and Face ID asked; without a key of its own nothing is sent, and the answer is the page to open in Safari. A failed
+    /// check sends nothing either. It goes to the project that was open when it was pressed.
     @discardableResult
     func press(_ press: Press, item: String? = nil, project: String? = nil) async throws -> Outcome {
         let project = project ?? self.project
-        guard let source = source as? any AnswerSource else { throw BoardError.refused("This board can’t take answers.") }
-        if press.mayNeedKey, let page = try await keyPage(press, item: item, project: project) { return .key(page) }
+        switch try await need(press, item: item, project: project) {
+        case .none: return try await send(press, signed: nil, item: item, project: project)
+        case let .page(page): return .key(page)
+        case let .sign(signing):
+            switch await ask(signing) {
+            case let .signed(signed): return try await send(press, signed: signed, item: item, project: project)
+            case .no: return .unsigned
+            case .page: return .key(page(item, project: project))
+            }
+        }
+    }
+    /// Sends a press that was asked about, with its signature if it needed one.
+    func send(_ press: Press, signed: Signed?, item: String?, project: String) async throws -> Outcome {
+        guard let source = answers else { throw BoardError.refused("This board can’t take answers.") }
         // it may have come to need the key since it was asked about: the board did nothing with it
-        do { take(try await source.press(press, project: project), project) } catch is NeedsKey { return .key(page(item, project: project)) }
+        do { take(try await source.press(press, signed: signed, project: project), project) } catch is NeedsKey { return .key(page(item, project: project)) }
         return .done
     }
-    /// The page to finish a press on when it needs the key; nil when it doesn't.
-    func keyPage(_ press: Press, item: String?, project: String) async throws -> URL? {
-        guard press.mayNeedKey, let source = source as? any AnswerSource, try await source.needsKey(press, project: project) else { return nil }
-        return page(item, project: project)
-    }
-    /// The board's own page, open on an item by the number the board knows it by. Safari has the key; the app never signs.
+    /// The board's own page, open on an item by the number the board knows it by: Safari has the designer's passkey.
     func page(_ item: String?, project: String? = nil) -> URL {
-        let at = address ?? BoardAddress("studio.example.ts.net")!
+        let at = address ?? Self.sampleAddress
         return at.url("/", [URLQueryItem(name: "project", value: project ?? self.project)] + (item.map { [URLQueryItem(name: "open", value: ForYouItem.code($0))] } ?? []))
     }
     var answers: (any AnswerSource)? { source as? any AnswerSource }

@@ -25,7 +25,7 @@ struct SettingsView: View {
             }
         }
         .sheet(item: $shown) { ComputerSheet(computer: $0).tint(.ink).presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationBackground(Color.section) }
-        .confirmationDialog("Disconnect from \(board.hello.computer)?", isPresented: $leaving, titleVisibility: .visible) { Button("Disconnect", role: .destructive) { session.leave() } } message: { Text("The app forgets the address and its approval, so connecting again takes a new code. The computer’s Settings lists this phone until you remove it there.") }
+        .confirmationDialog("Disconnect from \(board.hello.computer)?", isPresented: $leaving, titleVisibility: .visible) { Button("Disconnect", role: .destructive) { session.leave() } } message: { Text("The app forgets the address, its approval and this phone’s key, so connecting again takes a new code. The computer’s Settings lists this phone until you remove it there.") }
     }
 
     @ViewBuilder private var app: some View {
@@ -115,18 +115,77 @@ private struct ComputersGroup: View {
 
 private struct KeysGroup: View {
     @Environment(Board.self) private var board
+    /// What the board said when this phone's key was sent to it, until it is read again.
+    @State private var said: Keys?
     var body: some View {
-        SettingsGroup(name: "Keys", lead: "A key here signs what you approve on the board: your phone or a USB key.") {
-            Reading(tab: .settings, of: board.project, waiting: "Looking for keys…", failed: "The keys couldn’t be read.", every: .seconds(30), gap: 12, read: { [project = board.project] in try await $0.keys(project: project) }) { all in
+        SettingsGroup(name: "Keys", lead: "A key here signs what you approve: this app’s own, your phone’s passkey or a USB key.") {
+            Reading(tab: .settings, of: board.project, waiting: "Looking for keys…", failed: "The keys couldn’t be read.", every: .seconds(30), gap: 12, read: { [project = board.project] in let all = try await $0.keys(project: project); said = nil; return all }) { read in
+                let all = said ?? read
                 if all.state == "bad" { Wrong("The saved keys can’t be trusted: \(all.why ?? "the board doesn’t say why")") }
                 if all.keys.isEmpty, all.waiting.isEmpty, all.state != "bad" { Text("No key is saved yet.").font(.inter(15)).foregroundStyle(Color.muted) }
                 if !all.keys.isEmpty { Rows { ForEach(all.keys) { Entry(icon: "page-key-round", title: $0.name, lines: [$0.line(saved: true)]) } } }
+                if all.state != "bad" { ThisPhone(all: all) { said = $0 } }
                 if !all.waiting.isEmpty { Rows(name: "Waiting to be saved") { ForEach(all.waiting) { Entry(icon: "page-key-round", title: $0.name, lines: [$0.line(saved: false)]) } } }
                 if let error = all.openError { Wrong("What was approved without a touch can’t be read: \(error)") }
                 if !all.open.isEmpty { Rows(name: "Approved without a touch") { ForEach(Array(all.open.enumerated()), id: \.offset) { Row(title: $1.title, line: $1.line) { EmptyView() } } } }
             }
             OnTheBoard(title: "Add, save or confirm with a key", line: "On the board’s keys page", path: "/keys", project: board.project)
         }
+    }
+}
+
+/// This phone's own key (T1013): made here, saved on the board's computer. The phone shows the key's code as it worked it out
+/// itself, to be held against the one on the board's page before it is ticked there.
+private struct ThisPhone: View {
+    @Environment(Board.self) private var board
+    let all: Keys
+    let said: (Keys) -> Void
+    @State private var busy = false
+    @State private var trouble: String?
+    @State private var asking = false
+
+    var body: some View {
+        let host = (board.address ?? Board.sampleAddress).host
+        VStack(alignment: .leading, spacing: 12) {
+            switch MyKey(board.keys.key(for: host), in: all) {
+            case .none:
+                Rows { button("Add this phone’s key to your board", "Then you sign approvals here with Face ID, without Safari") { make(host) } }
+            case let .waiting(key, sent):
+                Rows(name: "This phone’s key") {
+                    Entry(icon: "page-key-round", title: "Code \(key.code)", lines: [sent ? "Not saved yet" : "Not saved yet, and the board doesn’t show it any more"])
+                    if !sent { button("Send it to the board again", "") { Task { await send(key) } } }
+                }
+                if sent { Note("On \(board.hello.computer), open the board’s keys page. Tick the key with this very code, then run the command it shows.") }
+            case let .saved(key):
+                Rows(name: "This phone’s key") {
+                    Entry(icon: "page-key-round", title: "Signs with Face ID", lines: ["Code \(key.code)"])
+                    button("Make a new key", "If this one stopped signing") { asking = true }
+                }
+            case .changed:
+                Rows(name: "This phone’s key") {
+                    Entry(icon: "page-key-round", title: "It doesn’t sign any more", lines: ["Face ID changed since it was made. Until a new one is saved, approvals finish in Safari."])
+                    button("Make a new key", "") { make(host) }
+                }
+            case let .other(key): Wrong("The board shows another key in the place of this phone’s, whose code is \(key.code). Don’t save it.")
+            }
+            if let trouble { Wrong(trouble) }
+        }
+        .confirmationDialog("Make a new key?", isPresented: $asking, titleVisibility: .visible) { Button("Make a new key") { make(host) } } message: { Text("This phone’s key now is deleted. Approvals finish in Safari until you save the new one on \(board.hello.computer).") }
+    }
+    private func button(_ title: String, _ line: String, _ does: @escaping () -> Void) -> some View {
+        Button(action: does) { Row(title: title, line: board.isSample ? "Not with sample data" : line) { if busy { ProgressView() } else { Icon("plus", 16) } }.contentShape(.rect) }.buttonStyle(.plain).disabled(busy || board.isSample).opacity(board.isSample ? 0.55 : 1)
+    }
+    private func make(_ host: String) {
+        trouble = nil
+        do { let key = try board.keys.make(for: host); Task { await send(key) } } catch {
+            trouble = if case let KeyTrouble.failed(words) = error { "No key was made. \(words)" } else { "No key was made." }
+        }
+    }
+    /// The key stays on the phone when the board doesn't take it: it can be sent again.
+    private func send(_ key: PressKey) async {
+        busy = true; trouble = nil
+        do { said(try await board.pages().offer(key, project: board.project)) } catch { trouble = "The board didn’t take this phone’s key: \(Desk.why(error))" }
+        busy = false
     }
 }
 

@@ -136,14 +136,13 @@
 .rmb .chat-foot[data-phone] { position: fixed; bottom: var(--rm-keyboard, 0px); left: 0; z-index: 20; box-sizing: border-box; width: 100vw;
   padding: var(--spacing-xs) var(--spacing-sm) calc(var(--spacing-xs) + max(0px, env(safe-area-inset-bottom, 0px) - var(--rm-keyboard, 0px)));
   border-top: 1px solid var(--color-border-default); background: var(--color-surface-canvas); will-change: transform; }
-/* the thread's last message clears it; the column runs on under the composer to the page's end (the + is hidden while
-   Chat is in view, so its room below the column goes: no band of the page above the composer, T558) */
+/* the thread's last message clears it, and For you and the approvals over its box (T1045: --rm-stack, board.css); the
+   column runs on under the composer to the page's end (the + is hidden while Chat is in view, so its room below the column
+   goes: no band of the page above the composer, T558) */
 .rmb .chat-pane[data-phone] { padding-bottom: calc(var(--chat-foot-h, 7.5rem) + var(--rm-stack, 0px)); }
-/* and For you and the approvals over its box (T1045: --rm-stack, board.css) */
-.rmb .chat-pane:not([data-phone]) .chat-scroll { padding-bottom: calc(var(--spacing-sm) + var(--rm-stack, 0px)); }
 /* a prototype's card is last in the thread: its verdict buttons clear the "Top of reply" pill over the foot (T982) */
+.rmb .chat-scroll:has(> [data-prototype-card] [data-verdict]) { padding-bottom: 3.5rem; }
 .rmb .chat-pane[data-phone] .chat-scroll:has(> [data-prototype-card] [data-verdict]) { padding-bottom: max(0px, 3.5rem - var(--rm-stack, 0px)); }
-.rmb .chat-pane:not([data-phone]) .chat-scroll:has(> [data-prototype-card] [data-verdict]) { padding-bottom: max(3.5rem, var(--spacing-sm) + var(--rm-stack, 0px)); }
 .rmb .fab-room:has(.chat-pane[data-phone]) { padding-bottom: 0; }
 /* the + gives way while Chat is the column in view (the chat's own box takes its place) */
 :root[data-chat-in-view] .rmb [data-fab-menu]:not([data-open="true"]) { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity var(--rm-quick) var(--rm-ease-out), visibility 0s var(--rm-quick); }

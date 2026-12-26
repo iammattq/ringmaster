@@ -168,7 +168,7 @@ describe("install.sh piped into bash, as on ringmasterai.dev (T368)", () => {
     put(`${fake}/uname`, "#!/bin/sh\necho Linux\n");
     put(`${fake}/git`, `#!${BASH}\n[ "$1" = --version ] && { echo "git version 2.39.5"; exit 0; }\nif [ "$1" = clone ]; then echo "git $*" >>"$LOG"; mkdir -p "$4/bin"; printf '#!/bin/sh\\necho "SETUP $*"\\n' >"$4/bin/ringmaster"; chmod +x "$4/bin/ringmaster"; exit 0; fi\nexec ${GIT} "$@"\n`);
     for (const t of ["dirname", "mkdir", "chmod", "printf"]) if (!fs.existsSync(`${sys}/${t}`) && which(t)) fs.symlinkSync(which(t), `${sys}/${t}`);
-    fs.writeFileSync(`${dir}/tty`, "y\n");
+    fs.writeFileSync(`${dir}/tty`, "\n"); // Enter at "What is this computer for?" (T1056): the setup
     const r = spawnSync(BASH, ["-s"], {
       input: fs.readFileSync(`${ROOT}/install.sh`), cwd: `${dir}/home`, encoding: "utf8",
       env: { PATH: [fake, sys].join(":"), HOME: `${dir}/home`, SHELL: "/bin/bash", INSTALL_TTY: `${dir}/tty`, LOG: log, NO_COLOR: "1", RINGMASTER_DIR: `${dir}/home/rm`, ...extra },

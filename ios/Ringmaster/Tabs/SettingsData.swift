@@ -120,7 +120,7 @@ extension Computers.Check {
 
 /// GET /api/press-keys: the keys that sign what you approve, and what was approved without one.
 struct Keys: Decodable, Equatable, Sendable {
-    struct Key: Decodable, Equatable, Sendable, Identifiable { var id: String; var name: String; var origin: String; var code: String }
+    struct Key: Decodable, Equatable, Sendable, Identifiable { var id: String; var name: String; var origin: String; var code: String; /** An iPhone app's own (T1013). */ var app: Bool? }
     /// An approval no key signed that can still be acted on.
     struct Approval: Decodable, Equatable, Sendable {
         var key: String
@@ -141,7 +141,24 @@ struct Keys: Decodable, Equatable, Sendable {
     var openError: String?
 }
 
-extension Keys.Key { func line(saved: Bool) -> String { "\(origin) · code \(code) · \(saved ? "saved" : "not saved yet")" } }
+/// How far this phone's own key has come.
+enum MyKey: Equatable {
+    case none
+    /// Made here, and the board shows it; `sent` false: the board has forgotten it, as it does after an hour.
+    case waiting(PressKey, sent: Bool)
+    case saved(PressKey)
+    case changed
+    /// The board has another key under this one's name for it.
+    case other(PressKey)
+
+    init(_ key: PressKey?, in all: Keys) {
+        guard let key else { self = .none; return }
+        let saved = all.keys.first { $0.id == key.id }, waits = all.waiting.first { $0.id == key.id }
+        self = key.changed ? .changed : (saved ?? waits).map { $0.code != key.code } == true ? .other(key) : saved != nil ? .saved(key) : .waiting(key, sent: waits != nil)
+    }
+}
+
+extension Keys.Key { func line(saved: Bool) -> String { "\(app == true ? "iPhone app, for " : "")\(origin) · code \(code) · \(saved ? "saved" : "not saved yet")" } }
 extension Keys.Approval { var line: String { ["\(id) · “\(words)”", branch, pressed ? nil : why].compactMap { $0 }.joined(separator: " · ") } }
 
 extension Project {

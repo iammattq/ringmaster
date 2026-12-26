@@ -33,6 +33,7 @@ private struct Cards: View {
     @FocusState private var typing: Bool
 
     private var desk: Desk { session.nav.desk }
+    private var list: Approvals { desk.approvals }
 
     var body: some View {
         let items = desk.left(board), now = items.first { $0.id == at } ?? items.first
@@ -89,7 +90,7 @@ private struct Cards: View {
     private var empty: some View {
         VStack(spacing: 14) {
             Icon("st-done", 30).foregroundStyle(Color.good)
-            Text("Nothing waits for you.").font(.inter(17, .medium)).foregroundStyle(Color.ink)
+            Text(list.entries(in: board.project).isEmpty ? "Nothing waits for you." : "Nothing else waits for you.").font(.inter(17, .medium)).foregroundStyle(Color.ink)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -99,19 +100,21 @@ private struct Cards: View {
     @ViewBuilder private func foot(_ item: ForYouItem?) -> some View {
         VStack(spacing: 10) {
             if let word = desk.line(in: board) { SaidLine(word: word) { desk.word = nil } }
-            if let held = desk.held, held.project == board.project { undo(held) }
+            ForEach(list.said(from: board.project), id: \.project) { line in SaidLine(word: line) { list.hush(line.project) } }
+            if let held = desk.held, held.project == board.project { line("“\(held.label)” goes in a moment", "Undo") { at = held.item; desk.undo() } }
+            if !list.entries(in: board.project).isEmpty { line(Approvals.wait(list.places(in: board)), "Open") { session.nav.sheet = .approvals } }
             if let item, item.takesWords, let box = AnswerBox(item, desk, board) {
                 Composer(draft: box.draft, prompt: box.prompt, busy: desk.asking != nil || box.waits, files: box.files, alone: box.alone, send: { words(item, box) }, typing: $typing).id(box.key)
             }
         }
         .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 10)
-        .animation(.snappy(duration: 0.2), value: desk.held).animation(.snappy(duration: 0.2), value: desk.word)
+        .animation(.snappy(duration: 0.2), value: desk.held).animation(.snappy(duration: 0.2), value: desk.word).animation(.snappy(duration: 0.2), value: list.entries(in: board.project))
     }
-    private func undo(_ held: Desk.Held) -> some View {
+    private func line(_ text: String, _ name: String, _ go: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
-            Text("“\(held.label)” goes in a moment").font(.inter(14)).foregroundStyle(Color.ink).lineLimit(1)
+            Text(text).font(.inter(14)).foregroundStyle(Color.ink).lineLimit(2)
             Spacer(minLength: 0)
-            Button("Undo") { at = held.item; desk.undo() }.font(.inter(14, .semibold)).foregroundStyle(Color.link).buttonStyle(.plain).frame(minWidth: 52, minHeight: 44).contentShape(.rect)
+            Button(name, action: go).font(.inter(14, .semibold)).foregroundStyle(Color.link).buttonStyle(.plain).frame(minWidth: 52, minHeight: 44).contentShape(.rect)
         }
         .padding(.leading, 14).padding(.trailing, 6).background(Color.elevated, in: .rect(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.line) }
         .transition(.move(edge: .bottom).combined(with: .opacity))

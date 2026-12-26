@@ -41,6 +41,9 @@
 .rmb .settings .steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--spacing-md); }
 .rmb .settings .steps > li { padding: var(--spacing-md); border-radius: var(--radius-lg); background: var(--rm-card); box-shadow: var(--rm-edge); display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-xs); font-size: 0.875rem; line-height: 1.5; }
 .rmb .settings .steps .add-project-runs { align-self: stretch; }
+/* the other line for a Linux computer (T1056) */
+.rmb .settings .other { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3xs) var(--spacing-xs); margin-left: calc(var(--spacing-xs) * -1); font-size: 0.875rem; line-height: 1.45; color: var(--color-text-muted); }
+.rmb .settings .other p { margin: 0; padding-left: var(--spacing-xs); }
 /* how many jobs of each kind (T988) */
 .rmb .settings .again { display: flex; }
 .rmb .settings .job-kinds > li { flex-wrap: nowrap; padding-block: 0; }
@@ -61,7 +64,7 @@
 /* a row of one line is no taller than its job rows of two */
 .rmb .settings.settings .kept.short > li { min-height: 3.25rem; }
 @media (max-width: 767px) {
-  .rmb .settings :is(.checks, .add, .back, .again, .remove, .count, .steps, .add-project-note, [data-notice]) button { min-height: 2.75rem; }
+  .rmb .settings :is(.checks, .add, .other, .back, .again, .remove, .count, .steps, [id="join-system"], .add-project-note, [data-notice]) button { min-height: 2.75rem; }
   .rmb .settings .count button { min-width: 2.75rem; }
   .rmb .settings .fix button { min-width: 2.75rem; }
   .rmb .settings .steps label { min-height: 2.75rem; align-items: center; }

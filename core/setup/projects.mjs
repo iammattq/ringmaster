@@ -1,5 +1,6 @@
 // The projects this computer could have (T959): the git repos in the folder terminal setup starts from, and adding one
-// the way `ringmaster init` does, for the board. Terminal setup (flow.mjs) asks for a folder instead and runs the same init.
+// the way `ringmaster init` does, for the board; since T1058 also a folder that isn't in Git yet, and a new one (folders.mjs
+// has the paths and the Git start). Terminal setup (flow.mjs) asks for a folder instead and runs the same init.
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -14,36 +15,40 @@ import { shWord } from "./quote.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
 import { isTree } from "../tree-git.mjs";
 import { chosen, commitCommand, nameProblem, networkNames, recorded, runsOn } from "./computer.mjs";
+import { filesCommand, folderNameProblem, gitStart, inside as foldersIn, kindOf, place, problem, unknownWho } from "./folders.mjs";
 
-/** Where projects are kept: terminal setup's first answer, and the one folder the board lists. */
-export const PROJECTS_FOLDER = "~/Projects/";
 const INIT = fileURLToPath(new URL("../init.mjs", import.meta.url));
 const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-/** A repo's main checkout: its .git is a folder with a HEAD. A linked worktree's and a submodule's is a file. No git runs
- *  here: a listed repo's own settings can name commands that git would run. */
-const isRepo = (dir) => { try { return fs.lstatSync(path.join(dir, ".git")).isDirectory() && fs.existsSync(path.join(dir, ".git", "HEAD")); } catch { return false; } };
 
 /**
- * The git repos directly inside PROJECTS_FOLDER, by name, each with the name it is served under when it is a project
- * already (`served`: the board's { name, root }), else null. A repo set up once but not on this board counts as new: init
- * adds only what it misses. Such a one has `settings`, and `runsOn` when they name another computer than this one (T961;
- * `machine`: its settings).
- * @returns {{ folder: string, project: string | null, settings?: true, runsOn?: string }[]}
+ * What can be added from the folder `place` found (`spot`; by itself, this computer's own), by name: `repos`, the git repos
+ * directly in it, each with the name it is served under when it is a project already (`served`: the board's { name, root }),
+ * else null; and `folders`, those Git knows nothing of. No git runs here: a listed repo's own settings can name commands
+ * that git would run. One set up once but not on this board counts as new: init adds only what it misses. Such a one has
+ * `settings`, and `runsOn` when they name another computer than this one (T961; `machine`: its settings). A link has
+ * `leads`, the folder it leads to. `cant`, when there are any (T1068): the other folders in it, each with `why` it can't be
+ * added, for the page to find by name.
+ * @returns {{ repos: { folder: string, project: string | null, settings?: true, runsOn?: string, leads?: string }[], folders: { folder: string, settings?: true, runsOn?: string, leads?: string }[], cant?: { folder: string, why: string, leads?: string }[] }}
  */
-export function repos(served, home = homedir(), machine = {}) {
-  const at = path.join(home, PROJECTS_FOLDER.slice(2)), known = new Map(served.map((p) => [real(p.root), p.name]));
-  let found;
-  try { found = fs.readdirSync(at, { withFileTypes: true }); } catch (e) { if (e.code === "ENOENT") return []; throw e; }
-  return found.filter((d) => d.isDirectory() && !d.name.startsWith(".") && isRepo(path.join(at, d.name)))
-    .map((d) => {
-      const root = path.join(at, d.name), project = known.get(real(root)) ?? null, away = project === null ? runsOn(root, machine) : null;
-      return { folder: d.name, project, ...(project === null && fs.existsSync(path.join(root, ".ringmaster/config.json")) && { settings: true }), ...(away && { runsOn: away }) };
-    })
-    .sort((a, b) => a.folder.localeCompare(b.folder, undefined, { numeric: true, sensitivity: "base" }));
+export function addable(served, home = homedir(), machine = {}, env = process.env, spot = place(undefined, { machine, home: real(home), env })) {
+  if (spot.error || spot.missing) return { repos: [], folders: [] };
+  const known = new Map(served.map((p) => [real(p.root), p.name]));
+  const found = foldersIn(spot.at, "plain", { machine, home: real(home), env, served: served.map((p) => p.root) }).map((f) => ({ ...f, project: known.get(f.root) ?? null }));
+  // each root is where it really is already; one whose .git has gone, say, is still a project
+  const cant = found.filter((f) => f.why || (f.project !== null && f.kind !== "repo")).map(({ folder, project, why, leads }) => ({ folder, why: project !== null ? "It’s already set up" : why, ...(leads && { leads }) }));
+  const all = found.filter((f) => !f.why).map(({ folder, root, kind, leads, project }) => {
+    const away = project === null ? runsOn(root, machine) : null;
+    return { kind, row: { folder, project, ...(project === null && fs.existsSync(path.join(root, ".ringmaster/config.json")) && { settings: true }), ...(away && { runsOn: away }), ...(leads && { leads }) } };
+  });
+  return { repos: all.filter((f) => f.kind === "repo").map((f) => f.row), folders: all.filter((f) => f.kind === "plain" && f.row.project === null).map(({ row: { project, ...row } }) => row), ...(cant.length && { cant }) };
 }
+/** Its git repos alone. */
+export const repos = (served, home, machine, env) => addable(served, home, machine, env).repos;
 
 /** The environment init runs with: nothing in it says which project or repo, since its folder does. */
 const cleanEnv = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => !/^(GIT_(DIR|WORK_TREE|INDEX_FILE|PREFIX|COMMON_DIR)|RINGMASTER_PROJECT(_CONFIG(_ROOT)?)?)$/.test(k)));
+/** For a read in a repo that isn't agreed to yet: a partial clone fetches what it lacks, by a command its settings can name (tree-git.mjs). */
+const NO_FETCH = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" };
 const run = (cmd, args, opts) => new Promise((done) => execFile(cmd, args, { encoding: "utf8", timeout: 60_000, ...opts }, (e, out, err) => done({ ok: !e, code: e ? e.code : 0, out: String(out), err: String(err) })));
 
 /**
@@ -52,16 +57,16 @@ const run = (cmd, args, opts) => new Promise((done) => execFile(cmd, args, { enc
  * outside; a data folder's own Git objects have them after a local clone, and are never written to), or Git's settings or
  * hooks kept in another place. Init and
  * the board would follow those out of the repo. Read here rather than with projectPaths, which the server's own settings
- * can point at another config.
+ * can point at another config. `git`: false for a folder Git isn't started in yet (T1058).
  */
-function ownFiles(root) {
+function ownFiles(root, git = true) {
   const kind = (p) => fs.lstatSync(p, { throwIfNoEntry: false });
   const alone = (p) => fs.lstatSync(p).nlink === 1 || p.includes(path.join(path.sep, ".git", "objects", path.sep));
   const plain = (p) => { const s = kind(p); return !s || (s.isFile() && alone(p)) || (s.isDirectory() && fs.readdirSync(p, { withFileTypes: true, recursive: true }).every((e) => e.isDirectory() || (e.isFile() && alone(path.join(e.parentPath, e.name))))); };
-  const file = path.join(root, ".ringmaster", "config.json"), git = path.join(root, ".git");
+  const file = path.join(root, ".ringmaster", "config.json"), at = path.join(root, ".git");
   try {
     if (!["knowledge", ".ringmaster"].every((d) => plain(path.join(root, d)))) return null;
-    if (!kind(path.join(git, "config"))?.isFile() || kind(path.join(git, "commondir")) || !(kind(path.join(git, "hooks"))?.isDirectory() ?? true)) return null;
+    if (git && (!kind(path.join(at, "config"))?.isFile() || kind(path.join(at, "commondir")) || !(kind(path.join(at, "hooks"))?.isDirectory() ?? true))) return null;
     const size = kind(file)?.size;
     if (size > 1e5) return null;
     const { name, dataDir } = size === undefined ? {} : JSON.parse(fs.readFileSync(file, "utf8")), dir = dataDir || ".ringmaster";
@@ -117,6 +122,15 @@ export function settingProblem(root, c, { home = homedir(), env = process.env } 
 /** The bare Git repo that adding the project at `root` would run git in, "" for none: at each of its data folders or
  *  their knowledge/, or at the project's own knowledge/ (T996). */
 export const bareIn = (root, datas) => [...datas, ...[root, ...datas].map((d) => path.join(d, "knowledge"))].map(bareRepo).find(Boolean) ?? "";
+
+/** The folder on the way to the data folder `data`, or to where Knowledge is kept, that has a .git of its own, or "" (T1058).
+ *  Ringmaster commits there with that one's hooks and settings; any .git at all, since one that isn't a repo yet becomes it. */
+function ownGitIn(root, data) {
+  const steps = path.relative(root, data).split(path.sep), way = steps.map((_, i) => steps.slice(0, i + 1).join("/"));
+  // a plain file called knowledge has nothing in it
+  const git = (d) => { try { return fs.lstatSync(path.join(root, d, ".git"), { throwIfNoEntry: false }); } catch (e) { if (e.code === "ENOTDIR") return undefined; throw e; } };
+  return [...new Set([".ringmaster", ...way, "knowledge", ".ringmaster/knowledge", `${way.at(-1)}/knowledge`])].find(git) ?? "";
+}
 
 /**
  * What comes with the repo at `root` and Ringmaster would run or use on this computer or the PC (T975): the commands its
@@ -219,55 +233,124 @@ export function listed(file, log = console.error) {
 }
 export const UNREADABLE = "This computer’s Ringmaster settings can’t be read: the board’s log says why";
 
+/** What Ringmaster's init adds that is for the repo to keep: the rest changes all day, and stays out of it. */
+const KEPT = /^(\.ringmaster\/(config\.json|\.gitignore)|(.+\/)?(decided\.md|tasks\/\.gitkeep|knowledge\/index\.md))$/;
+/** Why `v` can't be the name or email Git saves a commit under, or "". */
+const whoProblem = (v) => (typeof v !== "string" || !v.trim() || v.length > 200 || /[\p{C}<>]/u.test(v) || v.trim().startsWith("-") ? "Git needs your name and your email for the first commit, each as plain text" : "");
+
 /**
- * Adds `folder`, one of `repos`' own names (never a path), with `ringmaster init`: only missing files, and its line in
- * the machine's config. `computer` names this computer, for a new project on one with no name yet; a project that runs on
+ * Adds `folder`, a name and never a path, in the folder `in` (left out, the one this computer's settings say), with
+ * `ringmaster init`: only missing files, and its line in the machine's config. It must be a Git repo there, unless `start`
+ * (T1058): then it is a folder Git knows nothing of, and Git is started in it first; or `make`: there is none of that name,
+ * and it is made. `who`, { name?, email? }, is what Git needs for a first commit and doesn't know. A folder is where it says,
+ * not a link: a link's row says where it leads.
+ * `computer` names this computer, for a new project on one with no name yet; a project that runs on
  * another computer is added only with `anyway` (T961). Resolves { ok, root }, with `warning` naming each Git check that isn't
- * on, and `commit`, the command that tells other computers, when its new settings name this one; or { ok: false, error }, in
- * words for the page. One that brings commands of its own (repoCommands) is added only with their `agree`: without it, or
- * with another list's, the reply has `commands` and `agree` too. `log` hears the rest.
+ * on, `commit`, the command that tells other computers, when its new settings name this one, and `files`, the command that
+ * commits what is in a folder new to Git, or in a repo with nothing committed yet; or { ok: false, error }, in words for the page, which say what was made when
+ * it stopped halfway. One that brings commands of its own (repoCommands) is added only with their `agree`: without it, or
+ * with another list's, the reply has `commands` and `agree` too. In a repo it started itself the settings are committed
+ * here. `log` hears the rest.
  */
-export async function addProject(folder, served, { computer, anyway = false, agree, home = homedir(), env = process.env, log = console.error } = {}) {
-  const no = (error) => ({ ok: false, error });
-  const repo = typeof folder === "string" ? repos(served, home).find((r) => r.folder === folder) : undefined;
-  if (!repo) return no(`That isn’t a Git repo in ${PROJECTS_FOLDER.slice(0, -1)}`);
-  if (repo.project !== null) return no(`${folder} is already set up`);
-  const at = real(path.join(home, PROJECTS_FOLDER.slice(2))), root = real(path.join(at, folder)), clean = cleanEnv(env);
-  // the folder listed, not a link put in its place since
-  if (root !== path.join(at, folder)) return no(`That isn’t a Git repo in ${PROJECTS_FOLDER.slice(0, -1)}`);
-  // init reads a machine config it can't parse as an empty one, and would write that over the projects in it
+export async function addProject(folder, served, { in: within, start = false, make = false, who = {}, computer, anyway = false, agree, home = homedir(), env = process.env, log = console.error } = {}) {
+  home = real(home);
+  let begun = ""; // what was made so far, in words: nothing is taken back
+  const no = (error) => ({ ok: false, error: begun ? `${begun} It isn’t a project yet: ${error}` : error });
   // `file` in full: init runs in the repo, where a relative one would be another file (T975)
   const file = path.resolve(env.RINGMASTER_CONFIG || path.join(home, ".config/ringmaster/config.json"));
-  if (!listed(file, log)) return no(UNREADABLE);
   let machine = {};
-  try { machine = JSON.parse(fs.readFileSync(file, "utf8")); } catch {} // none yet: listed said so
+  try { machine = JSON.parse(fs.readFileSync(file, "utf8")) ?? {}; } catch {} // none yet, or `listed` says so below
+  const rules = { machine, home, env }, spot = place(within, rules), { at, where } = spot, begins = start || make;
+  if (!at) return no(spot.error);
+  const wrongName = make ? folderNameProblem(folder) : "";
+  if (wrongName) return no(wrongName);
+  const root = typeof folder === "string" && folder && !/^\.|[/\0]/.test(folder) ? path.join(at, folder) : "";
+  // one there may be what an add that stopped halfway made: the list has it
+  const taken = () => no(`There’s already something called ${folder} in ${where}. ${served.some((p) => real(p.root) === real(root)) ? "It’s already set up: open it from the list, or pick another name" : ["repo", "plain"].some((k) => kindOf(root) === k && !problem(root, k, rules)) ? "Add it from the list, or pick another name" : "Pick another name"}`);
+  if (make) { if (fs.lstatSync(root, { throwIfNoEntry: false })) return taken(); }
+  // the folder listed, not a link put in its place since, and still what the page said it was
+  else if (!root || real(root) !== root || kindOf(root) !== (start ? "plain" : "repo")) return no(start && root ? `${folder} has changed since you looked. Pick it from the list again` : `That isn’t a Git repo in ${where}`);
+  if (served.some((p) => real(p.root) === root)) return no(`${folder} is already set up`);
+  const not = problem(root, make ? "new" : start ? "plain" : "repo", rules);
+  if (not) return no(`${folder} can’t be ${make ? `made in ${where}` : "added"}: ${not}`);
+  // init reads a machine config it can't parse as an empty one, and would write that over the projects in it
+  if (!listed(file, log)) return no(UNREADABLE);
+  const settings = fs.existsSync(path.join(root, ".ringmaster/config.json")), clean = cleanEnv(env);
   const away = runsOn(root, machine);
   if (away && anyway !== true) return no(`${folder} already runs on ${away}, with its own board and PM`);
-  const naming = computer !== undefined && !repo.settings && !chosen(machine), called = typeof computer === "string" ? computer.trim() : "";
+  const naming = computer !== undefined && !settings && !chosen(machine), called = typeof computer === "string" ? computer.trim() : "";
   const wrong = naming ? nameProblem(called, machine, await networkNames(machine)) : "";
   if (wrong) return no(wrong);
   // the board would serve the project by that config, not by the one looked at here (T975, projectPaths)
   if (env.RINGMASTER_PROJECT_CONFIG && (!env.RINGMASTER_PROJECT_CONFIG_ROOT || path.resolve(env.RINGMASTER_PROJECT_CONFIG_ROOT) === root)) return no("This board was started with a project config from another place, so it can’t add projects. Run ringmaster init in the repo’s folder");
-  const top = await run("git", ["-C", root, "rev-parse", "--show-toplevel"], { env: clean });
-  if (!top.ok || real(top.out.trim()) !== root) { log(`board: git can't read ${root}: ${top.err.trim() || top.out.trim()}`); return no(`Git can’t read ${folder}: the board’s log says why`); }
-  const own = ownFiles(root);
-  if (!own || !(await ownHooks(root, clean))) return no(`${folder} can’t be added from the board: its Ringmaster or Git files aren’t plain ones in its own folder. Run ringmaster init there`);
+  const unread = async () => {
+    const top = await run("git", ["-C", root, "rev-parse", "--show-toplevel"], { env: clean });
+    if (top.ok && real(top.out.trim()) === root) return "";
+    log(`board: git can't read ${root}: ${top.err.trim() || top.out.trim()}`);
+    return `Git can’t read ${folder}: the board’s log says why`;
+  };
+  const notPlain = `${folder} can’t be added from the board: its Ringmaster or Git files aren’t plain ones in its own folder. Run ringmaster init there`;
+  const cant = begins ? "" : await unread();
+  if (cant) return no(cant);
+  const own = ownFiles(root, !begins);
+  if (!own || (!begins && !(await ownHooks(root, clean)))) return no(notPlain);
   const { name, data } = own;
   if (bareIn(root, [data])) return no(`${folder} can’t be added: its ${bareRepo(data) ? "data" : "knowledge"} folder is a bare Git repo, and Git would run commands that repo’s settings name`);
+  const theirGit = start ? ownGitIn(root, data) : "";
+  if (theirGit) return no(`${folder} can’t be added: its ${theirGit} folder came with a .git of its own, which can hold commands that would run each time Ringmaster saves there. Take that .git out first`);
   const wrongly = settingProblem(root, readJson(path.join(root, ".ringmaster/config.json"), {}), { home, env });
   if (wrongly) return no(`${folder} can’t be added: ${wrongly.replace(/"([^"]*)"/g, "“$1”").replaceAll("'", "’")}`);
   if (badName(root, name)) return no(`${folder} can’t be added under the name in its .ringmaster/config.json: a name has no slash`);
   // the board's addresses go by name: a second project with one would open the first
-  if (served.some((p) => p.name === name)) return no(`There’s already a project called ${name}. Give this one another name in its .ringmaster/config.json`);
+  if (served.some((p) => p.name === name)) return no(`There’s already a project called ${name}. ${make ? "Pick another name" : "Give this one another name in its .ringmaster/config.json"}`);
   const { odd, ...ask } = repoCommands(root, listed(file, log) ?? [], undefined, machine?.agreed);
   if (odd) return no(`${folder} can’t be added: “${odd}” in its .ringmaster/config.json is blank or isn’t plain text, so what it would run can’t be shown`);
   if (ask.commands.length && agree !== ask.agree) return { ...no(agree === undefined ? `${folder} brings commands of its own. Reload the board to see them first` : `${folder}’s commands have changed since you looked. These are the ones it has now`), ...ask };
+  // whether there are files Git has none of yet: all of a folder new to it, or of a repo with nothing committed, as an add that stopped halfway leaves one
+  const look = (...args) => run("git", ["-C", root, ...args], { env: { ...clean, ...NO_FETCH } });
+  const none = async () => { const r = (await look("rev-parse", "-q", "--verify", "HEAD")).ok ? await look("ls-tree", "HEAD") : null; return !r || (r.ok && !r.out.trim()); };
+  let had = !begins && fs.readdirSync(root).some((f) => f !== ".git" && f !== ".DS_Store") && (await none());
+  if (begins) {
+    const unknown = await unknownWho((cmd, args) => run(cmd, args, { env: clean })), unfit = unknown.map((k) => whoProblem(who?.[k])).find(Boolean);
+    if (unfit) return no(unfit);
+    if (make) {
+      try {
+        if (spot.missing) fs.mkdirSync(at, { recursive: true });
+        fs.mkdirSync(root);
+      } catch (e) { log(`board: ${root} can't be made: ${e.message}`); return e.code === "EEXIST" ? taken() : no(`${folder} couldn’t be made in ${where}: the board’s log says why`); }
+      begun = `The folder ${where}/${folder} was made.`;
+    } else if (kindOf(root) !== "plain") return no(`${folder} has changed since you looked. Pick it from the list again`);
+    const hadGit = fs.existsSync(path.join(root, ".git")); // an empty one, so what is made is the repo in it (T1067)
+    for (const args of gitStart(root, Object.fromEntries(unknown.map((k) => [k, who[k].trim()])))) {
+      const r = await run("git", args, { env: clean }), made = hadGit ? kindOf(root) === "repo" : fs.existsSync(path.join(root, ".git"));
+      if (made) begun = make ? `The folder ${where}/${folder} was made, and a .git folder in it.` : `${hadGit ? "Git was started" : "A .git folder was made"} in ${folder}, and its files are as they were.`;
+      if (!r.ok) {
+        log(`board: git ${args.join(" ")}: ${(r.err + r.out).trim()}`);
+        return no(made ? `its empty first commit failed, and the board’s log says why. Once that is put right, run this in the folder and add it ${make ? "from the list" : "again"}: git commit --allow-empty -m 'Start the project'` : `Git couldn’t be started in ${folder}: the board’s log says why`);
+      }
+    }
+    const cantNow = await unread();
+    if (cantNow) return no(cantNow);
+    if (!ownFiles(root) || !(await ownHooks(root, clean))) return no(notPlain);
+    const theirs = await look("status", "--porcelain"); // a folder with nothing in it is nothing to commit
+    had = !theirs.ok || theirs.out.split("\n").some((l) => l && l !== "?? .DS_Store");
+  }
   const init = await run(process.execPath, [INIT, ...(naming ? ["--computer", called] : []), ...(away ? ["--anyway"] : []), ...(ask.agree ? ["--agree", ask.agree] : [])], { cwd: root, env: { ...clean, RINGMASTER_PROJECT: root, RINGMASTER_CONFIG: file } });
   const off = init.ok ? checksOff(init.out) : [];
   const warning = off.length ? `${folder} is set up, but ${off.length === 1 ? "one Git check isn’t" : "two Git checks aren’t"} on. ${off.join(" ")}` : "";
   if (!init.ok || warning) log(`board: ringmaster init in ${root}: ${(init.err + init.out).trim()}`);
-  const commit = !repo.settings && recorded(root) ? commitCommand(root, home) : "";
-  return init.ok ? { ok: true, root, ...(warning ? { warning } : {}), ...(commit ? { commit } : {}) } : no(`${folder} couldn’t be added: the board’s log says why`);
+  if (!init.ok) return no(`${folder} couldn’t be added: the board’s log says why`);
+  const kept = begins && (await keep(root, [...init.out.matchAll(/^ {2}added (.+)$/gm)].map((m) => m[1]).filter((f) => KEPT.test(f)), clean, log));
+  const commit = !settings && !kept && (begins || (!had && recorded(root))) ? commitCommand(root, home) : "";
+  return { ok: true, root, ...(warning ? { warning } : {}), ...(commit ? { commit } : {}), ...(had ? { files: filesCommand(root, home) } : {}) };
+}
+/** Commits `files`, those init just added and nothing else, in a repo Ringmaster started (T1058). Whether it did. */
+async function keep(root, files, env, log) {
+  for (const args of [["add", "--", ...files], ["commit", "-m", "Set up Ringmaster", "--", ...files]]) {
+    const r = files.length ? await run("git", ["-C", root, ...args], { env }) : { ok: true };
+    if (!r.ok) { log(`board: Ringmaster's settings in ${root} weren't committed: ${(r.err + r.out).trim()}`); return false; }
+  }
+  return true;
 }
 
 /** Why no member of the project at `root` can start by what was agreed to (T998), "" when one can. A project added before

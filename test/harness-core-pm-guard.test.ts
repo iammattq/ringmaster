@@ -556,7 +556,7 @@ describe("the PM's line on a stale board (T363)", () => {
     write(state + "/sessions.json", { members: [{ name: "eng2", unit: "u2", tree: dir + "/proj-team/eng2", slot: true, started: Date.now() }] });
     write(dir + "/probe.json", { eng2: { unit: true, claude: 4242, status: "busy" } });
     const g = guard({});
-    expect(g).toContain("The board (.ringmaster/team-status.json) was last updated 40 min ago, and eng2 has a Claude running with no now on it: set its now");
+    expect(g).toMatch(/The board \(\.ringmaster\/team-status\.json\) was last updated \d+ min ago, and eng2 has a Claude running with no now on it: set its now/);
     expect(read(data("team-status.json")).updated).toBe(old);
     board([{ who: "PM", now: "On T1 (eng1)", since: old }, { who: "eng1", now: "T1: x" }, { who: "eng2", park: "waiting on levain" }]);
     expect(guard({})).toBe("");

@@ -3,6 +3,7 @@ import SwiftUI
 struct ProductView: View {
     @Environment(Board.self) private var board
     @Environment(Session.self) private var session
+    @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
         @Bindable var nav = session.nav
         // the header, the switch and For you belong to the page: a chat slides over all of it, and back
@@ -35,13 +36,19 @@ struct ProductView: View {
     }
 
     private func floating(_ nav: Nav) -> some View {
-        GlassEffectContainer {
-            HStack {
-                if !board.waiting.isEmpty, !nav.boxed { ForYouButton(count: board.waiting.count) { nav.stack = true } }
-                Spacer()
-                if nav.page != .ideas, !nav.boxed { NewButton() } // the ideas have their own, beside the search
+        let count = nav.desk.count(board), approvals = !nav.desk.approvals.entries(in: board.project).isEmpty
+        return HStack(spacing: 12) {
+            if count > 0, !nav.boxed { GlassEffectContainer { ForYouButton(count: count) { nav.stack = true } } }
+            Spacer(minLength: 0)
+            GlassEffectContainer {
+                HStack(spacing: 12) {
+                    if approvals, !nav.boxed { ApprovalsButton().transition(still ? .opacity : .scale(scale: 0.6).combined(with: .opacity)) }
+                    if nav.page != .ideas, !nav.boxed { NewButton() } // the ideas have their own, beside the search
+                }
             }
+            .opacity(approvals && nav.fanned ? 0 : 1) // For you's bar leaves the green one room at its end, where these would show
         }
+        .animation(.snappy(duration: 0.25), value: approvals).animation(nav.fanned ? .easeOut(duration: 0.2) : nil, value: nav.fanned) // they stand there again as soon as the cards start back
         .padding(.horizontal, 16).padding(.bottom, 12)
     }
 

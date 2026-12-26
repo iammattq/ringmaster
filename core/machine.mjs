@@ -3,6 +3,8 @@
 //   { "designer": "<name the board shows>", "terminal": "ghostty", "workspace": "2", "promptStates": "<folder>",
 //     "source": "<Ringmaster checkout the harness syncs from>", "projects": ["<project main checkout>", …],
 //     "boardTheme": "<the board's levain theme: its name, as levain lists it, or its index>" }
+//   `projectsFolder` (T1058): the folder projects are kept in, "~/…" or a full path (~/Projects when unset): the board's Add
+//   a project looks in it, and sets it; terminal setup starts from it.
 //   `terminal` opens the team's and the PM's windows through core/open-window (T271): ghostty, or any command that
 //   opens a window running its arguments in the current folder (xdg-terminal-exec; the eval's tmux opener).
 //   `memberWindows` (T289): "hidden" (the default) runs each member in a detached tmux session, no window on the screen

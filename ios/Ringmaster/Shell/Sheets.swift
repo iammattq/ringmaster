@@ -7,7 +7,7 @@ struct BoardSheet: View {
     @State private var opened: PresentationDetent
     init(kind: Nav.Sheet) { self.kind = kind; _detent = State(initialValue: Self.first(kind)); _opened = State(initialValue: Self.first(kind)) }
     private static func first(_ kind: Nav.Sheet) -> PresentationDetent {
-        switch kind { case .projects, .usage: .height(320); case .notices: .height(NoticesSheet.short); case .card: Launch.on("details") ? .large : .height(CardSheet.short); case .foryou, .station: .large }
+        switch kind { case .projects, .usage: .height(320); case .notices: .height(NoticesSheet.short); case .card: Launch.on("details") ? .large : .height(CardSheet.short); case .approvals: .medium; case .foryou, .station: .large }
     }
     private var detents: Set<PresentationDetent> { [opened, .large] }
     var body: some View {
@@ -16,6 +16,7 @@ struct BoardSheet: View {
             case .projects: Sheet(title: "Projects") { VStack(spacing: 2) { ForEach(board.projects) { ProjectRow(project: $0) } }.padding(.horizontal, -8) }
             case .usage: Sheet(title: "Usage") { VStack(spacing: 0) { ForEach(board.usage?.tops(now: board.now) ?? []) { usage($0) } } }
             case .foryou: ForYouStack()
+            case .approvals: ApprovalsSheet()
             case .notices: NoticesSheet()
             case .card(let id): CardSheet(id: id, opened: Launch.on("details")) { detent = .large }
             case .station(let name): StationSheet(name: name)

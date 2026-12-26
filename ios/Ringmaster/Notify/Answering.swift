@@ -36,11 +36,11 @@ enum Answering {
                 defer { socket.cancel() }
                 if let why = stale(answer, try await source.state(project: notice.project)) { return why }
                 let press = Press.answer(answer)
-                if try await source.needsKey(press, project: notice.project) { throw NeedsKey() }
-                _ = try await source.press(press, project: notice.project)
+                if try await source.touch(press, project: notice.project).touch { throw NeedsKey() } // it is signed in the app, where it can be read
+                _ = try await source.press(press, signed: nil, project: notice.project)
             }
             return nil
-        } catch is NeedsKey { return "It needs your key. Open it to finish on the board’s page." } catch { return sentence(Desk.why(error)) }
+        } catch is NeedsKey { return "It needs your key. Open it to finish." } catch { return sentence(Desk.why(error)) }
     }
 
     /// Why an answer isn't for what the board shows now.

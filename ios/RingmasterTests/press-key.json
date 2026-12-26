@@ -1,0 +1,10 @@
+{
+ "about": "One app key and one signed text. test/t1013-app-key.test.ts and SigningTests.swift both hold it, so the phone and the board agree on every byte.",
+ "seed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+ "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEHhhTL9R1TALzBB2cdc6zO4P_2BrHzk_ogsyxyYvFiW6kbDEcTi_0DdlqNlPm5FRF0y3-SG7O11x6kMahiIHAow",
+ "id": "zpfsINQ2YaGbIVyy43ammNC0qiqltMeFTpFr0FCC_O4",
+ "code": "A71B E9E1 89AF 581E",
+ "board": "https://studio.example.ts.net",
+ "payload": "{\"v\":1,\"project\":\"/home/sam/Trailhead\",\"at\":\"2026-12-24T14:40:00.000Z\",\"nonce\":\"bm9uY2UtZm9yLXRlc3Rz\",\"items\":[{\"id\":\"D-T41\",\"title\":\"Merge the snow line on the map? It’s 2 km / “ready”\",\"words\":\"Merge\",\"question\":\"aa\",\"branch\":\"feature/t41-snow-line\",\"head\":\"0123456789abcdef0123456789abcdef01234567\"},{\"id\":\"L-T42\",\"title\":\"The snow line\",\"words\":\"Good\",\"question\":\"bb\",\"branch\":\"feature/t42\",\"head\":\"89abcdef0123456789abcdef0123456789abcdef\",\"supersedes\":[\"L-T40\"]}]}",
+ "signature": "MEUCIQC1qzSARezdYWUnm3EVlzOTpYTanw1pHJwLQBcXKOtG5wIgc5H3xMZPNirvhb_kPlM0HbatKlelakx8pVBHsjXWi4Y"
+}

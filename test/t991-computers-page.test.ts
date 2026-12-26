@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // T991, the board page's half (the server's is test/t991-computers.test.ts): Settings' Computers, a computer's page, and
 // the steps to add one.
+import fs from "node:fs";
 import { createElement as h, act } from "../board/node_modules/react";
 import { createRoot } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -170,29 +171,53 @@ describe("Settings' Computers", () => {
 });
 
 describe("Add a computer", () => {
-  it("shows the steps and the line for its system, and ends waiting for the computer", async () => {
+  const steps = () => [...screen()!.querySelectorAll(".steps h2")].map(e => e.textContent);
+  const system = (name: string) => [...screen()!.querySelectorAll<HTMLElement>("button, [role=radio], label")].find(b => b.textContent === name)!;
+  const made = () => asked.filter(a => a.includes("line="));
+
+  it("leads with the installer on Linux, and the name to look for there, and ends waiting for the computer (T1056)", async () => {
     await open();
     await press(button("Add a computer"));
     expect(title()).toBe("Add a computer");
-    expect([...screen()!.querySelectorAll(".steps h2")].map(e => e.textContent)).toEqual(["1. Put it on Tailscale", "2. Paste this line in a terminal there", "3. Type its code and approve it on your phone"]);
-    expect(screen()!.querySelector(".steps .add-project-runs")!.textContent).toContain("curl -fsSL https://example.test/join.sh  # linux");
-    expect(screen()!.querySelector('.steps .add-project-runs button[aria-label*="opy"], .steps .add-project-runs button')).toBeTruthy();
+    expect(steps()).toEqual(["1. Paste this line in a terminal there", `2. Look for ${reply.host.split(".")[0]}`, "3. Type its code and approve it on your phone"]);
+    expect(screen()!.querySelector(".steps .add-project-runs")!.textContent).toContain("curl -fsSL https://raw.githubusercontent.com/iammattq/ringmaster/main/install.sh | bash -s -- --add");
+    expect(screen()!.querySelector(".steps .add-project-runs button")).toBeTruthy();
+    expect(text()).toContain(`Check that it’s ${reply.host}.`);
     expect(screen()!.querySelector("[data-waiting]")!.textContent).toContain("Waiting for a computer to ask");
-    line = { ok: true, line: "curl mac" };
-    await press([...screen()!.querySelectorAll<HTMLElement>("button, [role=radio], label")].find(b => b.textContent === "Mac")!);
-    expect(text()).toContain("curl mac");
-    expect(asked.filter(a => a.includes("line="))).toEqual(["/api/computers?line=linux", "/api/computers?line=mac"]);
+    expect(made()).toEqual([]); // the other line isn't made until it's asked for
     await escape();
     expect(title()).toBe("Settings");
+  });
+
+  it("keeps the line made for this board, second on Linux and the only one on a Mac", async () => {
+    await open();
+    await press(button("Add a computer"));
+    await press(button("Use a line made for this board"));
+    const old = ["1. Put it on Tailscale", "2. Paste this line in a terminal there", "3. Type its code and approve it on your phone"];
+    expect(steps()).toEqual(old);
+    expect(screen()!.querySelector(".steps .add-project-runs")!.textContent).toContain("curl -fsSL https://example.test/join.sh  # linux");
+    line = { ok: true, line: "curl mac" };
+    await press(system("Mac"));
+    expect([steps(), text().includes("curl mac")]).toEqual([old, true]);
+    expect(button("Use the install line")).toBeUndefined();
+    expect(made()).toEqual(["/api/computers?line=linux", "/api/computers?line=mac"]);
+    await press(system("Linux")); await press(button("Use the install line"));
+    expect(text()).toContain("bash -s -- --add");
   });
 
   it("says why there's no line and how to put it right, and tries again", async () => {
     line = { ok: false, error: "no release has this script", fix: "ringmaster update" };
     await open();
     await press(button("Add a computer"));
-    const alert = screen()!.querySelector(".steps [role=alert]")!;
-    expect(alert.textContent).toContain("no release has this script");
-    expect(alert.textContent).toContain("ringmaster update");
+    const alert = () => screen()!.querySelector(".steps [role=alert]")?.textContent;
+    expect(alert()).toBeUndefined(); // the installer's line needs nothing from this board
+    // where install.sh sends the person whose board gave it no line
+    expect(fs.readFileSync("install.sh", "utf8")).toContain('open Settings on your board, press Add a computer, then \\"Use a line made for this board\\": it shows the reason');
+    await press(button("Use a line made for this board"));
+    expect(alert()).toContain("no release has this script");
+    expect(alert()).toContain("ringmaster update");
+    await press(system("Mac"));
+    expect(alert()).toContain("no release has this script");
     line = { ok: true, line: "curl it" };
     await press(button("Try again"));
     expect(text()).toContain("curl it");

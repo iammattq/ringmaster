@@ -14,13 +14,14 @@ ios/tools/mac.sh ios-shots out/shots ios/tools/shots.sh   # frames.txt, light an
 ios/tools/mac.sh ios-clips out/clips ios/tools/clips.sh   # clips.txt, recorded
 ios/tools/mac.sh ios-all out/all ios/tools/all.sh        # all three
 ios/tools/mac.sh ios-drop out/drop ios/tools/push.sh drop # Drop against the real server, and the swipes' pictures and clip
+ios/tools/mac.sh ios-sign out/sign ios/tools/push.sh sign # this phone's key added, saved and signing, against the real server
 ```
 
 `ONLY=<regex> HEAVY_ENV=ONLY` takes some of the frames. A debug build opens any screen by launch arguments
 (`App/Launch.swift`): `-board sample`, `-tab`, `-page`, `-menu yes`, `-sheet`, `-connect start|checks|failed|approve`, `-look`,
 `-demo`, `-idea <id>` (its chat; `new` is an empty one), `-ask yes` (the keyboard up, in a new chat if there is no `-idea`),
 `-search <words>`, `-open done,line` and `-scroll end|done` (the list), `-drop <id>` (its confirm, on the list or over `-idea`), `-scroll top` (a chat), `-item <id>` with `-sheet foryou`, `-fill note|box`,
-`-press <n>` (an answer of the card), `-touch yes` (the board wants the key), `-report <id>`, and `-add feature|task|ask` (New's
+`-press <n>` (an answer of the card), `-touch yes` (the board wants the key), `-key waiting|saved|changed` (this phone's own key: with `saved` such a press waits with the approvals), `-approve <codes>` (each one's first choice waits; `-changed <code>` puts another question under one, `-pair <look>,<decide>` answers a look “Good” with a picture and its merge “Not yet”, `-send yes` sends them), `-report <id>`, and `-add feature|task|ask` (New's
 window on that tab, with `-keys yes` for the keyboard, `-fill` for words, `-send yes` to send them and `-fail yes` for a board
 that can't be reached). `SETTLE=5 HEAVY_ENV=ONLY,SETTLE`
 waits longer before each picture. `node ios/tools/icons.mjs` makes the icons again from the board's,
@@ -58,8 +59,21 @@ with `board.send`.
 - **Cards and stations (T1003):** add a case to `Nav.Sheet` and its view in `Shell/Sheets.swift`. A tap on the map opens them (`ProductView`).
 - **Answers and files (T1004):** every press is a case of `Press` in `Data/Actions.swift`, sent with `board.press`; its body is
   what the web sends, and `RingmasterTests/AnswerTests.swift` holds the two together. `board.press` asks the board first
-  whether the press needs your key. If it does, or the question fails, nothing is sent; the first opens the board's page in
-  Safari. Never send such a press with `board.send`. The box for words, pictures and files is `Ideas/Composer.swift`.
+  whether the press needs your key. If the question fails, nothing is sent. Never send such a press with `board.send`. The box for words, pictures and files is `Ideas/Composer.swift`.
+- **Signing (T1013):** a press that needs your key is signed with this phone's own, after Face ID. `Data/PressKey.swift` has the
+  key, one per board, made in the Secure Enclave and never out of it. `Data/Signing.swift` has what is signed: the board
+  writes the text, and the app refuses it unless every line is an answer you pressed, in your words. For a card made for a
+  worker it takes one line that says only that, for the worker your option names. `Ideas/SignSheet.swift` shows the project and
+  that line from the text itself. Without a saved key, or on a board that doesn't offer it,
+  the press opens the board's page in Safari as before. A notification's button never signs. The board's check is
+  `core/press-sign.mjs`; `RingmasterTests/press-key.json` holds the two together, with a test on each side. The Simulator has no
+  Secure Enclave, so there the key is a stand-in: Face ID by the chip shows only on a real phone.
+- **Approvals (T1034):** one pressed in For you isn't signed at once. It waits in `Product/Approvals.swift`, a list per project, in memory
+  only, and leaves For you's cards. A green button beside New opens the list; one Face ID signs all of it, as one press. The rules are the web
+  tray's (`board/src/stack/tray.ts`): change them together. One whose question changed is marked, is back in For you, and isn't sent.
+  What goes with a line unsigned, and how many pictures, is told under it. What wasn't sent is said in whichever project is open, until it is put
+  away or has gone; a line about a whole send that failed goes too once none of what it was about waits any more.
+  Closing the list, or opening another project, before Face ID is up stops the send.
 - **Ideas (T1020):** the list is the page and a chat is pushed over it by the `NavigationStack` in `Product/ProductView.swift`,
   while `Nav.chat` says so. The stack is never more than that one page deep: New in an open chat shows an empty one in its
   place, so back is always the list. A chat opened by a launch argument shows the chevron without "Ideas" (the list
@@ -74,5 +88,6 @@ with `board.send`.
   is open and holds each project's last tab, what is on its way and what didn't go (a line each, until dismissed or
   sent again). Its words are drafts in `Desk`, one a tab. New on Ideas and in an open chat starts a chat instead.
 - **Knowledge, Metrics, Settings (T1005):** `Tabs/`. What they read beside `/api/state` is in `Tabs/PagesData.swift`, a GET each,
-  with its sample in `Sample/`. They only show: a change opens the board's page in Safari. Their icons are `Tabs/Pages.xcassets`,
+  with its sample in `Sample/`. They only show: a change opens the board's page in Safari. The one exception is this phone's key, which
+  Settings makes and sends; it counts only once you save it on the laptop. Their icons are `Tabs/Pages.xcassets`,
   since `tools/icons.mjs` writes `Icons.xcassets` afresh.

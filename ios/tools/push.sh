@@ -4,7 +4,8 @@
 # (core/board/apns.mjs) and handed over by simctl, as nothing here has Apple's key. Each kind's buttons are pressed on the
 # Lock Screen (press/), and the stand-in board is read for the answer:
 #   ios/tools/mac.sh <label> <out> ios/tools/push.sh
-# With "drop" after it, what drop.sh does instead, on the same signed-in app: Drop, against the real server (T1029).
+# With "drop" or "sign" after it, what drop.sh or sign.sh does instead, on the same signed-in app and against the real server:
+# Drop (T1029), or approvals signed with this phone's own key (T1013).
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
@@ -70,7 +71,7 @@ code=$(node -e 'import(process.cwd()+"/core/board/devices.mjs").then(m=>console.
 sim launch "$IOS_UDID" "$IOS_BUNDLE_ID" -scan "https://studio.localhost/pair#$code" > /dev/null
 until_ "the app is approved" 80 'asked "^200 POST /api/pair by=nothing origin=no"'
 sleep 2; press tap app "Open the board"
-[ "$mode" = drop ] && { . ios/tools/drop.sh; [ $ok = 1 ]; exit; }
+[ "$mode" != push ] && { . "ios/tools/$mode.sh"; [ $ok = 1 ]; exit; }
 press see app "Turn on"; sleep 1; shot ask-dark
 press tap app "Turn on"; press tap ios "Allow"
 sleep 2

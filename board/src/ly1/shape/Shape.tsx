@@ -57,7 +57,7 @@ import './shell.css';
 
 export { ShapeContext, useShapeContext } from './context';
 
-/** Whether For you is on a view: every one but Metrics. Over an idea's chat it's a circle above the message box (T1045). */
+/** Whether For you is on a view: every one but Metrics. Over a phone's chat it's a circle above the message box (T1045). */
 export const showsForYou = (view: ShapeView) => view !== 'metrics';
 
 export interface ShapeProps {
@@ -223,7 +223,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
     on.setProperty('--rm-guide', `${guideH}px`); on.setProperty('--rm-top', `${guideH}px`);
     return () => { on.removeProperty('--rm-guide'); on.removeProperty('--rm-top'); };
   }, [guideH]);
-  const bar = useRef<HTMLElement>(null), grid = useRef<HTMLElement>(null), panes = useRef<HTMLDivElement>(null), switchRow = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLElement>(null), grid = useRef<HTMLElement>(null), panes = useRef<HTMLDivElement>(null), switchRow = useRef<HTMLDivElement>(null), said = useRef<HTMLDivElement>(null), hiding = useRef<HTMLDivElement>(null);
   // the phone: one keeper per view, so each view comes back on its column, each column at its place; Chat lands at its
   // end the first time (its newest message)
   const keepIdea = useColumnScroll(ideaAt, narrow && shown === 'idea', { end: [CHAT] });
@@ -248,12 +248,17 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
     const el = grid.current;
     if (!el || narrow || mapping) return;
     const set = () => {
-      const pad = parseFloat(getComputedStyle(el).paddingBottom) || 0;
+      const css = getComputedStyle(el), of = (side: string) => parseFloat(side) || 0;
+      // (Ideas counts the space over its panes too, so the page has nothing to scroll: a scrollbar there moved the + and the
+      // approvals 8 px from where Build and Deploy has them, T1055)
+      const pad = of(css.paddingBottom) + (shown === 'idea' ? of(css.paddingTop) : 0);
       el.style.setProperty('--rm-pane-h', `${paneHeight(window.innerHeight, el.getBoundingClientRect().top + window.scrollY, pad)}px`);
     };
     set();
     const seen = new ResizeObserver(set);
-    if (switchRow.current) seen.observe(switchRow.current);
+    // (on Ideas a line over the panes too, the network's or what the PM has hidden: it pushes them down, and they end where
+    // they did, T1055. The guide's bar says its own height, and the header's is fixed)
+    for (const { current } of [switchRow, ...(shown === 'idea' ? [said, hiding] : [])]) if (current) seen.observe(current);
     window.addEventListener('resize', set);
     return () => { seen.disconnect(); window.removeEventListener('resize', set); };
   }, [narrow, shown, mapping, guideH]);
@@ -379,7 +384,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
           </header>
         )}
         <ProjectWipe phase={wipe.phase} ended={wipe.ended} bar={() => bar.current} className="flex flex-1 flex-col">
-          {notices}
+          <div ref={said}>{notices}</div>
           <ProjectWipe phase={page.current ? vw.phase : 'idle'} ended={vw.ended} bar={() => bar.current} className="flex flex-1 flex-col">
             {shown === 'metrics' ? (
               <main className={narrow ? 'fab-room px-sm pb-lg pt-xs' : 'px-lg py-md'}><div className="mx-auto max-w-5xl">{metrics}</div></main>
@@ -390,7 +395,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
               </main>
             ) : (
               <>
-                {hidden}
+                <div ref={hiding}>{hidden}</div>
                 {!narrow && viewSwitch}
                 {!narrow && flowMap}
                 {narrow ? (

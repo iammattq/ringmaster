@@ -82,7 +82,10 @@ if (c1 === "api" && /^repos\/[^/]+\/[^/]+\/statuses\/[0-9a-f]+$/.test(a.find(x =
   const file = `${d}/statuses/${sha}.json`;
   const l = (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : []).filter(x => x.context !== f.context);
   l.push(f);
-  fs.writeFileSync(file, JSON.stringify(l, null, 2));
+  // a `pr checks` running at the same time must see a complete file
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(l, null, 2));
+  fs.renameSync(tmp, file);
   console.log(JSON.stringify({ state: f.state, context: f.context }));
   process.exit(0);
 }

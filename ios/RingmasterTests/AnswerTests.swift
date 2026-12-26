@@ -63,6 +63,7 @@ private let bodies: [(Press, String)] = [
     (.answer(.init(id: "L-T39", text: "Good")), #"{"kind":"answer","id":"L-T39","text":"Good"}"#),
     (.answer(.init(id: "R-7", text: "Done")), #"{"kind":"answer","id":"R-7","text":"Done"}"#),
     (.answers([.init(id: "L-1", text: "Good", rev: "a"), .init(id: "D-1", text: "Merge", rev: "b")]), #"{"kind":"answers","answers":[{"id":"L-1","text":"Good","rev":"a"},{"id":"D-1","text":"Merge","rev":"b"}]}"#),
+    (.tray([.init(id: "D-1", text: "Merge", rev: "b")]), #"{"kind":"answers","answers":[{"id":"D-1","text":"Merge","rev":"b"}],"tray":true}"#),
     (.idea(text: "Badges", images: []), #"{"kind":"question","text":"Badges","brainstorm":true}"#),
     (.idea(text: "Badges", images: ["a.png"]), #"{"kind":"question","text":"Badges","images":["a.png"],"brainstorm":true}"#),
     (.task(text: "Fix the map", images: []), #"{"kind":"task","text":"Fix the map"}"#),
@@ -194,7 +195,17 @@ struct AnswerTests {
         #expect(await desk.press(.answer(.init(id: "D-12", text: "30 days")), item: "D-12", label: "30 days", on: board) == nil)
         #expect(desk.held?.item == "D-12"); #expect(!Wire.paths.contains("/api/action"))
         await until { desk.held == nil && desk.going.isEmpty }
-        #expect(Wire.paths == ["/api/touch", "/api/state", "/api/touch", "/api/action"]); #expect(desk.word == nil)
+        #expect(Wire.paths == ["/api/touch", "/api/state", "/api/action"]); #expect(desk.word == nil)
+    }
+    /// The board's own check says so when the answer goes; nobody may be looking then, so it isn't shown to be signed.
+    @Test func anAnswerThatComesToNeedTheKeyMeanwhileIsNotDone() async throws {
+        let board = try await waiting(), desk = Desk()
+        board.asks = { _, _ in Issue.record("nothing was to be shown"); return .no }
+        Wire.replies["/api/action"] = (428, #"{"ok":false,"error":"This needs your key.","touch":true,"sign":{"payload":"{}","app":true,"allow":[]}}"#)
+        _ = await desk.press(.answer(.init(id: "D-12", text: "30 days")), item: "D-12", label: "30 days", on: board)
+        await desk.sendNow(board)
+        #expect(Wire.paths == ["/api/touch", "/api/state", "/api/action"])
+        #expect(desk.word?.page?.absoluteString == "https://studio.example.ts.net/?project=Trailhead&open=D-12")
     }
     /// The decide was answered on the web in the five seconds: the pair would write over it, so none of it goes.
     @Test(arguments: [false, true]) func aPairDoesNotReplaceAnAnswerGivenElsewhere(_ answered: Bool) async throws {

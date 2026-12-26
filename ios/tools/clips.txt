@@ -6,3 +6,4 @@ map-pinch -board sample -page build -map busy -demo map-pinch
 ideas -board sample -demo ideas
 answer -board sample -sheet foryou -only D-12,Q18,L-T39,R-7,Q16 -demo answer
 stack -board sample -page build -stack yes -play stack
+approve -board sample -page build -stack yes -only D-14,L-T39 -touch yes -key saved -demo approve

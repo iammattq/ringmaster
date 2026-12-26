@@ -102,6 +102,7 @@ final class Adding {
                 time.end()
                 if case let .key(page) = answer { return failed("needs your key. Send it from the board’s page in Safari.", key, visit, page) }
                 while leaving { try? await Task.sleep(for: .milliseconds(20)) } // the window goes first, however fast the board is: words taken out of a box on its way out bring the keyboard back
+                if answer == .unsigned { return failed("wasn’t signed, so nothing was sent.", key, visit) }
                 draft.sent(words, images)
                 guard visit == self.visit else { return }
                 if tab == .feature, project == board.project, !open, nav.spot == spot, let made = board.state?.questions?.last(where: { $0.brainstorm == true && $0.text == words })?.id { return nav.open(idea: made) }

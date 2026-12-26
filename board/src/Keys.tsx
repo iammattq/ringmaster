@@ -1,4 +1,5 @@
-// /keys (T803): registers the key that signs the designer's approvals, a USB security key or a phone's passkey. The page
+// /keys (T803): registers the key that signs the designer's approvals, a USB security key or a phone's passkey, and shows the
+// iPhone app's own, which the app sends from its Settings (T1013). The page
 // only shows what to save: a key counts once root has written it to /etc/ringmaster/press-keys.json. Below the keys, what
 // was approved without one and can still be acted on, for one confirming touch.
 import { Button, Checkbox, Notice, TextInput } from '@levain/ui-react';
@@ -12,7 +13,7 @@ import { useStartup } from './startup/handoff';
 const About = ({ k, note }: { k: ShownKey; note: string }) => (
   <span className="flex flex-wrap items-baseline justify-between gap-x-md">
     <span className="type-body">{k.name}</span>
-    <span className={'type-body-sm ' + muted}>{k.origin} · code <span className="type-code">{k.code}</span> · {note}</span>
+    <span className={'type-body-sm ' + muted}>{k.app ? `iPhone app, for ${k.origin}` : k.origin} · code <span className="type-code">{k.code}</span> · {note}</span>
   </span>
 );
 
@@ -97,7 +98,7 @@ export function KeysPage() {
   }, [turn, save]);
   const add = async () => {
     setBusy(true); setError('');
-    const got = await makeKey(name.trim(), [...(shown?.keys ?? []), ...(shown?.waiting ?? [])].filter(k => k.origin === location.origin).map(k => k.id));
+    const got = await makeKey(name.trim(), [...(shown?.keys ?? []), ...(shown?.waiting ?? [])].filter(k => !k.app && k.origin === location.origin).map(k => k.id));
     if ('error' in got) setError(got.error);
     else {
       const mine = [...made.filter(m => m.id !== got.key.id), { id: got.key.id, name: got.key.name, code: await codeOf(got.key), at: Date.now() }];
@@ -111,7 +112,7 @@ export function KeysPage() {
     <main className="mx-auto flex h-dvh max-w-2xl flex-col gap-lg overflow-y-auto p-lg" data-keys-page>
       <header className="space-y-2xs">
         <h1 className="type-heading-2">Approval keys</h1>
-        <p className={'type-body ' + muted}>A key here signs what you approve on the board: your phone or a USB key. Add a phone at the board’s Tailscale address, and a USB key at localhost on the laptop.</p>
+        <p className={'type-body ' + muted}>A key here signs what you approve on the board: your phone or a USB key. Add a phone at the board’s Tailscale address, a USB key at localhost on the laptop, and the iPhone app’s own key in the app’s Settings.</p>
       </header>
       <ul className={'type-body-sm list-disc space-y-2xs pl-md ' + muted} data-key-advice>
         <li><Lead>Only a phone?</Lead> Approve on the phone, at the Tailscale address. Its passkey won’t sign at localhost.</li>

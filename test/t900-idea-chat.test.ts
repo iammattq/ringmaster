@@ -202,7 +202,7 @@ describe("New chat", () => {
 });
 
 describe("For you", () => {
-  // over an idea's chat it's a circle clear of the box since T1045 (t1045-for-you-stays.test.ts)
+  // over a phone's idea chat it's a circle clear of the box (t1045-for-you-stays.test.ts); a computer has the bar (t1055-for-you-left.test.ts)
   it("is on every section but Metrics", () => {
     const { showsForYou } = Shape as Any;
     expect(showsForYou("idea")).toBe(true);

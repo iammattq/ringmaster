@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// T1051: the Flow map's Queued shows each card's number, time, title and status as a fan of cards, a press opens the rest,
+// T1051: the Flow map's Queued shows each card's number, time, title and status, a press opens the rest,
 // and a press on the map's empty canvas closes any station's details. Every card here is made up.
 import fs from 'node:fs';
 import { act, createElement } from '../board/node_modules/react';
@@ -12,7 +12,7 @@ const MACHINE = vi.hoisted(() => {
   return d;
 });
 import { Flow } from '../board/src/flow/Flow';
-import { CardHistory, closedCard, startOf, statusOf, turnOf } from '../board/src/flow/Queued';
+import { CardHistory, closedCard, startOf, turnOf, waitOf } from '../board/src/flow/Queued';
 import { layout } from '../board/src/flow/layout';
 import { stations } from '../board/src/flow/model';
 import { KanbanPartsContext, type KanbanParts } from '../board/src/ly1/shape/Kanban';
@@ -21,7 +21,7 @@ import { TrackOpenContext } from '../board/src/ly1/shape/Track';
 import { poolWhy, queueCards } from '../core/board/pool-why.mjs';
 import { progression } from '../core/board/progress.mjs';
 import { briefTitle } from '../core/pr.mjs';
-import type { BoardState } from '../core/types';
+import type { BoardState, QueueCard } from '../core/types';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 afterAll(() => fs.rmSync(MACHINE, { recursive: true, force: true }));
@@ -36,6 +36,9 @@ const next = [
 const taken = ['T41', 'T42'].map(id => ({ id, text: id, at })), open = [{ id: 'D-T6' }];
 const briefs: Record<string, string> = { T1: '# T1: Search finds parked ideas\n\nWhy: more words', T6: '# T6: Pick the grid\'s colour\n' };
 const titles = () => progression({ next, taken, people: [], registry: [], inbox: {}, queue: {}, briefs, merges: [], titleOf: briefTitle } as never).titles!;
+
+/** What a card waits for, as its words and tags read (t1059-queue-list.test.ts has the tags themselves). */
+const statusOf = (wait: QueueCard['wait']) => { const { words, tags } = waitOf({ next: [] } as unknown as BoardState, wait); return [words, ...tags.map(t => t.name)].filter(Boolean).join(' '); };
 
 describe('what a card says', () => {
   it('reads the title from the brief when there is one, without its number, and gives none when there isn\'t', () => {
@@ -53,7 +56,7 @@ describe('what a card says', () => {
   it('says what each kind of card waits for, and the first that can start starts next', () => {
     const cards = queueCards(next as never, open as never, { taken } as never, titles());
     expect(Object.fromEntries(Object.entries(cards).map(([id, c]) => [id, statusOf(c.wait)]))).toEqual({
-      T1: 'Waits for T41', T2: 'Starts next', T3: 'Ready', T4: 'Waits for 2 cards', T5: 'Waits for v0.79.0', T6: 'Waits for you',
+      T1: 'Waits for T41', T2: 'Starts next', T3: 'Ready', T4: 'Waits for T41 T42', T5: 'Waits for v0.79.0', T6: 'Waits for you',
       T7: 'Ready', T8: 'Ready', T9: 'Waits its turn', T10: 'On hold' });
     expect(JSON.stringify(cards)).not.toContain(WHY);
   });
@@ -71,7 +74,7 @@ describe('what a card says', () => {
     const byHand = { reason: 'needs its new page', after: ['T41', 'T42'] };
     for (const why of ['touches', 'H']) expect(waits({ ...shared, auto: { ...shared.auto, why } }, { inbox: built })).toBe('Waits for T41');
     expect(waits({ ...byHand, after: ['T41'] }, { inbox: built })).toBe('Waits for T41');
-    expect(waits(byHand, { inbox: built })).toBe('Waits for 2 cards');
+    expect(waits(byHand, { inbox: built })).toBe('Waits for T41 T42');
     expect(waits(byHand, { inbox: built, stages: { T41: { stage: 'merged' } } })).toBe('Waits for T42'); // only those still to land
     expect(waits(byHand, { inbox: built, taken: [{ ...taken[0], finished: { at } }, { ...taken[1], closed: { at } }] })).toBe('On hold');
     expect(waits(byHand, { inbox: built, taken: [] })).toBe('On hold');
@@ -137,7 +140,7 @@ const key = (k: string, el: Element = document.activeElement!) => act(async () =
 const station = (i: number) => host.querySelector(`[data-station="${i}"] .ring`)!;
 const title = () => host.querySelector('.flow-panel h2')?.textContent;
 const cards = () => [...host.querySelectorAll<HTMLElement>('.flow-panel button[data-row]')];
-const front = () => host.querySelector<HTMLElement>('.flow-panel [data-depth="0"]')!;
+const row = (id: string) => cards().find(b => b.dataset.row === id)!;
 
 describe('Queued\'s details', () => {
   it.each([['the phone', true], ['the computer', false]])('are cards of four things each, on %s: no reason, no history', async (_, phone) => {
@@ -147,32 +150,12 @@ describe('Queued\'s details', () => {
     const state = board(), all = stations(state)[0].cards.map(c => closedCard(state, c));
     expect(cards().map(b => b.dataset.row)).toEqual(next.map(t => t.id)); // the queue's own order
     cards().forEach((b, i) => {
-      const { id, time, title, status } = all[i];
-      expect([b.textContent, b.getAttribute('aria-label')]).toEqual([id + time + status + title, `${id}, ${title}, ${status}`]);
+      const { id, time, title, wait: { words = '', tags, said } } = all[i];
+      expect([b.textContent, b.getAttribute('aria-label')]).toEqual([id + time + words + tags.map(t => t.name).join('') + title, `${id}, ${title}. ${said}`]);
     });
     expect(all.find(c => c.id === 'T1')!.title).toBe('Search finds parked ideas');
     expect(all.find(c => c.id === 'T2')!.title).toBe('Words of T2');
     expect(host.querySelector('.flow-panel')!.textContent).not.toMatch(new RegExp(`${WHY}|History|second line|a return`));
-    expect([...host.querySelectorAll('.low-status[data-you]')].map(e => e.textContent)).toEqual(['Waits for you']); // the amber
-  });
-
-  it('open on the card that starts next; arrows, a swipe, a wheel and a press behind move through them', async () => {
-    await show(false);
-    await click(station(0));
-    expect([front().dataset.row, document.activeElement]).toEqual(['T2', front()]);
-    await key('ArrowDown');
-    expect([front().dataset.row, document.activeElement]).toEqual(['T3', front()]);
-    await key('ArrowUp'); await key('ArrowUp');
-    expect(front().dataset.row).toBe('T1');
-    await pointer(front(), 'down', 300); await pointer(front(), 'move', 390); await pointer(front(), 'up', 390);
-    await click(front()); // the click that ends it opens nothing
-    expect(front().dataset.row).toBe('T2');
-    await act(async () => { front().dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })); });
-    expect(front().dataset.row).toBe('T3');
-    const behind = cards().find(b => b.dataset.row === 'T5')!;
-    await pointer(behind, 'down', 300); await pointer(behind, 'up', 300); await click(behind);
-    expect(front().dataset.row).toBe('T5');
-    expect(opened).not.toHaveBeenCalled();
   });
 
   it('leave the focus where the designer types when the first card is queued, and take it from the map', async () => {
@@ -182,30 +165,49 @@ describe('Queued\'s details', () => {
     await click(station(0));
     typing.focus();
     await show(false);
-    expect([front().dataset.row, document.activeElement]).toEqual(['T2', typing]);
+    expect(document.activeElement).toBe(typing);
     typing.remove();
     await show(false, none);
     host.querySelector<HTMLElement>('.flow-close')!.focus();
     await show(false);
-    expect(document.activeElement).toBe(front());
+    expect(document.activeElement).toBe(row('T1'));
   });
-  it('open a card\'s own window on a press, and keep the place, also when the card in front leaves the queue', async () => {
+  it('open a card\'s own window on the first press, any card, with the focus on it for when the window closes', async () => {
     await show(true);
     await click(station(0));
-    await key('ArrowDown'); await key('ArrowDown');
-    await click(front());
-    expect(opened).toHaveBeenLastCalledWith({ kind: 'card', id: 'T4' }, true);
-    await show(true); // the board's next push, the window over it
-    expect(front().dataset.row).toBe('T4');
-    await click(cards().find(b => b.dataset.row === 'T6')!, 5, 105, 0); // a screen reader's press on one behind
-    expect(opened).toHaveBeenLastCalledWith({ kind: 'card', id: 'T6' }, true);
+    for (const id of ['T1', 'T6', 'T10']) {
+      await click(row(id));
+      expect(opened).toHaveBeenLastCalledWith({ kind: 'card', id }, true);
+      expect(document.activeElement).toBe(row(id));
+    }
+    expect(opened).toHaveBeenCalledTimes(3);
+  });
+  it('hand the focus to the next card when the focused one leaves the queue; Escape closes them', async () => {
+    await show(true);
+    await click(station(0));
+    row('T6').focus();
     await show(true, { ...board(), next: next.filter(t => t.id !== 'T6') } as BoardState);
-    expect([front().dataset.row, document.activeElement]).toEqual(['T7', front()]); // the keys go on from there
+    expect(document.activeElement).toBe(row('T7'));
     await key('Escape');
     expect(title()).toBeUndefined();
     expect(document.activeElement!.getAttribute('data-station')).toBe('0');
   });
 
+  it('hand it on once the card\'s window has closed, when the card left the queue behind it', async () => {
+    await show(true);
+    await click(station(0));
+    await click(row('T6'));
+    const dialog = document.body.appendChild(Object.assign(document.createElement('div'), { tabIndex: -1 }));
+    dialog.setAttribute('role', 'dialog');
+    dialog.focus();
+    const without = (...ids: string[]) => ({ ...board(), next: next.filter(t => !ids.includes(t.id!)) }) as BoardState;
+    await show(true, without('T6'));
+    await show(true, without('T6', 'T7'));
+    expect(document.activeElement).toBe(dialog);
+    dialog.remove();
+    await show(true, without('T6', 'T7'));
+    expect(document.activeElement).toBe(row('T8'));
+  });
   it('say so when nothing is queued', async () => {
     await show(true, { ...board(), next: [] } as BoardState);
     await click(station(0));

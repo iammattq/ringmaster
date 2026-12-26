@@ -1207,13 +1207,15 @@ export type UploadReply = { ok: true; image: string } | { ok: false; error: stri
 export type ActionReply = { ok: true; state: BoardState } | { ok: false; error: string; state: BoardState; /** with a 428 (T803) */ sign?: Sign }
 /** What a press that approves something has the designer's passkey sign (core/board/press-touch.mjs): `payload` the text, `challenge` its hash, `allow` the keys registered for this address; `trial`: a press without it is still taken. */
 export type Sign = { payload: string; challenge: string; rpId: string; allow: string[]; trial: boolean }
-/** What the browser gave for it, base64url. */
-export type Signed = { payload: string; id: string; authenticatorData: string; clientDataJSON: string; signature: string }
+/** A press's signature, base64url: what the browser gave for it, or the iPhone app's own key (T1013). Which of the two a key is, its saved record says. */
+export type Signed =
+  | { payload: string; id: string; authenticatorData: string; clientDataJSON: string; signature: string }
+  | { payload: string; id: string; kind: 'app'; signature: string }
 /** GET /api/press-keys: the keys root has saved, those made here and not saved yet, and the command that saves them. */
 export type KeysShown = { state: 'none' | 'bad' | 'ok'; why?: string; keys: ShownKey[]; waiting: ShownKey[]; command?: string; /** approvals still open that no key signed, this project's */ open: OpenApproval[]; /** why they can't be read */ openError?: string }
 /** One of them (core/board/press-open.mjs): `key` names it in a confirm; `pressed`: the record has the designer's unsigned press for these words */
 export type OpenApproval = { key: string; id: string; title: string; words: string; why: string; pressed: boolean; /** the question's own text */ q?: string; /** what it merges, with its commit */ branch?: string; /** what a permission prompt runs */ commands?: string[] }
-export type ShownKey = { id: string; name: string; origin: string; code: string }
+export type ShownKey = { id: string; name: string; origin: string; code: string; /** the iPhone app's own (T1013); `origin` is then the board's address */ app?: boolean }
 
 /** One reply in stats/replies.jsonl (T475): a message.id of a transcript, once (key: message.id alone; a resumed or forked session copies earlier messages). */
 export type Reply = {

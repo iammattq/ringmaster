@@ -70,13 +70,14 @@ export const itemFor = (request, projects) => ({
   projects: projects.map(({ name, root }) => ({ name, root: place(root) })),
 });
 
+const NO_PASSKEY = "No passkey is saved yet, and approving a computer needs one";
 /**
  * One go at approving `request` for `projects`, from the page at `origin`: { sign } to ask for the key, { error } or, with
  * a signature over exactly this, { ok: true } once it is saved. The request's own id is the number that counts once.
  */
 export function approve({ request, projects, signed, keys, origin, dir = computersDir(), now = Date.now() }) {
   const item = itemFor(request, projects);
-  if (keys.state !== "ok") return { error: keys.state === "bad" ? `The board can’t check your key: ${keys.why}` : "No passkey is saved yet, and approving a computer needs one" };
+  if (keys.state !== "ok") return { error: keys.state === "bad" ? `The board can’t check your key: ${keys.why}` : NO_PASSKEY };
   if (signed) {
     const v = signedJoin(signed, keys, { nonce: request.id, item, now });
     if (!v.ok) return { error: `Your key’s signature doesn’t fit this request: ${v.why}. Nothing was approved` };
@@ -87,8 +88,9 @@ export function approve({ request, projects, signed, keys, origin, dir = compute
     if (was) noteLeaving(item.node, was.at, null, dir);
     return { ok: true };
   }
-  const mine = keys.keys.filter((k) => k.origin === origin);
-  if (!mine.length) return { error: `Your key doesn’t sign at this address. Approve at ${[...new Set(keys.keys.map((k) => k.origin))].join(" or ")}`, elsewhere: true };
+  const mine = keys.keys.filter((k) => k.origin === origin), at = [...new Set(keys.keys.flatMap((k) => k.origin ?? []))]; // the iPhone app's key has none (T1013)
+  if (!at.length) return { error: NO_PASSKEY };
+  if (!mine.length) return { error: `Your key doesn’t sign at this address. Approve at ${at.join(" or ")}`, elsewhere: true };
   const payload = joinPayload({ nonce: request.id, item, at: new Date(now).toISOString() });
   return { sign: { payload, challenge: challengeOf(payload), rpId: mine[0].rpId, allow: mine.map((k) => k.id), trial: false } };
 }

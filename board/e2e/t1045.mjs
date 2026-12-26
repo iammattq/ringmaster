@@ -1,29 +1,30 @@
 // T1045: a For you item opens over the section you are in; the +, the approvals and For you are 44px; and For you is on
-// Ideas: the bar on a phone's list, a circle over a chat's box with the approvals standing on it. Run from board/ on the
-// PC (t1045-pc.sh, which builds main's board and this one). The board is a sample's; the approvals are pressed in For you
+// Ideas: on a phone the bar on the list, and a circle over a chat's box with the approvals standing on it (a computer's
+// Ideas has both where Build and Deploy has them since T1055: t1055.mjs, which uses this file's board). Run from board/ on the PC (t1045-pc.sh, which builds main's board and this one). The board is a sample's; the approvals are pressed in For you
 // and the script answers for the server that each needs the key (428), so they wait in the tray as real ones do.
 //   (nothing)   every check, no pictures       --shots   the pictures (with --before: main's, from FIXTURE_DIST)
 //   --clips     the two clips                  --only=a,b   the checks, pictures or clips whose name starts so
 // Pictures, <frame>-<width>-<mode>-{before,after}.png in HEAVY_OUT:
 //   open     a decide opened from For you on Build and Deploy          look     a prototype's look, the same way
 //   buttons  the three at rest on Build and Deploy, approvals waiting  chat     an idea's chat at its end, both waiting
-//   list     Ideas on a phone                                          (after alone:) alone, box, amber, plus, cards,
-//   low      a chat on a phone on its side, 874x402, both waiting
+//   list     Ideas on a phone                                          (after alone:) alone, box, amber, plus, cards
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { ideasOf } from '../../core/board/ideas.mjs';
 import { parseDoc } from '../../core/knowledge-docs.mjs';
 
-const flag = f => process.argv.includes(f), before = flag('--before'), side = before ? 'before' : 'after';
+export const flag = f => process.argv.includes(f), before = flag('--before'), side = before ? 'before' : 'after';
 const only = process.argv.find(a => a.startsWith('--only='))?.slice(7).split(','), picked = n => !only || only.some(o => n.startsWith(o));
-const tmp = fs.mkdtempSync((process.env.TMPDIR ?? '/tmp') + '/t1045-'), out = process.env.HEAVY_OUT ?? tmp;
-const pause = ms => new Promise(r => setTimeout(r, ms));
-const LOOKED = 'Q925', ASKED = 'Q926', STUDY = 'hum-by-length';
-const CARD = 'Hum by length: three pitches', DECIDE = 'Should bridges fade on their own timer?';
+const tmp = fs.mkdtempSync((process.env.TMPDIR ?? '/tmp') + '/t1045-');
+export const out = process.env.HEAVY_OUT ?? tmp;
+export const pause = ms => new Promise(r => setTimeout(r, ms));
+export const LOOKED = 'Q925', ASKED = 'Q926', STUDY = 'hum-by-length';
+export const CARD = 'Hum by length: three pitches', DECIDE = 'Should bridges fade on their own timer?';
 
 function sample({ quiet = false, drop = false } = {}) {
   const s = JSON.parse(fs.readFileSync('e2e/fixture/ideas-chat.json', 'utf8'));
@@ -56,7 +57,8 @@ function sample({ quiet = false, drop = false } = {}) {
 }
 
 const executablePath = [process.env.CHROMIUM, '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => p && fs.existsSync(p));
-const browser = await chromium.launch({ executablePath }), servers = [];
+// (Playwright's own way hides the scrollbars: --scrollbars shows them, as a person's browser does)
+const browser = await chromium.launch({ executablePath, ...(flag('--scrollbars') && { ignoreDefaultArgs: ['--hide-scrollbars'] }) }), servers = [];
 /** A board of its own for every page: an answer given on one doesn't reach another. */
 async function serve(name, state) {
   const file = `${tmp}/${name}.json`;
@@ -65,21 +67,21 @@ async function serve(name, state) {
   servers.push(server);
   return { url: String((await once(server.stdout, 'data'))[0]).match(/http:\S+/)[0], stop: () => server.kill() };
 }
-const state = sample();
-const documents = fs.readdirSync('e2e/fixture/knowledge').sort().map(f => parseDoc(fs.readFileSync(`e2e/fixture/knowledge/${f}`, 'utf8'), f.slice(0, -3)));
-const parked = state.ideas.find(i => i.state === 'parked')?.id;
+export const state = sample();
+export const documents = fs.readdirSync('e2e/fixture/knowledge').sort().map(f => parseDoc(fs.readFileSync(`e2e/fixture/knowledge/${f}`, 'utf8'), f.slice(0, -3)));
+export const parked = state.ideas.find(i => i.state === 'parked')?.id;
 const bad = [];
 let pages = 0;
 
-const FORYOU = '.fy-bar', FAB = '.tray-fab button', PLUS = '[data-fab-menu] [data-fab-trigger]', FOOT = '[data-chat-foot]';
-const DIALOG = '[role=dialog]:not(.fy-floating, [data-fab-content])';
-async function open(width, mode, { tab = 'project', idea = '', quiet = false, motion = false, nudge = false, high = 0, market = false, drop = false } = {}) {
-  const phone = width < 500, ctx = await browser.newContext({ viewport: { width, height: high || (phone ? 874 : 900) }, deviceScaleFactor: 2, colorScheme: mode, reducedMotion: motion ? 'no-preference' : 'reduce', isMobile: phone, hasTouch: phone });
+export const FORYOU = '.fy-bar', FAB = '.tray-fab button', PLUS = '[data-fab-menu] [data-fab-trigger]', FOOT = '[data-chat-foot]';
+export const DIALOG = '[role=dialog]:not(.fy-floating, [data-fab-content])';
+export async function open(width, mode, { tab = 'project', idea = '', quiet = false, motion = false, nudge = false, high = 0, market = false, drop = false, docs = documents, tablet = false } = {}) {
+  const phone = width < 500, ctx = await browser.newContext({ viewport: { width, height: high || (phone ? 874 : 900) }, deviceScaleFactor: 2, colorScheme: mode, reducedMotion: motion ? 'no-preference' : 'reduce', isMobile: phone || tablet, hasTouch: phone || tablet });
   const p = await ctx.newPage(), n = ++pages, { url, stop } = await serve(`board-${n}`, quiet || drop ? sample({ quiet, drop }) : market ? { ...state, feedback: { held: 0, new: 0 } } : state);
   p.setDefaultTimeout(8000);
   p.on('pageerror', e => bad.push(`page error ${width} ${mode}: ${e.message}`));
   await p.clock.setFixedTime(new Date(state.recordedAt)); // (a page that sets it is loaded once: at a second load its frames and its timers disagree, and a closed sheet stays)
-  await p.route('**/api/knowledge-docs*', r => r.fulfill({ json: { ok: true, documents } }));
+  await p.route('**/api/knowledge-docs*', r => r.fulfill({ json: { ok: true, documents: docs } }));
   await p.route('**/api/feedback?*', r => r.fulfill({ json: { ok: true, reports: [] } }));
   const touch = r => { const a = r.request().postDataJSON() ?? {}; return a.kind === 'answer' && /^D-T4[12]m$/.test(a.id) && a.text === 'Merge' ? state.queue.decide.find(d => d.id === a.id) : null; };
   await p.route('**/api/touch**', r => r.fulfill({ json: { touch: !!touch(r) } }));
@@ -99,6 +101,7 @@ async function open(width, mode, { tab = 'project', idea = '', quiet = false, mo
   const s = { p, url, phone, width, mode, press, close: async () => { if (flag('--see')) await p.screenshot({ path: `${out}/last-${n}-${width}-${mode}.png` }).catch(() => {}); await ctx.close(); stop(); } };
   s.to = n => (phone ? press(p.locator('[data-pills] button:visible').nth(n), 800) : null); // 0 the list, 1 the chat
   s.section = async name => { await press(p.getByRole('tab', { name, exact: true }).first(), 1200); };
+  s.queue = async (more, also) => { live.send(JSON.stringify({ type: 'state', state: { ...state, ...also, queue: { ...state.queue, ...more } } })); await pause(700); }; // the queue says more
   // two items come while the page is up: unread, as opening the stack for the approvals read the rest
   s.arrive = async () => { live.send(JSON.stringify({ type: 'state', state: { ...state, queue: { ...state.queue, look: [...state.queue.look, ...['The header at 402', 'The reader’s dates'].map((title, i) => ({ id: `L-T${43 + i}`, title, what: 'On a phone and a computer', link: 'http://localhost:4790/', asked: state.recordedAt }))] } } })); await pause(1500); };
   // what's in For you goes, the approvals still waiting for the key
@@ -106,53 +109,52 @@ async function open(width, mode, { tab = 'project', idea = '', quiet = false, mo
   s.pick = async id => { await s.to(0); await press(p.locator(`[data-ideas=active] [data-id="${id}"]`).first(), 1200); };
   return s;
 }
-const isOpen = async p => (await p.locator('.fy-floating').getAttribute('data-open')) === 'true';
-const deck = async ({ p, press }) => { if (!(await isOpen(p))) await press(p.locator(FORYOU), 900); };
-const front = p => p.locator('.fy-deck-card[data-depth="0"]');
-async function toFront(s, title) {
+export const isOpen = async p => (await p.locator('.fy-floating').getAttribute('data-open')) === 'true';
+export const deck = async ({ p, press }) => { if (!(await isOpen(p))) await press(p.locator(FORYOU), 900); };
+export const front = p => p.locator('.fy-deck-card[data-depth="0"]');
+export async function toFront(s, title) {
   await deck(s);
   for (let i = 0; i < 6 && !(await front(s.p).innerText()).includes(title); i++) { await s.p.keyboard.press('ArrowDown'); await pause(500); }
   assert.ok((await front(s.p).innerText()).includes(title), `${title} is in front`);
 }
 /** Opens an item's full card from its card in For you. */
-async function openItem(s, title) {
+export async function openItem(s, title) {
   await toFront(s, title);
   await s.press(front(s.p).getByText(title).first(), 1100);
   await s.p.locator(DIALOG).first().waitFor();
 }
-const closeAll = async ({ p, phone }) => {
+export const closeAll = async ({ p, phone }) => {
   if (phone && await p.locator(DIALOG).count()) { await p.locator(`${DIALOG} button[aria-label="Close"]`).first().tap(); await pause(900); }
   for (let i = 0; i < 3 && (await p.locator(DIALOG).count() || await isOpen(p)); i++) { await p.keyboard.press('Escape'); await pause(800); }
 };
 /** Presses Merge on n of the merges in For you, so they wait for the key. */
-async function approve(s, n = 2) {
+export async function approve(s, n = 2) {
   for (const t of ['Merge T41', 'Merge T42'].slice(0, n)) { await toFront(s, t); await s.press(front(s.p).locator('button.fy-more-opt[data-letter="a"]'), 700); }
   await s.p.locator(FAB).waitFor();
   await closeAll(s);
   await s.p.locator('.fy-bar [data-stack-note]').waitFor({ state: 'detached', timeout: 20000 });
   await rest(s);
 }
-const rest = async ({ p, phone }) => { await p.evaluate(() => document.activeElement?.blur()); if (!phone) await p.mouse.move(700, 200); for (let i = 0, was = ''; i < 12; i++) { await pause(250); const now = JSON.stringify([await box(p, FORYOU), await box(p, FAB)]); if (now === was) break; was = now; } };
-const box = (p, sel) => p.evaluate(x => { const e = [...document.querySelectorAll(x)].find(e => getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; }, sel);
-const near = (a, b, what, by = 1) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a.toFixed(1)} and ${b.toFixed(1)}`);
-const apart = (a, c) => Math.max(a.x - c.r, c.x - a.r, a.y - c.b, c.y - a.b);
-const onTop = (p, sel) => p.evaluate(x => { const e = [...document.querySelectorAll(x)].find(e => getComputedStyle(e).visibility !== 'hidden'), r = e.getBoundingClientRect(), t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!t && (e.contains(t) || t.contains(e)); }, sel);
-const wide = p => p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+export const rest = async ({ p, phone }) => { await p.evaluate(() => document.activeElement?.blur()); if (!phone) await p.mouse.move(700, 200); for (let i = 0, was = ''; i < 12; i++) { await pause(250); const now = JSON.stringify([await box(p, FORYOU), await box(p, FAB)]); if (now === was) break; was = now; } };
+export const box = (p, sel) => p.evaluate(x => { const e = [...document.querySelectorAll(x)].find(e => getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; }, sel);
+export const near = (a, b, what, by = 1) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a.toFixed(1)} and ${b.toFixed(1)}`);
+export const apart = (a, c) => Math.max(a.x - c.r, c.x - a.r, a.y - c.b, c.y - a.b);
+export const onTop = (p, sel) => p.evaluate(x => { const e = [...document.querySelectorAll(x)].find(e => getComputedStyle(e).visibility !== 'hidden'), r = e.getBoundingClientRect(), t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!t && (e.contains(t) || t.contains(e)); }, sel);
+export const wide = p => p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 const scrolls = p => p.evaluate(() => [scrollY, ...[...document.querySelectorAll('#root *')].filter(e => e.scrollTop > 0 && !e.closest('.fy-floating, [role=dialog]')).map(e => e.scrollTop)].map(Math.round));
 /** The chat at its end: a hand has scrolled it there. */
-async function toEnd({ p, phone }) {
+export async function toEnd({ p, phone }) {
   await p.evaluate(ph => { dispatchEvent(new Event('wheel')); const e = document.querySelector('.chat-scroll'); if (ph) scrollTo(0, document.documentElement.scrollHeight); else e.scrollTop = e.scrollHeight; }, phone);
   await pause(600);
 }
-/** Over a chat: the circle just over the foot at the right, the approvals on it, nothing touching the box, a message or an arrow. */
+/** Over a phone's chat: the circle just over the foot at the right, the approvals on it, nothing touching the box, a message or an arrow. */
 async function column(s, what, { fab = false, forYou = true, end = true } = {}) {
   const { p } = s, c = await box(p, FORYOU), a = await box(p, FAB), f = await box(p, FOOT), all = [c, a].filter(Boolean);
   assert.equal(!!c, forYou, `${what}: For you ${forYou ? 'is' : 'isn’t'} there`); assert.equal(!!a, fab, `${what}: approvals ${fab ? 'are' : 'aren’t'} there`);
   const list = forYou ? (fab ? [c, a] : [c]) : [a];
   let floor = f.y;
   for (const [i, r] of list.entries()) { near(r.w, 44, `${what}: wide`); near(r.h, 44, `${what}: high`); near(floor - r.b, 12, `${what}: ${i ? 'the gap between them' : 'over the box'}`); near(r.r, list[0].r, `${what}: one column`); floor = r.y; }
-  const pane = s.phone ? { r: s.width } : await box(p, '.chat-pane');
-  near(pane.r - list[0].r, s.phone ? 16 : 12, `${what}: from the right edge`, 1.5);
+  near(s.width - list[0].r, 16, `${what}: from the right edge`, 1.5);
   if (forYou) assert.ok(await onTop(p, FORYOU), `${what}: nothing is over For you`);
   if (fab) assert.ok(await onTop(p, FAB), `${what}: nothing is over the approvals`);
   const jumps = await p.evaluate(() => [...document.querySelectorAll('.chat-jumps button')].filter(e => getComputedStyle(e).visibility !== 'hidden' && +getComputedStyle(e).opacity).map(e => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom }; }));
@@ -227,7 +229,7 @@ for (const w of [1440, 402]) {
       const again = await box(p, PLUS); near(again.w, 44, 'closed again'); near(again.h, 44, 'closed again');
     } finally { await s.close(); }
   };
-  checks[`chat-${w}`] = async say => {
+  if (w < 500) checks[`chat-${w}`] = async say => {
     const s = await open(w, 'light', { tab: 'idea', idea: LOOKED }), { p } = s;
     try {
       await s.pick(LOOKED); await toEnd(s); await rest(s);
@@ -242,14 +244,12 @@ for (const w of [1440, 402]) {
       assert.ok((await box(p, FOOT)).y < was - 40, 'the box grew');
       say(await column(s, 'a tall box', { fab: true, end: false }));
       await toEnd(s); say(await column(s, 'a tall box, at the end', { fab: true }));
-      if (s.phone) {
-        await p.evaluate(() => document.documentElement.style.setProperty('--rm-keyboard', '300px')); await pause(500);
-        say(await column(s, 'the keyboard', { fab: true, end: false }));
-        await p.evaluate(() => document.documentElement.style.removeProperty('--rm-keyboard')); await pause(300);
-      }
+      await p.evaluate(() => document.documentElement.style.setProperty('--rm-keyboard', '300px')); await pause(500);
+      say(await column(s, 'the keyboard', { fab: true, end: false }));
+      await p.evaluate(() => document.documentElement.style.removeProperty('--rm-keyboard')); await pause(300);
       await t.fill(''); await pause(500);
       // reading back: the arrows are there, and clear of both
-      await p.evaluate(ph => { dispatchEvent(new Event('wheel')); if (ph) scrollTo(0, 0); else document.querySelector('.chat-scroll').scrollTop = 0; }, s.phone); await pause(700);
+      await p.evaluate(() => { dispatchEvent(new Event('wheel')); scrollTo(0, 0); }); await pause(700);
       say(await column(s, `reading back, ${await p.locator('.chat-jumps button').count()} arrows`, { fab: true, end: false }));
       await s.pick(ASKED); await toEnd(s); await rest(s);
       assert.ok(await p.locator('[data-needs-you]').count(), 'the amber line is there');
@@ -260,13 +260,13 @@ for (const w of [1440, 402]) {
     } finally { await s.close(); }
   };
   // the thread keeps its end, or the reader's place, as the approvals come to stand over it
-  checks[`follows-${w}`] = async say => {
-    const at = p => p.evaluate(ph => Math.round(ph ? scrollY : document.querySelector('.chat-scroll').scrollTop), w < 500);
-    for (const how of w < 500 ? ['in the chat', 'on the list'] : ['in the chat']) for (const end of ['at its end', 'at its end, untouched', '']) {
+  if (w < 500) checks[`follows-${w}`] = async say => {
+    const at = p => p.evaluate(() => Math.round(scrollY));
+    for (const how of ['in the chat', 'on the list']) for (const end of ['at its end', 'at its end, untouched', '']) {
       const s = await open(w, 'light', { tab: 'idea', idea: LOOKED }), { p } = s;
       try {
         if (end !== 'at its end, untouched') { await s.to(1); await toEnd(s); } // (untouched: where the page landed by itself)
-        if (!end) { await p.evaluate(ph => { const e = document.querySelector('.chat-scroll'); if (ph) scrollTo(0, scrollY - 150); else e.scrollTop -= 150; }, s.phone); await pause(500); }
+        if (!end) { await p.evaluate(() => scrollTo(0, scrollY - 150)); await pause(500); }
         const was = await at(p);
         if (how === 'on the list') await s.to(0);
         await approve(s);
@@ -291,7 +291,7 @@ for (const w of [1440, 402]) {
       }
     } finally { await s.close(); }
   };
-  checks[`deck-${w}`] = async say => {
+  if (w < 500) checks[`deck-${w}`] = async say => {
     const s = await open(w, 'dark', { motion: true }), { p } = s;
     try {
       const at = async () => { await deck(s); await pause(500); const r = await box(p, '.fy-deck'), b = await box(p, FORYOU); await closeAll(s); await pause(600); return { r, b }; };
@@ -305,8 +305,7 @@ for (const w of [1440, 402]) {
       near(from[0], c.cx, 'it grows from the circle', 3); near(from[1], c.cy, 'it grows from the circle', 3);
       const back = await box(p, FORYOU); near(back.x, c.x, 'the circle is back'); near(back.y, c.y, 'the circle is back'); near(back.w, 44, 'and round');
       say(`the stack ${here.r.w.toFixed(0)}×${here.r.h.toFixed(0)} at ${here.r.x.toFixed(0)},${here.r.y.toFixed(0)} (Build and Deploy: ${there.r.x.toFixed(0)},${there.r.y.toFixed(0)}), from ${from.map(Math.round)} (circle ${c.cx},${c.cy})`);
-      // a hover or the keyboard doesn't unfold it, a note does, to the left
-      if (!s.phone) { await p.mouse.move(c.cx, c.cy); await pause(600); near((await box(p, FORYOU)).w, 44, 'hovered'); await rest(s); }
+      // the keyboard doesn't unfold it, a note does, to the left
       await p.locator(FORYOU).focus(); await pause(500); near((await box(p, FORYOU)).w, 44, 'with the keyboard');
       assert.match(await p.locator(FORYOU).getAttribute('aria-label'), /^For you, \d+ item/);
       const n = await box(p, '.fy-bar-n'); assert.ok(n && n.w >= 18, 'the count'); assert.ok(await p.evaluate(() => getComputedStyle(document.querySelector('.fy-bar')).overflow === 'visible'), 'the count isn’t clipped');
@@ -318,7 +317,7 @@ for (const w of [1440, 402]) {
       await p.locator('.fy-bar [data-stack-note]').waitFor({ state: 'detached', timeout: 20000 }); await rest(s); near((await box(p, FORYOU)).w, 44, 'folded back');
     } finally { await s.close(); }
   };
-  checks[`approvals-${w}`] = async say => {
+  if (w < 500) checks[`approvals-${w}`] = async say => {
     const s = await open(w, 'light', { tab: 'idea', idea: LOOKED });
     try { await s.pick(LOOKED); await approve(s); await s.clear(); await toEnd(s); await rest(s); say(await column(s, 'approvals alone', { fab: true, forYou: false })); } finally { await s.close(); }
   };
@@ -342,75 +341,25 @@ for (const w of [1440, 402]) {
     try { await s.pick(LOOKED); await toEnd(s); assert.equal(await box(s.p, FORYOU), null); const room = await s.p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--rm-stack')); assert.equal(room.trim(), ''); say('nothing waiting: it isn’t there, and the thread keeps no room'); } finally { await s.close(); }
   };
 }
-for (const w of [1440, 900, 402]) checks[`also-${w}`] = async say => {
-  const s = await open(w, 'light', { tab: 'idea', idea: ASKED }), { p } = s, see = async n => { if (flag('--see')) await p.screenshot({ path: `${out}/also-${n}-${w}.png` }); };
+checks['also-402'] = async say => {
+  const s = await open(402, 'light', { tab: 'idea', idea: ASKED }), { p } = s, see = async n => { if (flag('--see')) await p.screenshot({ path: `${out}/also-${n}-402.png` }); };
   try {
     await s.to(1); await approve(s); await toEnd(s); await rest(s);
     // the approvals' panel opens over the stack, inside the window
     await s.press(p.locator(FAB), 900); await see('tray');
-    const t = await box(p, '[data-tray], .tray-panel, .tray'); if (t) { assert.ok(t.x >= 0 && t.r <= w && t.y >= 0, `the approvals' panel is inside ${JSON.stringify(t)}`); say(`the approvals' panel ${t.w.toFixed(0)}×${t.h.toFixed(0)} at ${t.x.toFixed(0)},${t.y.toFixed(0)}`); } else assert.fail('no approvals panel found');
+    const t = await box(p, '[data-tray], .tray-panel, .tray'); if (t) { assert.ok(t.x >= 0 && t.r <= 402 && t.y >= 0, `the approvals' panel is inside ${JSON.stringify(t)}`); say(`the approvals' panel ${t.w.toFixed(0)}×${t.h.toFixed(0)} at ${t.x.toFixed(0)},${t.y.toFixed(0)}`); } else assert.fail('no approvals panel found');
     await p.keyboard.press('Escape'); await pause(700);
     // an item comes while you're at the thread's end: still at its end, nothing covered
     await toEnd(s); await s.arrive(); await rest(s); say(await column(s, 'two items came', { fab: true })); await see('arrived');
     const panel = p.getByRole('button', { name: /This idea/ }).first();
     // (read up to it first: Playwright's own way there swings the strip to the list and back, and a chat left at its end goes back to its end)
-    if (s.phone) { await p.evaluate(() => { dispatchEvent(new Event('wheel')); scrollTo(0, 0); }); await pause(500); }
+    await p.evaluate(() => { dispatchEvent(new Event('wheel')); scrollTo(0, 0); }); await pause(500);
     if (await panel.count() && await panel.isVisible()) { await s.press(panel, 1000); say(`This idea is open: For you can${await onTop(p, FORYOU) ? '' : 'not'} be pressed over it`); await see('this-idea'); await p.keyboard.press('Escape'); await pause(800); }
   } finally { await s.close(); }
 };
-/** Both clear of the box, one on the other over it, or side by side under it where there is no room over it. */
-const clearOf = (what, c, a, f) => {
-  if (f.y >= 116) { near(c.y - a.b, 12, `${what}: one on the other`); assert.ok(c.b <= f.y - 11, `${what}: over the box (${c.b.toFixed(0)}, ${f.y.toFixed(0)})`); }
-  else { near(a.x - c.r, 12, `${what}: side by side`); near(a.y, c.y, `${what}: on one line`); assert.ok(c.y >= f.b, `${what}: under the box (${c.y.toFixed(0)}, ${f.b.toFixed(0)})`); }
-};
-// a line over the panes comes and goes (an action the network lost), and the box grows between: the circle keeps to the box
-for (const [w, high] of [[1440, 0], [874, 402]]) checks[`notice-${w}`] = async say => {
-  const s = await open(w, 'light', { tab: 'idea', idea: LOOKED, high }), { p } = s, clear = async what => {
-    await pause(500);
-    const c = await box(p, FORYOU), a = await box(p, FAB), f = await box(p, FOOT), plus = await box(p, PLUS), v = p.viewportSize();
-    clearOf(what, c, a, f);
-    if (f.y >= 116 && f.y < v.height - 80) near(f.y - c.b, 12, `${what}: just over the box`);
-    for (const r of [c, a]) assert.ok(apart(r, plus) >= 4 && r.b <= v.height, `${what}: on the screen, clear of the +`);
-    say(`${what}: circle ends ${c.b.toFixed(0)}, box starts ${f.y.toFixed(0)}, window ${v.height}`);
-    return f.y + await p.evaluate(() => scrollY);
-  };
-  try {
-    await approve(s); await toEnd(s); await rest(s);
-    const first = await clear('at first');
-    await p.route('**/api/action**', r => r.fulfill({ contentType: 'text/html', body: '<p>Bad gateway</p>' })); // (lost at once: a dropped line is tried again until a clock that stands still says enough)
-    const t = p.locator(`${FOOT} textarea`).first();
-    await t.fill('One\nTwo\nThree\nFour\nFive'); await clear('a tall box');
-    await t.press('Enter');
-    await p.locator('[data-lost]').first().waitFor(); await pause(700);
-    assert.match(await t.inputValue(), /Five/, 'the words are back');
-    const low = await clear('the lost line is there, the words back in the box');
-    await p.locator('[data-lost] button').first().click(); await p.locator('[data-lost]').first().waitFor({ state: 'detached' });
-    const up = await clear('dismissed'); assert.ok(up < low - 20, `the box moved up (${low}, ${up})`);
-    await t.fill(''); near(await clear('as it was'), first, 'the box is back');
-  } finally { await s.close(); }
-};
-// a low window: a phone on its side, and either side of where the box starts at the +
-for (const high of [402, 480, 525, 560, 620]) checks[`low-${high}`] = async say => {
-  const s = await open(874, 'dark', { tab: 'idea', idea: LOOKED, high }), { p } = s;
-  try {
-    await approve(s);
-    for (const where of ['the page at its top', 'the page at its end']) {
-      await p.evaluate(end => { dispatchEvent(new Event('wheel')); scrollTo(0, end ? document.documentElement.scrollHeight : 0); }, where.endsWith('end')); await toEnd(s); await rest(s);
-      const [c, a, f, plus] = await Promise.all([FORYOU, FAB, FOOT, PLUS].map(x => box(p, x)));
-      for (const [n, r] of [['For you', c], ['approvals', a]]) { assert.ok(r.y >= 0 && r.b <= high && r.x >= 0 && r.r <= 874, `${where}: ${n} on the screen ${JSON.stringify(r)}`); assert.ok(apart(r, plus) >= 4, `${where}: ${n} clear of the +`); }
-      clearOf(where, c, a, f);
-      assert.equal(await p.evaluate(() => document.documentElement.hasAttribute('data-chat-tight')), high === 402 && where.endsWith('end'), `${where}: in a row under the pane only where the box leaves no room`);
-      assert.ok(await onTop(p, FORYOU) && await onTop(p, FAB), `${where}: both can be pressed`);
-      const jumps = await p.evaluate(() => [...document.querySelectorAll('.chat-jumps button')].filter(e => getComputedStyle(e).visibility !== 'hidden').map(e => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom }; }));
-      for (const j of jumps) for (const r of [c, a]) assert.ok(apart(j, r) >= 4, `${where}: clear of the arrows`);
-      say(`${where}: approvals ${a.y.toFixed(0)}, For you ${c.y.toFixed(0)} to ${c.b.toFixed(0)}, the + from ${plus.y.toFixed(0)}, the box ${f.y.toFixed(0)} to ${f.b.toFixed(0)}`);
-    }
-    await deck(s); const d = await box(p, '.fy-deck'), b = await box(p, FORYOU); assert.ok(d.y >= 0 && d.r <= 874 && b.b <= high, `the open stack is on the screen ${JSON.stringify([d, b])}`); await closeAll(s);
-  } finally { await s.close(); }
-};
 // the open bar is one bar: on Ideas as on Build and Deploy, its word whole
-for (const w of [1440, 874, 402]) checks[`bar-${w}`] = async say => {
-  const s = await open(w, 'dark', { high: w === 874 ? 402 : 0 }), { p } = s, read = async () => {
+checks['bar-402'] = async say => {
+  const s = await open(402, 'dark'), { p } = s, read = async () => {
     await deck(s); await pause(700);
     const r = await p.evaluate(() => { const bar = document.querySelector('.fy-bar'), b = bar.getBoundingClientRect(), word = bar.querySelector('.fy-bar-word'), w = word.getBoundingClientRect(), g = bar.querySelector('.fy-bar-glyph svg').getBoundingClientRect(), l = bar.querySelector('.fy-bar-lead').getBoundingClientRect();
       // (letters reach past a line this low: what is under it shows only where nothing clips it)
@@ -424,13 +373,9 @@ for (const w of [1440, 874, 402]) checks[`bar-${w}`] = async say => {
     say(`the open bar, the same on both: ${JSON.stringify(here)}`);
   } finally { await s.close(); }
 };
-for (const w of [1440, 402]) checks[`parked-${w}`] = async say => {
-  const s = await open(w, 'dark', { tab: 'idea', idea: parked }), { p } = s;
-  try { await s.to(1); await toEnd(s); await rest(s); const words = (await p.locator(FOOT).first().innerText()).split('\n')[0]; assert.match(words, /Parked/); say(await column(s, `over “${words}”`)); if (flag('--see')) await p.screenshot({ path: `${out}/parked-${w}.png` }); } finally { await s.close(); }
-};
-checks['list-1440'] = async say => {
-  const s = await open(1440, 'light', { tab: 'idea', idea: LOOKED }), { p } = s;
-  try { const c = await box(p, FORYOU), l = await box(p, '[data-ideas=active]'); assert.equal(await p.locator('.fy-bar').count(), 1); assert.ok(c.x > l.r, 'over the chat, not the list'); say('one circle, over the chat'); } finally { await s.close(); }
+checks['parked-402'] = async say => {
+  const s = await open(402, 'dark', { tab: 'idea', idea: parked }), { p } = s;
+  try { await s.to(1); await toEnd(s); await rest(s); const words = (await p.locator(FOOT).first().innerText()).split('\n')[0]; assert.match(words, /Parked/); say(await column(s, `over “${words}”`)); if (flag('--see')) await p.screenshot({ path: `${out}/parked-402.png` }); } finally { await s.close(); }
 };
 checks['list-402'] = async say => {
   const s = await open(402, 'dark', { tab: 'idea', idea: LOOKED, motion: true }), { p } = s;
@@ -463,8 +408,8 @@ checks['list-402'] = async say => {
   } finally { await s.close(); }
 };
 
-const shoot = async (s, name) => { if (!s.phone) await s.p.mouse.move(2, 2); await pause(300); await s.p.screenshot({ path: `${out}/${name}-${s.width}-${s.mode}-${side}.png`, animations: 'disabled', caret: 'hide' }); };
-const inChat = async (w, m, id, n) => { const s = await open(w, m); if (n) { await approve(s, n); await s.arrive(); } await s.section('Ideas'); await s.pick(id); await toEnd(s); await rest(s); return s; };
+export const shoot = async (s, name) => { if (!s.phone) await s.p.mouse.move(2, 2); await pause(300); await s.p.screenshot({ path: `${out}/${name}-${s.width}-${s.mode}-${side}.png`, animations: 'disabled', caret: 'hide' }); };
+export const inChat = async (w, m, id, n) => { const s = await open(w, m); if (n) { await approve(s, n); await s.arrive(); } await s.section('Ideas'); await s.pick(id); await toEnd(s); await rest(s); return s; };
 const frames = {
   open: async (w, m) => { const s = await open(w, m); await openItem(s, DECIDE); return s; },
   look: async (w, m) => { const s = await open(w, m); await openItem(s, CARD).catch(e => { if (!before) throw e; }); return s; },
@@ -475,16 +420,15 @@ const frames = {
   box: async (w, m) => { const s = await inChat(w, m, LOOKED, 2); await s.p.locator(`${FOOT} textarea`).first().fill('The low one is easy to miss with the music on.\n\nCan the long wires come up a little, and the short ones stay where they are?\n\nThen I’d keep all three.'); await s.p.evaluate(() => document.documentElement.style.setProperty('--rm-keyboard', '300px')); await pause(600); return s; },
   amber: (w, m) => inChat(w, m, ASKED, 2),
   plus: async (w, m) => { const s = await open(w, m); await s.press(s.p.locator(PLUS), 900); return s; },
-  low: async (w, m) => { const s = await open(w, m, { high: 402, tab: 'idea', idea: LOOKED }); await approve(s); await s.arrive(); await toEnd(s); await rest(s); return s; },
   cards: async (w, m) => { const s = await inChat(w, m, LOOKED, 2); await deck(s); await pause(500); return s; },
 };
 // (under the set clock a card's morph can stop where it began, main's too, never with the real clock: that page is opened again)
 const still = async make => { for (let i = 0; i < 8; i++) { const s = await make(); if (await s.p.evaluate(() => [...document.querySelectorAll('.chat-scroll [data-prototype-card] > *')].every(c => Math.abs(c.getBoundingClientRect().width - c.offsetWidth) < 1))) return s; await s.close(); } throw new Error('the prototype card never came to rest'); };
-const BOTH = [['open', 1440, 'dark'], ['open', 402, 'dark'], ['look', 1440, 'light'], ...['buttons', 'chat'].flatMap(f => [1440, 402].flatMap(w => ['light', 'dark'].map(m => [f, w, m]))), ['list', 402, 'light'], ['list', 402, 'dark']];
-const AFTER = [['alone', 402, 'dark'], ['box', 402, 'light'], ['amber', 1440, 'dark'], ['plus', 402, 'dark'], ['cards', 402, 'light'], ['cards', 1440, 'dark'], ['low', 874, 'dark']];
+const BOTH = [['open', 1440, 'dark'], ['open', 402, 'dark'], ['look', 1440, 'light'], ...[['buttons', 1440], ['buttons', 402], ['chat', 402]].flatMap(([f, w]) => ['light', 'dark'].map(m => [f, w, m])), ['list', 402, 'light'], ['list', 402, 'dark']];
+const AFTER = [['alone', 402, 'dark'], ['box', 402, 'light'], ['amber', 402, 'dark'], ['plus', 402, 'dark'], ['cards', 402, 'light']];
 
 /** Records the page while `act` runs. */
-async function clip(s, name, act) {
+export async function clip(s, name, act) {
   const at = path.join(tmp, name), got = [], cdp = await s.p.context().newCDPSession(s.p); fs.mkdirSync(at);
   cdp.on('Page.screencastFrame', f => { const png = `${at}/${String(got.length).padStart(4, '0')}.png`; fs.writeFileSync(png, Buffer.from(f.data, 'base64')); got.push([png, f.metadata.timestamp]); void cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }); });
   await cdp.send('Page.startScreencast', { format: 'png' }); await pause(1000); await act(); await pause(1500); await cdp.send('Page.stopScreencast');
@@ -499,9 +443,13 @@ const clips = {
 };
 
 const each = async (list, n, f) => { const left = [...list]; await Promise.all(Array.from({ length: n }, async () => { for (let x; (x = left.shift());) try { await f(x); } catch (e) { bad.push(`${Array.isArray(x) ? x.slice(0, 3).filter(y => typeof y !== 'function').join('-') : x}: ${e.message.split('\n').slice(0, 16).join(' | ').slice(0, 2500)}`); } })); };
-try {
-  if (flag('--shots')) await each([...BOTH, ...(before ? [] : AFTER)].filter(x => picked(x.join('-'))), 5, async ([f, w, m]) => { const s = await still(() => frames[f](w, m)); try { await shoot(s, f); } finally { await s.close(); } console.log(`picture ${f}-${w}-${m}-${side}`); });
-  else if (flag('--clips')) await each(Object.entries(clips).filter(([n]) => picked(n)), 1, async ([n, f]) => { await f(); console.log(`clip ${n}`); });
-  else await each(Object.entries(checks).filter(([n]) => picked(n)), 5, async ([n, f]) => { const said = []; try { await f(x => said.push(`     ${x}`)); said.unshift(`ok   ${n}`); } catch (e) { said.unshift(`FAIL ${n}`); throw e; } finally { console.log(said.join('\n')); } });
-  if (bad.length) { console.log(`\n${side}: ${bad.length} wrong\n${bad.map(b => '  ' + b).join('\n')}`); process.exitCode = 1; }
-} finally { await browser.close(); for (const x of servers) x.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+/** Runs what the flags ask for, says what is wrong, and puts the browser and the boards away. */
+export async function run({ checks, both, after, frames, clips }) {
+  try {
+    if (flag('--shots')) await each([...both, ...(before ? [] : after)].filter(x => picked(x.join('-'))), 5, async ([f, w, m]) => { const s = await still(() => frames[f](w, m)); try { await shoot(s, f); } finally { await s.close(); } console.log(`picture ${f}-${w}-${m}-${side}`); });
+    else if (flag('--clips')) await each(Object.entries(clips).filter(([n]) => picked(n)), 1, async ([n, f]) => { await f(); console.log(`clip ${n}`); });
+    else await each(Object.entries(checks).filter(([n]) => picked(n)), 5, async ([n, f]) => { const said = []; try { await f(x => said.push(`     ${x}`)); said.unshift(`ok   ${n}`); } catch (e) { said.unshift(`FAIL ${n}`); throw e; } finally { console.log(said.join('\n')); } });
+    if (bad.length) { console.log(`\n${side}: ${bad.length} wrong\n${bad.map(b => '  ' + b).join('\n')}`); process.exitCode = 1; }
+  } finally { await browser.close(); for (const x of servers) x.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) await run({ checks, both: BOTH, after: AFTER, frames, clips });

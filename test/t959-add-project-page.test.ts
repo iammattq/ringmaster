@@ -79,7 +79,7 @@ describe("the screen", () => {
     await press(main());
     done(Response.json({ ok: true, project: "site" }));
     await settle();
-    expect(posts).toEqual([{ body: { folder: "site" }, key: null }]);
+    expect(posts).toEqual([{ body: { in: "~/Projects", folder: "site" }, key: null }]);
     expect(screen()).toBeNull();
     expect(new URLSearchParams(location.search).get("project")).toBe("site");
   });
@@ -111,7 +111,7 @@ describe("the screen", () => {
     await press(main());
     expect(screen()!.querySelector("[role=alert]")!.textContent).toContain("isn’t on");
     expect(document.activeElement).toBe(screen());
-    expect(rows().every(r => r.disabled)).toBe(true);
+    expect(rows()).toEqual([]); // a page of its own (T1058)
     expect(main().textContent).toBe("Open my-app");
     await press(main());
     expect(posts).toHaveLength(1);
@@ -142,11 +142,10 @@ describe("the screen", () => {
     expect(text()).toContain("No folder here has “zzz” in its name.");
   });
 
-  it("says there are none, and how to add one kept somewhere else", async () => {
+  it("says when there's nothing to add", async () => {
     repos = [];
     await open();
-    expect(text()).toContain("There are no Git repos in ~/Projects yet.");
-    expect(screen()!.querySelector("[data-command-block] code")!.textContent).toBe("ringmaster init");
+    expect(text()).toContain("There’s nothing to add in ~/Projects yet.");
     expect(screen()!.querySelector("input")).toBeNull();
   });
 
@@ -207,7 +206,7 @@ describe("the computer it runs on", () => {
     expect(screen()!.querySelector("[role=alert]")!.textContent).toContain("Another project is being added");
     added = async folder => Response.json({ ok: true, project: folder });
     await press(button("Set it up on studio anyway"));
-    expect(posts.map(p => p.body)).toEqual([{ folder: "ledger", anyway: true }, { folder: "ledger", anyway: true }]);
+    expect(posts.map(p => p.body)).toEqual(Array(2).fill({ in: "~/Projects", folder: "ledger", anyway: true }));
     expect(screen()).toBeNull();
   });
 
@@ -231,7 +230,7 @@ describe("the computer it runs on", () => {
     expect(screen()!.querySelectorAll(".add-project-runs code")).toHaveLength(2);
     added = async folder => Response.json({ ok: true, project: folder });
     await press(button("Add my-app with these commands"));
-    const first = { folder: "my-app", computer: "desktop" };
+    const first = { in: "~/Projects", folder: "my-app", computer: "desktop" };
     expect(posts.map(p => p.body)).toEqual([first, { ...first, agree: "aaa" }, { ...first, agree: "bbb" }]);
     expect(screen()).toBeNull();
   });
@@ -244,7 +243,7 @@ describe("the computer it runs on", () => {
     await press(button("Set it up on studio anyway"));
     await press(button("Back to the list"));
     expect(rows()).toHaveLength(4);
-    expect(posts.map(p => p.body)).toEqual([{ folder: "ledger", anyway: true }]);
+    expect(posts.map(p => p.body)).toEqual([{ in: "~/Projects", folder: "ledger", anyway: true }]);
   });
 
   it("asks for this computer's name with a new project, only while it has none, and says who can read it", async () => {
@@ -267,7 +266,7 @@ describe("the computer it runs on", () => {
     await type(field()!, "tower ");
     added = async () => Response.json({ ok: true, project: "my-app", commit: "cd ~/Projects/my-app && git commit" });
     await press(button("Add my-app"));
-    expect(posts.at(-1)!.body).toEqual({ folder: "my-app", computer: "tower" });
+    expect(posts.at(-1)!.body).toEqual({ in: "~/Projects", folder: "my-app", computer: "tower" });
     // the command first, then the board on a press
     expect(text()).toContain("Commit this, then push, so your other computers know:");
     expect(text()).toContain("cd ~/Projects/my-app && git commit");
@@ -281,7 +280,7 @@ describe("the computer it runs on", () => {
 it("waits longer for an add than the server's commands may take", () => {
   const page = Number(/ADD_TIMEOUT_MS = ([\d_]+)/.exec(read("board/src/api.ts"))![1]!.replaceAll("_", ""));
   const each = Number(/timeout: ([\d_]+)/.exec(read("core/setup/projects.mjs"))![1]!.replaceAll("_", ""));
-  expect(page).toBeGreaterThan(5 * each);
+  expect(page).toBeGreaterThan(11 * each); // a new project's (T1058)
 });
 
 it("the foot is over levain's button icons, which are on layer 10", () => {

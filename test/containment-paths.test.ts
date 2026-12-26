@@ -18,6 +18,9 @@ it("lists real paths and covers the guard set, sandbox launchers, permissions an
   for (const file of ["core/press-sign.mjs", "core/press-check.mjs", "core/board/press-touch.mjs", "core/board/press-open.mjs", "core/pm-config.mjs",
     "core/next.mjs", "core/looks.mjs", "core/board/questions.mjs", "core/board/options.mjs", "core/pm-interactive.mjs", "core/doorbell-check.mjs", "core/release.mjs", "doorbell/hooks/bell.ts",
     "board/src/passkey.ts", "board/src/Keys.tsx", "board/src/pairs.ts"]) expect(needsReview([file]), file).toBe(true);
+  // the installer, at the repo's root only (T1056)
+  expect(needsReview(["install.sh"])).toBe(true);
+  expect(needsReview(["core/setup/install.sh", "install.sh.old", "test/install-sh.test.ts"])).toBe(false);
   // a Knowledge rule's words (T886)
   for (const file of ["core/rule-guard.mjs", "core/knowledge-docs.mjs", "core/okf.mjs", "core/pm-commit.sh"]) expect(needsReview([file]), file).toBe(true);
   expect(needsReview(["test/tool-guard.test.ts", "core/merge.mjs.old", "core/settings-ui/x", "README.md"])).toBe(false);

@@ -1,0 +1,42 @@
+/* The buttons float over a computer's Ideas and Knowledge (T1063): For you at the bottom left, the approvals and the + at
+   the bottom right, where Build and Deploy has them (board.css), with no strip of the page kept for them. The panes run down
+   to the page's own small margin, and keep the room themselves: a list at the end of its scroll, the chat's foot at its
+   side. .rm-shell is a computer's page alone; the phone's are board.css's and chat.css's. Metrics' approvals stand there too. */
+
+/* --rm-under: from a pane's foot up to just over the buttons. --rm-beside: from a pane's right edge in to just left of the
+   approvals and the +, both, whether an approval waits or not, so nothing beside them changes width as one comes or goes */
+.rmb .rm-shell.fab-room:is([data-shell='idea'], [data-shell='knowledge']) {
+  --rm-foot: var(--spacing-sm);
+  --rm-under: calc(1.5rem + var(--rm-round) + var(--spacing-xs) - var(--rm-foot));
+  --rm-beside: calc(1.5rem + var(--safe-right, 0px) + 2 * (var(--rm-round) + 12px) - var(--spacing-lg));
+  padding-bottom: calc(var(--rm-foot) + var(--safe-bottom, 0px));
+}
+
+/* ---- Ideas ---- */
+/* the column's own padding is under the list already */
+.rmb .rm-shell[data-shell='idea'] .rm-ideas-groups { padding-bottom: calc(var(--rm-under) - var(--spacing-xs)); }
+/* the chat's foot ends beside the two. "This idea" (or a side thread) stands under them in its place: by as much as it has
+   opened, the foot takes its width back. 100cqw is the row, the chat and the panel; 100% and the column's two paddings are
+   the chat */
+.rmb .rm-shell .rm-chat-row { container-type: inline-size; }
+.rmb .rm-shell[data-shell='idea'] .chat-foot:not([data-phone]) {
+  padding-right: max(var(--spacing-xs), calc(var(--rm-beside) - var(--spacing-xs) - (100cqw - 100% - 2 * var(--spacing-xs))));
+}
+/* the panel's own scroll, or a side thread's reply box under it */
+.rmb .rm-shell .rm-this-idea [data-side-panel-body]:last-child, .rmb .rm-shell .rm-this-idea [data-side-panel-footer] { padding-bottom: var(--rm-under); }
+
+/* ---- Knowledge ---- */
+/* its panes are measured without the space over them (Shape.tsx), which left the page that much to scroll: as a margin it is
+   in the measure */
+.rmb .rm-shell.fab-room[data-shell='knowledge'] { padding-top: 0; margin-top: var(--spacing-md); }
+.rmb .rm-shell[data-shell='knowledge'] :is(.rm-domains, .rm-doc:not([data-phone]) :is(.rm-doc-page, .rm-doc-contents)) { padding-bottom: var(--rm-under); }
+/* with no domains the documents are in a column, whose own padding is under them already */
+.rmb .rm-shell[data-shell='knowledge'] .column .rm-docs-list { padding-bottom: calc(var(--rm-under) - var(--spacing-xs)); }
+/* on a touch screen, what to do with the rule you picked */
+.rmb .rm-shell[data-shell='knowledge'] .rm-doc-foot:not([data-phone]) { padding-right: var(--rm-beside); }
+
+/* ---- Metrics ---- */
+/* it has no +, and the approvals stand where they do beside one (board.css gives them its corner; .rmb's own value is the
+   place beside it). Its page scrolls clear of them. A phone's Metrics is .fab-room */
+.rmb:has([data-view='metrics'] main:not(.fab-room)) { --tray-fab-right: calc(1.5rem + var(--rm-round) + 12px + var(--safe-right, 0px)); }
+.rmb [data-view='metrics'] main:not(.fab-room) { padding-bottom: calc(1.5rem + var(--rm-round) + var(--spacing-xs) + var(--safe-bottom, 0px)); }
