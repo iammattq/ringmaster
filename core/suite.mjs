@@ -64,14 +64,14 @@ import { pastRuns, runHeavy } from "./heavy.mjs";
 import { proc } from "./proc.mjs";
 import { failedFiles } from "./flaky.mjs";
 import { RERUNS, filesCmd, readPrs, rerunFiles, rerunResults } from "./pr.mjs";
-import { incident } from "./metrics-events.mjs";
+import { incident, readEvents } from "./metrics-events.mjs";
 import { checkoutRefusal, doneLine, isBumpBranch, NOT_MAIN, stoppedLine } from "./merge.mjs";
 import { names } from "./release.mjs";
 import { reviewOf } from "./reviewed.mjs";
 import { baseOf, conflictFiles, inMain } from "./notices.mjs";
 import { pausedLine, pauseLine } from "./landing-line.mjs";
 import { gateFor, idCode, sureCode, waitsWords } from "./version-gate.mjs";
-import { assignedCodes, blockerWords, freeMembers, harnessRoom, holdFacts, queuedHarness, readyHolds, refreshHolds, startWords } from "./tiers.mjs";
+import { assignedCodes, blockerWords, freeMembers, harnessRoom, holdFacts, queuedHarness, refreshHolds, startWords, startableHolds } from "./tiers.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -402,6 +402,9 @@ const waitWords = (w) => {
   if (w.on === "conflict") return conflict;
   if (w.on === "guard") return "the merge guard";
   if (w.on === "card") return w.card + (w.versions?.length ? ` (which ${waitsWords(w.versions)})` : "") + (conflict ? ` and ${conflict}` : "");
+  if (w.on === "release") return w.versions?.length ? `the release of ${w.versions.join(", ")}${w.card ? ` (it holds ${w.card}'s commits)` : ""}` : "a release";
+  if (w.on === "checkout") return "the main checkout (it tested green, but main couldn't move there)";
+  if (w.on === "landing") return "the landing itself, which failed (the next round tries again)";
   return w.on === "pc" ? "the PC" : w.on === "laptop" ? "the laptop" : w.on === "checks" ? "its PR's checks" : w.on === "main" ? "a main that passes" : w.on === "paused" ? "the pause (ringmaster suite resume)" : `its ${w.on}`;
 };
 /** Rings the PM once for each queued card that has waited on the same thing longer than the limit (T531 step 4): at the
@@ -485,10 +488,9 @@ function ring(id, text) {
 /**
  * The queued cards that can start now (T664), by the PM guard's own tests on next.json (core/pm-guard.mjs): its
  * automatic holds (Touches overlaps, the harness line, the free members: tiers.mjs refreshHolds) brought up to date on a
- * copy, nothing written or logged; a card they leave with no hold has a free member of its own. Then the holds the PM
- * wrote whose --after cards are all done (readyHolds, not held again since: hold-ready's list), as many as members are
- * left. A harness card is named only if the line has room for it beside the harness cards named before it (T897), so the
- * PM can take every card named, in order. [{ id, how }]: `how` the command to take it. `free` the free members' names.
+ * copy, nothing written or logged; a card they leave with no hold has a free member of its own. Then the held cards that
+ * are ready (startableHolds: hold-ready's list), as many as members are left. A harness card is named only if the line
+ * has room for it beside the harness cards named before it (T897), so the PM can take every card named, in order. [{ id, how }]: `how` the command to take it. `free` the free members' names.
  */
 export function startable({ list = readJson(NEXT, []), members = () => freeMembers(), facts = () => holdFacts(), refresh = refreshHolds } = {}) {
   if (!Array.isArray(list) || !list.length) return { cards: [], free: [] };
@@ -497,15 +499,11 @@ export function startable({ list = readJson(NEXT, []), members = () => freeMembe
   const copy = structuredClone(list);
   refresh(copy, { members: () => m, log: () => {}, saveStates: () => {} });
   const name = (x) => x.id ?? JSON.stringify(x.text);
-  const free = copy.filter(x => !x.hold), ahead = free.filter(queuedHarness);
+  const free = copy.filter(x => !x.hold);
   const open = free.map(x => ({ id: name(x), how: `start it: ringmaster next take ${x.id ?? "<n>"}, then ringmaster team …` }));
   const left = m.free.length - open.length;
-  const ready = [];
-  for (const r of left > 0 && copy.some(x => x.hold?.after?.length && !x.hold.auto) ? readyHolds(copy, facts()).filter(r => !r.reheld) : []) {
-    if (ready.length >= left) break;
-    if (queuedHarness(r.item)) { if (harnessRoom(r.item, { ahead })) continue; ahead.push(r.item); }
-    ready.push(r);
-  }
+  const waits = copy.some(x => (x.hold?.auto ? x.hold.auto.base : x.hold?.after?.length));
+  const ready = left > 0 && waits ? startableHolds(copy, facts(), harnessRoom, { ahead: free, line: queuedHarness }).slice(0, left) : [];
   return { cards: [...open, ...ready.map(r => ({ id: name(r.item), how: `its blockers done (${r.blockers.map(blockerWords).join("; ")}): ${startWords(r)}` }))], free: m.free };
 }
 /** Rings the PM once for a landing of `landed` that leaves queued cards startable with a member free (T664,
@@ -963,8 +961,11 @@ function fixWait(h, c, head) {
 }
 
 function queueLabel(h) {
-  if (!h.back && !h.fixing) return heldName(h);
   const on = h.waiting?.on;
+  // T1008: every card says what it waits on, not only a sent-back one. No round has looked at it yet, or its wait is over
+  // and the next round will set a new one: a send-back that has a new go, a pause that was resumed
+  const over = !h.back && (on === "member" || (on === "paused" && !readLanding().paused));
+  if (over || (!h.back && !h.fixing && !on)) return `${heldName(h)} (waiting for the next round)`;
   // Between recording the review and the next guard check, use the local records only.
   if (h.back || on === "reviewer" || on === "checks") {
     const head = movedHead(h);
@@ -978,6 +979,20 @@ function queueLabel(h) {
   const label = on === "guard" && h.reminded ? "waiting for PR update"
     : !on || on === "pc" || on === "laptop" ? "ready" : `waiting for ${waitWords(h.waiting)}`;
   return `${heldName(h)} (${label})`;
+}
+
+/** What `ringmaster suite status` prints (T1008: the asker's landing block is this text too, core/asker.mjs
+ *  landingContext): each queued card with what it waits on, a pause and its reason, the round running and since when (else
+ *  the last one). Read only. */
+export function statusText() {
+  const q = readHeld(), l = readLanding(), out = [];
+  out.push(q.length ? `The landing queue: ${q.map(queueLabel).join("; ")}` : "The landing queue is empty.");
+  if (l.paused) out.push(`${pauseLine(l.paused, q)}: paused by ${l.paused.by ?? "?"} at ${l.paused.at ?? "?"}; no round starts until ringmaster suite resume, and a Good or Merge still queues its card.`);
+  if (l.mainRed && l.state !== "running") out.push(`${pausedLine(l.mainRed, q)}: no round until main's code changes or the files pass again (it failed on its own at ${l.mainRed.at}; each check-in reruns them); a fix reaches main by the designer's ringmaster land <ID> --direct.`);
+  if (l.state === "running") out.push(`Landing now: ${(l.cards ?? []).join(", ")} (${l.step ?? "whole suite"}, since ${l.at})`);
+  else if (l.last) out.push(`Last round (${l.last.at}): ${l.last.landed?.length ? `landed ${l.last.landed.join(", ")}` : "nothing landed"}${l.last.back?.length ? `; sent back ${l.last.back.map(b => `${b.code} (${b.why})`).join(", ")}` : ""}${l.last.why ? `; ${l.last.why}` : ""}`);
+  out.push(`Landing is ${landingOn() ? "on" : "off"} here; the runner is ${runnerLive() ? "going" : "not going"}.`);
+  return out.join("\n");
 }
 
 /** One round of the queue. Returns true when another round should follow at once (something landed or was sent back
@@ -1438,11 +1453,22 @@ export function releaseMins(lines, key, from, to) {
 /** The go-to-main median limit, in minutes: the config's `landingGoToMainMins` (the spec's per-project target), else
  *  none. */
 export const goToMainMins = (config = CONFIG) => { const v = Number(config?.landingGoToMainMins); return Number.isFinite(v) && v > 0 ? v : null; };
+/** Above this many conflicts told per 100 landings, two cards on one file cost more than the wait did (T1038, D-T1035hold). */
+const CONFLICTS_MAX = 30;
+/** The conflicts members were told of from `from` to `now` (ms), from the metrics `events`, against `landed` cards: main's
+ *  (notices.mjs: main moved under a card) and a base's (stack.mjs: the card it is stacked on moved, T1037). */
+export function conflictsTold(events, landed, from, now) {
+  const mine = events.filter(e => { const t = Date.parse(e.at); return t >= from && t <= now; });
+  const main = mine.filter(e => e.kind === "back" && e.notice === "rebase").length, base = mine.filter(e => e.kind === "base-conflict").length;
+  const per100 = landed ? Math.round((main + base) / landed * 100) : null;
+  return { main, base, landed, per100, over: per100 !== null && per100 > CONFLICTS_MAX };
+}
 /** The daily numbers from the log's `lines`, over the last `days` local days to `now`. `queued`: the branches in the
  *  queue now (a wait still open counts to now only for these; a card gone with no end line counts nothing open).
  *  Returns { days: [{ day, landed, goToMain: { median, slowestTenth }, wholeRuns, runsPerCard, rounds: { <outcome>: n },
- *  red: { break, flake, unrun }, waited: { <on>: min } }], all: the same over the window, limits: [...] }. */
-export function summary(lines, { days = 7, now = Date.now(), queued = [], goLimit = goToMainMins() } = {}) {
+ *  red: { break, flake, unrun }, waited: { <on>: min } }], all: the same over the window, limits: [...], conflicts:
+ *  conflictsTold's over the window, from the metrics `events` }. */
+export function summary(lines, { days = 7, now = Date.now(), queued = [], goLimit = goToMainMins(), events = [] } = {}) {
   const from = new Date(now); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - (days - 1));
   const inWin = (iso) => { const t = Date.parse(iso); return t >= from.getTime() && t <= now; };
   const by = new Map();
@@ -1499,7 +1525,7 @@ export function summary(lines, { days = 7, now = Date.now(), queued = [], goLimi
     { what: "go to main, median", limit: goLimit ? `${goLimit} min or less` : "none set (landingGoToMainMins)", measured: total.goToMain.median === null ? "no cards landed" : `${total.goToMain.median} min`, over: Boolean(goLimit) && total.goToMain.median !== null && total.goToMain.median > goLimit },
     { what: "cards sent back for a real break (the guessed break rate)", limit: "about 1 in 10 (a guess)", measured: all.tested.size ? `${all.sentBackForBreak} in ${all.tested.size} tested` : "no cards tested", over: false },
   ];
-  return { from: dayOf(from.toISOString()), days: [...by.values()].sort((a, b) => a.day.localeCompare(b.day)).map(done), all: total, limits };
+  return { from: dayOf(from.toISOString()), days: [...by.values()].sort((a, b) => a.day.localeCompare(b.day)).map(done), all: total, limits, conflicts: conflictsTold(events, all.landed, from.getTime(), now) };
 }
 /** `ringmaster suite log`'s words for a summary. */
 export function logText(s) {
@@ -1513,6 +1539,8 @@ export function logText(s) {
   }
   out.push("Limits (the spec's, private/specs/testing-landing-queue.md):");
   for (const l of s.limits) out.push(`  ${l.over ? "OVER " : ""}${l.what}: ${l.measured} (limit ${l.limit})`);
+  const c = s.conflicts;
+  if (c) out.push(`Conflicts told per 100 landings: ${c.per100 ?? "no cards landed"} (main moved ${c.main}, a card's base moved ${c.base}; ${c.landed} landed)${c.over ? `: above ${CONFLICTS_MAX}: put the holds back` : ""}`);
   return out.join("\n");
 }
 
@@ -1547,17 +1575,11 @@ if (isMain(import.meta.url)) {
     // never fails the commit: a warning or nothing
     try { const w = commitWarning(process.argv.slice(3)); if (w) console.error(w); } catch {}
   } else if (cmd === "status" || !cmd) {
-    const q = readHeld(), l = readLanding();
-    console.log(q.length ? `The landing queue: ${q.map(queueLabel).join("; ")}` : "The landing queue is empty.");
-    if (l.paused) console.log(`${pauseLine(l.paused, q)}: paused by ${l.paused.by ?? "?"} at ${l.paused.at ?? "?"}; no round starts until ringmaster suite resume, and a Good or Merge still queues its card.`);
-    if (l.mainRed && l.state !== "running") console.log(`${pausedLine(l.mainRed, q)}: no round until main's code changes or the files pass again (it failed on its own at ${l.mainRed.at}; each check-in reruns them); a fix reaches main by the designer's ringmaster land <ID> --direct.`);
-    if (l.state === "running") console.log(`Landing now: ${(l.cards ?? []).join(", ")} (${l.step ?? "whole suite"}, since ${l.at})`);
-    else if (l.last) console.log(`Last round (${l.last.at}): ${l.last.landed?.length ? `landed ${l.last.landed.join(", ")}` : "nothing landed"}${l.last.back?.length ? `; sent back ${l.last.back.map(b => `${b.code} (${b.why})`).join(", ")}` : ""}${l.last.why ? `; ${l.last.why}` : ""}`);
-    console.log(`Landing is ${landingOn() ? "on" : "off"} here; the runner is ${runnerLive() ? "going" : "not going"}.`);
+    console.log(statusText());
   } else if (cmd === "log") {
     const args = process.argv.slice(3), i = args.indexOf("--days"), days = i >= 0 ? Number(args[i + 1]) : 7;
     if (!Number.isInteger(days) || days < 1) { console.error("usage: ringmaster suite log [--days n] [--json]"); process.exit(2); }
-    const s = summary(readRounds(), { days, queued: readHeld().map(h => h.branch), goLimit: goToMainMins() });
+    const s = summary(readRounds(), { days, queued: readHeld().map(h => h.branch), goLimit: goToMainMins(), events: readEvents(DATA) });
     console.log(args.includes("--json") ? JSON.stringify(s, null, 2) : logText(s));
   } else { console.error('usage: ringmaster suite status | pause "<why>" | resume | requeue <ID> --flake <why> | log [--days n] [--json]'); process.exit(2); }
 }

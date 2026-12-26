@@ -6,9 +6,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { HARNESS, MACHINE_FILE, lookAt, projectPaths, stateFor, wellNamed } from "../paths.mjs";
 import { gateFor } from "../looks.mjs";
-import { readArchived, readOutcomes, splitArchived, studiesIndex } from "../previews.mjs";
+import { dropsShown } from "./idea-drop.mjs";
+import { droppedAlone, droppedIds, droppedStays, previewBases, readArchived, readOutcomes, splitArchived, studiesIndex } from "../previews.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
-import { notDismissed, openItems, readJson } from "../queue-lib.mjs";
+import { notDismissed, openItems, readJson, withQueueLock, writeJson } from "../queue-lib.mjs";
 import { completed, completedFor, gitFor } from "./completed.mjs";
 import { numberAll } from "./ids.mjs";
 import { askOf, latestLine } from "./asks.mjs";
@@ -19,6 +20,7 @@ import { oneCard } from "./onecard.mjs";
 import { poolAnswered, poolSlots } from "./pool-slots.mjs";
 import { readInboxes } from "../tiers.mjs";
 import { poolWhy } from "./pool-why.mjs";
+import { withPageCards } from "./idea-links.mjs";
 import { ideasOf } from "./ideas.mjs";
 import { summaries } from "../idea-summary.mjs";
 import { readBoard } from "./normalize.mjs";
@@ -26,8 +28,8 @@ import { liveSessions } from "../sessions.mjs";
 import { pmVitals } from "./pm.mjs";
 import { detectHarnesses, featureDefault, pmConfigOf, workerHarnessOf } from "../pm-config.mjs";
 import { pmLogFile, readPmLog } from "../pm-log.mjs";
-import { questionsFor, settleIdeas } from "./questions.mjs";
-import { bell, cardRevs, isViewed, pruneViewed, readViewed, viewedFile } from "./actions.mjs";
+import { ideasFile, marksOf, questionsFor, settleIdeas } from "./questions.mjs";
+import { bell, shownRevs, isViewed, pruneViewed, readViewed, viewedFile } from "./actions.mjs";
 import { poolNames, poolSize, poolSource } from "../pool.mjs";
 import { askedFor, readAsked, releasesFor, releaseWarning } from "../release.mjs";
 import { landingLine, landingProgress } from "../landing-line.mjs";
@@ -56,8 +58,9 @@ export function teamOf(work, p) {
   return { ...work, people: [...people, ...pool.filter(n => !have.has(n)).map(who => ({ who }))] };
 }
 
-/** The machine file, read fresh each time (it's small): a project registered while the board runs shows without a restart. */
-const machine = () => readJson(MACHINE_FILE, {});
+/** The machine file, read fresh each time (it's small): a project registered while the board runs shows without a restart.
+ *  One that holds no settings (T975: `null`, a list) counts as none, as one that can't be read does. */
+export const machine = () => { const m = readJson(MACHINE_FILE, {}); return m && typeof m === "object" && !Array.isArray(m) ? m : {}; };
 
 /** The release the running harness includes (T108): the newest v* tag behind sync.json's commit in the machine's source
  *  checkout ("v0.3.0"), or null (no tag behind it, no commit, no checkout). Cached per source and commit, as the board
@@ -87,16 +90,25 @@ export const withNotes = (p, groups) => (groups ?? []).map(g => { const notes = 
 /** The ideas' part of the state (T535, ideasOf) with its Done groups' notes filled in (T536). */
 export const withIdeaNotes = (p, part) => ({ ...part, doneGroups: withNotes(p, part.doneGroups) });
 
+/** The pages the designer has answered as studies (T1026), by name: one with an outcome (`outcomes`), and one a mark of
+ *  ideas.json (`marks`) is on or gives a verdict on. */
+export const answeredStudies = (outcomes, marks) => [...Object.keys(outcomes),
+  ...Object.entries(marks ?? {}).flatMap(([id, m]) => [id.startsWith("study:") ? id.slice(6) : "", m?.verdict?.study]).filter(n => typeof n === "string" && n)];
+
 /** The board's studies (T400): { studies, studiesArchived, studiesDecided }, split by the project's archive and (T406) its
  *  outcomes: the open ones, the archived, and the ones Go ahead or Drop decided; only this project's (T403). */
 export function studiesOf(p, looks = { decide: [], look: [], run: [], ...readJson(p.queue, {}) }.look) {
-  const { studies, archived, decided } = splitArchived(studiesIndex({ looks, projects: projects(), project: p.name }), readArchived(p.data), readOutcomes(p.data));
+  const outcomes = readOutcomes(p.data);
+  // one a Drop left in the project's own folder is listed no more (T1028)
+  const gone = droppedStays(p.data);
+  const { studies, archived, decided } = splitArchived(studiesIndex({ looks, known: answeredStudies(outcomes, readJson(`${p.data}/ideas.json`, {})), projects: projects(), project: p.name }).filter(s => !gone.has(s.name)), readArchived(p.data), outcomes);
   return { studies, studiesArchived: archived, studiesDecided: decided };
 }
 
-/** The registered projects that have a config, as { name, root }. */
+/** The registered projects that have a config, as { name, root }: none while the machine's list of them isn't one (T975). */
 export function projects() {
-  return (machine().projects ?? []).filter(p => fs.existsSync(`${p}/.ringmaster/config.json`)).map(root => ({ name: projectPaths(root).name, root })).filter(wellNamed);
+  const listed = machine().projects;
+  return (Array.isArray(listed) ? listed : []).filter(p => fs.existsSync(`${p}/.ringmaster/config.json`)).map(root => ({ name: projectPaths(root).name, root })).filter(wellNamed);
 }
 
 const stacks = new Map();
@@ -328,6 +340,20 @@ export async function warmUp(root, { run = (_name, fn) => fn(), readOnly = false
   await poolAnswered(p);
 }
 
+/** Lifts the Done of the ideas that something brought back (ideasOf's `back`), so they stay Active once that is over: a look
+ *  answered or withdrawn since would else put one back in Done, which only the designer does (T1027); one with no Done
+ *  mark was in Done by the rules before it. A Done, Park or Drop pressed since stands. A held lock or a failure never stops
+ *  the board's look: the next one does it. */
+function keepBack(p, back = []) {
+  if (!back.length) return;
+  try {
+    withQueueLock(p.data, () => {
+      const marks = marksOf(p), at = new Date().toISOString(), due = back.filter(({ id, done }) => (marks[id]?.done?.at ?? null) === done && (done || !(marks[id]?.parked || marks[id]?.dropped)));
+      if (due.length) writeJson(ideasFile(p), { ...marks, ...Object.fromEntries(due.map(({ id }) => { const { done: _d, ...rest } = marks[id] ?? {}; return [id, { ...rest, back: at }]; })) });
+    });
+  } catch {}
+}
+
 /** The whole board for the project at `root`. Numbers new cards first (the server is the files' one writer), unless
  *  `readOnly`: then nothing is written and the numbers hold for this look only. What takes long to find is given as last
  *  known, and `later` is called when its new answer differs (T912). */
@@ -339,7 +365,7 @@ export function readState(root, { readOnly = false, later } = {}) {
   const { ids, todo, next } = numberAll(p, { write: !readOnly });
   const queue = { decide: [], look: [], run: [], ...readJson(p.queue, {}) };
   // a look that fails the gate (core/looks.mjs gateFor, the PM guard's rule too) isn't shown: the board says why instead
-  const bad = gateFor(p, queue);
+  const bad = gateFor(p, queue), asked = { ...queue };
   if (Object.keys(bad).length) { queue.hidden = bad; queue.look = queue.look.filter(l => !(l.id in bad)); }
   // each merge card's PR (T321)
   Object.assign(queue, withPrs(queue, stateFor(p.name)));
@@ -367,8 +393,11 @@ export function readState(root, { readOnly = false, later } = {}) {
   const open = openItems(queue, answers);
   const waiting = waitsOf(work.people, { inbox: lines, watch, codes, open, parked: parkedItems(queue, answers, readJson(stateFor(p.name) + "/parked-answers.json", {})), stacks: stacksFor(stackedBranches(root), watch, codes) });
   const silences = Object.fromEntries(Object.entries(readRepeat(p.name)?.silences ?? {}).filter(([, t]) => t > Date.now()).map(([k, t]) => [k, new Date(t).toISOString()]));
-  const questions = questionsFor(p), studies = studiesOf(p, queue.look);
-  const ideas = withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued: readJson(`${p.data}/unqueued.json`, []), ...studies, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}), summaries: summaries(p) }));
+  const questions = questionsFor(p), unqueued = readJson(`${p.data}/unqueued.json`, []), pages = studiesOf(p, queue.look);
+  // each page with its card (T1026), so an idea lists the pages its cards wrote; ideasOf gets them as they were recorded
+  const studies = withPageCards(pages, { todo, next, taken, unqueued, completed });
+  const { back, ...ideas } = withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued, ...pages, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}), summaries: summaries(p) }));
+  if (!readOnly) keepBack(p, back);
   const workers = workersFor(progress, sessions, watch, code => readJson(`${stateFor(p.name)}/codex/activity/${code}.json`, null));
   const slots = poolSlots(p, pool, { sessions, progress, inReview: ideas.inReview, people: work.people, inbox: lines, watch, open, waiting, workers }, later);
   const pm = pmVitals(p), pmConfig = pmConfigOf(p.data, machine());
@@ -404,6 +433,13 @@ export function readState(root, { readOnly = false, later } = {}) {
     // the ideas (T535, core/board/ideas.mjs): read from the Brainstorms, notes and studies where they lie; park, drop and
     // pick up kept in <data>/ideas.json; each Done group's release notes (T536) when the project has that version's file
     ...ideas,
+    // what a Drop deleted (T1028): a link to one says so
+    dropped: droppedIds(p.data),
+    droppedAlone: droppedAlone(p.data),
+    // where a study's page is served: a link anywhere else names none
+    previews: previewBases(),
+    // the Drops going on, or that couldn't be done and why, by idea
+    drops: dropsShown(p),
     ids,
     inbox: lines,
     workers,
@@ -432,8 +468,9 @@ export function readState(root, { readOnly = false, later } = {}) {
     evals: readEvals(p.data),
     origins: originsFor(p, { queue, next, taken, work }),
     categories: categoriesOf(p, next, taken),
-    // each decide's card as this state shows it (T782 round 6): the page sends it back with the answer
-    cardRevs: cardRevs(queue.decide, { next, taken, todo }),
+    // each question as this state shows it (T782 round 6, T803): the page sends it back with the answer. From the queue
+    // with its hidden looks: the server reads them too, and a decide's commit can be its look's
+    cardRevs: shownRevs(asked, { next, taken, todo }, p.ledger),
     at: new Date().toISOString(),
   });
 }

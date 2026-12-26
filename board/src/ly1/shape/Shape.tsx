@@ -34,23 +34,31 @@ import { Knowledge } from '../../Knowledge';
 import { Metrics } from '../../metrics/Metrics';
 import { Column, ColumnGlyph, Count, pill, type ColumnSpec } from '../columns';
 import { useColumnScroll } from '../columnScroll';
-import { PRODUCT, viewOf, viewTitle, VIEW_NAMES } from '../pageTitle';
+import { viewOf, PRODUCT, viewTitle, VIEW_NAMES } from '../pageTitle';
 import { PhoneBrand, PhoneMenu, Spot, useSpot } from '../PhoneMenu';
 import { ProjectWipe, useViewWipe, type Box, type useProjectWipe } from '../ProjectWipe';
 import { UsageButton } from '../UsageButton';
-import { addToDraft } from '../../update';
+import { DEMO } from '../../api';
+import { SettingsButton } from '../../settings/Settings';
+import { addToDraft, useDraft } from '../../update';
+import { askedGuide, guideAt, guideOf, hasTask, openingView } from '../../guide';
+import { GuideBar, GuideLink } from './GuideBar';
 import { ruleIn, useRuleRequests } from '../../passage';
+import { showsIdea } from './arriving';
+import { DroppedStudies } from '../../markdown';
 import { ShapeContext, type ShapeValue, type ShapeView, type Started } from './context';
 import { draftId } from './IdeaChat';
 import { CHAT, IdeasEdge, ideaColumns, ideasTrack, useIdeasWidth } from './ideaColumns';
 import { kanbanColumns } from './Kanban';
 import { ThisIdea } from './IdeaSide';
+import { slideTo } from './slideTo';
+import { WentToIdea } from '../../stack/CardStack';
 import './shell.css';
 
 export { ShapeContext, useShapeContext } from './context';
 
-/** Whether For you is on a view: not over Ideas' chat and its reply box (T900), nor on Metrics. */
-export const showsForYou = (view: ShapeView) => view !== 'idea' && view !== 'metrics';
+/** Whether For you is on a view: every one but Metrics. Over an idea's chat it's a circle above the message box (T1045). */
+export const showsForYou = (view: ShapeView) => view !== 'metrics';
 
 export interface ShapeProps {
   state: BoardState
@@ -142,9 +150,14 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   const reduce = useReducedMotion();
   // the view asked for (the tab lit at the press); the one drawn is the wipe's (`shown`): the old view stays while it
   // wipes out, the new one is first drawn as it wipes in. A project switch's wipe wins: the view's is dropped
-  const [asked, setView] = useState<ShapeView>(() => viewOf(location.search));
+  const [asked, goTo] = useState<ShapeView>(() => openingView(location.search, state));
+  // T960: on Ideas because the project is empty, not by a press: the next one with work shows Build and Deploy again
+  const [moved, setMoved] = useState(() => asked !== viewOf(location.search));
+  const setView = (v: ShapeView) => { setMoved(false); goTo(v); };
   // In-market is on Ringmaster's own board alone (T820): on another project it is Project
   const view = asked === 'market' && !state.feedback ? 'project' : asked;
+  // T960: a project with no task yet opens on Ideas, and Build and Deploy has no map until it has one
+  const tasks = hasTask(state);
   // Build and Deploy opens on the Flow map (T848). The tab picked holds until a reload, which opens Flow again
   const [flow, setFlow] = useState(true);
   // The kanban stays mounted behind the map. Keep its page position separate from
@@ -164,13 +177,13 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   const last = useLastBoardView(view);
   const vw = useViewWipe(view, wipe.phase !== 'idle');
   const shown = vw.shown;
-  const mapping = shown === 'project' && flow;
+  const mapping = shown === 'project' && flow && tasks;
   // a wipe to or from Knowledge or Metrics is everything under the bar's; Idea <-> Project is the panes' alone. Held for the whole
   // wipe, so a wipe-out over the page isn't answered by a wipe-in over the panes
   const page = useRef(false);
   if (vw.phase === 'idle') page.current = false;
   else if (wholePage(shown) || wholePage(view)) page.current = true;
-  // the idea picked: its row, the address's ?idea, For you. None (T866): the chat is a new idea's, as it opens and as New asks
+  // the idea picked: its row, the address's ?idea. None (T866): the chat is a new idea's, as it opens and as New asks
   const [picked, setPicked] = useState<string | null>(() => new URLSearchParams(location.search).get('idea') || null);
   // the phone's column in view, one for each view: Idea opens on Chat (D-T853phone), Project on Queued (D-T268start)
   const [ideaAt, setIdeaAt] = useState(CHAT), [projectAt, setProjectAt] = useState('Queued');
@@ -197,12 +210,33 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   const [started, setStarted] = useState<Started | null>(null);
   // another project's board, drawn by the same Shape: its own box, never the last one's idea (T866)
   const [project, setProject] = useState(state.project.name);
-  if (project !== state.project.name) { setProject(state.project.name); setPicked(null); setIdeaAt(CHAT); setAbout(false); setNewAsked(0); setDoc(null); setRule(null); }
+  if (project !== state.project.name) {
+    setProject(state.project.name); setPicked(null); setIdeaAt(CHAT); setAbout(false); setNewAsked(0); setDoc(null); setRule(null);
+    if (!tasks && asked === 'project') { goTo('idea'); setMoved(true); }
+    else if (tasks && moved) { setMoved(false); if (asked === 'idea') goTo('project'); }
+  }
+  // the guide's bar over the header: what is pinned below it sits lower by its height (styles.css)
+  const [guideH, setGuideH] = useState(0);
+  useLayoutEffect(() => {
+    const on = document.body?.style;
+    if (!guideH || !on) return;
+    on.setProperty('--rm-guide', `${guideH}px`); on.setProperty('--rm-top', `${guideH}px`);
+    return () => { on.removeProperty('--rm-guide'); on.removeProperty('--rm-top'); };
+  }, [guideH]);
   const bar = useRef<HTMLElement>(null), grid = useRef<HTMLElement>(null), panes = useRef<HTMLDivElement>(null), switchRow = useRef<HTMLDivElement>(null);
   // the phone: one keeper per view, so each view comes back on its column, each column at its place; Chat lands at its
   // end the first time (its newest message)
   const keepIdea = useColumnScroll(ideaAt, narrow && shown === 'idea', { end: [CHAT] });
   const keepProject = useColumnScroll(projectAt, narrow && shown === 'project', {});
+  // T953: the phone's way to Chat: the column asked for, and the slide there followed until it arrives (slideTo.ts), each
+  // time it is asked for, `ideaAt` saying Chat already or not
+  const [slides, setSlides] = useState(0);
+  const toChat = () => { setIdeaAt(CHAT); setSlides(n => n + 1); };
+  const [went, setWent] = useState(0); // the presses that meant to go to an idea's chat: each closes For you's open stack
+  useEffect(() => {
+    const strip = slides && narrow && shown === 'idea' ? panes.current?.querySelector<HTMLElement>('[data-strip]') : null;
+    if (strip) return slideTo(strip, CHAT, reduce ? 'auto' : 'smooth');
+  }, [slides]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { document.title = viewTitle(heading, view); }, [heading, view]);
   // New was answered: coming back to Ideas later opens it without the focus
@@ -222,21 +256,30 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
     if (switchRow.current) seen.observe(switchRow.current);
     window.addEventListener('resize', set);
     return () => { seen.disconnect(); window.removeEventListener('resize', set); };
-  }, [narrow, shown, mapping]);
+  }, [narrow, shown, mapping, guideH]);
+
+  // the first-feature guide (T960): kept as it starts by itself, so it is still there once the task is
+  const [guideRaw, keepGuide] = useDraft(state.project.name, 'guide');
+  const guide = guideOf(guideRaw, state), step = guide && guideAt(guide, state);
+  useEffect(() => { if (guide && !guideRaw) keepGuide(JSON.stringify(guide)); }, [state.project.name, !!guide, guideRaw]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [addAsked, setAddAsked] = useState(0);
+  const chatSeen = shown === 'idea' && (!narrow || ideaAt === CHAT);
 
   const value: ShapeValue = {
-    state, m, idea, view, setView, fresh, chatSeen: shown === 'idea' && (!narrow || ideaAt === CHAT), about, setAbout, newAsked,
+    guideAdd: step?.step === 1, addAsked,
+    state, m, idea, ...(picked ? { picked } : {}), view, setView, fresh, chatSeen, about, setAbout, newAsked,
     started: started?.project === state.project.name ? started : null, setStarted,
     // another idea's chat is another column's worth: it lands at its end, not at the last one's place
-    pickIdea: id => {
+    pickIdea: (id, going) => {
       if (id !== idea?.id) { keepIdea.forget(CHAT); if (narrow) setAbout(false); } // beside the chat it stays, and follows the pick
       setStarted(s => (s?.failed ? s : null)); // words the network lost wait for the box
-      setPicked(id); setView('idea'); setIdeaAt(CHAT);
+      setPicked(id); setView('idea'); toChat();
+      if (going) setWent(n => n + 1);
     },
     newIdea: text => {
       // a study's New brainstorm (T541): its line added to New's draft, which the chat reads as it opens
       if (text) addToDraft(state.project.name, draftId(), text);
-      keepIdea.forget(CHAT); setPicked(null); setAbout(false); setNewAsked(n => n + 1); setView('idea'); setIdeaAt(CHAT);
+      keepIdea.forget(CHAT); setPicked(null); setAbout(false); setNewAsked(n => n + 1); setView('idea'); toChat();
     },
     newTask: openers.task,
     open: (t: IdeaOpen, plain?: boolean) => {
@@ -247,6 +290,11 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
       else openers.doc(t); // a review, a concept: each in its own dialog (T539)
     },
   };
+
+  // an answer's Drop option pressed in For you (T1028): its idea's chat asks
+  const pickNow = useRef(value.pickIdea);
+  pickNow.current = value.pickIdea;
+  useEffect(() => showsIdea(id => pickNow.current(id, true)), []);
 
   // the Ideas pane's head: its glyph, its name and New; the counts are its groups' (the phone's pill keeps Active's)
   const [listCol, chatCol] = ideaColumns(state, idea);
@@ -283,19 +331,25 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
     <div ref={switchRow} data-view-switch="" className={narrow ? 'rm-switch sticky top-[calc(var(--rm-top)+var(--rm-bar))] z-[26] flex items-center bg-[var(--color-surface-canvas)] px-sm' : 'flex items-center px-lg pt-md'}>
       <Tabs label="View" size="compact" value={wholePage(view) ? '' : view} onChange={v => setView(v as ShapeView)}
         tabs={[{ value: 'idea', label: VIEW_NAMES.idea }, { value: 'project', label: VIEW_NAMES.project }, ...marketTab]} />
-      {shown === 'project' && <FlowTabs flow={mapping} onToggle={toggleFlow} />}
+      {shown === 'project' && tasks && <FlowTabs flow={mapping} onToggle={toggleFlow} />}
+      {shown === 'idea' && !guide && <GuideLink onStart={() => keepGuide(JSON.stringify(askedGuide(state)))} />}
     </div>
   );
-  const flowMap = shown === 'project' &&
+  const flowMap = shown === 'project' && tasks &&
     <Flow key={state.project.name} state={state} phone={narrow} visible={mapping} pm={pmStop} />;
   const contentIn = motionFor('contentIn', reduce);
 
   return (
     <ShapeContext.Provider value={value}>
+    <DroppedStudies.Provider value={state}>
       {/* the phone: no text selection (iOS selects the nearest text when a hold misses), no callout; a chat's words turn
           it back on (T628, QuestionThread's TEXT) */}
       <div className={'flex min-h-[100dvh] flex-col' + (narrow ? ' select-none' : '')} style={narrow ? { WebkitUserSelect: 'none', WebkitTouchCallout: 'none' } : undefined}
         data-shape="" data-view={shown} data-want={view}>
+        {guide && step && !wholePage(view) && (
+          <GuideBar at={step} first={guide.first} narrow={narrow} onHeight={setGuideH} onClose={() => keepGuide('closed')} onAdd={() => setAddAsked(n => n + 1)}
+            onChat={step.feature && !(chatSeen && idea?.id === step.feature) ? () => value.pickIdea(step.feature!) : undefined} />
+        )}
         {narrow ? (
           <>
             <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-30 h-[var(--rm-top)] bg-[var(--color-surface-canvas)]" />
@@ -315,13 +369,13 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
             </header>
           </>
         ) : (
-          <header ref={bar} className="sticky top-0 z-30 flex h-[var(--rm-bar)] shrink-0 items-center gap-lg border-b border-[var(--color-border-subtle)] bg-[var(--color-surface-canvas)] px-md">
+          <header ref={bar} className="sticky top-[var(--rm-guide,0px)] z-30 flex h-[var(--rm-bar)] shrink-0 items-center gap-lg border-b border-[var(--color-border-subtle)] bg-[var(--color-surface-canvas)] px-md">
             {brand}
             <BarTabs view={view} last={last} setView={setView} />
             <nav aria-label="Environments" className="ml-auto flex items-center gap-md">
               {state.environments.map(e => <a key={e.url} href={e.url} target="_blank" rel="noreferrer" className="text-[12px]! leading-[20px]! text-[var(--color-text-faint)] hover:text-[var(--color-text-default)]">{e.name}</a>)}
             </nav>
-            <span className="flex items-center gap-xs"><UsageButton />{bell}{themeButton}</span>
+            <span className="flex items-center gap-xs"><UsageButton />{bell}{themeButton}{!DEMO && <SettingsButton />}</span>
           </header>
         )}
         <ProjectWipe phase={wipe.phase} ended={wipe.ended} bar={() => bar.current} className="flex flex-1 flex-col">
@@ -388,9 +442,10 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
             )}
           </ProjectWipe>
         </ProjectWipe>
-        {showsForYou(shown) && stack}
+        <WentToIdea.Provider value={went}>{showsForYou(shown) && stack}</WentToIdea.Provider>
         {overlays}
       </div>
+    </DroppedStudies.Provider>
     </ShapeContext.Provider>
   );
 }

@@ -35,19 +35,15 @@ const D = (extra: Record<string, unknown> = {}) => ({ id: "D9", title: "Queue th
 
 describe("ask refuses team-internal words", () => {
   const terms = ["harness card", "H card", "tier", "look gate", "decide item", "Stop guard", "doorbell"];
-  for (const term of terms) {
-    for (const field of ["title", "q", "rec", "options"] as const) {
-      it(`"${term}" in ${field}`, () => {
-        const up = term.toUpperCase();
-        const value = field === "options" ? ["A", `B: one ${up} for it`] : `About the ${up}, please.`;
-        const r = ask(D({ [field]: value }));
-        expect(r.status).not.toBe(0);
-        expect(r.stderr).toContain(`"${term}"`);
-        expect(r.stderr).toMatch(/plain words/);
-        expect(queued()).toEqual([]);
-      });
-    }
-  }
+  // all the words in one field at a time: the refusal names every one of them
+  it.each(["title", "q", "rec", "options"] as const)("each word is named in %s", field => {
+    const up = terms.map(term => term.toUpperCase()).join(", ");
+    const r = ask(D({ [field]: field === "options" ? ["A", `B: one ${up} for it`] : `About the ${up}, please.` }));
+    expect(r.status).not.toBe(0);
+    for (const term of terms) expect(r.stderr).toContain(`"${term}"`);
+    expect(r.stderr).toMatch(/plain words/);
+    expect(queued()).toEqual([]);
+  });
 
   it("a clean decide passes", () => {
     const r = ask(D());

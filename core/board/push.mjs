@@ -26,7 +26,8 @@ export function vapidKeys(dir, generate) {
   return { publicKey: made.publicKey, privateKey: made.privateKey };
 }
 
-/** The subscriptions kept, each { endpoint, keys: { p256dh, auth }, at }. */
+/** The subscriptions kept, each { endpoint, keys: { p256dh, auth }, at, device? }: `device` the approved phone it was made
+ *  on (T957, devices.mjs), none for one made on localhost or before phones were approved. */
 export function subscriptions(dir) {
   const l = readJson(subsFile(dir), []);
   return Array.isArray(l) ? l.filter(valid) : [];
@@ -41,10 +42,10 @@ function valid(s) {
 /** What a page is told when the subscriptions can't be written. The reason, which names folders, goes to the log alone. */
 function notSaved(what, e) { console.error(`board: a push subscription wasn't ${what}: ${e.message}`); return `the board couldn't save that (${e.code ?? "refused"}): its log says why`; }
 
-/** Keeps a subscription (one per endpoint). Returns "" or why not. */
-export function subscribe(dir, sub) {
+/** Keeps a subscription (one per endpoint), made on `device` when that's an approved phone. Returns "" or why not. */
+export function subscribe(dir, sub, device) {
   if (!valid(sub)) return "not a push subscription";
-  const s = { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, at: new Date().toISOString() };
+  const s = { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, at: new Date().toISOString(), ...(device ? { device } : {}) };
   try { save(subsFile(dir), [...subscriptions(dir).filter(x => x.endpoint !== s.endpoint), s].slice(-MAX_SUBS)); }
   catch (e) { return notSaved("kept", e); }
   return "";
@@ -55,6 +56,25 @@ export function unsubscribe(dir, endpoint) {
   const l = subscriptions(dir);
   if (!l.some(x => x.endpoint === endpoint)) return "";
   try { save(subsFile(dir), l.filter(x => x.endpoint !== endpoint)); }
+  catch (e) { return notSaved("dropped", e); }
+  return "";
+}
+
+/** T957: a phone was approved again, as `device`: the subscriptions of `was`, the device it was before, are its own from now
+ *  on. Returns "" or why not. */
+export function giveTo(dir, device, was) {
+  const l = subscriptions(dir);
+  if (!l.some(x => x.device === was)) return "";
+  try { save(subsFile(dir), l.map(x => (x.device === was ? { ...x, device } : x))); }
+  catch (e) { return notSaved("kept", e); }
+  return "";
+}
+
+/** T957: a removed device gets no more notifications. Returns "" or why not. */
+export function unsubscribeDevice(dir, device) {
+  const l = subscriptions(dir);
+  if (!l.some(x => x.device === device)) return "";
+  try { save(subsFile(dir), l.filter(x => x.device !== device)); }
   catch (e) { return notSaved("dropped", e); }
   return "";
 }
@@ -77,15 +97,16 @@ export function payload(n) {
 
 /**
  * The board's push channel. `lib` is the web-push module (or a fake): { generateVAPIDKeys, sendNotification }.
- * Returns { key, send(n) }: `key` the public key a page subscribes with; `send` pushes to every subscription and
- * resolves once all have answered.
+ * Returns { key, send(n, wants) }: `key` the public key a page subscribes with; `send` pushes to every subscription whose
+ * device `wants` it (T1006: not one whose notifications come from the app on the same phone) and resolves once all have answered.
  * @param {{ dir?: string, lib: any, subject: string }} o
  */
 export function pushChannel({ dir = pushDir(), lib, subject }) {
   const keys = vapidKeys(dir, () => lib.generateVAPIDKeys());
   const opts = { vapidDetails: { subject, publicKey: keys.publicKey, privateKey: keys.privateKey }, TTL: 24 * 60 * 60, urgency: "high" };
-  /** @param {{ project: string, id: string, title: string, body: string, path: string }} n */
-  const send = (n) => Promise.all(subscriptions(dir).map(s =>
+  /** @param {{ project: string, id: string, title: string, body: string, path: string }} n
+   *  @param {(device?: string) => boolean} [wants] */
+  const send = (n, wants = () => true) => Promise.all(subscriptions(dir).filter(s => wants(s.device)).map(s =>
     Promise.resolve().then(() => lib.sendNotification(s, JSON.stringify(payload(n)), opts))
       .catch(e => {
         if (e?.statusCode === 404 || e?.statusCode === 410) unsubscribe(dir, s.endpoint);

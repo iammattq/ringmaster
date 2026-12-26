@@ -12,12 +12,19 @@ export interface ShapeValue {
   m: ReturnType<typeof useBoardModel>
   /** the idea in view: none while the chat is a new idea's, or when the one picked isn't on this board */
   idea: Idea | undefined
-  /** shows an idea's chat, in Idea view (the phone pages to it) */
-  pickIdea: (id: string) => void
+  /** the idea asked for, whether or not the board has it: one that was dropped says so (T1028) */
+  picked?: string
+  /** shows an idea's chat, in Idea view (the phone pages to it); `going`: a press that means to go there from wherever it
+   *  is, so For you's open stack closes (T1045). An idea picked by itself as the board receives it isn't one */
+  pickIdea: (id: string, going?: boolean) => void
   /** no idea is picked (T866: how Idea view opens, and what New goes back to): the chat is a new idea's */
   fresh: boolean
   /** how many times New was pressed: each press focuses the new idea's box; opening Idea view doesn't */
   newAsked: number
+  /** the first-feature guide is on its first step (T960): the + window opens on Feature */
+  guideAdd?: boolean
+  /** how many times the guide's own button asked for the + window */
+  addAsked?: number
   /** a new idea's first message while it waits for the board to have the idea, kept while Idea view is away (T866) */
   started: Started | null
   setStarted: Dispatch<SetStateAction<Started | null>>

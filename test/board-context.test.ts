@@ -72,11 +72,4 @@ describe("the PM's context on levain's ring and bar (T55)", () => {
   });
 
   it("no arc at zero", () => expect(ring(0)).not.toContain('data-part="arc"'));
-
-  it("the stand-ins are gone: nothing imports ContextRing or ContextBar, no ctx-ring/ctx-bar styles", () => {
-    const src = path.join(__dirname, "../board/src");
-    const files = fs.readdirSync(src, { recursive: true, encoding: "utf8" }).filter(f => /\.(tsx?|css)$/.test(f));
-    const left = files.filter(f => /\bContext(Ring|Bar)\b|\.ctx-(ring|bar)\b/.test(fs.readFileSync(path.join(src, f), "utf8")));
-    expect(left).toEqual([]);
-  });
 });

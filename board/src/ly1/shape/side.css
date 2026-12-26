@@ -15,7 +15,7 @@
 .rmb .side-from { color: var(--color-text-muted); }
 @media (pointer: coarse) {
   .rmb .side-open { position: relative; }
-  .rmb .side-open::after { position: absolute; inset: -12px 0; content: ''; }
+  .rmb .side-open::after { position: absolute; inset: calc(50% - 1.375rem) 0; content: ''; }
 }
 
 /* the chat's own box keeps its room, so the thread above it stays where it was */

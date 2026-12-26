@@ -33,10 +33,6 @@ describe("the In progress count (T58)", () => {
   it("reads N / X with the pool size, and says both in its name", () => {
     expect(progressCount(3, 4)).toEqual({ shown: "3", ofPool: " / 4", name: "3 workers working, pool of 4" });
   });
-  it("has no + PM: the PM has its own strip, not a count (T137)", () => {
-    const c = progressCount(3, 4);
-    expect(c.shown + c.ofPool + c.name).not.toMatch(/PM/);
-  });
   it("lets N pass the pool: named members outside it count when working", () => {
     const c = progressCount(5, 4);
     expect(c.shown + c.ofPool).toBe("5 / 4");

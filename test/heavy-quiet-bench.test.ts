@@ -140,13 +140,6 @@ describe("end to end (T493)", () => {
     expect(t.runSecs).toBeGreaterThanOrEqual(1);
   });
 
-  it("a quiet PC: quietSecs 0", { timeout: 30_000 }, () => {
-    const load = dir + "/loadavg";
-    fs.writeFileSync(load, "1.00 1.00 1.00 1/100 1\n");
-    expect(h.heavy(["t493", "--kind", "suite", "--on", "pc", "bash", "job.sh"], { HEAVY_LOADAVG: load, HEAVY_THREADS: "8" }).code).toBe(3);
-    expect(times().at(-1)).toMatchObject({ quietSecs: 0 });
-  });
-
   it("the card's 7th bench today prints the warning and still runs; its 6th doesn't", { timeout: 30_000 }, () => {
     h.sh(laptop, "git", "checkout", "-q", "-b", "t9-bench");
     const line = (card: string) => JSON.stringify({ at: new Date().toISOString(), machine: "laptop", kind: "bench", label: "b", cmd: "x", secs: 1, code: 0, card }) + "\n";

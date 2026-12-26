@@ -47,14 +47,13 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 const D = (extra: Record<string, unknown> = {}) => JSON.stringify({ id: "D9", title: "Queue the fixes?", q: "Three small fixes.", rec: "A: one small task", options: ["A", "B"], newBecause: "new review", ...extra });
 
 describe("ask refuses the review's new internal words (finding 3)", () => {
-  for (const term of ["trust", "bypass", "hook", "guard", "worktree"]) {
-    it(`"${term}", any case, whole word`, () => {
-      const r = run("ask.mjs", D({ rec: `A: the ${term.toUpperCase()} is skipped` }));
-      expect(r.status).not.toBe(0);
-      expect(r.stderr).toContain(`"${term}"`);
-      expect(read("decisions.json").decide).toEqual([]);
-    });
-  }
+  it("names each of them, any case", () => {
+    const terms = ["trust", "bypass", "hook", "guard", "worktree"];
+    const r = run("ask.mjs", D({ rec: `A: the ${terms.join(", ").toUpperCase()} are skipped` }));
+    expect(r.status).not.toBe(0);
+    for (const term of terms) expect(r.stderr).toContain(`"${term}"`);
+    expect(read("decisions.json").decide).toEqual([]);
+  });
   it("whole words only: trusty, fishhook, guards, worktrees, bypassed pass", () => {
     // whole words only, as the list matched before: "bypassed" and "hooks" are other words
     const r = run("ask.mjs", D({ q: "a trusty fishhook, the guards, our worktrees, bypassed" }));

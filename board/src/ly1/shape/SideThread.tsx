@@ -33,8 +33,8 @@ const useShown = () => useSyncExternalStore(f => { told.add(f); return () => { t
 
 /** An idea's side threads that still have their messages. */
 const live = (q?: BoardQuestion) => (q?.sides ?? []).filter(s => !s.removed);
-/** Whether an idea takes a message: a done one (but one its cards finished) and a dropped one don't (the server's ideaTalks). */
-export const takesTalk = (idea: Idea) => !idea.dropped && (idea.state !== 'done' || !!idea.cardsDone);
+/** Whether an idea takes a message: every one but a dropped one (the server's ideaTalks); in a Parked or a Done one it picks the idea up (T1027). */
+export const takesTalk = (idea: Idea) => !(idea.dropped && idea.state === 'done');
 
 /** The side thread open on `idea`: its line, and the thread once it's made; null with none, or once it's removed. */
 export function useSide(idea?: Idea | null, q?: BoardQuestion): { line: Pick<NewSide, 'on' | 'by' | 'line'>; side?: SideThread; fresh?: NewSide } | null {

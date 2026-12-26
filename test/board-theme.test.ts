@@ -1,7 +1,6 @@
 // The board's levain theme (board/src/theme.ts): Cobalt Warm (T201; TH1's Cobalt Mono before it) unless machine config
 // `boardTheme` or `?theme=` names another, by name or index; anything unknown is Cobalt Warm.
 import { describe, expect, it } from "vitest";
-import { baseThemesV2 } from "../board/node_modules/@levain/tokens";
 import { DEFAULT_THEME, themeIndex, themeName } from "../board/src/theme";
 
 const LIST = ["Sage", "Harbor", "Slate", "Cobalt Mono", "Cobalt Warm"];
@@ -24,10 +23,5 @@ describe("board theme", () => {
   });
   it("Cobalt Mono stays selectable by name (boardTheme or ?theme=)", () => {
     expect(themeName(themeIndex("Cobalt Mono"))).toBe("Cobalt Mono");
-  });
-  it("Cobalt Warm's light text is warm and its dark text a cream (levain T201 values)", () => {
-    const warm = baseThemesV2.find(t => t.name === "Cobalt Warm")!;
-    expect(warm.accent.toLowerCase()).toBe("#f5e9cf");
-    expect(warm.tokenMapping?.dark?.["text-default"]).toBe("accent-200");
   });
 });

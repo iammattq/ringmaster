@@ -31,6 +31,8 @@ const statuses = (sha: string) => { const f = `${dir}/statuses/${sha}.json`; ret
 const prRec = (branch: string) => read(state + "/prs.json")[branch];
 
 const CONCEPT = "---\ntype: mechanic\n---\n\n# The lantern\n\n## What it is\n\nA light you carry.\n\n## Why\n\nThe dark.\n\n## Still open\n\n- Its range\n\n## Changes\n\n- 2026-12-06 · Q1 · created from the Brainstorm\n";
+/** The concept as a save writes it: the header takes the title (T939). */
+const SAVED = CONCEPT.replace("type: mechanic\n", "type: mechanic\ntitle: \"The lantern\"\n");
 /** The designer's Save as the board keeps it (questions.mjs saveConceptDraft). */
 const saved = (slug = "the-lantern", id = "Q3") => put(data("concepts.json"), { ...(fs.existsSync(data("concepts.json")) ? read(data("concepts.json")) : {}), [id]: { slug, text: CONCEPT, question: "Q1", at: new Date().toISOString() } });
 
@@ -90,7 +92,7 @@ describe("concept save on a public project with a dev repo", () => {
     let r = run("knowledge", ["save", "proj", "the-lantern"], { RINGMASTER_CONCEPT_WAIT_MS: "0" });
     expect(r.code, r.err).toBe(0);
     const sha = head("knowledge/the-lantern");
-    expect(at(repo, "show", `${sha}:knowledge/the-lantern.md`)).toBe(CONCEPT.trim());
+    expect(at(repo, "show", `${sha}:knowledge/the-lantern.md`)).toBe(SAVED.trim());
     expect(r.out).toContain(`branch: knowledge/the-lantern at ${sha.slice(0, 10)}: knowledge/the-lantern.md`);
     expect(r.out).toContain("pr: #1 opened");
     expect(r.out).toContain('suite: not run: knowledge/the-lantern changes knowledge/the-lantern.md only (D-T508save); "Test suite" posted passed');
@@ -112,7 +114,7 @@ describe("concept save on a public project with a dev repo", () => {
     expect(r.out).toContain("suite: not run: the merge changed knowledge/the-lantern.md only (D-T508save)");
     expect(r.out).toContain("done: none for a concept");
     expect(r.out).toContain("pr: main pushed to dev: #1 merged");
-    expect(fs.readFileSync(repo + "/knowledge/the-lantern.md", "utf8")).toBe(CONCEPT);
+    expect(fs.readFileSync(repo + "/knowledge/the-lantern.md", "utf8")).toBe(SAVED);
     expect(at(repo, "log", "-1", "--format=%s", "main")).toBe("Merge knowledge/the-lantern: the concept The lantern (Q3, Q1)");
     expect(read(data("concepts.json")).Q3.saved).toMatchObject({ rel: "knowledge/the-lantern.md", file: repo + "/knowledge/the-lantern.md" });
     expect(read(data("team-status.json")).done).toEqual([]);
@@ -198,7 +200,7 @@ describe("concept save on a public project with a dev repo", () => {
     expect(r.out).toBe(`saved already: knowledge/the-lantern.md at ${main.slice(0, 10)} (Q1)`);
     expect(head("main")).toBe(main);
     expect(head("knowledge/the-lantern")).toBe(branch);
-    expect(fs.readFileSync(repo + "/knowledge/the-lantern.md", "utf8")).toBe(CONCEPT);
+    expect(fs.readFileSync(repo + "/knowledge/the-lantern.md", "utf8")).toBe(SAVED);
     expect(fs.readFileSync(repo + "/knowledge/the-lantern.md", "utf8")).not.toContain("updated from");
   });
 
@@ -261,7 +263,7 @@ describe("concept save on a public project with no dev repo", () => {
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain("merge: knowledge/the-lantern merged into main at");
     expect(r.out).toContain("suite: not run: the merge changed knowledge/the-lantern.md only (D-T508save)");
-    expect(fs.readFileSync(repo + "/knowledge/the-lantern.md", "utf8")).toBe(CONCEPT);
+    expect(fs.readFileSync(repo + "/knowledge/the-lantern.md", "utf8")).toBe(SAVED);
     expect(read(data("concepts.json")).Q3.saved).toMatchObject({ rel: "knowledge/the-lantern.md" });
     expect(fs.existsSync(`${dir}/gh.log`)).toBe(false);
   });
@@ -289,7 +291,7 @@ describe("concept save on a public project with no dev repo", () => {
     const r = run("knowledge", ["save", "proj", "the-lantern"]);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain("merge: knowledge/the-lantern merged into main at");
-    expect(fs.readFileSync(repo + "/knowledge/the-lantern.md", "utf8")).toBe(CONCEPT);
+    expect(fs.readFileSync(repo + "/knowledge/the-lantern.md", "utf8")).toBe(SAVED);
     expect(read(data("concepts.json")).Q3.saved).toMatchObject({ rel: "knowledge/the-lantern.md" });
     expect(read(data("concepts.json")).Q3.error).toBeUndefined();
   });

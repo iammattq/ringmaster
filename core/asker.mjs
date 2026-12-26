@@ -59,6 +59,9 @@
 // core/board/actions.mjs settleSort, under the queue's locks; it changes no rule. A run that fails, or that is started
 // again after it was lost (sweepAskers; it pays for no second call), is unsure, so the designer is asked.
 //
+// The landing queue (T1008): every thread turn's and review's prompt has a landing block (landingContext), the text `ringmaster suite status`
+// prints, read by this script just before the call, so a resumed thread never answers from an earlier turn's queue.
+//
 // The asker session itself writes nothing; this script writes the sessions file, the asks and tasks files and the answer, each
 // under one lock (a folder made exclusively), since several threads can be answered at once.
 import { execFileSync, spawn as nodeSpawn } from "node:child_process";
@@ -67,11 +70,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { projectPaths, stateFor } from "./paths.mjs";
+import { PROJECT, projectPaths, stateFor } from "./paths.mjs";
 import { callCodex } from "./asker-codex.mjs";
 import { augmentedPath } from "./pm-config.mjs";
 import { proc } from "./proc.mjs";
-import { previewsDir, studiesIndex, studyLine } from "./previews.mjs";
+import { droppedAs, previewsDir, studiesIndex, studyLine } from "./previews.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { append } from "./metrics-events.mjs";
 import { typedOf } from "./knowledge-docs.mjs";
@@ -139,7 +142,8 @@ export function harnessDir(env = process.env, home = os.homedir()) {
 /** The claude arguments for one answer: a fresh thread (`session` new) or a resumed one (`resume`). The call runs in
  *  the asker's own folder (askerCwd), the project, its data folder and the previews folder added (--add-dir); a fresh
  *  thread is told where they are. `git` (gitContext) and `studies` (studiesContext, T399) lead every turn's prompt, so a
- *  Respond sees what landed and what was published since. */
+ *  Respond sees what landed and what was published since. `landing` (landingContext, T1008) comes last before the words,
+ *  on every call, a card's and the bare Ask the PM round too. */
 /** A card call (T451, `card` set): CARD-HOST.md in place of ASKER.md, and the card's sheet (`sheet`) first in the prompt. */
 /** Every call's reply is streamed (stream-json with its partial messages): a card's words show as they come (T451), a
  *  question's turn says what the model is doing (T899). Its last event is what `--output-format json` prints alone. */
@@ -147,7 +151,7 @@ export function harnessDir(env = process.env, home = os.homedir()) {
  *  first line, since a sync moves it), except the bare Ask the PM round. */
 /** `budget` (T507, a Fable review): its spending cap in dollars, `--max-budget-usd`; streamed, a run its cap stops still
  *  has what it wrote. */
-export function claudeArgs({ session, resume, model, effort, prompt, project = "", data = "", previews = "", harness = "", git = "", studies = "", card = "", sheet = "", bare = false, budget = 0 }) {
+export function claudeArgs({ session, resume, model, effort, prompt, project = "", data = "", previews = "", harness = "", git = "", studies = "", landing = "", card = "", sheet = "", bare = false, budget = 0 }) {
   const dirs = [...new Set([project, data, previews, harness].filter(Boolean))];
   const home = harness ? `Ringmaster's own code (the harness this board runs on: core/, bin/, playbook/) is at ${harness}.` : "";
   const where = project && !resume ? `The project is at ${project}${data && data !== project ? `; its data folder is ${data}` : ""}. Read them there, giving Read, Grep and Glob a full path.${previews ? ` The studies' pages are in ${previews}, each as <name>/index.html.` : ""}${home ? ` ${home}` : ""}\n\n`
@@ -155,7 +159,7 @@ export function claudeArgs({ session, resume, model, effort, prompt, project = "
   return ["-p", ...(resume ? ["--resume", resume] : ["--session-id", session]), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(budget > 0 ? ["--max-budget-usd", String(budget)] : []),
     "--settings", SETTINGS, "--append-system-prompt-file", card ? CARD_PROMPT_FILE : PROMPT_FILE, "--tools", TOOLS, "--strict-mcp-config",
     ...dirs.flatMap(d => ["--add-dir", d]), "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-    "--", where + (sheet ? sheet + "\n\n" : "") + (git ? git + "\n\n" : "") + (studies ? studies + "\n\n" : "") + prompt];
+    "--", where + (sheet ? sheet + "\n\n" : "") + (git ? git + "\n\n" : "") + (studies ? studies + "\n\n" : "") + (landing ? landing + "\n\n" : "") + prompt];
 }
 /** The studies index for the prompt (T399): every project's study pages (previews.mjs studiesIndex, titled by the
  *  project's study looks where they link one), newest first, one line each: title · project · date · its index.html.
@@ -174,6 +178,24 @@ export function gitContext(project, run = (args) => execFileSync("git", ["-C", p
     const branches = run(["for-each-ref", "--sort=-committerdate", "--count=30", "refs/heads", "--format=%(refname:short) (%(committerdate:relative)): %(subject)"]).trim();
     return `Git, read just now (you have no shell; this is the project's history):\n\nThe last 30 commits on ${main}:\n${log}\n\nBranches, newest first:\n${branches}`;
   } catch { return ""; }
+}
+/** The landing block for the prompt (T1008): what `ringmaster suite status` prints (suite.mjs statusText), read just now;
+ *  one line when landing is off, the queue is empty or it can't be read. Only that text, less any link (a failed check's
+ *  names its PR, maybe in a private repo): the asker is given no state file.
+ *  suite.mjs reads the project its process was started for (launch sets it), so another project's `p` is never answered
+ *  with this one's queue. `load` is loaded at the call: the board's actions load this file, and suite.mjs loads them. */
+export async function landingContext(p, load = () => import("./suite.mjs")) {
+  const head = "The landing queue, read just now";
+  try {
+    if (p.project !== PROJECT) throw new Error("not this process's project");
+    const s = await load();
+    if (!s.landingOn()) return `${head}: landing is off in this project, so there is no queue (a go merges at once).`;
+    // the readers take a broken file for an empty queue: here that would be a wrong answer, so it throws
+    for (const f of [s.HELD(), s.STATEFILE()]) if (fs.existsSync(f)) JSON.parse(fs.readFileSync(f, "utf8"));
+    const l = s.readLanding();
+    if (!s.readHeld().length && l.state !== "running" && !l.paused && !l.mainRed) return `${head}: it is empty; no card waits to land.`;
+    return `${head} (what \`ringmaster suite status\` prints; it replaces any earlier turn's):\n${s.statusText().replace(/ ?\(https?:\/\/[^\s)]*\)|https?:\/\/[^\s)]+/g, "")}`;
+  } catch { return `${head}: it couldn't be read. Say so rather than guess why a card waits.`; }
 }
 /** Where the asker's calls run (T339): a folder of its own in the project's state, not the project, so its sessions
  *  and transcripts (Claude Code files them by folder) are never taken for the PM's. The same folder every call, as a
@@ -286,6 +308,7 @@ function throttle(fn, ms) {
  *  total: answer takes the call's own from it), the whole call and the time to its first words. A card call's prompt
  *  leads with the sheet and the git context in full on a fresh session, and on a resumed one with only the parts that
  *  changed since the session was last sent them (nothing when none did); `a.bare` (the Ask the PM round) sends none.
+ *  `a.landing` (T1008) is sent as it is on every one of them.
  *  A question's call (`a.turn`, its id) writes what the model is doing to that turn's stream file instead (T899): emptied
  *  as the call starts and if it fails; the last line stays until the saved answer takes the file.
  *  `spawn` is node's (the tests stub it). */
@@ -386,7 +409,7 @@ export function callReview(p, a, { spawn = nodeSpawn, env = process.env, bin = f
  * "time", failed? }. A run stopped by its cap or the clock posts what it wrote. Resolves the line. `deps` stubs the call.
  */
 export async function review(p, job, deps = {}) {
-  const call = deps.call ?? ((a) => callReview(p, a));
+  const call = deps.call ?? (async (a) => callReview(p, { ...a, landing: await landingContext(p) }));
   const now = deps.now ?? (() => new Date().toISOString());
   const uuid = deps.uuid ?? (() => crypto.randomUUID());
   const log = deps.log ?? (() => {});
@@ -397,7 +420,7 @@ export async function review(p, job, deps = {}) {
   const text = r.text ? unnamed(r.text) : stopped ? "It wrote nothing before it stopped." : `The review failed: ${r.error || "no reply"}.`;
   const line = { at: now(), text, kind: "review", model: REVIEW_MODEL, cost: Math.round((Number(r.cost) || 0) * 10_000) / 10_000, ms: Number(r.ms) || 0, cap,
     ...(stopped ? { stopped } : {}), ...(failed ? { failed: true } : {}) };
-  withLock(p, () => writeJson(p.questionAnswers, { ...record(p.questionAnswers), [job.id]: line }));
+  withLock(p, () => { if (!threadGone(p, job)) writeJson(p.questionAnswers, { ...record(p.questionAnswers), [job.id]: line }); });
   log(`${job.id}: review ${failed ? `failed (${r.error})` : stopped ? `stopped (${stopped})` : "done"}, $${line.cost}`);
   return line;
 }
@@ -453,7 +476,7 @@ export async function summarize(p, job, deps = {}) {
   const got = r.ok ? readSummary(r.text, chat) : { error: r.error || "no reply" };
   if (got.error) { log(`${job.id}: summary failed (${got.error}), $${cost}; the last one stays`); return null; }
   const line = { tried: chat.last, at: now(), upTo: chat.last, summary: got.summary, decisions: got.decisions, topics: got.topics, cost };
-  withLock(p, () => writeJson(summariesFile(p), { ...summaries(p), [job.thread]: line }));
+  withLock(p, () => { if (!threadGone(p, job)) writeJson(summariesFile(p), { ...summaries(p), [job.thread]: line }); });
   log(`${job.id}: summarized, ${got.decisions.length} decisions${got.dropped ? ` (${got.dropped} dropped: not the designer's words)` : ""}, $${cost}`);
   return line;
 }
@@ -521,13 +544,17 @@ export const threadSession = (p, id) => record(sessionsFile(p))[id] ?? null;
  *  Remove takes the thread off its idea first and then forgets its session and answers under that lock (forgetThread), so
  *  a job still running can't put them back. */
 const sideGone = (p, job) => !!job?.side && !sidesOf(record(path.join(p.data, "ideas.json"))[job.side]).some(s => s.id === job.thread && !s.removed);
+/** Whether what job `job` answers is gone: a side thread removed, or its idea or study card dropped (T1028). Read under the same
+ *  lock before every write: a Drop keeps its record first and takes the words out under it after, so none of them comes back. */
+const threadGone = (p, job) => sideGone(p, job) || [job?.thread, job?.card, job?.side, String(job?.id ?? "").replace(/-(S|R\d+)$/, "")].some(id => id && droppedAs(p.data, String(id)));
 function keepSession(p, job, session, model, at, extra = {}) {
-  withLock(p, () => { if (!sideGone(p, job)) writeJson(sessionsFile(p), { ...record(sessionsFile(p)), [job.thread]: { session, model, at, ...extra } }); });
+  withLock(p, () => { if (!threadGone(p, job)) writeJson(sessionsFile(p), { ...record(sessionsFile(p)), [job.thread]: { session, model, at, ...extra } }); });
 }
-/** `extra`: the reply's `kind` (T376), and the idea's `name` and `stand` (T864), when it had them. */
+/** Whether it was kept (threadGone). `extra`: the reply's `kind` (T376), and the idea's `name` and `stand` (T864), when it had them. */
 function saveAnswer(p, job, text, session, at, extra = {}) {
-  withLock(p, () => { if (!sideGone(p, job)) writeJson(p.questionAnswers, { ...record(p.questionAnswers), [job.id]: { at, text, ...(session ? { session } : {}), ...extra } }); });
+  const kept = withLock(p, () => { if (threadGone(p, job)) return false; writeJson(p.questionAnswers, { ...record(p.questionAnswers), [job.id]: { at, text, ...(session ? { session } : {}), ...extra } }); return true; });
   if (QUESTION.test(job.id)) dropStream(p, job.id); // what its turn was doing (T899), gone once the answer is in
+  return kept;
 }
 /** A turn's line taken back (T899): emptied, not removed, since the board tells its open pages only what a file says. */
 const quietStream = (p, id) => { try { if (QUESTION.test(id) && fs.existsSync(streamFile(p, id))) writeJson(streamFile(p, id), { id, text: "", at: new Date().toISOString() }); } catch {} };
@@ -552,7 +579,7 @@ export const openAsks = (p, now = Date.now()) => {
   return all.filter(a => a.kind === "ask" && now - Date.parse(a.at) < ASK_WAIT_MS
     && !all.some(r => r.kind === "reply" && r.id === a.id && Date.parse(r.at) >= Date.parse(a.at)));
 };
-const appendAsk = (p, line) => withLock(p, () => { fs.mkdirSync(p.data, { recursive: true }); fs.appendFileSync(asksFile(p), JSON.stringify(line) + "\n"); });
+const appendAsk = (p, line, job) => withLock(p, () => { if (job && threadGone(p, job)) return; fs.mkdirSync(p.data, { recursive: true }); fs.appendFileSync(asksFile(p), JSON.stringify(line) + "\n"); });
 /** The PM's answer to a card the designer queued and the PM took off unstarted (T571 (c), `ringmaster next unqueue
  *  --answer`): { at, kind: "answer-card", id: <card>, text: <card's text>, answer }, appended under the lock. The board's
  *  settle pass (core/board/questions.mjs settleCardAnswers) makes it an answered Ask thread, so it shows like any answer. */
@@ -630,7 +657,7 @@ export function taskOf(text) {
 /** What the shown answer says in place of the line. */
 export const addedLine = (task) => `Added to your To do: ${task}`;
 /** A task for the board's settle pass to move to To do: { at, text, thread, card? }. */
-const appendTask = (p, line) => withLock(p, () => { fs.mkdirSync(p.data, { recursive: true }); fs.appendFileSync(tasksFile(p), JSON.stringify(line) + "\n"); });
+const appendTask = (p, line, job) => withLock(p, () => { if (threadGone(p, job)) return; fs.mkdirSync(p.data, { recursive: true }); fs.appendFileSync(tasksFile(p), JSON.stringify(line) + "\n"); });
 /** The tasks waiting for the settle pass. */
 export function pendingTasks(p) {
   try { return fs.readFileSync(tasksFile(p), "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); }
@@ -672,7 +699,7 @@ export function forgetThread(p, id, turns) {
 export function rekeySession(p, from, to) {
   return withLock(p, () => {
     const all = record(sessionsFile(p));
-    if (!all[from] || all[from].featurePick || all[to]) return false;
+    if (!all[from] || all[from].featurePick || all[to] || [from, to].some(x => droppedAs(p.data, x))) return false;
     const { [from]: s, ...rest } = all;
     writeJson(sessionsFile(p), { ...rest, [to]: { ...s, from } });
     return true;
@@ -696,7 +723,7 @@ export async function answer(p, job, deps = {}) {
   const log = deps.log ?? (() => {});
   // the thread's lock kept fresh while the job lives (main's), so a long job's lock is never taken for a stale one
   const touch = deps.touch ?? (() => {});
-  if (sideGone(p, job)) { log(`${job.id}: its side thread was removed`); return ""; }
+  if (threadGone(p, job)) { log(`${job.id}: its thread was removed`); return ""; }
   const images = attachmentLines(job.images);
   let kept = threadSession(p, job.thread);
   // when this job began: a session it starts is kept as of then, not as of its answer, so one begun before a pick-up
@@ -716,8 +743,8 @@ export async function answer(p, job, deps = {}) {
   if (featurePick && !["claude", "codex"].includes(featurePick.agent)) throw new Error("Unsupported Feature provider");
   const model = featurePick ? featurePick.model : card ? MODEL.question : chosen || (kept?.model ?? (job.brainstorm ? MODEL.brainstorm : MODEL.question));
   const selected = featurePick ? { featurePick } : {};
-  const call = deps.call ?? (a => {
-    a = { ...a, turn: job.id }; // (its stream file's, T899)
+  const call = deps.call ?? (async a => {
+    a = { ...a, turn: job.id, landing: await landingContext(p) }; // (turn: its stream file's, T899)
     if (!featurePick) return callClaude(p, a);
     const env = { ...process.env, PATH: augmentedPath() };
     if (featurePick.agent === "claude")
@@ -784,14 +811,14 @@ export async function answer(p, job, deps = {}) {
   if (!pending) {
     text = await turn(job.text + images + ask, (job.full ?? job.text) + images + ask);
     if (!text) return failed();
-    if (sideGone(p, job)) return ""; // removed meanwhile: nor does it ask the PM
+    if (threadGone(p, job)) return ""; // removed meanwhile: nor does it ask the PM
     text = close(text);
   }
   const asked = pending ? pending.text : askOf(text);
   if (asked) {
     const at = pending ? pending.at : now();
     if (!pending) {
-      appendAsk(p, { at, kind: "ask", id: job.id, thread: job.thread, text: asked });
+      appendAsk(p, { at, kind: "ask", id: job.id, thread: job.thread, text: asked }, job);
       log(`${job.id}: asked the PM: ${asked}`);
     }
     let reply = null;
@@ -824,13 +851,13 @@ export async function answer(p, job, deps = {}) {
   // a closing line put before the task line instead of after it
   if (task) text = close(text);
   if (task) {
-    appendTask(p, { at: now(), text: task, thread: job.thread, ...(card ? { card } : {}) });
+    appendTask(p, { at: now(), text: task, thread: job.thread, ...(card ? { card } : {}) }, job);
     log(`${job.id}: made a task: ${task}`);
     // a card's line is shown with it after its builder's note is taken off (card-chat.mjs appendLine)
     if (!card) text = [text, addedLine(task)].filter(Boolean).join("\n\n");
   }
   if (card) { saveHost(p, card, { at: now(), from: "host", text, model, ...money(spent), ...(task ? { task } : {}) }); return text; }
-  saveAnswer(p, job, text, kept?.session ?? "", now(), { ...(kind ? { kind } : {}), ...pair });
+  if (!saveAnswer(p, job, text, kept?.session ?? "", now(), { ...(kind ? { kind } : {}), ...pair })) return "";
   if (kind) append(p.data, { kind: "question", id: job.id, thread: job.thread, status: kind === "status" });
   return text;
 }
@@ -944,7 +971,7 @@ export function sweepAskers(p, { spawn = nodeSpawn, now = Date.now() } = {}) {
         try { fs.rmdirSync(lock); } catch (e) { if (e.code !== "ENOENT") throw e; }
       }
       const answers = record(p.questionAnswers);
-      if (sort ? sorting(p, job.id) : !answers[job.id] && !sideGone(p, job)) {
+      if (sort ? sorting(p, job.id) : !answers[job.id] && !threadGone(p, job)) {
         const queued = Date.parse(job.queued) || Number(match[2]);
         if (sort || (!job.retry && now - queued <= 24 * 60 * 60_000)) {
           const { pid, start, locked, ...rest } = job;

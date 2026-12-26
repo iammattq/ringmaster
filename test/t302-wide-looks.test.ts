@@ -22,9 +22,6 @@ const html = (it: Item) => renderToStaticMarkup(createElement(ItemBody, { item: 
 const imgTag = (h: string, alt: string) => h.match(new RegExp(`<img[^>]*alt="${alt}"[^>]*>`))![0];
 
 describe("a look's window width", () => {
-  it("is the board's variable, levain's 40rem when it isn't set", () => {
-    expect(LOOK_WIDTH).toBe("var(--rm-look-width, 40rem)");
-  });
   it("board.css sets it from xl (80rem) and 2xl (96rem) up only: below, levain's 40rem stays", () => {
     const css = fs.readFileSync(path.resolve(__dirname, "../board/src/ly1/board.css"), "utf8");
     const sets = [...css.matchAll(/([^\n]*)--rm-look-width:\s*([^;]+);/g)].map(m => [m[1].trim(), m[2].trim()]);

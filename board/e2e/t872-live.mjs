@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // T872's live check, on the real board server (core/board/server.mjs) over a scratch project, at 1440 and 402: each of the
-// four verdicts on a real study and Change after it, on disk; a study with no look dropped, with its reason; a side thread from picked words to the line brought back, the
+// four verdicts on a real study and Change after it, on disk; a study with no look dropped; a side thread from picked words to the line brought back, the
 // chat's place and both half-written replies kept; and a prototype's look in For you opening its idea at the card.
 // The answers are a stand-in's (RINGMASTER_CLAUDE), so no Claude runs; `--real` is one round trip with the real agent instead. `--snaps` takes pictures on the way.
 //   node board/e2e/t872-live.mjs <this tree's built board/dist> [--real]   (board/e2e/t872-pc.sh live [--real])
@@ -61,7 +61,7 @@ async function open(width, id, tab = 'idea') {
   p.on('pageerror', e => { console.error('page error', width, e); process.exitCode = 1; });
   await p.goto(new URL(`?mode=light&tab=${tab}&idea=${encodeURIComponent(id)}`, base).href, { waitUntil: 'load' });
   await p.locator('#rm-startup').waitFor({ state: 'detached' });
-  if (tab === 'idea') await p.locator(`[data-pane="chat"][data-idea="${id}"]`).waitFor();
+  if (tab === 'idea') await p.locator(`[data-pane="chat"][data-idea="${id}"], [data-was-dropped]`).first().waitFor();
   await p.waitForTimeout(1200);
   const press = async l => { await (phone ? l.tap() : l.click()); await p.waitForTimeout(600); };
   const snap = async name => { if (SNAPS) await p.screenshot({ path: `${out}/live-${name}-${width}.png` }); };
@@ -77,6 +77,10 @@ const verdicts = width => step(`${width}: verdicts, all four on a real study, Ch
     assert.equal(await p.locator('[data-study-outcome], [data-park-dialog], [data-park], [data-drop]').count(), 0, 'the old buttons are gone');
     if (how === 'proceed') console.log(width, 'the four buttons [left, top, wide, tall]:', JSON.stringify(at));
     await s.press(p.locator(`[data-verdict=${how}]`));
+    if (how === 'drop') { // it asks first and deletes for good (T1028, whose own check presses it through)
+      await p.locator('[data-drop-yes]:enabled').waitFor(); await s.press(p.locator('[data-drop-no]'));
+      assert.equal(await p.locator('[data-verdict]').count(), 4); assert.ok(looks().includes(`L-${name}`), 'nothing dropped'); await s.close(); continue;
+    }
     if (how === 'refine') {
       assert.ok(await p.evaluate(() => !!document.activeElement?.closest('[data-refine]')), 'its box has the focus');
       await p.locator('[data-refine] textarea').fill('Palette C too'); await s.press(p.locator('[data-refine-send]'));
@@ -85,11 +89,6 @@ const verdicts = width => step(`${width}: verdicts, all four on a real study, Ch
     assert.equal(v.how, how); assert.ok(!looks().includes(`L-${name}`), 'its look is cleared');
     await p.locator(`[data-verdict-given=${how}]`).waitFor(); assert.equal(await p.locator('[data-verdict]').count(), 0);
     if (how === 'refine') assert.equal(v.words, 'Palette C too');
-    if (how === 'park' || how === 'drop') {
-      await p.locator('[data-verdict-why] input').fill('after netcode'); await s.press(p.locator('[data-verdict-why] button[type=submit]'));
-      await until('its reason on disk', () => mark(id).verdict.words === 'after netcode');
-      await p.locator('[data-verdict-why]').waitFor({ state: 'detached' });
-    }
     if (how === 'park') await s.snap('given');
     await s.press(p.locator('[data-verdict-change]'));
     await until('taken back on disk', () => !mark(id).verdict && looks().includes(`L-${name}`));
@@ -98,23 +97,20 @@ const verdicts = width => step(`${width}: verdicts, all four on a real study, Ch
   }
 });
 
-const nolook = width => step(`${width}: nolook, an open study with no look up is dropped from its card, its reason first`, async () => {
+const nolook = width => step(`${width}: nolook, an open study with no look up is dropped from its card, asked first`, async () => {
   const name = `bare-${width}`, s = await open(width, `study:${name}`), { p } = s, card = p.locator('[data-prototype-card]');
   await card.waitFor(); assert.deepEqual(await card.locator('button').allInnerTexts(), ['Drop']);
-  await s.press(p.locator('[data-study-drop]'));
-  assert.ok(await p.evaluate(() => !!document.activeElement?.closest('[data-study-drop-why]')), 'its reason has the focus');
   await s.snap('nolook');
-  const why = p.locator('[data-study-drop-why] input'), go = p.locator('[data-study-drop-why] button');
-  await why.fill('not needed');
-  // the first try is lost on its way: said on the card, the reason still there for the second
+  // it asks first (T1028); the first try is lost on its way: said in the ask, and the second goes through
+  await s.press(p.locator('[data-study-drop]')); await card.locator('[data-drop-yes]:enabled').waitFor();
   await p.route('**/api/action*', r => r.abort());
-  await s.press(go); await p.locator('[data-verdict-refused]').waitFor(); assert.equal(await why.inputValue(), 'not needed', 'the reason is kept');
+  await s.press(p.locator('[data-drop-yes]')); await p.locator('[data-drop-refused]').waitFor();
   await p.unroute('**/api/action*');
-  await s.press(go);
+  await s.press(p.locator('[data-drop-yes]:enabled'));
   await card.waitFor({ state: 'detached' });
-  await p.locator('[data-study-line]').getByText('Dropped: not needed').waitFor();
+  await p.locator('[data-was-dropped]').waitFor();
   await s.close();
-  const again = await open(width, `study:${name}`); await again.p.locator('[data-study-line]').getByText('Dropped: not needed').waitFor(); await again.close();
+  const again = await open(width, `study:${name}`); await again.p.locator('[data-was-dropped]').waitFor(); await again.close();
 });
 
 /** picks `words` in message `key` and presses the way to a side thread */

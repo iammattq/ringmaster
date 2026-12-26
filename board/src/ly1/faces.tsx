@@ -216,13 +216,13 @@ export const waitTone = (w: Wait) => (w.kind === 'blocked' ? 'blocked' : w.kind 
 /**
  * What a member in progress waits on (T187), on its card and in its dialog: the held Queued card's box (T147), reused.
  * Its label ("Blocked" in red; "Waiting for" in amber when it's the designer, else the hold's blue; "Waiting" for a
- * plain park; "Working on the PC" for a job running there, T329, with no chip); the chip of who or what (you, the PM,
+ * plain park; "Working on the PC", or the added computer's name, for a job running there, T329, with no chip); the chip of who or what (you, the PM,
  * the PC, a project; the cards a stacked one waits for, as a hold's);
  * then why, a question's or blocker's age first. A silenced one says until when.
  */
 export function WaitBox({ wait, state, silenced, onOpenCard }: { wait: Wait; state: Pick<BoardState, 'next' | 'progress'>; silenced?: string; onOpenCard?: (id: string) => (() => void) | undefined }) {
   const chip = waitChip(wait), tone = waitTone(wait);
-  const label = wait.kind === 'blocked' ? 'Blocked' : wait.kind === 'parked' ? 'Waiting' : wait.working ? 'Working on the PC' : 'Waiting for';
+  const label = wait.kind === 'blocked' ? 'Blocked' : wait.kind === 'parked' ? 'Waiting' : wait.working ? 'Working on ' + (wait.on ?? 'the PC') : 'Waiting for';
   const when = wait.at && (wait.kind === 'blocked' || wait.kind === 'question') ? <>{wait.kind === 'question' ? 'Asked ' : ''}<RelativeTime at={wait.at} /> ago: </> : null;
   return (
     <div className="held" data-hold-box="" data-wait={wait.kind}>
@@ -572,7 +572,7 @@ export function AgentDetails({ a }: { a: Agent }) {
     ...(a.allowance ? [['Allowance', <span data-allowance="">{a.allowance.replace(/^Allowance: /, '')}</span>] as [string, ReactNode]] : []),
     ...(a.next > 0 ? [['Next', <><N>{a.next}</N> queued: {a.p.next!.join('; ')}</>] as [string, ReactNode]] : []),
     // the slots heavy jobs hold (T121): the PM's card lists every one, a member's its own
-    ...(a.slots.length ? [[a.pm ? 'Held slots' : 'Held slot', <>{a.slots.map((x, i) => <span key={x.pid}>{i > 0 && ' · '}{a.pm && x.member ? `${x.member}: ` : ''}<span className="mono">{x.label}</span> ({x.kind ?? 'job'}, {x.machine === 'pc' ? 'PC' : 'laptop'}) <N><RelativeTime at={x.since} /></N></span>)}</>] as [string, ReactNode]] : []),
+    ...(a.slots.length ? [[a.pm ? 'Held slots' : 'Held slot', <>{a.slots.map((x, i) => <span key={x.pid}>{i > 0 && ' · '}{a.pm && x.member ? `${x.member}: ` : ''}<span className="mono">{x.label}</span> ({x.kind ?? 'job'}, {x.machine === 'pc' ? 'PC' : x.on ?? 'laptop'}) <N><RelativeTime at={x.since} /></N></span>)}</>] as [string, ReactNode]] : []),
     ...(a.agents.length ? [['Sub-agents', <>{a.agents.map((s, i) => <span key={i}>{i > 0 && ' · '}{s.type} <N><RelativeTime at={s.at} /></N>: {s.description}</span>)}</>] as [string, ReactNode]] : []),
   ];
   return <dl className="rm-details">{rows.map(([k, v]) => <div key={k} className="contents"><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;

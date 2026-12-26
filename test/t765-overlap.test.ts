@@ -26,6 +26,11 @@ describe("the running pairs on the same files", () => {
     expect(pairs([branch(1), branch(2, on(1)), branch(3, on(1))], same)).toEqual([["T2", "T3", ["a"]]]);
   });
 
+  it("leaves out a test and a guide both change, and names only the code beside them (T1039)", () => {
+    expect(pairs([branch(1), branch(2)], { T1: ["test/a.test.ts", "playbook/PM.md"], T2: ["playbook/PM.md", "test/a.test.ts"] })).toEqual([]);
+    expect(pairs([branch(1), branch(2)], { T1: ["test/a.test.ts", "core/a.mjs"], T2: ["test/a.test.ts", "core/a.mjs"] })).toEqual([["T1", "T2", ["core/a.mjs"]]]);
+  });
+
   it("leaves out two branches of the same card", () => {
     expect(pairs([branch(1), branch(2, { ids: ["T1"] })], { T1: ["a"] })).toEqual([]);
   });
@@ -129,6 +134,15 @@ describe("through the check-in, on real branches", () => {
     git(repo, "merge", "-q", "--no-ff", "-m", "Merge t1-x: work (T1)", "feature/t1-x");
     expect(ring()).toEqual([]);
     expect(read(state + "/checkin.json").alerts.overlaps).toBeUndefined();
+  });
+
+  it("is quiet for a test and a guide both change, then rings for the code file alone (T1039)", () => {
+    const one = member(1), two = member(2);
+    ring();
+    for (const tree of [one, two]) commit(tree, "test/a.test.ts", "docs/day.md");
+    expect(ring()).toEqual([]);
+    for (const tree of [one, two]) commit(tree, "shared.ts");
+    expect(ring()[0]).toContain("T1 and T2 both change shared.ts: ");
   });
 
   it("is quiet for a stacked pair, and doesn't count the base's files, or main's, as the stacked card's", () => {

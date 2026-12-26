@@ -92,16 +92,20 @@ try {
       const { p, chat, box, send, press } = await open(1440, r.id);
       await noButtons(chat, r.kind);
       assert.equal(await box.count(), 1, 'a reply box');
-      assert.equal(await p.locator('[data-pick-up]').count(), r.kind === 'parked' || r.kind === 'a To do note' ? 1 : 0, 'Pick up');
+      assert.equal(await chat.locator('[data-pick-up]').count(), r.kind === 'parked' || r.kind === 'a To do note' ? 1 : 0, 'Pick up');
       await send(`${r.verb} it?`);
       await chat.getByText('Three pitches first.').waitFor();
       const now = await chat.getAttribute('data-idea'), marks = () => read('ideas.json')[now] ?? {};
       if (r.kind === 'a To do note') { assert.notEqual(now, r.id); assert.ok(!read('todo.json').some(t => t.id === r.id), 'it left To do'); }
-      if (r.kind === 'parked') assert.equal(marks().parked?.reason, 'not now', 'still parked after the reply');
-      if (r.kind === 'parked' && r.verb === 'park') { assert.equal(await chat.locator('[data-makes="park"]').count(), 0, 'no Park on a parked one'); return p.close(); }
+      if (r.kind === 'parked') assert.equal(marks().parked, undefined, 'a reply makes it Active again (T1027)');
       await press(chat.locator(`[data-makes="${r.verb}"] button`).last());
+      if (r.verb === 'drop') { // it asks first and deletes for good (T1028)
+        if (r.kind === 'a question made into a card') { await p.locator('[data-drop-no]').waitFor(); assert.equal(await p.locator('[data-drop-yes]').count(), 0, 'its task keeps it'); return p.close(); }
+        await p.locator('[data-drop-yes]:enabled').waitFor(); assert.ok(read('questions.json').some(q => q.id === now), 'nothing dropped yet');
+        await press(p.locator('[data-drop-yes]')); await until('gone from the chats', () => !read('questions.json').some(q => q.id === now)); return p.close();
+      }
       if (r.verb === 'decided') await until('decided on disk', () => { const s = JSON.stringify(read('questions.json').find(q => q.id === now)); return s.includes(REASON.decided) || JSON.stringify(marks()).includes(REASON.decided); });
-      else await until(`${r.verb} on disk`, () => marks()[r.verb === 'park' ? 'parked' : 'dropped']?.reason === REASON[r.verb]);
+      else await until(`${r.verb} on disk`, () => marks().parked?.reason === REASON[r.verb]);
       const count = await until('pressed once', async () => (await chat.locator(`[data-makes="${r.verb}"]`).count()) === 0);
       assert.ok(count); await noButtons(chat, r.kind);
       await p.close();

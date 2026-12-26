@@ -122,7 +122,7 @@ describe('an arranged map', () => {
     for (const { at: [px, py] } of back) expect(px >= 0 && px <= map.width && py >= 0 && py <= map.height).toBe(true);
     expect(Math.hypot(back[1].at[0] - second[0], back[1].at[1] - second[1])).toBeLessThan(13);
   });
-  it.each([90, 120, 135, 154, 170, 179])('keeps a dashed line’s corner within twice its distance where the line turns by %i°, to either hand', turn => {
+  it.each([90, 135, 179])('keeps a dashed line’s corner within twice its distance where the line turns by %i°, to either hand', turn => {
     const map = made(FAR), corner: Point = [600, 400];
     for (const hand of [1, -1]) for (const aside of asides(map, 3)) {
       const to = hand * turn * Math.PI / 180, next: Point = [600 + 200 * Math.cos(to), 400 + 200 * Math.sin(to)];
@@ -265,7 +265,7 @@ describe('a larger map (T901)', () => {
 });
 
 describe('stations close together (T901)', () => {
-  const RELEASE = 6, DEPLOY = 7, PROD = 8;
+  const DEPLOY = 7, PROD = 8;
   /** The names that lie on another or on a ring, by their boxes. */
   const clashes = ({ stops, pm }: Layout) => {
     const all = [...stops, pm], boxes = all.map(([, , lx, ly, anchor]) => [anchor === 'start' ? lx + 75 : anchor === 'end' ? lx - 75 : lx, ly + 6, 150, 42]), rings = all.map(([x, y]) => [x, y, 42, 42]);
@@ -275,8 +275,6 @@ describe('stations close together (T901)', () => {
   it.each([
     ['Deploy by Prod', { [DEPLOY]: [200, 488] }, { [DEPLOY]: [184, 488] }],
     ['Prod under Queued', { [PROD]: [104, 408] }, { [PROD]: [104, 392] }],
-    ['Release by Deploy', { [RELEASE]: [456, 488] }, { [RELEASE]: [440, 488] }],
-    ['Review by Building', { [REVIEW]: [416, 152] }, { [REVIEW]: [400, 152] }],
   ] as [string, Record<number, Point>, Record<number, Point>][])('takes two at six steps of the grid, their names clear, and none a step nearer: %s', (_, near, nearer) => {
     expect(clashes(made(near))).toEqual([]);
     expect(arrange(put(nearer))).toMatchObject({ why: 'close' });

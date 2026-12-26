@@ -128,9 +128,9 @@ export const CONCLUSION_MAX = MAX_QUESTION;
 
 /** Brainstorm `id`'s first question in questions.json. */
 const isRoot = (x, id) => x.id === id && x.brainstorm && !x.followUp;
-/** Sets brainstorm `id`'s conclusion line: `{ text, at, from? }` (`from`: the response that picked it). */
-function conclude(p, id, conclusion) {
-  writeJson(p.questions, list(p.questions).map(x => (isRoot(x, id) ? { ...x, conclusion } : x)));
+/** Sets idea `id`'s conclusion line: `{ text, at, from? }` (`from`: the response that picked it, or the answer it was an option of). */
+export function conclude(p, id, conclusion) {
+  writeJson(p.questions, list(p.questions).map(x => (x.id === id && !x.followUp ? { ...x, conclusion } : x)));
 }
 
 /** Brainstorm `id` (its first question) while it's open: on this board, a brainstorm, not dismissed, archived or
@@ -162,20 +162,14 @@ export function brainstormPick(p, id, from, at = new Date().toISOString()) {
  * Close with conclusion (T406 step 2): brainstorm `id` leaves the open list (archived, `closed`) with its conclusion
  * (`text`, the designer's, required, one line) written to decided.md as `B-<id>`, under the feature of the newest line
  * for the cards made from it, else "Brainstorms" (the rule Go ahead's studyFeature follows). Never `ringmaster answer`.
- * Refused while one of its Makes is being written (the card would find it closed). Returns "" or why it couldn't be.
+ * Refused while one of its Makes is being written (the card would find it closed); one that never came back is given up for
+ * good (`failed`), so a reopened thread can't get its card late. One reopened since an earlier close (a response,
+ * addFollowUp) gets a line of its own, superseding the latest (by its number: the ledger is in feature order). Only a page
+ * from before T1027 sends it, and Done comes with it (actions.mjs). Returns "" or why it couldn't be.
  */
 export function brainstormClose(p, id, text, at = new Date().toISOString()) {
-  const { root, error } = openBrainstorm(list(p.questions), id);
-  return error || closeIdea(p, root, text, at);
-}
-
-/** An idea's Decided (T858): brainstormClose for a Brainstorm, and the same for a question the designer asked (`root`, a
- *  thread's first question, checked by the caller to be an idea that isn't closed), made into a card or not: its
- *  conclusion kept, closed and archived, its decided.md line written. One that was reopened since an earlier close (a
- *  response, addFollowUp) gets a line of its own, superseding the latest (by its number: the ledger is in feature order).
- *  A Make that never came back is given up for good (`failed`), so a reopened thread can't get its card late. Returns "" or why it couldn't be. */
-export function closeIdea(p, root, text, at = new Date().toISOString()) {
-  const qs = list(p.questions), answers = answersOf(p.questionAnswers);
+  const qs = list(p.questions), answers = answersOf(p.questionAnswers), { root, error } = openBrainstorm(qs, id);
+  if (error) return error;
   const line = fold(text);
   if (!line) return "Say the conclusion, in a line";
   if (line.length > CONCLUSION_MAX) return `A conclusion is at most ${CONCLUSION_MAX.toLocaleString("en-CA")} characters (this one is ${line.length.toLocaleString("en-CA")})`;
@@ -359,6 +353,9 @@ function threadRefusal(qs, answers, id, make, back) {
 /** Whether a question was made into anything (an idea, a task or a study). */
 const madeAny = (q) => KINDS.some(k => q[k]);
 
+/** The Make turns on thread `id` whose card isn't made yet, one just answered too. */
+export const pendingMakes = (p, id) => list(p.questions).filter(q => KINDS.some(k => q[MAKES[k].turn] === id) && !q.dismissed && !q.failed && !madeAny(q)).map(q => q.id);
+
 /** A Make turn of kind `make` ("idea" or "task") on thread `id` not yet answered or settled. */
 const unsettled = (qs, answers, id, make) => qs.filter(q => q[MAKES[make].turn] === id && !q.dismissed && !q[MAKES[make].made] && !q.failed && !answers[q.id]);
 /** The Make turn of kind `make` on thread `id` still being written: unsettled, and asked in the last WRITING_MS. */
@@ -463,7 +460,7 @@ export function addMake(p, ids, id, make, at = new Date().toISOString(), option 
   const short = `${broughtNews(p, qs, answers, root.id)}${plain}`;
   return { q: addQuestion(p, ids, label, at, [], "", { [MAKES[make].turn]: root.id, ...(Object.keys(pick).length ? { taskPick: pick } : {}), ...(from ? { from } : {}), ...(option ? { option, on } : {}) }), ring, root, short, plain };
 }
-/** An answer's option that parks, drops or decides its idea (T858), as the press names it: `on` the answered question in
+/** An answer's option that parks or drops its idea, or on an old answer decides it (T858), as the press names it: `on` the answered question in
  *  idea `id`'s thread, `option` its whole text. { root, kind, words, on, option } when it can be used, or { error }: it
  *  must be one of the thread's last answer's options, with no reply due since, of such a kind, and not used before (a
  *  second press, a stale page). */
@@ -571,6 +568,7 @@ function makeCards(p, at, qs, due, answers, bells) {
     const on = root.brainstorm ? (qs.find(x => turn.from && x.id === turn.from && x.followUp === root.id) ?? root) : null;
     qs = qs.map(x => (x === on ? listed(x) : x === root ? (root.brainstorm ? x : { ...x, archived: x.archived ?? at, ...(id ? { [field]: id } : {}) }) : x.id === turn.id ? { ...x, ...(id ? { [field]: id } : {}), archived: at } : x));
     made.push(id);
+    if (id) hadAtDone(p, root.id, turn.id, id);
     // a Make that comes back after its idea was parked or dropped (T590): its card stays on the idea, as Park keeps the
     // queued ones (actions.mjs idea-park), offered back at Pick up; never in Queued, and no `next` ring
     if (make !== "idea" && id && keptOn(p, root.id, id)) continue;
@@ -578,6 +576,15 @@ function makeCards(p, at, qs, due, answers, bells) {
   }
   if (due.length) writeJson(p.questions, qs);
   return made;
+}
+
+/** Card `id`, made by Make turn `turn`, counted with what idea `root` had at its Done when that turn was going then (T1027:
+ *  ideas.json `done.makes`), so it doesn't bring the idea back. */
+function hadAtDone(p, root, turn, id) {
+  const file = path.join(p.data, "ideas.json"), marks = readJson(file, {}), done = marks?.[root]?.done;
+  if (!done?.makes?.includes(turn)) return;
+  const { makes, ...rest } = done, left = makes.filter(x => x !== turn);
+  writeJson(file, { ...marks, [root]: { ...marks[root], done: { ...rest, cards: [...(rest.cards ?? []), id], ...(left.length ? { makes: left } : {}) } } });
 }
 
 /** Moves card `id` out of Queued onto idea `root`'s mark (ideas.json `cards`) when that idea is parked or dropped

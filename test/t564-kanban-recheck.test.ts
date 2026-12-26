@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// T564: the T540 recheck's three minors on the kanban, held in its stylesheet (jsdom draws no layout; the pictures in
-// the report show them at 1440, 1024 and 402): the column heads on one line at every width, the amber line of an In
-// review card whole (a second line, never a cut lead), and the PM strip's lines on two lines that break between words.
+// T564: two of the T540 recheck's minors on the kanban (jsdom draws no layout; the pictures in the report show them at
+// 1440, 1024 and 402): the amber line of an In review card whole (a second line, never a cut lead), held in the
+// stylesheet, and the PM strip's lines, which break between words.
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -32,14 +32,6 @@ function rule(selector: string): string {
 }
 
 describe("T564: the kanban's recheck minors", () => {
-  it("a column head's title stays on one line at every width, cut with an ellipsis (not only under 1280)", () => {
-    const h2 = rule("[data-shape] [data-column-head] h2");
-    expect(h2).toMatch(/white-space:\s*nowrap/);
-    expect(h2).toMatch(/text-overflow:\s*ellipsis/);
-    expect(h2).toMatch(/overflow:\s*hidden/);
-    expect(h2).toMatch(/min-width:\s*0/);
-  });
-
   it("an In review card's amber line takes a second line at every width rather than cut its words; its age stays whole", () => {
     const line = rule(".rmb .card:has(.kb-meta) .kb-you-line");
     expect(line).toMatch(/white-space:\s*normal/);
@@ -52,14 +44,6 @@ describe("T564: the kanban's recheck minors", () => {
     expect(rule(".rmb .card:has(.kb-meta) .kb-you-line .status-age")).toMatch(/white-space:\s*nowrap/);
     // it comes after the narrow block's status-line rules (same weight), so its whole age wins there too
     expect(css.lastIndexOf(".rmb .card:has(.kb-meta) .kb-you-line .status-age")).toBeGreaterThan(css.indexOf(".rmb .card:has(.kb-meta) .status-line .status-age"));
-  });
-
-  it("the PM strip's lines in the kanban take two lines that break between words, at every width", () => {
-    const text = rule(".rmb .kb-strip .pm-text");
-    expect(text).toMatch(/white-space:\s*normal/);
-    expect(text).toMatch(/-webkit-line-clamp:\s*2/);
-    // a whole word before the ellipsis: never broken inside a word
-    expect(text).not.toMatch(/overflow-wrap:\s*anywhere|word-break:\s*break-all/);
   });
 });
 

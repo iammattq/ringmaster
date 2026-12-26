@@ -98,7 +98,7 @@ export async function unseen($: EngineInterface, p: Paths, session: string): Pro
   // (core/reply.mjs), each by its time. A line another card's stop voided is void wherever it shows.
   const voided = new Set(all.flatMap(l => (l?.stop && Array.isArray(l.supersedes) ? l.supersedes : [])))
   const label = (l: Line) => (l.at && voided.has(l.at)) ? "Void, superseded by the designer's stop"
-    : l.stop ? 'The designer stops you (their words, relayed unchanged)' : l.notice === 'rebase' ? 'From the harness' : l.back ? 'The PM sends your work back' : l.cardNote ? 'From the designer\'s card chat' : 'The PM answers'
+    : l.stop ? 'The designer stops you (their words, relayed unchanged)' : l.notice === 'rebase' || l.notice === 'base' ? 'From the harness' : l.back ? 'The PM sends your work back' : l.cardNote ? 'From the designer\'s card chat' : 'The PM answers'
   const said = fresh.map(l => `- ${label(l)}: ${l.text}`).join('\n')
   // a card-chat note or Wake (T452) is the designer's, not the PM's: the header says so when one is among them
   const from = fresh.every(l => l.cardNote) ? "From the designer's card chat (ringmaster reply)" : fresh.some(l => l.cardNote) ? 'From the PM and the designer\'s card chat (ringmaster reply)' : 'From the PM (ringmaster reply)'

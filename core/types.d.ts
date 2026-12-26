@@ -28,7 +28,7 @@ export type Decision = { id: string; /** A few words for the list; the full ques
 /** A look passes the gate (core/looks.mjs) only with all four of branch, verifiedAt, screenshot and target. */
 export type Look = { id: string; title?: string; what: string; link?: string; links?: Link[]; branch?: string; verifiedAt?: string; screenshot?: string; target?: string; /** The decide this look shows (a visual decision): the board pins the look over it, and the two are answered in one batch. */ for?: string; /** A re-look (T152): the earlier look whose screenshot it reuses (or its own id), and the commit counted from: the screenshot may predate the head while no commit since `base` touches board/. */ relook?: { of: string; base: string }; /** Why the look has no before image to pair with (T176): a brand-new screen; its `what` carries the why too. */ noBefore?: string; /** The target is a design the work copies, not main's before (T242): the board names it Reference, not Before. */ reference?: boolean; /** A motion look's recording (T221): a .webm, .mp4 or .gif the card plays, muted and looping, the screenshot its poster. */ recording?: string; /** An image card's look (T420): a capture of the picture in the real card at phone size. */ phone?: string; /** An image card's look whose link is a page (T420): a static image of it. */ still?: string; /** A look's choices (T239, without `for`): Good answers with `rec`, one of them; another option answers with its own words. */ options?: string[]; rec?: string; /** A study look (T297): a page the designer opens from `link`, its preview address; no screenshot, target or branch. */ study?: true; /** The branch's PR (T321), added by the board's server. */ pr?: PullRequest; /** The card's concepts (T509: its brief's Concepts: line), set by `ringmaster looks add`. */ concepts?: LookConcept[] }
 /** A concept on a look (T509, core/concepts.mjs lookConcepts): its diff on the branch, or the member's report line. `intent`: a change to what the game does, called out at the top of the look. */
-export type LookConcept = { file: string; card: string; status: 'updated' | 'unchanged' | 'proposed' | 'not updated'; words: string; intent?: boolean; diff?: string; changesEdited?: true; private?: true }
+export type LookConcept = { file: string; card: string; status: 'updated' | 'unchanged' | 'proposed' | 'not updated'; words: string; intent?: boolean; diff?: string; /** The header is seen to already: the board leaves none of the diff's lines out as one (T939). A look from before has none. */ whole?: true; changesEdited?: true; private?: true }
 /** Something only the designer can run: the commands, in order, each copied with one press. */
 export type Run = { id: string; title?: string; what: string; commands: string[]; note?: string; links?: Link[]; auto?: string; /** The PM's context warning (W-pm-context, T47): its context in tokens when it was raised; the board shows the live reading when it has one. */ context?: number; /** false: an alarm the designer can't answer "Not now" (the PM's context card at red, T101) */ dismiss?: false; /** The Not now key in place of the title (a member's silence alarm, T101): a dismissal holds while this stays the same. */ snooze?: string; /** "warning": amber, a warning not an alarm (D334); else an alarm, red */ tone?: "warning";
   /** Answer buttons in place of Done: a member's permission prompt (auto "permission", core/permission.mjs, HF6) has Allow / Deny. */ options?: string[];
@@ -98,7 +98,7 @@ export type Question = { id: string; at: string; text: string; done?: string
    *  question for its own; a brainstorm sets no `idea` or `task`; T406: `studies` the same). */ ideas?: string[]; tasks?: string[]; studies?: string[]
   /** A brainstorm's Make turn (T339): the answered question in the thread it makes the card from. */ from?: string
   /** A Make turn from a picked option (T646): the option's text ("Task: rewrite T370…") and the answer's question it was picked on. */ option?: string; on?: string
-  /** The answers' options used that settled its idea (T858: Park, Drop, Decided); the board gets them as `picks`. */ picked?: OptionPick[]
+  /** The answers' options used that settled its idea (T858: Park, Drop, and Decided from before T1027); the board gets them as `picks`. */ picked?: OptionPick[]
   /** A brainstorm's conclusion line (T406 step 2): the option the designer's last pick named (and their notes), or their
    *  own response marked as the pick (`from`: the response), or what Close with conclusion wrote. */ conclusion?: { text: string; at: string; from?: string }
   /** Closed with its conclusion (T406 step 2): out of the open list (archived too), its decided.md line B-<id>. */ closed?: string
@@ -127,8 +127,8 @@ export type BoardQuestion = Question & { answer?: { at: string; text: string; /*
   /** A Brainstorm's jobs' spend (T507): the finished reviews' real cost, its limit, and what's left. */ jobs?: { spent: number; limit: number; left: number }
   /** A Brainstorm's concept drafts (T508, Summarize to doc), oldest first. */ concepts?: BoardConcept[]
   /** The answers' options picked: to make a card (T646), made (`card`) or being written; or to settle the idea (T858). */ picks?: OptionPick[] }
-/** An answer's option picked to make a card (T646), or to park, drop or decide its idea (T858: done as it's pressed, so no
- *  `card` or `writing`): `on` the answer's question, `option` its text. */
+/** An answer's option picked to make a card (T646), or to park or drop its idea, or on an old answer decide it (T858: done as it's pressed,
+ *  so no `card` or `writing`): `on` the answer's question, `option` its text. */
 export type OptionPick = { on: string; option: string; make: 'idea' | 'task' | 'study' | 'park' | 'drop' | 'decided'; at: string; card?: string; writing?: true }
 /** A concept draft as the board shows it (T508): being written, back (`draft`, shaped by core/knowledge.mjs draftOf, and
  *  `slug` from its title), or lost (never came back); `save` once Saved (<data>/concepts.json's entry): waiting on the
@@ -156,6 +156,8 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   /** pressed Start on a to-do (taken off todo.json; this line carries it) */
   | { kind: 'start'; text: string; id?: string; images?: string[]; question?: string }
   /** took a queued line off someone's queue and back onto the to-do list */
+  /** Approvals given without a touch, confirmed with one (T803): `text` names them, `press` is its row in the press record */
+  | { kind: 'confirm'; text: string; press?: string }
   | { kind: 'cancel'; text: string; whose: string; id?: string; /** the project the card came off (T782 round 4): a pick matches a cancel by project and card */ project?: string }
   /** moved a To do or Queued line up or down past `other` (the line it now sits above or below, as the board shows
    *  the list); `list` names which (lines before it was added are Queued) */
@@ -210,7 +212,7 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   | { kind: 'concept'; id: string; question: string; project: string; slug: string; where: 'public' | 'private'; text: string }
   /** an idea parked, dropped or picked up (T535): `text` says it whole, with its reason and the queued cards that left
    *  Queued or went back (each of those rings its own `cancel` or `next` line too) */
-  | { kind: 'idea'; id: string; how: 'later' | 'no' | 'pickup' | 'proceed' | 'change'; text: string; cards?: string[] }
+  | { kind: 'idea'; id?: string; uid?: string; how: 'later' | 'no' | 'pickup' | 'proceed' | 'change' | 'drop'; text: string; cards?: string[] }
 )
 
 /** One line of a member's inbox (core/report.sh). `hash` comes with `done`. `answer` is the PM's reply (core/reply.mjs):
@@ -221,11 +223,11 @@ export type InboxLine = { at: string; kind: 'progress' | 'done' | 'rebased' | 'b
 export type Agent = { type: string; description: string; at: string }
 /** What the watchdog saw (core/watchdog.mjs): each person's state, the run items it raises for the silent ones, the
  * PM's running sub-agents and how many team builds run. */
-export type Watch = { at?: string; people?: Record<string, { state: string; lastSeen: string | null; alive: boolean; branch?: string; busy?: true; job?: string; /** Its job on the PC (T329): what the board's box needs for its line (core/board/waiting.mjs jobLine). */ pcJob?: PcJob; /** Its job's link to the PC dropped (T284): `job` says "lost the PC after 41 min". */ lost?: true; /** Parked by the PM (ringmaster status --park, T101): why. */ parked?: string; /** A park naming queue items that have all gone (answered or withdrawn, T628): their ids; it no longer counts as parked. */ parkGone?: string[]; /** Its ended job was stopped at its limit (T628). */ limit?: true; /** On Antigravity (T235) or Codex (T645): its agent, and the weekly allowance left ("Gemini 72% left", "Codex 64% left"). */ agent?: 'agy' | 'codex'; allowance?: string }>; runs: Run[]; agents?: Agent[]; builds?: number; /** The slots `ringmaster heavy` jobs hold now (T121). */ slots?: HeldSlot[]; /** Codex runs by card, and the usage limit while it holds (T195, core/codex.mjs summary): absent when no card has run Codex. */ codex?: CodexWatch }
+export type Watch = { at?: string; people?: Record<string, { state: string; lastSeen: string | null; alive: boolean; branch?: string; busy?: true; job?: string; /** The added computer its job is on, by name (T988). */ on?: string; /** Its job on the PC, or on that computer (T329): what the board's box needs for its line (core/board/waiting.mjs jobLine). */ pcJob?: PcJob; /** Its job's link to the PC dropped (T284): `job` says "lost the PC after 41 min". */ lost?: true; /** Parked by the PM (ringmaster status --park, T101): why. */ parked?: string; /** A park naming queue items that have all gone (answered or withdrawn, T628): their ids; it no longer counts as parked. */ parkGone?: string[]; /** Its ended job was stopped at its limit (T628). */ limit?: true; /** On Antigravity (T235) or Codex (T645): its agent, and the weekly allowance left ("Gemini 72% left", "Codex 64% left"). */ agent?: 'agy' | 'codex'; allowance?: string }>; runs: Run[]; agents?: Agent[]; builds?: number; /** The slots `ringmaster heavy` jobs hold now (T121). */ slots?: HeldSlot[]; /** Codex runs by card, and the usage limit while it holds (T195, core/codex.mjs summary): absent when no card has run Codex. */ codex?: CodexWatch }
 /** T195: each card's Codex runs used of its budget, and the account's usage limit while it holds (`resetsAt` ISO; `card` the run that hit it). */
 export type CodexWatch = { cards: Record<string, { used: number; budget: number }>; limit?: { resetsAt: string; card: string } }
 /** A slot held by a `ringmaster heavy` job (T121): its label, kind, machine, since when, and the member whose worktree started it. */
-export type HeldSlot = { pid: number; label: string; kind: string | null; machine: string; since: string; member: string | null }
+export type HeldSlot = { pid: number; label: string; kind: string | null; machine: string; /** The name of a computer that was added (T988). */ on?: string; since: string; member: string | null }
 
 /** What a worktree shows right now, read from git every few seconds. Times are seconds since the epoch. */
 export type Pulse = { commitAt: number; branch: string; subject: string; dirty: number; editedAt: number }
@@ -271,6 +273,8 @@ export type PmRestart = {
    *  stuck PM's Claude (SIGTERM, SIGKILL after 10 s), `opening` a fresh `ringmaster pm` window, then `done` or `stopped`.
    *  `unit`: the fresh window's systemd unit, once it opened */
   forced?: true; unit?: string
+  /** T954, Start the PM: opened with no PM running, so nothing was ended (`ending` passes at once) */
+  start?: true
 }
 /** What the board shows beside the people: the PM's running sub-agents, each person's latest inbox line, and how many team builds run. */
 export type Extra = { agents: Agent[]; inbox: Record<string, { at: string; kind: string; text: string }>; builds: number }
@@ -285,8 +289,87 @@ export type Sync = { hash?: string; commit?: string; ok?: boolean; error?: strin
 //   WS   /api/live             LiveMessage: first the page's `key` (T566), then a fresh `state` whenever a data file changes, a `pulse` every few seconds
 //   POST /api/action           a BoardAction as JSON; replies ActionReply. A page that asks to wait gets a 409, nothing done,
 //                              when its key's socket is gone: it sends the action again with its new key (T885)
+//   GET  /api/computers/asking AskingReply: the computers that ask to join (T987)
+//   POST /api/computers/approve  { id, code, projects, signed? }; 428 { sign: Sign } first, then { ok }
+//   POST /api/computers/refuse   { id }; replies { ok }
+//   POST /api/computers/remove   { id, browsers? }; replies { ok } (T989)
+//   GET  /join, POST /api/join a new computer's page and its one request (T987): text, for a terminal; core/board/server.mjs
+//   GET  /api/hello            Hello: takes no project, and answers with none (T955)
+//   GET  /api/repos            ReposReply: the folders that could be a project (T959)
+//   GET  /api/devices          DevicesReply: the phones approved to open the board (T957)
+//   POST /api/devices/remove   { id }, one of those; replies DevicesReply
+//   POST /api/app-push         the iPhone app's own notifications (T1006): AppPush; replies { ok, key }, whether this
+//                              computer has an Apple key
+//   GET  /api/computers        ComputersReply: the PC and the Mac, and what adding one needs; ?line=linux|mac: JoinLineReply (T991)
+//   POST /api/add-project      AddRequest, one of those; replies { ok, project, warning?, commit? } or an AddRefusal
 //   POST /api/upload           a to-do's image, its bytes as the body; replies UploadReply (core/board/server.mjs has the limits)
 //   GET  /api/attachment?path= a to-do's image, by its path in `Todo.images`
+
+/** What a Ringmaster is (T955, GET /api/hello), whether or not it has a project. */
+export type Hello = {
+  /** Its harness release's hash, or null from a checkout; a board state's `version`. */
+  version: string | null
+  /** The release tag behind it ("v0.61.0"), or null. */
+  release: string | null
+  /** The computer it runs on: the name chosen at setup (T961), else its host name's first part. */
+  computer: string
+  /** The machine's levain theme, as in a board's state. */
+  boardTheme: string | number | null
+  projects: { name: string; pmRunning: boolean }[]
+}
+
+/** The git repos on the board's computer (T959, GET /api/repos): those in `where`, each with the name of the project it is
+ *  on this board, or null when it can be added; that one has `settings` when it was set up before, and `runsOn` when they
+ *  name another computer (T961). `ask`: this computer has no name yet, and this is the one to offer ("" for none). */
+export type ReposReply = { ok: true; computer: string; where: string; ask?: string; repos: { folder: string; project: string | null; settings?: boolean; runsOn?: string }[] }
+/** A project to add: `computer` names this computer, for a new project while it has no name; `anyway` adds one that runs on
+ *  another computer; `agree` says yes to the commands an AddRefusal listed. */
+export type AddRequest = { folder: string; computer?: string; anyway?: boolean; agree?: string }
+/** Why it wasn't added. A repo that brings commands Ringmaster would run (T975) has them in `commands`, each with when it
+ *  runs, and `agree`, the code to send back for a yes to exactly those. */
+export type AddRefusal = { ok: false; error: string; commands?: { when: string; run: string }[]; agree?: string }
+
+/** The phones approved to open the board over Tailscale (T957, GET /api/devices). `host`: its address there, "" when it has
+ *  none. `seen` is written every few minutes at most; `here` marks the one asking. `app`: it's the iPhone app. `notify`: it
+ *  asked for notifications (T1006). `inApp`: a browser on a phone whose notifications the app shows. `appleKey`: this
+ *  computer has the Apple key the app's are sent with. `replaces`, for the app that asks: the browsers its own stand in for. */
+export type DevicesReply = { ok: true; host: string; appleKey?: true; devices: { id: string; name: string; added: string; seen: string; here: boolean; app?: true; notify?: true; inApp?: true; replaces?: string[] }[] }
+/** What the app says of its notifications: where Apple finds it (`sandbox`: Xcode put it on the phone) and which approved
+ *  browsers are on the same phone (left out: those it said before); or that it wants none for now. */
+export type AppPush = { token: string; sandbox: boolean; replaces?: string[] } | { off: true }
+
+/** A computer that runs jobs for this one (T991). `old`: set up by hand, before Add a computer. `state`: "unknown" when it
+ *  is reached through another computer, so whether it answers can't be told. The rest are for one approved on the board
+ *  (T987, T988): "trying" while its trial runs, "failed" when a check or the trial went wrong, "unchecked" with no trial yet,
+ *  "unapproved" when its approval's signature doesn't check out, "unused" for a Mac, which gets no jobs. `why`: the reason
+ *  it failed. `jobs`: running first, then those waiting, each in the board's words. `trial`: what it found there (`memory` in
+ *  GB); `kinds`: how many of each kind the designer wants at once; `most`: of all kinds together. "removing" (T989): Remove
+ *  was pressed and studio hasn't been refused there yet; `tried` is what its last try found ("refused": once, so one more
+ *  try has to agree; "key": studio can't use its own), and `jobs` those still being stopped. `browsers`: the approved ones on
+ *  that same computer. `bare`: an added Mac, which never got a project's login or code. */
+export type Computer = {
+  id: string; name: string; old?: true; bare?: true; why?: string
+  state: 'ready' | 'busy' | 'off' | 'unreachable' | 'unknown' | 'trying' | 'failed' | 'unchecked' | 'unapproved' | 'unused' | 'removing'
+  jobs: { line: string; project?: string }[]; projects: string[]
+  trial?: { threads: number; memory: number; kinds: Record<JobPlace, { ok: boolean; why?: string }> }; kinds?: Record<JobPlace, number>; most?: number
+  tried?: 'not yet' | 'in' | 'off' | 'key' | 'refused'; browsers?: { id: string; name: string; here?: true }[]
+}
+/** The kinds of job an added computer can take. */
+export type JobPlace = 'suite' | 'build' | 'capture'
+/** One thing that has to be right before a computer can be added, and why it isn't. `fix`: what puts it right,
+ *  when it isn't that check's usual way. */
+export type ComputerCheck = { id: 'tailscale' | 'phone' | 'passkey'; ok: boolean; why?: string; fix?: { say: string; run: string } }
+/** GET /api/computers (T991). `computer`: the board's own; `host`: its Tailscale address, "" when it has none. `removed`: the
+ *  computers removed within the hour (T989); `answers`: a server still answered there, though studio's key opens nothing. */
+export type ComputersReply = { ok: true; computer: string; host: string; checks: ComputerCheck[]; computers: Computer[]; removed?: { id: string; name: string; at: string; answers: boolean; bare?: true }[] }
+/** GET /api/computers/asking (T987). `key`: its SSH server's, as a fingerprint; `left`: how many wrong codes it still takes;
+ *  `had`: the projects it was approved for before, `changed` when it had another key then. `ended`: those over lately. */
+export type AskingReply = { ok: true; projects: string[]; asking: Asking[]; ended: { id: string; name: string; address: string; reason: AskEnd; at: number; had: string[] }[] }
+export type Asking = { id: string; name: string; address: string; system: string; account: string; key: string; at: number; ends: number; left: number; had: string[]; changed?: true }
+/** `unsaved`: refused, but the day it can't ask again couldn't be saved. `board`: the board doesn't know the request. */
+export type AskEnd = 'approved' | 'refused' | 'unsaved' | 'tries' | 'timeout' | 'again' | 'left' | 'board'
+/** GET /api/computers?line= (T991): the line to paste on a new computer, or why there is none and what to do. */
+export type JoinLineReply = { ok: true; line: string } | { ok: false; error: string; fix?: string }
 
 /** A registered project, for the switcher (shown only when there is more than one). In `projects`, each carries its
  * alert marks (core/board/state.mjs `alerts`): its Your work items the designer hasn't viewed (T252), and those blocked plus the alarms. */
@@ -609,10 +692,9 @@ export type SideThread = {
 /** A verdict on an idea's prototype (T867). */
 export type Verdict = 'proceed' | 'refine' | 'park' | 'drop'
 /** An idea's prototype (T867): the study its newest open study look links, else the one its last verdict was on. `look`:
- *  the open look a verdict clears, absent with none open. `verdict`: the last one, with its words; `asks` "why" while a
- *  Park or Drop has none; `locked` why it can't be changed any more; `reviewed` the Reviewed on what a Proceed built (T909; `none`:
- *  no card was), which Change takes back first, by its `key`. */
-export type Prototype = { study: string; title: string; url: string; look?: string; verdict?: { how: Verdict; at: string; words?: string; asks?: 'why'; locked?: string; reviewed?: { at: string; key: string; none?: true } } }
+ *  the open look a verdict clears, absent with none open. `verdict`: the last one, with its words; `locked` why it can't be
+ *  changed any more; `reviewed` the Reviewed that ended it before the designer's Done did (T909, T1027). */
+export type Prototype = { study: string; title: string; url: string; look?: string; verdict?: { how: Verdict; at: string; words?: string; locked?: string; reviewed?: { at: string; key: string; none?: true }; older?: true }; alone?: string[]; build?: { landed: number; total: number; cards: string[] } }
 export type Idea = {
   id: string; title: string; state: 'active' | 'parked' | 'done'; at: string; from: 'brainstorm' | 'question' | 'todo' | 'study'
   badge?: string; you?: true; reason?: string; doc?: string; release?: string; dropped?: true
@@ -626,12 +708,22 @@ export type Idea = {
   /** The chat's lines the designer kept (T864), oldest first: `on` the turn (Q#), `by` whose words. Absent with none. */
   kept?: KeptLine[]
   prototype?: Prototype
-  /** What a Proceed on it set going (T909), while that is built and until the designer's Reviewed: how many of its cards
-   *  have landed (or were dropped or closed). `total` 0 before the first is queued. */
+  /** Its other studies with an open look or a Proceed still going (T1028). `verdict.older`: not the last one given, so it has no
+   *  Change. `build`, on each: that Proceed's own part, when more than one is going. */
+  prototypes?: Prototype[]
+  /** The open look or decide its badge counts (T982), an Active idea's only: the chat's bar opens it. */
+  needs?: { kind: 'look' | 'decide'; id: string; title: string }
+  /** The tasks an Active idea set going (T909, T1027): how many of them have landed. `total` 0 after a Proceed, before the
+   *  first is queued. */
   build?: { landed: number; total: number; cards: string[] }
-  /** Done because its cards are (T632): its Brainstorm is still open, so its chat keeps the composer, and a response
-   *  (or a new card) brings it back to Active. */
+  /** Done because its cards were before the designer's Done was the only end (T632, T1027: DONE_FROM). */
   cardsDone?: true
+  /** A Park of the designer's is on it, or it is Active over a Drop of theirs (T1027): the next they go on with it lifts that. */
+  held?: true
+  /** What still goes on under a Parked or Done one (T1027): "1 task still being built". */
+  still?: string
+  /** In the closed line at the list's foot, not in a group (T1027): a question nothing was made from, or a study's page nobody is on. */
+  aside?: 'question' | 'study'
   /** An Active Brainstorm (or question, T639) whose last answer the designer hasn't opened (T633): its question's `read` unset. Opening
    *  the chat sets it; the designer's next response clears it, so the answer to that is unread again. */
   unread?: true
@@ -642,6 +734,18 @@ export type Idea = {
   of?: string
   /** The To do note (T#) it was picked up from (T858): the page's chat on that note goes on as this idea's. */
   note?: string
+  /** Its cards that are work in the app (T1028): with any, it has no Drop. */
+  tasks?: string[]
+  /** Every study on it (T1028), its page up or not. */
+  studies?: IdeaStudy[]
+}
+/** GET /api/idea-drop (T1028): what a Drop of an idea, or of one study on it, deletes now, in the confirm's words, and the key the press carries. */
+export type DropAsk = { ok: true; id: string; whole: boolean; key: string; title: string; lines: string[]; button: string }
+/** A study on an idea (T1028). `name`: its page's, or its card's code while it has none (`page` unset). `of`: the study it was made
+ *  from; `cards`: every card on it before any other study; `tasks`: those of them that are work in the app; `notes`: those in To do; `making`: someone is on its card; `source`: it lies in the project's own folder. */
+export type IdeaStudy = {
+  name: string; title: string; page?: true; url?: string; card?: string; look?: string; of?: string
+  cards?: string[]; tasks?: string[]; notes?: string[]; making?: true; source?: true
 }
 /** A card in review (T506: everything after a member's done: reviewer, tests on the PC, your look): its words, its
  *  T510 `line`, its member, and `you` when a look or decide naming it waits. */
@@ -675,6 +779,8 @@ export type FeedbackQuote = { ok: true; id: string; quote: true; from: string; w
 export type BoardState = {
   /** The feedback intake's counts (T819), on Ringmaster's own project only. */
   feedback?: { held: number; new: number }
+  /** Approvals still open that no key signed, once the project's cut-over refuses them (T803); absent at none. */
+  unsignedOpen?: number
   workers?: Record<string, WorkerActivity>
   project: Project
   projects: Project[]
@@ -762,8 +868,9 @@ export type BoardState = {
    *  item with none is left out. Absent from a server before it. */
   origins?: Record<string, Origin[]>
   /** The revision of each decide and the card its id names, as this state shows them, by decide id (T782,
-   *  core/board/actions.mjs cardRevs); the page sends it back as it is. Before T885 a decide naming no card on the board
-   *  was left out. Absent from a server before it. */
+   *  core/board/actions.mjs cardRevs), and of each look and permission prompt with the commit it is for (T803,
+   *  shownRevs); the page sends it back as it is. Before T885 a decide naming no card on the board was left out. Absent
+   *  from a server before it. */
   cardRevs?: Record<string, string>
   /** The categories (T213, core/categories.mjs) for a card's label menu, and each Queued or In progress card's by its
    *  code (next.json and taken.json). Absent from a server before it. */
@@ -771,10 +878,22 @@ export type BoardState = {
   /** The ideas (T535, core/board/ideas.mjs ideasOf): Active first (the ones waiting on the designer, then newest
    *  activity), then Parked, then Done, each newest first. Absent from a server before it. */
   ideas?: Idea[]
+  /** The ids a Drop deleted (T1028): ideas, their messages, notes and study cards, and study:<name>. A link to one says so. */
+  dropped?: string[]
+  /** Those of them that went with one study's own Drop, its idea still there. */
+  droppedAlone?: string[]
+  /** Where a preview's address starts, on this machine. */
+  previews?: string[]
+  /** The Drops going on, by idea (T1028): of one `study` or the whole; `why` once one failed, and nothing was deleted. */
+  drops?: Record<string, { study?: string; at: string; why?: string }>
   /** Each card's idea (T535): card code → idea id. A card with none is a quick task. */
   cardIdea?: Record<string, string>
   /** Each look's and decide's idea (T549): queue item id → idea id, the idea whose Q it names, else its card's. */
   itemIdea?: Record<string, string>
+  /** Of those, the ones about the idea itself or a study on it, not a task of it (T1027): words of the designer's on one go on with the idea. */
+  ideaItems?: Record<string, string>
+  /** Each study's idea, by the study's name (T1027); none for a study with a row of its own. */
+  studyIdeas?: Record<string, string>
   /** The cards in review (T535): at review, checks or you; `text` its title, `you` when a look or decide waits. */
   inReview?: InReviewCard[]
   /** Done grouped by release (T535): planned, last shipped, and the lines no version holds. */
@@ -798,8 +917,9 @@ export type Wait = {
   kind: 'blocked' | 'question' | 'you' | 'project' | 'card' | 'pc' | 'parked'
   text: string
   /** a job running on the PC (kind pc, T329): its box reads "Working on the PC", with no chip */ working?: true
+  /** the added computer that job runs on, named in place of the PC (T988) */ on?: string
   /** a blocker's or question's time */ at?: string
-  /** who or what it waits on, where the kind leaves it open: "you" or "the PM" (a question), "PC" (a job waiting for it, T329), "the PC" (a lost job) or "the laptop" (a job) */ to?: string
+  /** who or what it waits on, where the kind leaves it open: "you" or "the PM" (a question), "PC" (a job waiting for it, T329), "the PC" (a lost job), "the laptop" (a job) or an added computer's name */ to?: string
   /** the Your work item it waits on (kind you) */ id?: string
   /** that item's alert key ("Decide:D12", a paired decide's look's "Look:L4") (kind you) */ item?: string
   /** the card it's stacked on, and that card's branch (kind card) */ card?: string; branch?: string
@@ -928,6 +1048,8 @@ export type CardChatReply = { ok: true; id: string; lines: CardChatLine[]; /** T
  *            question or blocker is unanswered, with no PM or an old doorbell, or while one runs   no bell
  *   pm-restart-force  Restart anyway (T172): a stuck PM's Claude ended and a fresh `ringmaster pm` window opened, its steps in
  *            <state>/pm-restart.json (forced); refused unless the PM is stuck, its pid is its Claude, and a terminal is set   no bell
+ *   pm-start  Start the PM (T954): a `ringmaster pm` window opened, its steps in <state>/pm-restart.json (forced, start); refused
+ *            while a PM runs or its window is open, while a start or restart runs, or with no terminal set   no bell
  *   release-go     Release on the release dialog (T87): `version` must be the cut (Releases.cut), with the `lines` it showed; releases.json cut and
  *                  made ready with `go`, a pre-T636 "Cut" item answered; once per version   bell: release-go
  *   release-hold   Keep adding on the release dialog (T307): `version` (the next version's number in the plan) back to planned and
@@ -943,7 +1065,8 @@ export type BoardAction =
   /** `images` (T396, after T382): paths UploadReply gave, up to 4, images only, on any answer but a permission prompt's;
    *  the server keeps them in decisions-answer-images.json, beside the words (never in them), and rings them */
   | { kind: 'answer'; id: string; text: string; images?: string[]; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string; /** A decide's revision as the page showed it (T782, BoardState.cardRevs) */ rev?: string }
-  | { kind: 'answers'; answers: { id: string; text: string; images?: string[]; rev?: string }[] }
+  /** `tray`: the approvals tray's (T1011): a question that changed refuses it whole, signed or not, so none goes unread */
+  | { kind: 'answers'; answers: { id: string; text: string; images?: string[]; rev?: string }[]; tray?: true }
   /** `images`: paths UploadReply gave, up to 4 */
   | { kind: 'todo'; text: string; images?: string[] }
   /** A message in a card's chat (T451): up to 4,000 characters; its host answers on the card's thread. No bell */
@@ -988,6 +1111,8 @@ export type BoardAction =
   | { kind: 'worker-harness'; harness: WorkerHarness }
   /** the laptop's Notifications switch (T108): `desktopNotify` in <data>/settings.json; no bell */
   | { kind: 'desktop-notify'; on: boolean }
+  /** Confirm on /keys (T803): `items` are OpenApproval keys, signed with one touch. Bell: confirm */
+  | { kind: 'confirm'; items: string[] }
   /** Your work items the designer has viewed (T252): face up a second, or opened; the switcher's blue mark skips them */
   | { kind: 'viewed'; ids: string[] }
   /** a question for the PM (T49), answered without acting */
@@ -1016,29 +1141,30 @@ export type BoardAction =
   | { kind: 'brainstorm-pick'; id: string; from: string }
   /** Close with conclusion (T406 step 2): the line goes to decided.md (B-<id>), the brainstorm out of the open list */
   | { kind: 'brainstorm-close'; id: string; text: string }
-  /** Park an idea (T535): `how` "later" → Parked, "no" → Done, dropped (Drop is this); `reason` one line, required;
+  /** Park an idea (T535): `how` "later" → Parked, "no" → Done, dropped (Drop is this); `reason` one line, or none (T1027: nothing asks);
    *  its queued cards leave Queued and stay on the idea, cards in progress finish; `summarize` runs Summarize to doc
    *  first (a Brainstorm's). Kept in <data>/ideas.json */
-  | { kind: 'idea-park'; id: string; how: 'later' | 'no'; reason: string; summarize?: boolean }
-  /** Pick up a parked or dropped idea (T535): Active again, same id and chat; its next turn starts a fresh model session
+  | { kind: 'idea-park'; id: string; how: 'later' | 'no'; reason?: string; summarize?: boolean }
+  /** Drop (T1028): deletes idea `id`, or its one `study`, for good. `confirm`: the key GET /api/idea-drop gave with the words the
+   *  designer was shown; without it, or once what goes has changed, nothing is dropped. `keep`: Keep, after a Drop that failed. */
+  | { kind: 'idea-drop'; id: string; study?: string; confirm: string }
+  | { kind: 'idea-drop'; id: string; keep: true }
+  /** Pick up a parked, done or dropped idea (T535, T1027): Active again, same id and chat; its next turn starts a fresh model session
    *  from its concept and conclusion. A To do idea starts a Brainstorm from its words (a new Q number). `cards`: the
    *  offered cards to put back in Queued (none are re-queued without it) */
   /** `text`, `images` (T858): on a To do note, its chat's first message, sent with the note's words. */
   | { kind: 'idea-pickup'; id: string; cards?: string[]; text?: string; images?: string[] }
-  /** An answer's "Park: …", "Drop: …" or "Decided: …" option pressed (T858): `on` the answered question in idea `id`'s
-   *  chat, `option` its whole text; its words are the reason or the conclusion. Once: a second press is refused. */
+  /** An answer's "Park: …" or "Drop: …" option pressed (T858): `on` the answered question in idea `id`'s chat, `option` its
+   *  whole text; its words are the reason. "Decided: …", on an answer from before T1027, does what Done does. Once: a second press is refused. */
   | { kind: 'idea-option'; id: string; on: string; option: string }
   /** The verdict on idea `id`'s prototype (T867), in one press: recorded once and its open look `look` cleared. `text`:
-   *  Refine's words (required), Proceed's notes, or Park or Drop's why, which is otherwise asked after (`idea-why`, one
-   *  line). `idea-change` takes the latest verdict back and puts its look up again, until the PM has started on it. All
-   *  three need the board page's key. */
+   *  Refine's words (required), Proceed's notes, or a line on a Park or Drop. `idea-change` takes the latest verdict back and puts its look up again, until the PM has started on it. Both
+   *  need the board page's key. */
   | { kind: 'idea-verdict'; id: string; look: string; verdict: Verdict; text?: string; images?: string[] }
-  | { kind: 'idea-why'; id: string; text: string }
-  | { kind: 'idea-change'; id: string; reviewed?: string }
-  /** Reviewed on what idea `id`'s Proceed built (T909), once its cards have all landed (a study's idea with none, too): out of Ideas. `build`: the one shown,
-   *  its Proceed's `at` and its cards; refused when it has changed. `key`: the press's own ID; `idea-change`
-   *  with it as `reviewed` takes back that press and nothing else. Needs the board page's key, as the three above. */
-  | { kind: 'idea-reviewed'; id: string; build: { at: string; cards: string[] }; key: string }
+  | { kind: 'idea-change'; id: string }
+  /** Done (T1027), which alone ends an idea, whatever still goes on under it. Needs the board page's key. `idea-reviewed` is
+   *  what an app or a tab from before it sends, with fields nothing reads now. */
+  | { kind: 'idea-done' | 'idea-reviewed'; id: string }
   /** Keep a line of idea `id`'s chat (T864): `text` its words as they stand in turn `on` (the message or its answer), with
    *  a note or none; and take kept line `line` off again. */
   | { kind: 'idea-keep'; id: string; on: string; text: string; note?: string; by?: 'you' | 'answer' }
@@ -1059,8 +1185,8 @@ export type BoardAction =
   | { kind: 'study-needs-work'; name: string; text: string; images?: string[] }
   /** Go ahead on an open study (T406): decided, a decided.md line with the words if any; no bell */
   | { kind: 'study-go'; name: string; text?: string }
-  /** Drop an open study (T406): decided and archived, with its one-line reason; no bell */
-  | { kind: 'study-drop'; name: string; text: string }
+  /** Drop an open study (T406): decided and archived, with a one-line reason if any (T1027); no bell */
+  | { kind: 'study-drop'; name: string; text?: string }
   /** Make an idea from an answered question (T69, D356): the idea is `text`, as the designer typed it */
   | { kind: 'question-idea'; id: string; text: string }
   /** Restart PM (T50): the doorbell brings the handoff up to date and clears the PM (<state>/pm-restart.json); no bell */
@@ -1068,10 +1194,21 @@ export type BoardAction =
   /** Restart anyway (T172): only for a stuck PM (PmVitals.stuck); the board ends its Claude and opens a fresh `ringmaster pm`
    *  window (<state>/pm-restart.json, forced); no bell */
   | { kind: 'pm-restart-force' }
+  /** Start the PM (T954): only with no PM running; the board opens a `ringmaster pm` window (<state>/pm-restart.json, start); no bell */
+  | { kind: 'pm-start' }
   /** Switch the PM's harness/model/effort (`pm` in <data>/settings.json); when `restart` is true and a PM runs, hands off / restarts onto it. */
   | { kind: 'pm-harness'; harness: PmHarness; model?: string; effort?: Effort; restart?: boolean }
 export type UploadReply = { ok: true; image: string } | { ok: false; error: string }
-export type ActionReply = { ok: true; state: BoardState } | { ok: false; error: string; state: BoardState }
+export type ActionReply = { ok: true; state: BoardState } | { ok: false; error: string; state: BoardState; /** with a 428 (T803) */ sign?: Sign }
+/** What a press that approves something has the designer's passkey sign (core/board/press-touch.mjs): `payload` the text, `challenge` its hash, `allow` the keys registered for this address; `trial`: a press without it is still taken. */
+export type Sign = { payload: string; challenge: string; rpId: string; allow: string[]; trial: boolean }
+/** What the browser gave for it, base64url. */
+export type Signed = { payload: string; id: string; authenticatorData: string; clientDataJSON: string; signature: string }
+/** GET /api/press-keys: the keys root has saved, those made here and not saved yet, and the command that saves them. */
+export type KeysShown = { state: 'none' | 'bad' | 'ok'; why?: string; keys: ShownKey[]; waiting: ShownKey[]; command?: string; /** approvals still open that no key signed, this project's */ open: OpenApproval[]; /** why they can't be read */ openError?: string }
+/** One of them (core/board/press-open.mjs): `key` names it in a confirm; `pressed`: the record has the designer's unsigned press for these words */
+export type OpenApproval = { key: string; id: string; title: string; words: string; why: string; pressed: boolean; /** the question's own text */ q?: string; /** what it merges, with its commit */ branch?: string; /** what a permission prompt runs */ commands?: string[] }
+export type ShownKey = { id: string; name: string; origin: string; code: string }
 
 /** One reply in stats/replies.jsonl (T475): a message.id of a transcript, once (key: message.id alone; a resumed or forked session copies earlier messages). */
 export type Reply = {

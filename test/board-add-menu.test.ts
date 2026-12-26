@@ -104,10 +104,6 @@ describe("the designer's colours (D-T259menu), passed by the board, not a levain
     expect(ratio(FILL.dark, FILL_TEXT.dark)).toBeGreaterThanOrEqual(4.5);
     expect(ratio(FILL.light, FILL_TEXT.light)).toBeGreaterThanOrEqual(4.5);
   });
-  it("the cream is the word mark's: no new colour in the board's CSS, and the old button's are gone", () => {
-    expect(css).toContain("--rm-wordmark: #f5e9cf;");
-    expect(css).not.toMatch(/--rm-cream|--rm-on-cream|task-fab/);
-  });
 });
 
 describe("T312: open, on its own fill, a highlight of the fill's own hue and a softer focused box (D-T312A)", () => {
@@ -146,7 +142,7 @@ describe("T312: open, on its own fill, a highlight of the fill's own hue and a s
 
 describe("the columns' room: the button's size and its inset, 1.5rem plus the safe area, as FabMenu places it", () => {
   it("fab-room pads the columns' end that far", () => {
-    expect(css).toContain(".rmb .fab-room { padding-bottom: calc(56px + 1.5rem + var(--safe-bottom) + var(--spacing-sm)); }");
+    expect(css).toContain(".rmb .fab-room { padding-bottom: calc(var(--rm-round) + 1.5rem + var(--safe-bottom) + var(--spacing-sm)); }");
   });
 });
 

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runGuard } from "./agy-member.mjs";
+import { toml, trustHash, trustKey } from "./codex-worker-config.mjs";
 import { DATA, FEEDBACK, MACHINE_FILE, PROJECT, STATE } from "./paths.mjs";
 import { patchPmState, runInteractivePm } from "./pm-interactive.mjs";
 import { pmFile } from "./pm-restart.mjs";
@@ -124,6 +125,24 @@ export function codexRoots(project = PROJECT, data = DATA, state = STATE, machin
   return [dest];
 }
 
+// the file Codex names hooks from the command line (-c) by
+const SESSION_FLAGS = "/<session-flags>/config.toml";
+
+/** The PM's five hooks as launch options, each with its trust (T1016). A hook's command holds this release's own path, so
+ *  every update makes the five new to Codex, which asked about them before its first turn. So each goes with Codex's own
+ *  hash of it, for this launch alone: nothing is written to the designer's config.toml, and any other new or changed hook
+ *  still gets Codex's question. A hash Codex reads differently brings the question back; the hooks are never skipped. */
+export function hookArgs(file = script, node = process.execPath) {
+  const args = [], state = {};
+  for (const event of events) {
+    const handler = { type: "command", command: [node, file, "hook", event].map(quote).join(" "), timeout: 30 };
+    args.push("-c", `hooks.${event}=${toml([{ hooks: [handler] }])}`);
+    state[trustKey(SESSION_FLAGS, event)] = { trusted_hash: trustHash(event, handler) };
+  }
+  // one table: -c splits its key at every dot, and these keys hold one
+  return [...args, "-c", `hooks.state=${toml(state)}`];
+}
+
 export function codexArgs(model, effort, extra) {
   const args = ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
     "-c", "sandbox_workspace_write.exclude_slash_tmp=true"];
@@ -131,10 +150,7 @@ export function codexArgs(model, effort, extra) {
   if (model) args.push("--model", model);
   if (effort) args.push("-c", "model_reasoning_effort=" + JSON.stringify(effort));
   args.push("-c", "developer_instructions=" + JSON.stringify(fs.readFileSync(path.join(core, "../playbook/PM.md"), "utf8")));
-  for (const event of events) {
-    const cmd = [process.execPath, script, "hook", event].map(quote).join(" ");
-    args.push("-c", `hooks.${event}=[{hooks=[{type="command",command=${JSON.stringify(cmd)},timeout=30}]}]`);
-  }
+  args.push(...hookArgs());
   // Codex starts its hook lifecycle on the first turn. Bootstrap the PM so a fresh
   // terminal can receive its first bell without waiting for the designer to type.
   return [...args, ...(extra.length ? extra : ["Read the Ringmaster handoff and check in as PM."])];

@@ -17,7 +17,7 @@ export function heavyE2E() {
   const sh = (cwd: string, ...cmd: string[]) => execFileSync(cmd[0], cmd.slice(1), { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const env = (extra: Record<string, string> = {}) => {
     const e: Record<string, string> = {};
-    for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_")) e[k] = v;
+    for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_") && k !== "HEAVY_LANDS") e[k] = v;
     return {
       ...e, HEAVY_SSH: dir + "/ssh", RINGMASTER_PC: "pc-host", STUB_HOME: home, RINGMASTER_PROJECT: laptop, RINGMASTER_CONFIG: dir + "/machine.json",
       HEAVY_LOCK_DIR: dir + "/locks", HEAVY_STATE: dir + "/state", RINGMASTER_STATE: dir + "/state", TEST_WORKERS: "", HEAVY_TMP: dir + "/pc-tmp",

@@ -37,6 +37,7 @@ import path from "node:path";
 import { CLAUDE_PROJECTS, PROJECT, projectPaths, stateFor } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { namesCode } from "./board/progress.mjs";
+import { droppedAs } from "./previews.mjs";
 import { tail } from "./transcript.mjs";
 import { addedLine, openAsks, withLock, WAIT_MS } from "./asker.mjs";
 
@@ -72,12 +73,14 @@ export function appendLine(p, id, line) {
   const host = line?.from === "host" && !line.failed;
   const l = host ? { ...line, ...draftOf(line.text) } : line;
   if (host && l.task) l.text = [l.text, addedLine(l.task)].filter(Boolean).join("\n\n");
-  withLock(p, () => { fs.mkdirSync(chatsDir(p), { recursive: true }); fs.appendFileSync(chatFile(p, id), JSON.stringify(l) + "\n"); });
+  // (a card a Drop took has no chat to come back, T1028)
+  withLock(p, () => { if (droppedAs(p.data, id)) return; fs.mkdirSync(chatsDir(p), { recursive: true }); fs.appendFileSync(chatFile(p, id), JSON.stringify(l) + "\n"); });
 }
 /** Rewrites a card's thread's lines through `fn` (each line, its index) under the asker's lock: a held note marked sent. */
 export function updateLines(p, id, fn) {
   return withLock(p, () => {
     const all = thread(p, id), out = all.map(fn);
+    if (!all.length) return out; // none, or a Drop took it: no file is made
     const f = chatFile(p, id), tmp = `${f}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, out.map(l => JSON.stringify(l) + "\n").join(""));
     fs.renameSync(tmp, f);
@@ -106,6 +109,7 @@ export const waits = (lines, now = Date.now()) => { const l = lastTalk(lines); r
  *  quick sends can't both pass). Returns { before } (the lines before it) or { error }. */
 export function send(p, id, line) {
   return withLock(p, () => {
+    if (droppedAs(p.data, id)) return { error: `${id} was dropped, so it takes no messages` }; // (another tab may still have it open, T1028)
     const before = thread(p, id);
     if (waits(before)) return { error: `The host is still answering your last message on ${id}: send this when its reply is in` };
     fs.mkdirSync(chatsDir(p), { recursive: true });
@@ -117,7 +121,7 @@ export function send(p, id, line) {
  *  spend); the stream file goes either way. Returns whether it wrote one. */
 export function settle(p, id, extra = {}, at = new Date().toISOString()) {
   const wrote = withLock(p, () => {
-    if (lastTalk(thread(p, id))?.from !== "you") return false;
+    if (droppedAs(p.data, id) || lastTalk(thread(p, id))?.from !== "you") return false;
     fs.appendFileSync(chatFile(p, id), JSON.stringify({ at, from: "host", text: FAILED_TEXT, ...extra, failed: true }) + "\n");
     return true;
   });

@@ -16,6 +16,9 @@
 //
 // PreToolUse on SendMessage, PM only: no idle notices. The inbox (core/report.sh) and the watchdog say when a member
 // finishes or stalls, so `notify_when_idle` only adds turns to the PM's context.
+// Nor a second copy (T965, D-rev071): for REPLIED_MS after `ringmaster reply` wrote a line the member's hook or mailbox
+// shows it (the line's `by`), a SendMessage to that member is refused while that line is its inbox's latest (repliedTo).
+// One the member still hasn't been shown after SHOWING_MS lets it through, and a designer's stop is never refused.
 //
 // PreToolUse on Bash, every session, every project (D260, T298): nothing heavy on the laptop, the designer's working
 // machine, while the PC is up (D262), and the laptop's own runs one at a time.
@@ -126,11 +129,15 @@
 // (paths.mjs FEEDBACK, ~/.local/state/ringmaster/feedback/) is refused, by any path that lands in it. Its reports are
 // other agents' words, kept for code and the designer; `ringmaster feedback …` files one and passes. Nothing else is
 // refused: the rule is the folder.
+//
+// PreToolUse on Claude in Chrome's navigate and browser_batch, every session (T1011): the board's own addresses are
+// refused (boardAddress). A page an agent opens there is the designer's board, one click from an answer. A branch build
+// opens on the previews' port instead, which the refusal gives.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BOARD, CONFIG, DATA, FEEDBACK, INBOX, PROJECT, STATE, TASKS, TEAM, memberMarked, rel } from "./paths.mjs";
+import { BOARD, CLAUDE_SESSIONS, CONFIG, DATA, FEEDBACK, INBOX, MACHINE, NAME, PROJECT, STATE, TASKS, TEAM, memberMarked, projectPaths, rel } from "./paths.mjs";
 export { memberMarked };
 import { isMain } from "./queue-lib.mjs";
 import { pcDown } from "./heavy.mjs";
@@ -138,6 +145,7 @@ import { recordedHead } from "./merge-heads.mjs";
 import { turnPrompt } from "./transcript.mjs";
 import { ASK_FRAME } from "./pm-asks.mjs";
 import { refused } from "./metrics-events.mjs";
+import { nameProblem, previewsPort } from "./previews.mjs";
 import { saveReview, agentTranscript, transcriptEnd, cardOf } from "./review-save.mjs";
 
 /** Kinds the PM may start: read-only. `reviewer` (.claude/agents/reviewer.md) takes a model override for design reviews. */
@@ -496,6 +504,9 @@ export function heavyRuns(command) {
   return runs;
 }
 
+/** Whether heavy reads this `--on` as the name of a computer that was added (its parseArgs): never the laptop. */
+const addedName = (on) => /^[a-z0-9][a-z0-9-]{0,62}$/i.test(on ?? "") && !["pc", "laptop", "mac"].includes(on);
+
 /** A repeat check (T359): a `for <v> in $(seq [a] N)`, `for <v> in {a..N}` or `for <v> in 1 2 3 …` (three numbers or more) loop, read from the raw text (it's usually
  *  inside `sh -c '…'`), whose text runs a test (vitest, jest, node --test, a package script named for tests). Not a
  *  shard loop (`for s in {1..3}; do vitest run --shard=$s/3; done`): that's one whole suite in parts. Loops written
@@ -564,7 +575,7 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
     const inner = [h.cmd, ...commandText(h.cmd).split(/&&|\|\||;|\||\n/)].map(c => laptopRefusal(c, cwd, {}, false, true)).find(x => x?.kind === "browser");
     if (!inner) continue;
     // the same line booked as a capture; with the PC down no --on pc (heavy refuses it: "asked for the pc, but …")
-    const on = h.on === "laptop" ? " --on laptop" : pcUp ? " --on pc" : "";
+    const on = h.on === "laptop" || addedName(h.on) ? ` --on ${h.on}` : pcUp ? " --on pc" : "";
     const fix = `${h.head} --kind capture${on}${h.out ? ` --out ${h.out}` : ""}${h.limit ? ` --limit ${h.limit}` : ""}${h.timing ? ` --timing ${h.timing}` : ""} ${h.cmd}`;
     return { kind: "booking", why: inner.why, fix, booked: h.kind ?? "", pcUp };
   }
@@ -572,13 +583,14 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
   // 20-times loops held suite places and 5 merge checks in a row went red (T356)
   if (!isPm) for (const h of runs) {
     if ((h.kind && h.kind !== "suite") || !repeatCheck(h.cmd)) continue;
-    const on = h.on === "laptop" ? " --on laptop" : pcUp ? " --on pc" : "";
+    const on = h.on === "laptop" || addedName(h.on) ? ` --on ${h.on}` : pcUp ? " --on pc" : "";
     const fix = `${h.head} --kind repeat${on}${h.out ? ` --out ${h.out}` : ""}${h.limit ? ` --limit ${h.limit}` : ""}${h.timing ? ` --timing ${h.timing}` : ""} ${h.cmd}`;
     return { kind: "repeat", fix, booked: h.kind ?? "", pcUp };
   }
   // a member's `ringmaster heavy … --on pc` (or a --later bench, T516) runs on the PC: take it out whole, so a quoted script's lines aren't judged
   // as the laptop's (`sh -c "cd board && node e2e/x.mjs"` was refused as a browser on the laptop)
-  if (!isPm) for (const h of [...runs].reverse()) if (h.on === "pc" || h.later) command = command.slice(0, h.start) + " true " + command.slice(h.end);
+  // the same for one sent by name to a computer that was added (T988): heavy runs it there or not at all
+  if (!isPm) for (const h of [...runs].reverse()) if (h.on === "pc" || h.later || addedName(h.on)) command = command.slice(0, h.start) + " true " + command.slice(h.end);
   const allowPart = re(rules.allowPart), deny = re(rules.deny), scripts = rules.scripts ?? [], wrappers = rules.wrappers ?? {};
   // the commands only (commandText): quoted text and heredoc bodies aren't run; each line, and each `&&`/`;`/`|` part, on its own
   for (const part of commandText(command).split(/&&|\|\||;|\||\n/)) {
@@ -598,7 +610,7 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
       if (inner) return { kind: "nested", why: inner };
     }
     // only commands, not arguments (`grep vitest package.json` is fine); a wrapper's command counts
-    let wrappedKind = "";
+    let wrappedKind = "", wrappedOn = "";
     for (const [name, w] of Object.entries(wrappers)) {
       const h = words.findIndex(x => x === name || x.endsWith("/" + name));
       if (h < 0) continue;
@@ -609,6 +621,7 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
         if ((w.switches ?? []).includes(words[0])) { words.splice(0, 1); continue; }
         if (!(w.flags ?? []).includes(words[0])) break;
         if (words[0] === "--kind") wrappedKind = words[1];
+        if (words[0] === "--on") wrappedOn = words[1];
         words.splice(0, 2);
       }
     }
@@ -630,7 +643,9 @@ export function laptopRefusal(command, cwd = "", rules = CONFIG.wholeSuite ?? {}
       if (/^test(:|$)/.test(script) || at(/(^|\/)(vitest|jest)$/) >= 0) return no("pm", "a test run");
       if (/^typecheck(:|$)/.test(script) || at(/(^|\/)tsc$/) >= 0) return no("pm", "a typecheck");
     }
-    if (allowed || allowPart.some(r => r.test(part))) continue;
+    // the PM's own build or capture sent by name to a computer that was added (T988), as with `--on pc`: the name
+    // as typed (`runs`), since a quoted one reads Q here
+    if (allowed || (isPm && addedName(wrappedOn) && runs.some(h => h.on === wrappedOn)) || allowPart.some(r => r.test(part))) continue;
 
     // what the part runs: heavy (a whole suite, a build, a browser, the config's deny), a test run, a typecheck or lint
     let heavy = null, test = "", check = "";
@@ -1126,15 +1141,19 @@ function commandEnd(code, from) {
   }
   return code.length;
 }
-/** The cards (T562), and the board's records of the designer's presses and threads (T782 round 3). */
+/** The cards (T562), and the board's records of the designer's presses and threads (T782 round 3), of their answers
+ *  (merge.mjs reads a Merge there; with the temporary file of a write, queue-lib.mjs writeJson) and of what they decided
+ *  (ledger.mjs writes it in place), T950. */
 const CARDS = ["next.json", "taken.json"];
-const RECORDS = ["bell.jsonl", "questions.json", "unqueued.json"];
+const ANSWERS = /decisions-answers\.json(?:\.\d+\.tmp)?/;
+const RECORDS = ["bell.jsonl", "questions.json", "unqueued.json", ANSWERS, "decided.md"];
 /** The board's press record in a project's state folder (T910; board/actions.mjs pressesFile), the copy it puts beside it
  *  when it can't be read, and the temporary file of a write (queue-lib.mjs writeJson: the writer's process number). */
 const PRESSES = /presses\.json(?:\.unreadable|\.\d+\.tmp)?/;
 /** A protected name as a regex source, and whether a file's whole name is it: a name, or a pattern (PRESSES). */
 const nameSource = (n) => n instanceof RegExp ? n.source : n.replace(/[.]/g, "\\.");
 const isNamed = (n, base) => new RegExp(`^(?:${nameSource(n)})$`).test(base);
+const isRecord = (base) => RECORDS.some(n => isNamed(n, base));
 /** Whether a path with wildcards or braces can expand to `name`; null for one that can't be read. It walks the pattern
  *  once, keeping every place in the name it may have reached, so no pattern takes long; one over 1,024 characters matches
  *  anything. `dots`: whether a wildcard takes the dot a hidden name starts with, as it does in some shells. */
@@ -1161,17 +1180,23 @@ function globIs(glob, name, dots = true) {
   const end = walk(new Set([0]), 0);
   return bad ? null : end.has(name.length);
 }
-/** Whether a word's last part is a name of the press record's, or can expand to one. */
-const PRESS_NAMES = ["presses.json", "presses.json.unreadable", ...[1, 2, 3, 4, 5, 6, 7].map(n => `presses.json.${"1".repeat(n)}.tmp`)];
-const maybePress = (base) => isNamed(PRESSES, base) || (/[*?[{]/.test(base) && PRESS_NAMES.some(n => globIs(base, n))) || widerPress(base);
+/** The files told by where a path lands (landScope): `match` their names, `samples` names a wildcard is tried on (a
+ *  temporary file's number has any length), `stem` how one starts. The press record (T910), and the designer's answers and
+ *  decisions (T968). */
+const temps = (name) => [1, 2, 3, 4, 5, 6, 7].map(n => `${name}.${"1".repeat(n)}.tmp`);
+const PRESS_FILES = { match: [PRESSES], samples: ["presses.json", "presses.json.unreadable", ...temps("presses.json")], stem: /^presses/ };
+const ANSWER_FILES = { match: [ANSWERS, "decided.md"], samples: ["decisions-answers.json", "decided.md", ...temps("decisions-answers.json")], stem: /^(decisions-answers|decided)/ };
+/** Whether a word's last part is a name of those files', or can expand to one. */
+const isOneOf = (base, files) => files.match.some(n => isNamed(n, base));
+const canBe = (base, files) => isOneOf(base, files) || (/[*?[{]/.test(base) && files.samples.some(n => globIs(base, n))) || widerGlob(base, files);
 /** The same for a pattern globIs reads otherwise than bash, only ever as one more refusal (T943): a [ ] with a class in it
  *  ([[:alpha:]]) or a "]" first is any one character, and so is a range of letters ({p..p}); a digit, or a range of
  *  numbers, can be the temporary file's (*4*). */
-const widerPress = (base) => {
+const widerGlob = (base, files) => {
   if (!/[*?[{]/.test(base)) return false;
   const wide = base.replace(/\[([:=.])[^\]]*?\1\]/g, "x").replace(/\[[!^]?\]?[^\]]*\]/g, "?").replace(/\{[A-Za-z]\.\.[A-Za-z](\.\.-?\d+)?\}/g, "?")
     .replace(/\{-?\d+\.\.-?\d+(\.\.-?\d+)?\}/g, "1*").replace(/\d/g, "1");
-  return PRESS_NAMES.some(n => globIs(wide, n));
+  return files.samples.some(n => globIs(wide, n));
 };
 /** Whether a token (as typed) is the data folder itself, or another project's (its basename as the last part); after a
  *  cd into it, "." too. */
@@ -1200,7 +1225,7 @@ const SHELL_RUN = /(?<![\w.-])(ba|z|da|k|fi)?sh(?![\w.-])/;
  *  (T609 security review). */
 function copyOrMove(command, data, names = CARDS, scope = null) {
   const alt = names.map(nameSource).join("|");
-  // the folder itself, and a path directly or anywhere in it: the presses' are told by where a path lands (pressScope)
+  // the folder itself, and a path directly or anywhere in it: the presses' are told by where a path lands (landScope)
   const isDir = scope?.dir ?? ((t, inData) => dataDir(t, data, inData)), isUnder = scope?.under ?? ((t) => underData(t, data));
   // the records' (scope): the file's whole name (t230-questions.json isn't it), and only where it is the board's
   const NAMED = scope ? new RegExp(`(^|/)(${alt})$`) : new RegExp(`\\b(${alt})\\b`);
@@ -1287,10 +1312,13 @@ function outsideData(word, command, data = DATA) {
  *  that no shell or interpreter reads (a brief's text) is only data, and a target that is an absolute path under /tmp
  *  (the scratchpad) (`cp next.json /tmp/next.json`, `git show main:next.json > $S/next.json`) is a copy taken out. */
 export const writesCards = (command, data = DATA) => writesFiles(command, data, CARDS);
-/** Whether a shell command writes the board's records, bell.jsonl or questions.json, by hand (T782 round 3): the same
+/** Which of the board's records (RECORDS) a shell command writes by hand, "" if none (T782 round 3, T950): the same
  *  reading as the cards'. The designer's stamped presses live there (a worker pick, pm-config.mjs workerDecide), so only
  *  the board server and the harness's own commands write them. */
-export const writesRecords = (command, data = DATA, state = STATE, cwd = PROJECT) => writesFiles(command, data, RECORDS, recordScope(command, data, state, cwd));
+export const writesRecords = (command, data = DATA, state = STATE, cwd = PROJECT) => {
+  const hit = writesFiles(command, data, RECORDS, recordScope(command, data, state, cwd));
+  return hit === ANSWERS || isNamed(ANSWERS, hit) ? "decisions-answers.json" : hit;
+};
 /** Where a shell word naming a record is the board's (T782 round 3 back 4), as editsBoardFile reads a file tool's path:
  *  in the data or state folder (resolved from the session's cwd), or in a folder named as a data folder is (this one's
  *  basename, private, .ringmaster: another project's board); a bare name only with the cwd there, or after a cd into
@@ -1319,7 +1347,7 @@ function recordScope(command, data, state, cwd) {
 /** Whether a shell command writes the board's press record by hand (T910), read as the other records' are. It is the
  *  board's only directly in a project's state folder (paths.mjs stateFor): this project's, or any folder in `root`, where
  *  every other project's is. */
-export const writesPresses = (command, state = STATE, cwd = PROJECT, root = STATE_ROOT) => Boolean(writesFiles(command, "", [PRESSES], pressScope(command, state, cwd, root)));
+export const writesPresses = (command, state = STATE, cwd = PROJECT, root = STATE_ROOT) => Boolean(writesFiles(command, "", PRESS_FILES.match, landScope(command, cwd, PRESS_FILES, pressPlace(state, root))));
 const STATE_ROOT = path.dirname(FEEDBACK);
 /** Whether a folder is a project's state folder, links followed, or has wildcards that can expand to one; a file kept
  *  beside them (usage-claude.json) is not. */
@@ -1333,14 +1361,12 @@ const isStateFolder = (folder, state, root) => {
   try { if (!fs.statSync(at).isDirectory()) return false; } catch { /* not made yet: told by its place */ }
   return (!!state && at === realPath(state)) || (!!root && path.dirname(at) === realPath(root));
 };
-/** Every project's state folder that has a press record's file in it, and every folder above one, by the path it is kept
- *  under and by the one its links lead to. */
-function pressFolders(state, root) {
-  let all = state ? [state] : [];
-  try { all = all.concat(fs.readdirSync(root).map(d => path.join(root, d))); } catch { /* no root: only this project's */ }
+/** Those of `folders` that have one of `files` in them, and every folder above one, by the path it is kept under and by the
+ *  one its links lead to. */
+function foldersWith(folders, files) {
   const out = new Set();
-  for (const d of all) {
-    try { if (!fs.readdirSync(d).some(f => isNamed(PRESSES, f))) continue; } catch { continue; }
+  for (const d of folders) {
+    try { if (!fs.readdirSync(d).some(f => isOneOf(f, files))) continue; } catch { continue; }
     for (let at of [path.resolve(d), path.join(realPath(path.dirname(d)), path.basename(d)), realPath(d)])
       for (; !out.has(at); at = path.dirname(at)) out.add(at);
   }
@@ -1348,15 +1374,54 @@ function pressFolders(state, root) {
 }
 /** Whether a path is the press record's, or a link that leads to it. */
 const isPress = (file, state, root) => [file, realPath(file)].some(f => isNamed(PRESSES, path.basename(f)) && isStateFolder(path.dirname(f), state, root));
-/** Where a shell word is the press record's, told by the folder it lands in and not by a folder's name (a project's state
- *  folder is named as its checkout is). A relative path is resolved from the session's cwd and from every folder the line
+/** Where the press record is, for landScope: `isFolder` a folder it is kept in, `isFile` a path that is it or leads to it,
+ *  `folders` those with one in them and the folders above. */
+const pressPlace = (state, root) => ({
+  isFolder: (folder) => isStateFolder(folder, state, root),
+  isFile: (file) => isPress(file, state, root),
+  folders: () => {
+    let all = state ? [state] : [];
+    try { all = all.concat(fs.readdirSync(root).map(d => path.join(root, d))); } catch { /* no root: only this project's */ }
+    return foldersWith(all, PRESS_FILES);
+  },
+});
+/** Whether a shell command writes the designer's answers or decision log under any name (T968): writesRecords tells them by
+ *  their names as typed, this by the file a write lands in, as the press record's check does. */
+export const writesAnswers = (command, data = DATA, cwd = PROJECT, projects = MACHINE.projects) => Boolean(writesFiles(command, "", ANSWER_FILES.match, landScope(command, cwd, ANSWER_FILES, answerPlace(data, projects))));
+/** Where they are, as pressPlace: this project's data folder and every registered one's. A file is one of them by its name
+ *  there, through a link, or by being the same file on disk (a hard link, or the file a link of that name leads to).
+ *  `into`: a copy into a folder writes through a link of its name there. */
+function answerPlace(data, projects) {
+  const homes = new Set(data ? [realPath(data)] : []);
+  for (const root of Array.isArray(projects) ? projects : []) { try { homes.add(realPath(projectPaths(root).data)); } catch { /* not a project's folder */ } }
+  const id = (f) => { try { const s = fs.statSync(f); return `${s.dev}:${s.ino}`; } catch { return ""; } };
+  let ids;
+  const same = (file) => {
+    ids ??= new Set([...homes].flatMap(d => ["decisions-answers.json", "decided.md"].map(n => id(path.join(d, n)))).filter(Boolean));
+    return ids.has(id(file));
+  };
+  const isFolder = (folder) => { const at = realPath(folder); return homes.has(at) || (/[*?[{]/.test(at) && [...homes].some(d => globIs(at, d))); };
+  // where a link leads, its file made yet or not
+  const target = (file, hops = 8) => { try { return hops ? target(path.resolve(realPath(path.dirname(file)), fs.readlinkSync(file)), hops - 1) : file; } catch { return file; } };
+  const one = (file) => [file, target(file)].some(f => isOneOf(path.basename(f), ANSWER_FILES) && homes.has(realPath(path.dirname(f)))) || same(file);
+  // a wildcard that can expand to a link with another name
+  const expands = (file) => {
+    const dir = path.dirname(file), base = path.basename(file);
+    if (!/[*?[{]/.test(base)) return false;
+    try { return fs.readdirSync(dir).some(f => globIs(base, f) !== false && one(path.join(dir, f))); } catch { return false; }
+  };
+  const isFile = (file) => one(file) || expands(file);
+  return { isFolder, isFile, one, into: (folder, name) => isFile(path.join(folder, name)), folders: () => foldersWith([...homes], ANSWER_FILES) };
+}
+/** Where a shell word is one of `files`, told by the folder it lands in (`place`) and not by a folder's name (a project's
+ *  state folder is named as its checkout is). A relative path is resolved from the session's cwd and from every folder the line
  *  goes to; ~ and $HOME are the home folder, unless the line sets HOME. Any other variable or substitution can't be
  *  resolved here, so a record's name behind one counts, and so does one after a cd to one.
  *  `holds`: a word is the record, or a wildcard that can be it in a folder that is known (rm "$S"/* passes); `leads`: a
  *  word is a link to it; `takes`: a cp or mv puts a file of its name in the folder, or in one that can't be resolved (a
  *  copy of the record itself out to "$S/" passes); `loose`: a source's last part can be it; `kept`: a folder's removal or
- *  move takes it along. */
-function pressScope(command, state, cwd, root) {
+ *  move takes it along; `byFile`: the answers' and the decision log's extra readings (T968). */
+function landScope(command, cwd, files, place) {
   const setsHome = /(?<![\w])HOME=/.test(command);
   const word = (tok) => setsHome ? unquote(tok) : unquote(tok).replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, os.homedir());
   const unread = (t) => /[$`~]/.test(t);
@@ -1367,34 +1432,35 @@ function pressScope(command, state, cwd, root) {
     if (unread(to)) lost = true;
     else from = [...new Set([...from, ...from.map(f => path.resolve(f, to))])].slice(-64);
   }
-  const reached = (t) => [...new Set(from.map(f => path.resolve(f, t)))].filter(f => isStateFolder(f, state, root)), lands = (t) => reached(t).length > 0;
+  const reached = (t) => [...new Set(from.map(f => path.resolve(f, t)))].filter(place.isFolder), lands = (t) => reached(t).length > 0;
   const at = (tok) => { const t = word(tok); return unread(t) || (lost && !path.isAbsolute(t)) || lands(path.dirname(t)); };
   const dir = (tok) => { const t = word(tok); return !!t && !unread(t) && lands(t); };
-  const leads = (tok) => { const t = word(tok); return !!t && !unread(t) && from.some(f => isPress(path.resolve(f, t), state, root)); };
+  const leads = (tok) => { const t = word(tok); return !!t && !unread(t) && from.some(f => place.isFile(path.resolve(f, t))); };
   const takes = (target, sources) => {
     const t = word(target), base = (s) => path.basename(word(s));
-    if (dir(target)) return sources.some(s => maybePress(base(s)));
+    if (dir(target)) return sources.some(s => canBe(base(s), files));
+    if (place.into && t && !unread(t) && from.some(f => sources.some(s => place.into(path.resolve(f, t), base(s))))) return true;
     // a target that can't be resolved, and isn't given another file's name (kept.json)
     const folder = (unread(t) || (lost && !path.isAbsolute(t))) && !/[^./]\.[A-Za-z]\w*$/.test(t);
-    return folder && sources.some(s => isNamed(PRESSES, base(s)) && !at(s));
+    return folder && sources.some(s => isOneOf(base(s), files) && !at(s));
   };
   const under = (tok) => dir(path.dirname(word(tok)));
-  const holds = (tok) => { const b = path.basename(word(tok)); return isNamed(PRESSES, b) ? at(tok) : maybePress(b) && (under(tok) || (b.startsWith("presses") && at(tok))); };
+  const holds = (tok) => { const b = path.basename(word(tok)); return isOneOf(b, files) ? at(tok) : canBe(b, files) && (under(tok) || (files.stem.test(b) && at(tok))); };
   // a wildcard that can be the record (*.log can't), or a variable
-  const loose = (b) => /[$`]/.test(b) || (/[*?[{]/.test(b) && (b.startsWith("presses") || PRESS_NAMES.some(n => globIs(b, n) !== false))) || widerPress(b);
+  const loose = (b) => /[$`]/.test(b) || (/[*?[{]/.test(b) && (files.stem.test(b) || files.samples.some(n => globIs(b, n) !== false))) || widerGlob(b, files);
   // a project's state folder with the record in it (or its unreadable copy or temporary file), or a folder above one; one
   // without can be removed, and so can a link to one
   let full;
   const kept = (tok) => {
     const t = word(tok);
     if (!t || unread(t)) return false;
-    full ??= pressFolders(state, root);
+    full ??= place.folders();
     return from.map(f => path.resolve(f, t)).map(p => path.join(realPath(path.dirname(p)), path.basename(p)))
       .some(p => full.some(d => /[*?[{]/.test(p) ? globIs(p, d, false) !== false : d === p))
       // with a slash at its end, a link is the folder it leads to (T943)
       || (t.endsWith("/") && from.some(f => full.includes(realPath(path.resolve(f, t)))));
   };
-  return { at, dir, under, holds, leads, takes, loose, kept };
+  return { at, dir, under, holds, leads, takes, loose, kept, byFile: Boolean(place.into) };
 }
 /** A command line split for shellRecordWrite: commands at ; & | && || newlines ( ) and backquotes outside quotes, a
  *  redirect operator (>, >>, >|, >&, &>, &>>, <, <<, <<<, <>, <&) its own word wherever it stands (echo x>>f). */
@@ -1422,9 +1488,12 @@ const WRAPPERS = new Set(["sudo", "env", "command", "builtin", "exec", "time", "
 function shellRecordWrite(line, names, scope) {
   for (const sub of substitutions(line)) { const hit = shellRecordWrite(sub, names, scope); if (hit) return hit; }
   const clean = w => unquote(w).replace(/^(\$\(|\(|`|\{)+/, "").replace(/[)`;]+$/, "");
-  const rec = w => { const t = clean(w), b = path.basename(t); return (scope.holds ? scope.holds(t) : names.includes(b) && scope.at(t)) ? b : ""; };
+  // a word that starts with braces is read whole too (T968: rm {decided,x}.md)
+  const whole = w => scope.byFile && /^["']?\{/.test(w) ? unquote(w) : "";
+  const rec = w => named(clean(w)) || (whole(w) && named(whole(w)));
+  const named = t => { const b = path.basename(t); return (scope.holds ? scope.holds(t) : names.some(n => isNamed(n, b)) && scope.at(t)) ? b : ""; };
   // a write through a link to the record (T910); rm, mv and ln act on the link itself
-  const through = w => rec(w) || (scope.leads?.(clean(w)) ? path.basename(clean(w)) : "");
+  const through = w => rec(w) || (scope.leads?.(clean(w)) || (whole(w) && scope.leads(whole(w))) ? path.basename(clean(w)) : "");
   for (const part of recordCommands(line)) {
     const words = shellWords(part), argv = [];
     for (let i = 0; i < words.length; i++) {
@@ -1466,12 +1535,21 @@ function shellRecordWrite(line, names, scope) {
   }
   return "";
 }
+/** A script's write call on `target`, a regex source for a path as the script names it. */
+const scriptWrite = (target, flags = "") => new RegExp(`\\b(writeFileSync|writeFile|writeJson|appendFileSync|outputFile)\\(\\s*(${target})|\\b(renameSync|copyFileSync|rename|copyFile)\\([^,()]*,\\s*(${target})|\\bopen\\(\\s*(${target})\\s*,\\s*["'][wa]|Path\\(\\s*(${target})\\s*\\)\\.write_`, flags);
 /** `scope` (the records'): a write counts only when its target is the board's (recordScope), and a removal or
  *  truncation counts as a write (rm, unlink, truncate, shred and git rm as a command; unlinkSync, rmSync, truncateSync,
  *  os.remove): a missing record reads as an empty one, so deleting unqueued.json would revive a withdrawn pick (T782
  *  round 3 review 2). */
 function writesFiles(command, data, names, scope = null) {
   command = codeText(command);
+  // a script's write to a link that leads to the file, by its path or a name bound to it (T968)
+  const quoted = `["'\`][^"'\`\\n]+["'\`]`;
+  if (scope?.byFile) for (const m of command.matchAll(scriptWrite(`${quoted}|[A-Za-z_$][\\w$]*`, "g"))) {
+    const to = m[2] ?? m[4] ?? m[5] ?? m[6];
+    const paths = /^["'`]/.test(to) ? [to] : [...command.matchAll(new RegExp(`(?<![\\w$])${to.replace(/[$]/g, "\\$")}\\s*=\\s*(${quoted})`, "g"))].map(x => x[1]);
+    if (paths.some(scope.leads)) return names[0];
+  }
   for (const name of names) {
     const n = nameSource(name);
     if (!new RegExp(n).test(command)) continue;
@@ -1484,7 +1562,7 @@ function writesFiles(command, data, names, scope = null) {
     const ours = !scope || [...command.matchAll(new RegExp(`(\\+\\s*)?["'\`]([^"'\`\\s]*\\b${n})["'\`]`, "g"))]
       .some(m => m[1] || (isNamed(name, path.basename(m[2])) && scope.at(m[2])));
     if (ours && scope && new RegExp(`\\b(unlinkSync|unlink|rmSync|rm|truncateSync|truncate|remove)\\(\\s*(${target})`).test(command)) return name;
-    if (ours && new RegExp(`\\b(writeFileSync|writeFile|writeJson|appendFileSync|outputFile)\\(\\s*(${target})|\\b(renameSync|copyFileSync|rename|copyFile)\\([^,()]*,\\s*(${target})|\\bopen\\(\\s*(${target})\\s*,\\s*["'][wa]|Path\\(\\s*(${target})\\s*\\)\\.write_`).test(command)) return name;
+    if (ours && scriptWrite(target).test(command)) return name;
     // the file as a shell word of its own (not the end of some quoted text), then the end of the command
     // the whole token as typed, quotes and braces in it or adjoining it included (T596 send-back 2: /tmp/"../…/"next.json)
     const word = `(?<t>[^\\s;&|<>()]*\\b${n}["'}\\]]*)(?=\\s*($|[;&|)<>\\n#]|\\d>))`;
@@ -1513,7 +1591,8 @@ export function postsPick(command) {
  *  model, since the key comes only over /api/live. It must name a live target (localhost, 127.0.0.1, a host:port or a
  *  ws:// URL) and either a request naming x-board-key or a WebSocket client naming api/live. A command whose every
  *  segment (split on ; && || | and newlines, outside quotes) starts with git, gh, ringmaster, grep or rg only mentions
- *  them (a commit message, a say, a search) and goes through. A target held outside the command ($BOARD, a script
+ *  them (a commit message, a say, a search) and goes through; a heredoc only written to a text file isn't read
+ *  (writtenAway, T966). A target held outside the command ($BOARD, a script
  *  file) isn't seen: the board server refuses a keyless model anyway. */
 const MENTIONS = /^\s*(git|gh|ringmaster|grep|rg)\b/;
 const LIVE_TARGET = /\bwss?:\/\/|\b(localhost|127\.0\.0\.1)\b|\b[a-z0-9-]+(\.[a-z0-9-]+)*:\d{2,5}\b/i;
@@ -1532,14 +1611,88 @@ function segments(command) {
   out.push(cur);
   return out.filter(x => x.trim());
 }
-export function takesBoardKey(command) {
+/** What may stand beside a heredoc written to a file (T966, writtenAway): commands known to neither run a file they're given
+ *  nor write one where another command would run it. So only ringmaster's own filing commands (not heavy or laptop), no git,
+ *  gh or rg call that takes a command (gh repo clone hands git its -c), and none that writes a file by name (git log
+ *  --output=.git/config, short for it too; gh release download). A subcommand is one plain word. A variable is one capital
+ *  letter set to a plain path: no program reads such a name, as they do PATH or GIT_PAGER. */
+const BESIDE = [
+  /^cd(\s+\S+)?$/,
+  /^[A-Z]=[/~.][\w./~+@%-]*$/,
+  /^ringmaster\s+(ask|answer|reply|say|next|status|new-task|done|decisions|show|report|commit)(\s|$)/,
+  /^git(\s+-C\s+[\w./~+@%$-]+)?\s+(add|commit|status|diff|log|show|branch|checkout|switch|rev-parse|ls-files|rm)(\s|$)(?![\s\S]*--o(?!neline(\s|$)))/,
+  /^gh\s+((pr|issue)\s+(create|edit|comment|view|list|status|checks|diff|review|ready|close|reopen)|run\s+(list|view|watch)|release\s+(list|view|create|edit))(\s|$)/,
+  /^grep\s/,
+  /^rg\s(?![\s\S]*--(pre|hostname-bin))/,
+];
+/** A word as the shell will have it: plain, or simply quoted, with a one-capital variable only as the first folder of a
+ *  path ($D/a.md). A brace, a glob or any other $ can turn into an option (rg --{pre=sh,x}, git -C {.,-c,…}, and $_/, the last
+ *  command's last word). */
+const PLAIN = /^(\s|(?<=\s)\$[A-Z]\/|[\w./~+@%:,=-])*$/;
+const QUOTED = /'[^']*'|"(\$[A-Z]\/)?[^"$\\]*"/g;
+/** One of BESIDE in PLAIN words, redirected nowhere but /dev/null (`> /dev/tcp/…` is a request); read again without its
+ *  quotes, which can hide an option ("--pre"). */
+const beside = (cmd) => PLAIN.test(cmd.replace(QUOTED, "Q").replace(/(?<=\s)\d?>\s*\/dev\/null(?=\s|$)/g, ""))
+  && BESIDE.some(re => re.test(cmd) && re.test(cmd.replace(/["']/g, "")));
+/** `cat > file` or `tee file` with one heredoc (its mark \x01) and nothing else, the file a .md or .txt: no command takes its
+ *  settings or scripts from one, as from a .json. */
+const TEXT_FILE = String.raw`(?:"(?:\$[A-Z]/)?[^"\s$\\]+\.(?:md|txt)"|'[^'\s]+\.(?:md|txt)'|(?:\$[A-Z]/|[\w/~.])[\w./~+@%-]*\.(?:md|txt))`;
+const WRITES_TEXT = new RegExp(String.raw`^(cat\s*(>>?\s*${TEXT_FILE}\s*\x01|\x01\s*>>?\s*${TEXT_FILE})|tee(\s+-a)?(\s+${TEXT_FILE})+\s*(>\s*/dev/null\s*\x01|\x01(\s*>\s*/dev/null)?))$`);
+/**
+ * The command without the heredoc bodies it only writes to a text file (T966: a brief that named the page key was refused
+ * as if it sent it). Not commandText: that hides every quoted word and heredoc, so a real `curl -H "x-board-key: …"`, a
+ * `node -e` or a script fed to a shell would pass. A body goes only when its command is WRITES_TEXT, the shell runs
+ * nothing in it (its tag quoted, or no `$(`, `${ …; }`, `$[` or backquote), and every other command is one of BESIDE. Any other line, and
+ * one this can't be sure to read as the shell does, comes back whole.
+ */
+function writtenAway(command) {
+  if (!command.includes("<<") || command.includes("\x01")) return command;
+  let head = "", q = "", docs = [];
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "\\" && q !== "'") { head += c + (command[++i] ?? ""); continue; }
+    if (q) { if (c === q) q = ""; head += c; continue; }
+    if (c === "'" || c === '"') { q = c; head += c; continue; }
+    // a comment's apostrophe opens no quote
+    if (c === "#" && (i === 0 || /[\s;&|()<>]/.test(command[i - 1]))) return command;
+    if (c === "<" && command[i + 1] === "<") {
+      const m = /^<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n$`\\]+)"|([A-Za-z_]\w*))(?=[ \t\n;&|<>]|$)/.exec(command.slice(i));
+      if (!m) return command;
+      docs.push({ strip: !!m[1], tag: m[2] ?? m[3] ?? m[4], expands: m[4] !== undefined });
+      head += "\x01"; i += m[0].length - 1;
+      continue;
+    }
+    head += c;
+    if (c !== "\n") continue;
+    for (const d of docs) {
+      for (let ended = false; !ended;) {
+        if (i + 1 >= command.length) return command;
+        let e = command.indexOf("\n", i + 1);
+        if (e < 0) e = command.length;
+        const line = command.slice(i + 1, e);
+        i = e;
+        ended = (d.strip ? line.replace(/^\t+/, "") : line) === d.tag;
+        // with a bare tag the shell runs these, and a line's last backslash joins the next (so the tag may be split)
+        if (!ended && d.expands && /\$[([]|\$\{(?!\w+\})|`|\\$/.test(line)) return command;
+      }
+    }
+    docs = [];
+  }
+  // quotes nest inside a substitution or ${x:-…}, $'…' has its own escapes, and bash splits on no other space than these
+  if (q || docs.length || /\$[({['"]|`|[<>]\(|[^\S \t\n]/.test(head)) return command;
+  // 2>&1 only as a word of its own: in x2>&1/a it redirects everything to the file 1/a
+  const known = segments(head.replace(/(?<![^\s])2>&1(?=[\s;|&]|$)/g, " ")).map(x => x.trim()).every(x => x.includes("\x01") ? WRITES_TEXT.test(x) : beside(x));
+  return known ? head.replaceAll("\x01", "") : command;
+}
+export function takesBoardKey(line) {
+  const command = writtenAway(String(line ?? ""));
   if (segments(command).every(x => MENTIONS.test(x)) || !LIVE_TARGET.test(command)) return false;
   return (/x-board-key/i.test(command) && /\b(curl|wget|fetch|https?|request|xh|httpie)\b/.test(command))
     || (/api\/(\.\/)*live\b/.test(command) && /\bwss?:|\bWebSocket\b|\bwebsocat\b|\bwscat\b|\bwebsockets?\b|\bupgrade\b|sec-websocket/i.test(command));
 }
 export const PICK_BY_POST = `Don't post a task with a model to the board's /api/action: that is the designer's New task, and a card's model (Fable above all) is the designer's pick on the board (D-T562fable). ringmaster next add "<text>" [--model opus|sonnet|haiku] queues a card; ask the designer on the board for Fable.`;
 export const BOARD_KEY = `Don't open the board's live socket or send its page key (x-board-key) from a shell: the key is the board page's proof that New task's model is the designer's pick (T566, D-T562fable). ringmaster next add "<text>" [--model opus|sonnet|haiku] queues a card; ask the designer on the board for Fable.`;
-export const RECORDS_BY_HAND = `Don't write bell.jsonl, questions.json, unqueued.json or presses.json (its .unreadable copy and temporary file too) by hand: they hold the designer's own presses and threads from the board page, the cards taken off the queue (a worker pick reads them, T782), and which presses the board has already taken, so that none is done twice or lost (T910). The board server and ringmaster's commands write them (ringmaster ask, answer, reply, next unqueue …). Reading them, or a copy out to /tmp, is fine.`;
+export const RECORDS_BY_HAND = `Don't write bell.jsonl, questions.json, unqueued.json, decisions-answers.json, decided.md or presses.json (its .unreadable copy and temporary file too) by hand: they hold the designer's own presses and threads from the board page, the cards taken off the queue (a worker pick reads them, T782), the designer's answers and decisions (a merge reads them, T950), and which presses the board has already taken, so that none is done twice or lost (T910). The board server and ringmaster's commands write them (ringmaster ask, answer, reply, next unqueue …). A correction to a line in decided.md goes to the designer as a run item with the exact command. Reading them, or a copy out to /tmp, is fine.`;
 export const CARDS_BY_HAND = `Don't write next.json or taken.json by hand (a card's model is the designer's pick on the board, D-T562fable): ringmaster next add|take|hold|unhold|category|close|unqueue changes the queue and the taken cards. Reading them is fine.`;
 
 /** The PM's refusals for a hand write of the board file and of the release plan: a shell write's, and a file tool's
@@ -1550,19 +1703,22 @@ export const REPAIR = "A repair no command does goes to the designer as a run it
 const FILE_TOOLS = ["Edit", "Write", "MultiEdit"];
 /** Which of the two files a file tool call (Edit, Write, MultiEdit) writes (T345): "board" for the board file, by its
  *  basename as writesBoard reads it; "releases" for releases.json in the data folder; "cards" for next.json or
- *  taken.json there (T562); "records" for bell.jsonl or questions.json there or in the state folder (T782 round 3), and
- *  for the press record in a project's state folder (T910); "" for anything else. */
-export function editsBoardFile(tool, file, cwd = PROJECT, board = BOARD, data = DATA, state = STATE, root = STATE_ROOT) {
+ *  taken.json there (T562); "records" for one of RECORDS there or in the state folder (T782 round 3, T950), and
+ *  for the press record in a project's state folder (T910), or the answers or decision log of any registered project, a link
+ *  to one too (T968); "" for anything else. */
+export function editsBoardFile(tool, file, cwd = PROJECT, board = BOARD, data = DATA, state = STATE, root = STATE_ROOT, projects = MACHINE.projects) {
   if (!FILE_TOOLS.includes(tool) || !file) return "";
   const f = path.resolve(cwd || PROJECT || "/", file);
   if (path.basename(f) === path.basename(board || "team-status.json")) return "board";
   if (path.basename(f) === "releases.json" && data && real(path.dirname(f)) === real(data)) return "releases";
   if (CARDS.includes(path.basename(f)) && data && real(path.dirname(f)) === real(data)) return "cards";
   // and the state folder's bell: the board's before the project is registered (board/actions.mjs bellFile)
-  if (RECORDS.includes(path.basename(f)) && [data, state].some(d => d && real(path.dirname(f)) === real(d))) return "records";
+  if (isRecord(path.basename(f)) && [data, state].some(d => d && real(path.dirname(f)) === real(d))) return "records";
   // another project's board, as the shell check reads it: a folder named private or .ringmaster (round 4)
-  if (RECORDS.includes(path.basename(f)) && ["private", ".ringmaster"].includes(path.basename(path.dirname(f)))) return "records";
+  if (isRecord(path.basename(f)) && ["private", ".ringmaster"].includes(path.basename(path.dirname(f)))) return "records";
   if (isPress(f, state, root)) return "records";
+  // the answers and the decision log under another name (T968); a file tool expands no wildcard
+  if (answerPlace(data, projects).one(f)) return "records";
   return "";
 }
 
@@ -1608,6 +1764,7 @@ const CHANGING = {
   "security-review": (a) => a.length > 0 && a[0] !== "--tally",
   sync: (a) => !a.includes("--dry"), feedback: (a) => a.find(w => /^(bug|request)$/.test(w)), concept: (a) => a[0] === "save" && "save",
   sessions: (a) => /^(close|sweep)$/.test(a[0]) && !a.includes("--dry") && a[0],
+  phone: (a) => a.length === 0, // with an argument it's a usage (T956)
   watchdog: (a) => !a.includes("--dry"), // a tick by hand resumes, warns and lands as the timer's does
   stats: (a) => (/^(done|snap)$/.test(a[0]) || (/^(backfill|rounds|replies)$/.test(a[0]) && !a.includes("--dry"))) && a[0],
   decisions: (a) => a[0] === "backfill" && !a.includes("--dry") && "backfill",
@@ -2162,8 +2319,9 @@ const ASKER_GLOB = /^([\w-]+\/)*(\*\*\/)?\*\.(\{(md|mdx|txt|ts|tsx|js|jsx|mjs|cj
 export const ASKER_DENY = (what) => `You are the board's asker: you answer the designer's question by reading the project and its data folder, and nothing else (${what}). Answer from what you can read; if the PM alone knows something, reply with one line: Ask the PM: <question>.`;
 /** A path as it lands on disk: resolved against `cwd`, its longest existing part through fs.realpathSync (symlinks
  *  followed, `..` gone), the rest appended. */
-export function realPath(p, cwd = process.cwd()) {
-  let at = path.resolve(cwd, p);
+export function realPath(p, cwd) {
+  // a full path never asks for the folder this runs in: one deleted since would throw, and the guard refuse nothing (T968)
+  let at = path.isAbsolute(p) ? path.resolve(p) : path.resolve(cwd === undefined ? process.cwd() : cwd, p);
   const rest = [];
   for (;;) {
     try { return path.join(fs.realpathSync(at), ...rest); } catch {}
@@ -2674,6 +2832,45 @@ function ownFolder(input, env = process.env) {
   const own = input.tool_name !== "Bash" ? "" : env.RINGMASTER_CODEX_NAME || pm === "codex" ? input.tool_input?.workdir : env.RINGMASTER_AGY_NAME || pm === "agy" ? input.tool_input?.cwd : "";
   return typeof own === "string" ? own : "";
 }
+/** The member a SendMessage's `to` names, or "" (T965): "<project>-eng5" or "eng5", with or without the " [ref]" ListAgents
+ *  prints, or a session's socket (uds:<dir>/<pid>.sock, what a message from it gives to answer to), whose session name is in
+ *  Claude Code's own record of it. Another project's member keeps its prefix, so it has no inbox here. */
+export function memberTo(to, sessions = CLAUDE_SESSIONS) {
+  let name = String(to ?? "").trim();
+  const sock = /^uds:(.*\/(\d+)\.sock)$/.exec(name);
+  if (sock) {
+    let s = null;
+    try { s = JSON.parse(fs.readFileSync(`${sessions}/${sock[2]}.json`, "utf8")); } catch {}
+    name = s?.messagingSocketPath === sock[1] ? String(s.name ?? "") : "";
+  }
+  name = name.replace(/\s+\[[^\]]*\]$/, "");
+  if (NAME && name.startsWith(`${NAME}-`)) name = name.slice(NAME.length + 1);
+  return /^[A-Za-z0-9][\w.-]*$/.test(name) ? name : "";
+}
+/** How long after a reply a SendMessage to the same member counts as its second copy (T965). */
+export const REPLIED_MS = 5 * 60_000;
+/** How long a reply the member hasn't been shown yet still counts as on its way: its hook waits for the next tool call. */
+export const SHOWING_MS = 60_000;
+/** T965: the member `to` names and how the PM's reply reached it ({ who, by, at }), when its latest inbox line is that
+ *  reply, under REPLIED_MS old, shown by its hook or mailbox (`by`, core/reply.mjs); else null. Any later line lets the
+ *  SendMessage through: the member's own (it may have asked again), or a harness notice the PM is told to send on. A
+ *  card-chat note's line is the board's, not the PM's. A designer's stop never counts: better told twice than late. `by` is how the reply was due to be shown; the count of shown lines
+ *  (STATE/member-notes, the hook's and the mailbox's) says that it was. One not shown after SHOWING_MS, or whose mailbox
+ *  reports an error, lets the SendMessage through: it may never have arrived. */
+export function repliedTo(to, { inbox = INBOX, sessions = CLAUDE_SESSIONS, state = STATE, now = Date.now() } = {}) {
+  const who = memberTo(to, sessions);
+  if (!who) return null;
+  const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
+  let last = null, count = 0;
+  try { const lines = fs.readFileSync(`${inbox}/${who}.jsonl`, "utf8").split("\n").filter(Boolean); count = lines.length; last = JSON.parse(lines.at(-1)); } catch { return null; }
+  if (last?.kind !== "answer" || last.cardNote || last.stop || !["hook", "mailbox"].includes(last.by)) return null;
+  const at = Date.parse(last.at), age = now - at;
+  if (!(age >= 0 && age < REPLIED_MS)) return null;
+  const shown = read(`${state}/member-notes/${who}.json`)?.n >= count;
+  if (!shown && (age >= SHOWING_MS || (last.by === "mailbox" && read(`${state}/mailbox/${who}.json`)?.error))) return null;
+  // the time as parsed, never the line's own text: Date.parse takes words in brackets, and this goes into a refusal
+  return { who, by: last.by, at: new Date(at).toISOString() };
+}
 /** Whose session a member's tool call is (T376, the refused event's `who`): the asker; an agy member or a slot by name;
  *  else the team folder its cwd is in (<team>/<name>/…); else its folder's name. */
 export function whoseSession(cwd = "", env = process.env, team = TEAM) {
@@ -2686,6 +2883,31 @@ export function whoseSession(cwd = "", env = process.env, team = TEAM) {
   return path.basename(c) || null;
 }
 
+/** The addresses a Claude in Chrome call opens: navigate's own, or each navigate inside a browser_batch. */
+const chromeOpens = (tool, t = {}) => tool === "mcp__claude-in-chrome__navigate" ? [t?.url]
+  : tool === "mcp__claude-in-chrome__browser_batch" && Array.isArray(t?.actions) ? t.actions.filter(a => /(^|__)navigate$/.test(String(a?.name ?? ""))).map(a => a.input?.url) : [];
+/** T1011: the board's address a Claude in Chrome call would open, as a URL, or null. The board's are this machine's
+ *  loopback names on its port and the tailnet name on the default port (or the board's), whatever the path: /preview/
+ *  there is the board's own site too. Another port on either is another service. An address with no scheme counts. */
+export function boardAddress(tool, t, { port = Number(process.env.RINGMASTER_BOARD_PORT || MACHINE.port || 4777), remoteHost = MACHINE.remoteHost ?? "" } = {}) {
+  for (const raw of chromeOpens(tool, t)) {
+    const text = String(raw ?? "").trim().replace(/^view-source:/i, "");
+    let u;
+    try { u = new URL(/^(https?:|[a-z][a-z0-9+.-]*:\/\/)/i.test(text) ? text : `http://${text}`); } catch { continue; }
+    const host = u.hostname.toLowerCase().replace(/\.$/, ""), at = Number(u.port || (u.protocol === "https:" ? 443 : 80));
+    if (/^(localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1?\])$/.test(host) && at === port) return u;
+    if (remoteHost && host === String(remoteHost).toLowerCase() && (!u.port || at === port)) return u;
+  }
+  return null;
+}
+/** The refusal: where to look instead, the same preview's own address when the call named one. */
+export function boardAddressRefusal(u, port = previewsPort()) {
+  const [, name = "", rest = ""] = u.pathname.match(/^\/preview\/([^/]+)\/?(.*)$/) ?? [];
+  const there = `http://localhost:${port}/`, known = name && !nameProblem(name);
+  return `${u.host} is the designer's own board, and agents' Chrome stays off it, /preview/ included: a click there is the designer's answer. `
+    + (known ? `This preview is also at ${there}${name}/${rest}${u.search}${u.hash}: open that.` : `Previews are open at ${there}<name>/: publish the branch's build with ringmaster previews publish and open that. To read what the board holds, use the ringmaster commands.`);
+}
+
 async function main() {
   let input = {};
   try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
@@ -2694,8 +2916,9 @@ async function main() {
   const deny = (rule, reason) => {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
     // only a real hook's (T887): its command in the settings sets this. A script that times or tests the guard doesn't, and
-    // logged 97 refusals no member had
-    if (process.env.RINGMASTER_HOOK === "1") refused(DATA, isPm ? "pm" : "member", isPm ? "pm" : whoseSession(input.cwd), rule);
+    // logged 97 refusals no member had. A PM started before v0.66.0 has no marker in its hook command until it restarts, so
+    // for a PM Claude Code's own tool_use_id counts too (T966: ten of its refusals left no event)
+    if (process.env.RINGMASTER_HOOK === "1" || (isPm && input.tool_use_id)) refused(DATA, isPm ? "pm" : "member", isPm ? "pm" : whoseSession(input.cwd), rule);
   };
 
   if (input.hook_event_name === "SubagentStop") {
@@ -2728,6 +2951,8 @@ async function main() {
     try { noteReviewerStart(asReviewer); } catch {}
     return;
   }
+  const board = boardAddress(input.tool_name, t);
+  if (board) return deny("board-in-chrome", boardAddressRefusal(board));
   // Monitor runs its `command` in a shell as Bash does (T881): from here on it is a Bash call, so every Bash rule below
   // holds for it but the unbounded wait's (which holds for a persistent one). After the asker's check, which refuses it by its own name.
   const monitor = input.tool_name === "Monitor";
@@ -2753,6 +2978,10 @@ async function main() {
   if (input.tool_name === "SendMessage" && isPm && t.notify_when_idle) {
     return deny("idle-notice", "No idle notices for the PM: members report done, blocked and questions themselves (core/report.sh), and the watchdog flags anyone silent. Send it again without notify_when_idle.");
   }
+  if (input.tool_name === "SendMessage" && isPm) {
+    const got = repliedTo(t.to);
+    if (got) return deny("double-send", `Not sent: ringmaster reply already delivered to ${got.who} at ${got.at} (${got.by === "hook" ? "its hook shows it on its next tool call" : "its mailbox puts it in as its next prompt"}), so this would be a second copy. If you have something new to add, send that alone with ringmaster reply ${got.who} "<what is new>".`);
+  }
   // Inside a reviewer sub-agent: its repo's state before its first command, compared at its SubagentStop (T596, D-effqH)
   if (input.tool_name === "Bash" && asReviewer.agent_type === "reviewer") { try { noteReviewerStart(asReviewer); } catch {} }
   if (input.tool_name === "Write" && isPm && handBrief(String(t.file_path ?? ""), input.cwd ?? "")) {
@@ -2763,7 +2992,10 @@ async function main() {
   if (input.tool_name === "Bash" && isPm && writesCards(String(t.command ?? ""))) return deny("cards-by-hand", CARDS_BY_HAND);
   // the PM's and every member's (T782 round 3): a hand-written press would pass for the designer's
   // the press record's from the folder a Codex or Antigravity call names for itself (T883)
-  if (input.tool_name === "Bash" && (writesRecords(String(t.command ?? ""), DATA, STATE, input.cwd || PROJECT) || writesPresses(String(t.command ?? ""), STATE, path.resolve(input.cwd || PROJECT, own || ".")))) return deny("records-by-hand", RECORDS_BY_HAND);
+  // and so are the answers' and the decision log's by their real file (T968)
+  // only a shell command's: any other call goes on with a cwd that isn't a path (test/feedback.test.ts)
+  const where = input.tool_name === "Bash" ? path.resolve(input.cwd || PROJECT, own || ".") : "";
+  if (input.tool_name === "Bash" && (writesRecords(String(t.command ?? ""), DATA, STATE, input.cwd || PROJECT) || writesPresses(String(t.command ?? ""), STATE, where) || writesAnswers(String(t.command ?? ""), DATA, where))) return deny("records-by-hand", RECORDS_BY_HAND);
   if (editsBoardFile(input.tool_name, String(t.file_path ?? ""), input.cwd ?? "") === "records") return deny("records-by-hand", `${RECORDS_BY_HAND}\n${REPAIR}`);
   // the PM's and every member's (T566): the board server refuses a model without the page's key anyway
   if (input.tool_name === "Bash" && postsPick(String(t.command ?? ""))) return deny("pick-by-post", PICK_BY_POST);

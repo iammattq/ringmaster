@@ -600,7 +600,7 @@ try {
         if (act === 'open') document.querySelector('header .switcher-button').click();
         else document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         const tick = () => {
-          for (const e of [m, ...m.querySelectorAll('[role="option"], [role="listbox"]')]) forms.add(getComputedStyle(e).transform);
+          for (const e of [m, ...m.querySelectorAll('[role="option"], [role="listbox"], .switcher-list')]) forms.add(getComputedStyle(e).transform);
           fades.add(Math.round(+getComputedStyle(m).opacity * 10) / 10);
           if (performance.now() - t0 < 600) requestAnimationFrame(tick); else done({ forms: [...forms], fades: [...fades].sort() });
         };

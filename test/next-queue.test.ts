@@ -119,6 +119,7 @@ describe("next queue moves an approved to-do", () => {
     onBoard({ title: "Start T5 and T6?" }, "Yes");
     expect(queue("T5").status).toBe(0);
     expect(queue("T6").status).toBe(0);
+    write(data("tasks/T5-x.md"), "# T5: x\n");
     const t = next("take", "T5");
     expect(t.status, t.stderr).toBe(0);
     expect(read(data("taken.json"))[0]).toMatchObject({ id: "T5", queueDecide: "D-go" });

@@ -81,7 +81,7 @@ describe("Touches patterns", () => {
     expect(overlaps("board/src/**", "board/**/*.ts")).toBe(true);
     expect(overlaps("core/next.mjs", "core/merge.mjs")).toBe(false);
     expect(firstOverlap(["core/", "board/src/a.tsx"], ["board/src/"])).toBe("board/src/a.tsx");
-    expect(firstOverlap(["test/"], ["test/tiers.test.ts"])).toBe("test/tiers.test.ts");
+    expect(firstOverlap(["site/"], ["site/index.html"])).toBe("site/index.html");
     expect(parseTouches("x\nTouches: core/next.mjs, the brief template, playbook/PM.md, `test/`\n")).toEqual(["core/next.mjs", "playbook/PM.md", "test/"]);
     expect(parseTouches("no line")).toEqual([]);
   });
@@ -96,6 +96,7 @@ describe("tiers at take (T104 step 1)", () => {
     expect(bad.code).toBe(2);
     expect(read(data("next.json")).map((x: { id: string }) => x.id)).toEqual(["T11"]);
     // without --tier: as before, no tier
+    write(data("tasks/T11-x.md"), "# T11: x\n");
     run("next", ["take", "T11"]);
     expect("tier" in read(data("taken.json"))[1]).toBe(false);
   });
@@ -178,12 +179,12 @@ describe("tiers at take (T104 step 1)", () => {
     queue();
     brief("T20", "doorbell/");
     brief("T21", "bin/");
-    brief("T24", "playbook/PM.md");
-    brief("T22", "systemd/, playbook/PM.md");
+    brief("T24", "playbook/hooks.json");
+    brief("T22", "systemd/, playbook/hooks.json");
     for (const id of ["T20", "T21", "T24"]) expect(run("next", ["take", id, "--tier", "H"]).code).toBe(0);
     const r = run("next", ["take", "T22", "--tier", "H"]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain("Held: after T24, same playbook/PM.md");
+    expect(r.err).toContain("Held: after T24, same playbook/hooks.json");
     expect(ids("taken.json")).toEqual(["T20", "T21", "T24"]);
   });
 

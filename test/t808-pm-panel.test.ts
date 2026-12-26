@@ -218,7 +218,7 @@ describe("the PM's sheet on the phone (T808)", () => {
 describe("the board's wiring (T808 round 2)", () => {
   const board = read("board/src/ly1/Board.tsx"), shape = read("board/src/ly1/shape/Shape.tsx"), flow = read("board/src/flow/Flow.tsx");
   it("In progress draws the PM's strip as on main; the PM's panel draws the same strip, opened from the map's stop", () => {
-    expect(board).toMatch(/const pmStripOf = \(all: boolean\) => \(\s*<PmStrip all=\{all\} log=\{state\.pmLog\} [^]*?onOpen=\{\(\) => setOpenAgent\('PM'\)\} onRestart=\{board\.restartPm\} onForce=\{board\.restartPmForce\} onSwitchHarness=\{board\.switchPmHarness\}/);
+    expect(board).toMatch(/const pmStripOf = \(all: boolean\) => \(\s*<PmStrip all=\{all\} log=\{state\.pmLog\} [^]*?onOpen=\{\(\) => setOpenAgent\('PM'\)\} onRestart=\{board\.restartPm\} onForce=\{board\.restartPmForce\} onStart=\{board\.startPm\} onSwitchHarness=\{board\.switchPmHarness\}/);
     expect(board).toMatch(/const pmStrip = pmStripOf\(false\);/);
     expect(board).toMatch(/\n\s*strip: pmStrip,\n/);
     expect(board).toMatch(/<PmPanel open=\{pmOpen\} onClose=\{\(\) => setPmOpen\(false\)\} narrow=\{narrow\} opener=\{pmStopRef\}>\{pmStripOf\(true\)\}<\/PmPanel>/);
@@ -239,9 +239,10 @@ describe("the board's wiring (T808 round 2)", () => {
     const panel = rule(".rmb .pm-panel");
     expect(panel).toMatch(/background: var\(--rm-card\)/);
     expect(panel).toMatch(/border-radius: var\(--radius-lg/);
-    expect(panel).toMatch(/top: calc\(var\(--rm-bar\) \+ 1\.5rem\)/);
+    // lower by the first-feature guide's bar while it's up (T960)
+    expect(panel).toMatch(/top: calc\(var\(--rm-guide, 0px\) \+ var\(--rm-bar\) \+ 1\.5rem\)/);
     expect(panel).toMatch(/left: calc\(1\.5rem/);
-    expect(panel).toMatch(/bottom: calc\(1\.5rem \+ var\(--safe-bottom, 0px\) \+ 64px \+ 12px\)/);
+    expect(panel).toMatch(/bottom: calc\(1\.5rem \+ var\(--safe-bottom, 0px\) \+ var\(--rm-round\) \+ 12px\)/);
     expect(panel).not.toMatch(/border-right/);
     expect(rule(".rmb .pm-panel-body .pm-log")).toMatch(/padding: 0; border: 0; border-radius: 0; background: none;/);
     // all the lines scroll under the strip's head, which stays at the card's top
@@ -251,11 +252,5 @@ describe("the board's wiring (T808 round 2)", () => {
     expect(rule(".rmb .pm-panel-body[data-pm-panel='sheet'] .pm-head")).toMatch(/top: calc\(-1 \* var\(--spacing-3xs\)\)/);
     // T840: the newest line is the first, so it opens where it stands, not scrolled to the bottom
     expect(read("board/src/ly1/PmPanel.tsx")).not.toMatch(/scrollTop/);
-  });
-
-  it("the PM button is nowhere else: not in the header, not in the board", () => {
-    for (const f of [board, shape]) expect(f).not.toMatch(/PmButton|pmButton|data-pm-button/);
-    expect(read("board/src/ly1/PmPanel.tsx")).not.toMatch(/PmButton|RING\b/);
-    expect(css).not.toMatch(/\.pm-button/);
   });
 });

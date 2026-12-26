@@ -20,11 +20,6 @@ const desk = board.slice(board.indexOf(") : (\n          <header"), board.indexO
 const brand = (picker = "ringmaster") => renderToStaticMarkup(createElement(PhoneBrand, { picker: createElement("span", { "data-picker": "" }, picker) }));
 
 describe("the phone's header (T112, T149)", () => {
-  it("the … (More) and its popover are gone (T149: the drawer replaces them, D-T112stopgap)", () => {
-    expect(phone).not.toContain('aria-label="More"');
-    expect(phone).not.toContain("MoreHorizontal");
-    expect(phone).not.toMatch(/\{menu && \(/);
-  });
   it("it reads PhoneBrand (menu | picker), its icon opening the menu, then the ring and the bell, right; no PM icon (T139)", () => {
     expect(header).toMatch(/<PhoneBrand picker=\{picker\} menuOpen=\{menu\} onMenu=\{\(\) => setMenu\((\w) => !\1\)\} \/>[\s\S]*<Spot el=\{bellSpot\}/);
     expect(header).not.toContain("<PmIcon");
@@ -168,6 +163,8 @@ describe("the logo slides away for the menu icon (T112)", () => {
     expect(SLIDE).toEqual({ duration: duration.arrival / 1000, ease: ease.springOut });
     expect(motion(SLIDE, true)).toEqual(instant);
     expect(menuSrc).toContain("motionFor(SLIDE, reduce)");
+    // the menu icon's own turn, the panel's time or instant
+    expect(menuSrc).toContain("motionFor(open ? PANEL_IN : PANEL_OUT, reduce)");
     expect(menuSrc).toMatch(/exit=\{\{ x: '-120%'/);
   });
 });
@@ -251,9 +248,6 @@ describe("its motion (T240: it drops down, the X above it; T226: its rows cascad
     expect(menuMotion(false).panel).toEqual({});
     expect(menuSrc).toMatch(/className="fixed inset-0 z-40 overflow-hidden"/);
   });
-  it("its ground runs on above it, so the spring's overshoot never opens a gap at the screen's top", () => {
-    expect(menuSrc).toMatch(/data-menu-drop[\s\S]*?className="[^"]*before:absolute before:inset-x-0 before:bottom-full before:h-24 before:bg-\[var\(--rm-menu-bg\)\]/);
-  });
   it("its timing is still the pop-over's: recipe.morph on levain's spring (overshooting), full strength on contentOut", () => {
     expect(PANEL_IN).toBe(recipe.morph);
     expect(tr(m.drop.animate)).toEqual({ default: recipe.morph, opacity: recipe.contentOut });
@@ -321,9 +315,6 @@ describe("its motion (T240: it drops down, the X above it; T226: its rows cascad
     expect(menuSrc).toMatch(/<MenuRows \{\.\.\.rows\} variants=\{mo\.row\} /);
     const still = flat(MenuRows(props)).filter(e => e.props?.["data-menu-row"]);
     for (const e of still) { expect(typeof e.type).toBe("string"); expect(e.props.initial).toBeUndefined(); }
-  });
-  it("the menu icon turns in the panel's time: the morph opening, the collapse closing", () => {
-    expect(menuSrc).toMatch(/motionFor\(open \? PANEL_IN : PANEL_OUT, reduce\)/);
   });
 });
 

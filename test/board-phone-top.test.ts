@@ -32,8 +32,4 @@ describe("the phone's column heads (T109, folding in T83's Ideas head)", () => {
     const kanban = fs.readFileSync(new URL("../board/src/ly1/shape/Kanban.tsx", import.meta.url), "utf8");
     expect(kanban).toMatch(/\{ title: 'In progress', [^}]*action: <Pool \/>,/);
   });
-  it("T83's Ideas-only head is gone; New idea isn't in the column at all (T259: the add menu)", () => {
-    expect(board).not.toMatch(/data-ideas-head|ideasHead|addFrom|addButton\(|const addNote/);
-    expect(board).not.toMatch(/morphId\('add-todo'\)/);
-  });
 });

@@ -1,87 +1,126 @@
-// T909: an idea stays in Ideas while its Proceed is built, until Reviewed. Run from board/ on the PC (t909-pc.sh, which
-// builds the base's board and this one). `--before` (FIXTURE_DIST: the base's build) takes the before frames alone, over the
-// same two ideas as the base's server gives them: out of Ideas since the Proceed. <frame>-<width>-<mode>-{before,after}.png:
-//   list      Ideas: one idea building, one built and waiting for Reviewed (1440 and 402, light and dark)
-//   reviewed  the built one's chat once Reviewed is pressed; before, as its Proceed leaves it (1440 light, 402 dark)
-// `--shots list,reviewed-402`: only frames whose name starts with one. The presses on a real server are t909-live.mjs's.
+// T909, T1027: the Ideas list, where an idea stays Active until the designer's Done. Run from board/ on the PC (t909-pc.sh,
+// which builds the base's board and this one). The same made-up facts on both (t909-sample.mjs), each side's rows worked out by
+// its own core/board/ideas.mjs (T909_CORE: the base's). <frame>-<width>-<mode>-{before,after}.png at 1440 and 390, light and dark:
+//   list  an idea whose tasks have all landed, among the rest, a chat beside it at 1440      chat  that idea's chat, for its head
+//   menu  its row's "…" open      done  the Done group open      line  "Questions and old studies" open (all but the list: after alone)
+// and done-390.mp4: Done pressed on the shipped row, the line it leaves, and Show it.
+// `--before` takes the before frames alone (FIXTURE_DIST: the base's build). `--shots list,done-390`: only names starting so.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { sample } from './t909-sample.mjs';
 
 const out = process.env.HEAVY_OUT;
 if (!out) throw new Error('HEAVY_OUT: where the pictures go (ringmaster heavy --kind capture sets it)');
 const before = process.argv.includes('--before'), side = before ? 'before' : 'after';
-const at = process.argv.indexOf('--shots'), only = at < 0 ? null : process.argv[at + 1].split(',');
-const state = JSON.parse(fs.readFileSync('e2e/fixture/ideas-chat.json', 'utf8'));
+const arg = process.argv.indexOf('--shots'), only = arg < 0 ? null : process.argv[arg + 1].split(',');
+const { ideasOf } = await import(path.resolve(process.env.T909_CORE ?? '../core', 'board/ideas.mjs'));
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const SHIPPED = 'Q940', OPEN = 'Q955'; // the row pressed, and the chat open beside the list
+
+const state = JSON.parse(fs.readFileSync('e2e/fixture/ideas-chat.json', 'utf8')), now = state.recordedAt;
 // named as the fixture server serves it: a press goes to the project on screen by name (T908), or it comes back with the stock board
 state.project.name = state.projects[0].name = 'sample-app';
-const pause = ms => new Promise(r => setTimeout(r, ms));
-const proto = (study, title) => ({ study, title, url: `http://localhost:4790/${study}/`, verdict: { how: 'proceed', at: new Date(Date.parse(state.recordedAt) - 3 * 3600_000).toISOString(), locked: 'The PM has started: T931, T932 are on it' } });
-const set = (id, name, stand, study, title, build, badge, you) => {
-  const i = state.ideas.find(x => x.id === id);
-  Object.assign(i, { name, stand, prototype: proto(study, title) }, before ? { state: 'done', reason: 'in Build and Deploy' } : { build, badge, ...(you ? { you: true } : {}) });
-  if (before) delete i.badge;
-};
-set('Q930', 'Wires that hum', 'Three pitches, short wires high', 'hum', 'Hum: three pitches on one map', { landed: 2, total: 5, cards: ['T931', 'T932', 'T933', 'T934', 'T935'] }, 'Building · 2 of 5 landed');
-set('Q924', 'The mixer rule', 'Two lights meet and mix once', 'mixer', 'Mixer: two lights, one wire', { landed: 4, total: 4, cards: ['T941', 'T942', 'T943', 'T944'] }, 'Built: review it', true);
+const { doneFrom, questionsFrom, summaries, marks, ...facts } = sample(now);
+Object.assign(state, facts, { queue: { ...state.queue, ...facts.queue }, progress: { ...state.progress, ...facts.progress } });
+const made = ideasOf({ ...state, doneFrom, questionsFrom, summaries, marks }, Date.parse(now));
+Object.assign(state, { ideas: made.ideas, cardIdea: made.cardIdea, itemIdea: made.itemIdea, inReview: made.inReview });
+console.log(`${side} rows: ${made.ideas.map(i => `${i.id} ${i.aside ? 'line' : i.state}${i.badge ? ` (${i.badge})` : ''}`).join(', ')}`);
 
 const executablePath = [process.env.CHROMIUM, '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => p && fs.existsSync(p));
 const browser = await chromium.launch({ executablePath });
-const tmp = fs.mkdtempSync('/tmp/t909-'), file = `${tmp}/state.json`;
+const tmp = fs.mkdtempSync((process.env.TMPDIR ?? '/tmp') + '/t909-'), file = `${tmp}/state.json`;
 fs.writeFileSync(file, JSON.stringify(state));
-/** A server of its own for each picture: it keeps what is pressed, and Reviewed in one would take the idea out of the rest. */
-const serve = async () => {
-  const server = spawn(process.execPath, ['e2e/fixture-server.mjs'], { env: { ...process.env, FIXTURE_STATE: file, FIXTURE_NOW: state.recordedAt, FIXTURE_PULSE_MS: '0' }, stdio: ['ignore', 'pipe', 'inherit'] });
-  return { server, url: String((await once(server.stdout, 'data'))[0]).match(/http:\S+/)[0] };
-};
 
-/** On a phone the list is the strip's first page. */
-const toList = async s => { if (s.phone) await s.press(s.p.locator('[data-pills] button').first()); };
-const FRAMES = {
-  list: ['Q925', async s => {
-    await toList(s);
-    const rows = s.p.locator('[data-ideas=active] [data-id="Q924"], [data-ideas=active] [data-id="Q930"]');
-    assert.equal(await rows.count(), before ? 0 : 2);
-    if (before) return;
-    assert.deepEqual(await rows.locator('[data-badge]').allInnerTexts(), ['Built: review it', 'Building · 2 of 5 landed']);
-    const b = await s.p.locator('[data-idea-reviewed]').boundingBox(), clip = await rows.locator('[data-badge] span:last-child').evaluateAll(els => els.map(e => e.scrollWidth - e.clientWidth));
-    console.log(s.name, 'Reviewed is', Math.round(b.width), 'by', Math.round(b.height), '; the badges are cut by', clip.join(', '), 'px');
-    assert.ok(clip.every(c => c <= 0), 'the counts are whole');
-  }],
-  reviewed: ['Q924', async s => {
-    if (!before) { await toList(s); await s.press(s.p.locator('[data-idea-reviewed]')); await s.p.locator('[data-ideas=active] [data-id="Q924"]').waitFor({ state: 'detached' });
-      if (s.phone) await s.press(s.p.locator('[data-pills] button').nth(1)); }
-    const card = s.p.locator('[data-prototype-card]');
-    if (!before) { await card.locator('[data-verdict-reviewed]').waitFor(); assert.equal(await card.locator('[data-verdict-change]').count(), 1); }
-    await card.scrollIntoViewIfNeeded();
-  }],
+/** The board at `width`, over a server of its own: a press in one picture would show in the rest. */
+async function open(width, mode, id, still = true) {
+  const server = spawn(process.execPath, ['e2e/fixture-server.mjs'], { env: { ...process.env, FIXTURE_STATE: file, FIXTURE_NOW: now, FIXTURE_PULSE_MS: '0' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const url = String((await once(server.stdout, 'data'))[0]).match(/http:\S+/)[0], phone = width < 500;
+  const ctx = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, deviceScaleFactor: 2, colorScheme: mode, reducedMotion: still ? 'reduce' : 'no-preference', isMobile: phone, hasTouch: phone });
+  const p = await ctx.newPage(), press = async l => { await (phone ? l.tap() : l.click()); await pause(600); };
+  p.setDefaultTimeout(8000);
+  p.on('pageerror', e => { console.error('page error', width, mode, e.message); process.exitCode = 1; });
+  await p.clock.setFixedTime(new Date(now));
+  await p.goto(`${url}/?mode=${mode}&tab=idea&idea=${id}`, { waitUntil: 'networkidle' });
+  await p.evaluate(() => document.fonts.ready);
+  await p.waitForSelector('#rm-startup', { state: 'detached' });
+  await p.locator(`[data-pane="chat"][data-idea="${id}"]`).waitFor(); await pause(800);
+  return { p, phone, press, row: p.locator(`[data-ideas=active] [data-id="${SHIPPED}"]`),
+    // on a phone the list is the strip's first page
+    toList: async () => { if (phone) await press(p.locator('[data-pills] button').first()); }, close: async () => { await ctx.close(); server.kill(); } };
+}
+const ids = l => l.evaluateAll(els => els.map(e => e.getAttribute('data-id')));
+const fold = (name, want) => async s => {
+  await s.toList(); await s.press(s.p.locator(`[data-fold=${name}]`));
+  assert.deepEqual((await ids(s.p.locator(`[data-ideas=${name}] [data-id]`))).sort(), want);
+  // Done open shows the closed line too, still closed under it. On a phone the page's end, where its arrow is clear of the "+"
+  if (s.phone) {
+    await s.p.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await pause(500);
+    const [add, line] = await s.p.evaluate(() => ['[data-fab-menu]', '[data-fold=line]'].map(x => { const r = document.querySelector(x).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; }));
+    console.log(name, 'the + [top, bottom]:', add, 'the closed line:', line);
+    assert.ok(line[1] <= add[0], 'the closed line is clear of the +');
+    return;
+  }
+  await s.p.locator(name === 'done' ? '[data-fold=line]' : `[data-ideas=${name}]`).evaluate(e => e.scrollIntoView({ block: 'end' })); await pause(300);
 };
-const SHOTS = [...[1440, 402].flatMap(w => ['light', 'dark'].map(m => ['list', w, m])), ['reviewed', 1440, 'light'], ['reviewed', 402, 'dark']];
+const FRAMES = {
+  list: [OPEN, async s => { await s.toList(); assert.equal(await s.row.locator('[data-badge]').innerText(), before ? 'Built: review it' : 'Shipped, 2 tasks'); }],
+  chat: [SHIPPED, async s => {
+    if (s.phone) { for (let still = 0; still < 5;) { still = await s.p.evaluate(() => { const at = scrollY; scrollTo(0, 0); return at === 0; }) ? still + 1 : 0; await pause(200); } } // (the chat goes on to its newest by itself as it opens)
+    const l = await s.p.locator('[data-chat-head] button').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return [e.getAttribute('aria-label') ?? e.textContent, Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.height)]; }));
+    console.log(s.p.viewportSize().width, 'the head [button, left, top, right, tall]:', JSON.stringify(l));
+    assert.equal(await s.p.locator('[data-chat-done]').count(), 1);
+    if (s.phone) assert.ok(l.every(x => x[2] > 180 && x[3] <= 390), 'the head is in sight');
+  }],
+  menu: [OPEN, async s => { await s.toList(); await s.press(s.row.locator('[data-row-more]')); assert.deepEqual(await s.p.locator('[data-move]').allInnerTexts(), ['Done', 'Park', 'Drop']); }],
+  done: [OPEN, fold('done', ['Q970', 'Q972', 'Q974'])],
+  line: [OPEN, fold('line', ['Q980', 'Q981', 'Q982', 'study:t985-tile-colours', 'study:t987-level-map'])],
+};
+const wanted = name => !only || only.some(o => name.startsWith(o));
 
 async function shot([frame, width, mode]) {
-  const name = `${frame}-${width}-${mode}`, [id, then] = FRAMES[frame], phone = width < 500;
-  if (only && !only.some(o => name.startsWith(o))) return;
-  const { server, url } = await serve(), ctx = await browser.newContext({ viewport: { width, height: phone ? 874 : 900 }, deviceScaleFactor: 2, colorScheme: mode, reducedMotion: 'reduce', isMobile: phone, hasTouch: phone });
+  const name = `${frame}-${width}-${mode}`, [id, then] = FRAMES[frame];
+  if (!wanted(name)) return;
+  const s = await open(width, mode, id), { p } = s;
   try {
-    const p = await ctx.newPage();
-    p.setDefaultTimeout(8000);
-    p.on('pageerror', e => { console.error('page error', name, e.message); process.exitCode = 1; });
-    await p.clock.setFixedTime(new Date(state.recordedAt));
-    await p.goto(`${url}/?mode=${mode}&tab=idea&idea=${id}`, { waitUntil: 'networkidle' });
-    await p.evaluate(() => document.fonts.ready);
-    await p.waitForSelector('#rm-startup', { state: 'detached' });
-    await p.locator(`[data-pane="chat"][data-idea="${id}"]`).waitFor(); await pause(900);
-    await then({ p, name, phone, press: async l => { await (phone ? l.tap() : l.click()); await pause(700); } });
-    if (!phone) await p.mouse.move(2, 2);
-    await pause(400);
+    await then(s);
+    if (!s.phone) await p.mouse.move(2, 2);
+    await pause(300);
     const [wide, view] = await p.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
     if (!before) assert.ok(wide <= view, `${name}: nothing runs off the side (${wide} of ${view})`);
     await p.screenshot({ path: `${out}/${name}-${side}.png`, animations: 'disabled', caret: 'hide' });
-  } finally { await ctx.close(); server.kill(); }
+  } catch (e) { await p.screenshot({ path: `${out}/failed-${name}-${side}.png` }).catch(() => {}); throw e; } finally { await s.close(); }
+}
+/** The clip, from the frames the browser paints, each held until the next. */
+async function clip() {
+  if (before || !wanted('done-390.mp4')) return;
+  const s = await open(390, 'light', OPEN, false), { p } = s, dir = `${tmp}/clip`, frames = [];
+  fs.mkdirSync(dir);
+  try {
+    await s.toList();
+    const cdp = await p.context().newCDPSession(p);
+    cdp.on('Page.screencastFrame', f => { const png = `${dir}/${String(frames.length).padStart(4, '0')}.png`; fs.writeFileSync(png, Buffer.from(f.data, 'base64')); frames.push([png, f.metadata.timestamp]); void cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }); });
+    await cdp.send('Page.startScreencast', { format: 'png' });
+    await pause(1500);
+    await s.press(s.row.locator('[data-idea-done]'));
+    await p.locator(`[data-ideas=active] [data-moved="${SHIPPED}"]`).waitFor();
+    console.log('the line left:', (await p.locator(`[data-moved="${SHIPPED}"] p`).innerText()));
+    await pause(2500);
+    await s.press(p.locator('[data-moved-show]'));
+    await pause(1500); await s.toList(); await p.locator(`[data-ideas=done] [data-id="${SHIPPED}"]`).waitFor(); await pause(2000);
+    await cdp.send('Page.stopScreencast');
+    const end = Date.now() / 1000;
+    fs.writeFileSync(`${dir}/list`, frames.map(([f, t], n) => `file '${f}'\nduration ${Math.max(0.02, (frames[n + 1]?.[1] ?? end) - t).toFixed(3)}`).join('\n') + `\nfile '${frames.at(-1)[0]}'\n`);
+    const r = spawnSync('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', `${dir}/list`, '-vf', 'fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', `${out}/done-390.mp4`], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr ?? String(r.error));
+    console.log('clip:', frames.length, 'frames');
+  } catch (e) { await p.screenshot({ path: `${out}/failed-clip.png` }).catch(() => {}); throw e; } finally { await s.close(); }
 }
 try {
-  const left = [...SHOTS];
+  const left = (before ? ['list'] : Object.keys(FRAMES)).flatMap(f => [1440, 390].flatMap(w => ['light', 'dark'].map(m => [f, w, m])));
   await Promise.all(Array.from({ length: 3 }, async () => { for (let x; (x = left.shift());) try { await shot(x); } catch (e) { process.exitCode = 1; console.error('FAILED', side, x, e.message.split('\n').slice(0, 6).join(' | ')); } }));
+  try { await clip(); } catch (e) { process.exitCode = 1; console.error('FAILED clip', e.message.split('\n').slice(0, 6).join(' | ')); }
 } finally { await browser.close(); fs.rmSync(tmp, { recursive: true, force: true }); }

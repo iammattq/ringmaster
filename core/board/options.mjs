@@ -82,8 +82,8 @@ export function pickedIn(options, text) {
 }
 
 /** What an option does when picked (T646): its prefix, "Task:", "Study:" or "Idea:" (any case, bold or not), names the
- *  card the board makes from its words in one press; "Park:", "Drop:" or "Decided:" (T858) settles the idea the chat is
- *  about, its words the reason or the conclusion; an option with none is a reply. */
+ *  card the board makes from its words in one press; "Park:" or "Drop:" (T858) settles the idea the chat is about, its
+ *  words the reason; "Decided:", on an answer from before T1027, does what Done does, its words the conclusion; an option with none is a reply. */
 const ACTION = /^\s*(?:\*\*|__)?(task|study|idea|park|drop|decided)(?:\*\*|__)?\s*:(?:\*\*|__)?\s*(\S[\s\S]*?)\s*$/i;
 
 /**
@@ -122,3 +122,21 @@ export function workerOf(option) {
   if (!agent || more.length) return { words: s.trim(), error: `The option's worker tag "${m[0].trim()}" names no worker: write [worker: claude|codex|gemini] or [worker: codex <model>]` };
   return { agent, ...(model ? { model: model.toLowerCase() } : {}), words: s.slice(0, m.index).trim() };
 }
+
+/** The option an answer is: its text is one of `options`, whole or with notes after a ": " (how the board sends a press);
+ *  undefined when it is the designer's own words.
+ * @param {unknown} options
+ * @param {unknown} text
+ * @returns {string | undefined} */
+export function pressedOption(options, text) {
+  const t = String(text ?? "").trim();
+  return (Array.isArray(options) ? options : []).filter(x => typeof x === "string" && x.trim()).map(x => x.trim())
+    .filter(x => t === x || t.startsWith(x + ": ")).sort((a, b) => b.length - a.length)[0];
+}
+
+/** A card made from a rule (T873) is held with this while it is sorted. */
+export const SORTING = "Being sorted: does it change the rule, or only its words?";
+/** A card's text for the PM, with what is known of it: its label, and its hold. */
+export const sortedText = (item, why = "") => (item.passage ? `${item.text}\n\n${[
+  item.sort && item.sort !== "sorting" ? `Sorted: ${item.sort}.${why ? ` ${why}` : ""}` : item.hold ? "" : "Not sorted: say whether it changes the rule or only its words, and ask before the rule's words change.",
+  item.hold ? `Held, don't start it: ${item.hold.reason}` : ""].filter(Boolean).join(" ")}` : item.text);

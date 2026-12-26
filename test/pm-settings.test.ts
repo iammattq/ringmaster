@@ -47,8 +47,10 @@ describe("core/settings/pm-settings.json", () => {
     expect(Object.keys(s.hooks).sort()).toEqual(["PermissionRequest", "PreCompact", "PreToolUse", "SessionStart", "Stop", "SubagentStop"]);
   });
   it("leaves the browser alone: nothing in it turns Chrome or the built-in skills off", () => {
-    const text = JSON.stringify(s);
-    expect(text).not.toMatch(/chrome/i);
+    // only the tool guard's own matcher may name Chrome's tools (T1011): it reads their calls, and turns nothing off
+    const rest = structuredClone(s);
+    for (const h of rest.hooks.PreToolUse) if (h.hooks.length && h.hooks.every((x: any) => /\/core\/tool-guard\.mjs"$/.test(x.command))) delete h.matcher;
+    expect(JSON.stringify(rest)).not.toMatch(/chrome/i);
     expect(s.disableBundledSkills).toBeUndefined();
     expect(s.disableAllHooks).toBeUndefined();
   });

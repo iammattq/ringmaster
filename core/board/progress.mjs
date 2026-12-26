@@ -153,7 +153,8 @@ export function handoffs(lines, bundle = []) {
   const cards = new Map(), branches = new Map();
   let latest, slot;
   lines.forEach((l, i) => {
-    if (!l || (l.kind === "answer" && !l.back) || (l.kind === "progress" && /^harness: /.test(l.text ?? ""))) return;
+    // a voided line never reached its member (notices.mjs voidLine): it changes nothing (T1037)
+    if (!l || l.kind === "voided" || (l.kind === "answer" && !l.back) || (l.kind === "progress" && /^harness: /.test(l.text ?? ""))) return;
     const lead = leadingCodes(l.text);
     if (l.kind === "done") {
       const codes = lead.length ? lead : branchCodes(l.branch);

@@ -2,7 +2,6 @@
 // uncommitted files and the newest edit) and their session's context size and last move, from its Claude transcript,
 // and what its Claude is doing (T348: Claude Code's own status, "busy" mid-turn, "shell" while a Bash call runs, "idle");
 // and the PM's vitals for the header (T31).
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,19 +9,18 @@ import { stateFor, treeAt } from "../paths.mjs";
 import { readJson } from "../queue-lib.mjs";
 import { liveSessions } from "../sessions.mjs";
 import { lastContext } from "../transcript.mjs";
+import { treesLater } from "../tree-git.mjs";
 import { codexSlot } from "../card-note.mjs";
 import { pmVitals } from "./pm.mjs";
-
-/** Git without stopping the board (T880): run in turn on the server's one thread, a pool's worktrees held it for most of a
- *  second every three. null when it fails or takes over 10 s. */
-const git = (tree, ...a) => new Promise(done => execFile("git", ["-C", tree, ...a], { encoding: "utf8", timeout: 10_000, maxBuffer: 1 << 26 }, (e, out) => done(e ? null : out)));
 
 /** Each worktree's last commit as last read: { oid, ct, subject }. Asked again only when its head moves. */
 const heads = new Map();
 /** The path a `status --porcelain=v2` line names. */
 const pathOf = (l) => (l[0] === "?" ? l.slice(2) : l.split(" ").slice(l[0] === "1" ? 8 : l[0] === "2" ? 9 : 10).join(" ").split("\t")[0]).replace(/^"|"$/g, "");
 
-async function tree(dir) {
+/** A worktree as git has it now, or null. `git` runs it without stopping the board (T880) and with none of the repo's own
+ *  commands (core/tree-git.mjs, T973). */
+async function tree(dir, git) {
   const out = await git(dir, "status", "--porcelain=v2", "--branch", "--no-ahead-behind");
   if (out === null) return null;
   const lines = out.split("\n").filter(Boolean), said = (k) => lines.find(l => l.startsWith(`# branch.${k} `))?.slice(k.length + 10) ?? "";
@@ -80,11 +78,14 @@ export async function pulse(p) {
   const live = { trees: {}, sessions: {} };
   let claudes = [];
   try { claudes = liveSessions(); } catch {}
-  for (const x of work.people ?? []) {
-    if (!x.tree) continue;
+  const rows = (work.people ?? []).filter(x => x.tree);
+  const trees = rows.length ? await treesLater(p.project) : null;
+  for (const x of rows) {
     // keyed by the row's own `tree` (the page looks it up by that), read at its full path (T311: rows are relative)
     const dir = treeAt(x.tree, p.project);
-    const t = await tree(dir);
+    // a folder that isn't this project's worktree shows nothing here, its session included (T973)
+    if (trees && !trees.has(dir) && fs.existsSync(dir)) continue;
+    const t = trees && await tree(dir, trees.git);
     if (t) live.trees[x.tree] = t;
     const who = x.who.split(" ")[0], rec = last[who];
     const agy = agySession(rec, stateFor(p.name), who);

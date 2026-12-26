@@ -90,6 +90,14 @@ describe('the mailbox', () => {
     expect(w.out.prompts).toEqual(["From the PM (ringmaster reply), new in your inbox (.ringmaster/inbox/eng3.jsonl):\n- Void, superseded by the designer's stop: Don't republish\n- The designer stops you (their words, relayed unchanged): stop now\n\nCommit and stop; do nothing else.\nAct on it."])
   })
 
+  test('a line about the branch a card is built on reads as the harness\'s, as main\'s conflict notice does (T1037)', async ($, on) => {
+    const w = world(on)
+    await start($)
+    for (const notice of ['rebase', 'base']) w.files[INBOX] += JSON.stringify({ at: notice, kind: 'answer', notice, text: `about ${notice}` }) + '\n'
+    await w.tick()
+    expect(w.out.prompts[0]).toContain('- From the harness: about rebase\n- From the harness: about base\n')
+  })
+
   test('a stop for another card waits for that card (T433): the branch from the worktree\'s HEAD, else the registry', async ($, on) => {
     const w = world(on)
     w.files[WT + '/.git'] = 'gitdir: /p/proj/.git/worktrees/eng3\n'

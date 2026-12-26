@@ -59,12 +59,19 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: node core/release-scan.mjs "$BASE" "$HEAD"
 
-  suite:
-    name: Test suite
+  # The suite in parts, side by side (T1012): in one job it took 22 minutes of its 30, and three releases were cut off.
+  # vitest deals the files out by a hash of their paths, so every file is in exactly one part. A part that fails doesn't
+  # stop the others, and "Re-run failed jobs" runs it alone. To change how many, change the list: the count follows it.
+  suite-part:
+    name: Suite part ${{ matrix.part }} of ${{ strategy.job-total }}
     # the public repository only: the private dev repo's "Test suite" is the PC's run, posted as a status (T321)
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       # the whole history (T327): the PC tests clone this repo and push from the clone to a stand-in PC, and a push
       # from a shallow clone (checkout's default depth of 1) is refused, so every page built "on the PC" failed
@@ -105,5 +112,21 @@ jobs:
           git config --global user.email "release-check@example.com"
           git config --global init.defaultBranch main
 
-      - name: The suite
-        run: pnpm test
+      - name: This part of the suite
+        run: pnpm test --shard=${{ matrix.part }}/${{ strategy.job-total }}
+
+  # The required check: every part passed. It runs whatever became of them (always): skipped, GitHub would count the
+  # check as passed.
+  suite:
+    name: Test suite
+    needs: suite-part
+    if: ${{ always() && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          PARTS: ${{ needs.suite-part.result }}
+        run: |
+          echo "the suite's parts: $PARTS"
+          [ "$PARTS" = success ]

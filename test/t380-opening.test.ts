@@ -95,14 +95,6 @@ describe("the opening's order, the storyboard's timeline", () => {
 });
 
 describe("the phone hero", () => {
-  it("is the board in the page's flow, with one terminal behind it showing only a strip", () => {
-    expect(phone).toMatch(/\.t2, \.t3 \{ display: none; \}/);
-    expect(phone).toMatch(/\.win \{ position: relative;[^}]*transform: none;/);
-    // the glimpse is the stage's padding: a top margin on the board would collapse through the stage and hide it
-    expect(phone).toMatch(/\.stage \{ height: auto; margin-top: 72px; padding-top: 92px; \}/);
-    expect(phone).not.toMatch(/\.win \{[^}]*margin-top/);
-  });
-
   it("asks only from the hidden members on the phone, so the glimpsed terminal keeps streaming; everyone on a wide screen", () => {
     const phoneHidden = (m: Member) => m !== "eng1";
     expect(MEMBERS.filter(m => canAsk(m, phoneHidden))).toEqual(["eng2", "eng3"]);

@@ -4,7 +4,7 @@
 //   card    a study's chat: its bar of buttons before, the prototype's card with its four verdicts after
 //   side    a side thread open on a line of the chat (before: the chat alone)
 //   look    a prototype's look pressed in For you: its dialog before, the idea at the card after
-//   nolook  an open study with no look up: its card, with Drop alone (after, light only); nolook-why: Drop's reason box open (1440)
+//   nolook  an open study with no look up: its card, with Drop alone (after, light only)
 // `--shots card,look-402`: only frames whose name starts with one. What needs a hand or a server is t872-live.mjs's.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -47,7 +47,6 @@ const [url, bare] = await Promise.all([serve('state', state), serve('nolook', { 
 const oneRow = async p => { const ys = await p.locator('[data-verdict]').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().top))); assert.equal(ys.length, 4, 'four verdicts'); assert.equal(new Set(ys).size, 1, `in one row (${ys})`); };
 const FRAMES = {
   nolook: [STUDY, 'idea', async s => { assert.deepEqual(await s.p.locator('[data-prototype-card] button').allInnerTexts(), ['Drop']); }],
-  'nolook-why': [STUDY, 'idea', async s => { await s.press(s.p.locator('[data-study-drop]')); await s.p.locator('[data-study-drop-why]').waitFor(); }],
   card: [STUDY, 'idea', async s => { if (!before) await oneRow(s.p); }],
   side: ['Q925', 'idea', async s => { if (before) return;
     await s.press(s.p.locator('[data-side-open="Q1301"]')); await s.p.locator('[data-side-thread="Q1301"]').waitFor(); }],
@@ -57,7 +56,7 @@ const FRAMES = {
     await s.p.locator('[data-pane="chat"][data-idea="Q930"] [data-prototype-card]').waitFor(); await pause(600); await oneRow(s.p);
     const box = await s.p.locator('[data-prototype-card]').boundingBox(); assert.ok(box.y >= 0 && box.y + box.height <= (s.phone ? 874 : 900), `the card is in sight (${Math.round(box.y)}, ${Math.round(box.height)} tall)`); }],
 };
-const SHOTS = Object.keys(FRAMES).flatMap(f => [1440, 402].flatMap(w => ['light', 'dark'].map(m => [f, w, m]))).filter(([f, w, m]) => !f.startsWith('nolook') || (!before && m === 'light' && (f === 'nolook' || w === 1440)));
+const SHOTS = Object.keys(FRAMES).flatMap(f => [1440, 402].flatMap(w => ['light', 'dark'].map(m => [f, w, m]))).filter(([f, w, m]) => !f.startsWith('nolook') || (!before && m === 'light'));
 
 async function shot([frame, width, mode]) {
   const name = `${frame}-${width}-${mode}`, [id, tab, then] = FRAMES[frame], phone = width < 500;

@@ -27,6 +27,8 @@ const shown = (id = "Q1") => qmod.questionsFor(paths()).find(q => q.id === id) a
 const bells = () => { const f = path.join(dir, "states/proj/bell.jsonl"); return fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().split("\n").map(l => JSON.parse(l)) : []; };
 
 const CONCEPT = "---\ntype: mechanic\n---\n\n# The lantern\n\n## What it is\n\nA light you carry.\n\n## Why\n\nThe dark.\n\n## Still open\n\n- Its range\n\n## Changes\n\n- 2026-12-06 · Q1 · created from the Brainstorm\n";
+/** The concept as a save writes it: the header takes the title (T939). */
+const SAVED = CONCEPT.replace("type: mechanic\n", "type: mechanic\ntitle: \"The lantern\"\n");
 
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "t508-"));
@@ -61,10 +63,12 @@ describe("the draft's shape (core/knowledge.mjs)", () => {
     expect(draftOf("```markdown\n" + CONCEPT.replace("type: mechanic", "type: idea") + "```")).toBe(CONCEPT);
     expect(draftOf(CONCEPT.replace(/^---[\s\S]*?---\n\n/, ""))).toBe(CONCEPT);
   });
-  it("conceptProblems names a missing type, an extra field, the title and each missing section", () => {
+  it("conceptProblems names a missing type, a header it can't read, the title and each missing section", () => {
     expect(conceptProblems(CONCEPT)).toEqual([]);
     expect(conceptProblems(CONCEPT.replace("type: mechanic", "type: idea"))).toEqual(["type idea isn't one of mechanic, study, tool"]);
-    expect(conceptProblems(CONCEPT.replace("type: mechanic", "type: study\nstatus: draft"))).toEqual(["its frontmatter has only type for now (not status)"]);
+    // any other key is fine (OKF, T939); a line that can't be read isn't
+    expect(conceptProblems(CONCEPT.replace("type: mechanic", "type: study\nstatus: draft"))).toEqual([]);
+    expect(conceptProblems(CONCEPT.replace("type: mechanic", "type: study\ntitle: Light: a study"))).toEqual(["its frontmatter can't be read: line 3 (title) has a colon in it, so it needs quotes"]);
     expect(conceptProblems(CONCEPT.replace("# The lantern\n", "").replace("## Why\n", "## Reasons\n"))).toEqual(["it needs a # Title", "it needs the section ## Why"]);
     expect(conceptProblems("# T\n")).toEqual(["its frontmatter needs a type (mechanic, study, tool)", "it needs the sections ## What it is, ## Why, ## Still open, ## Changes"]);
   });
@@ -174,7 +178,7 @@ describe("concept save, private", () => {
     const r = saveConcept(p, "the-lantern");
     const file = path.join(data, "knowledge/the-lantern.md");
     expect(r.line).toMatch(new RegExp(`^saved: ${file}, commit [0-9a-f]+$`));
-    expect(fs.readFileSync(file, "utf8")).toBe(CONCEPT);
+    expect(fs.readFileSync(file, "utf8")).toBe(SAVED);
     expect(git(data, "log", "-1", "--format=%s", "--", "knowledge/the-lantern.md")).toBe("Concept the-lantern: saved from Q1");
     expect(read(path.join(data, "concepts.json")).Q2.saved).toMatchObject({ rel: "knowledge/the-lantern.md", file });
     // saved already: said, nothing written again (r1)
@@ -186,7 +190,7 @@ describe("concept save, private", () => {
     const text = fs.readFileSync(file, "utf8");
     expect(text).toContain("The dark, and the cold.");
     expect(text).toContain("- 2026-12-06 · Q1 · created from the Brainstorm\n- 2026-12-07 · Q5 · updated from the Brainstorm\n");
-    expect(fs.readdirSync(path.join(data, "knowledge"))).toEqual(["the-lantern.md"]);
+    expect(fs.readdirSync(path.join(data, "knowledge")).sort()).toEqual(["index.md", "the-lantern.md"]);
   });
   it("commits through ringmaster commit when the data folder is in the project's repo", () => {
     put(path.join(data, "config.json"), { name: "proj", knowledge: "private" });
@@ -194,7 +198,7 @@ describe("concept save, private", () => {
     put(path.join(data, "concepts.json"), { Q2: { slug: "lamp", text: CONCEPT, question: "Q1", at: "2026-12-06T10:00:00Z" } });
     const calls: string[][] = [];
     const r = saveConcept(paths(), "lamp", { spawn: (_bin: string, args: string[]) => { calls.push(args); return { status: 0, stdout: "abc1234 Concept lamp\n", stderr: "" }; } });
-    expect(calls).toEqual([["Concept lamp: saved from Q1", ".ringmaster/knowledge/lamp.md"]]);
+    expect(calls).toEqual([["Concept lamp: saved from Q1", ".ringmaster/knowledge/lamp.md", ".ringmaster/knowledge/index.md"]]);
     expect(r.line).toContain("commit abc1234");
   });
   it("never commits a concept the project's repo ignores: written, not committed, pushed or released (PR #141)", () => {
@@ -206,7 +210,7 @@ describe("concept save, private", () => {
     const r = saveConcept(paths(), "lamp", { spawn: (_bin: string, args: string[]) => { calls.push(args); return { status: 0, stdout: "abc1234 x\n", stderr: "" }; } });
     expect(calls).toEqual([]);
     expect(r.line).toBe(`saved: ${path.join(data, "knowledge/lamp.md")}`);
-    expect(fs.readFileSync(path.join(data, "knowledge/lamp.md"), "utf8")).toBe(CONCEPT);
+    expect(fs.readFileSync(path.join(data, "knowledge/lamp.md"), "utf8")).toBe(SAVED);
     expect(read(path.join(data, "concepts.json")).Q2.saved.commit).toBeUndefined();
   });
   it("a commit that fails (an offline push) leaves the entry with its error and unsaved, so Save is offered again (PR #141)", () => {

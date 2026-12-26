@@ -26,6 +26,7 @@ import { CLAUDE_PROJECTS, stateFor } from "./paths.mjs";
 import { readJson } from "./queue-lib.mjs";
 import { supersededAts } from "./stop-relay.mjs";
 import { inTree, liveSessions } from "./sessions.mjs";
+import { droppedAs } from "./previews.mjs";
 import { proc } from "./proc.mjs";
 import { PRICES } from "./stats.mjs";
 import { lastContext, tail } from "./transcript.mjs";
@@ -357,6 +358,7 @@ export const bellLine = (id, member, text, scope, delivered) => ({ kind: "card-n
  */
 export function sendNote(p, id, text, { scope: given, ring = () => {}, reply = (args) => runReply(p, args), state, now = new Date().toISOString() } = {}) {
   if (!CARD_ID.test(id) || !onBoard(p, id)) return `${id || "That"} isn't a card on the board`;
+  if (droppedAs(p.data, id)) return `${id} was dropped, so it takes no notes`;
   state ??= memberState(p, id);
   const words = String(text ?? "").trim();
   if (!words) return "an empty note";

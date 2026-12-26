@@ -109,16 +109,19 @@ import { entries as registry, flagShells, inTree, lastAll, liveSessions, longShe
 import { running } from "./tool-guard.mjs";
 import { PM_LAPSED, asks, callText, cut, pendingCall, pendingUse, pruneDead } from "./permission.mjs";
 import { watchMain } from "./notices.mjs";
+import { watchBases } from "./stack.mjs";
+import { bell } from "./board/actions.mjs";
 import { briefCodes, leadingCodes } from "./board/progress.mjs";
 import { parkGone, parkedSilence } from "./status.mjs";
 import { healFile, healItem, healPlan, pmRings, queueIds, readHeal, unrungAnswers, unrungItem } from "./doorbell-check.mjs";
 import { augmentedPath } from "./pm-config.mjs";
-import { forceStopped, healStarted, pmFile, pmProcess, readRestart } from "./pm-restart.mjs";
+import { forceStopped, healStarted, pmFile, pmProcess, readRestart, startWindow, windowRecord } from "./pm-restart.mjs";
 import { backTimes, commitTime, pmIdleItem, readPrs, sentBackBranches, stuckPrItems } from "./pr.mjs";
 import { alarmEnds, alarmType, append, boardHandovers, incident, readEvents, watchIncidents } from "./metrics-events.mjs";
 import { laptopLoad, pinnedItem, topProcs, twoInARow } from "./load.mjs";
 import { DATA } from "./paths.mjs";
 import { tail } from "./transcript.mjs";
+import { treeGit } from "./tree-git.mjs";
 import { summary as codexSummary } from "./codex.mjs";
 import { agyOf, allowanceWords } from "./agy-member.mjs";
 import { codexOf, allowanceWords as codexWords } from "./codex-member.mjs";
@@ -180,7 +183,7 @@ const memberOf = (tree) => {
 // that has merged into main is stopped, freeing its slot, and logged (T121, heavy.mjs freeMerged); --dry only names it
 const allJobs = SEES ? jobs() : [];
 const freed = freeMerged(allJobs, PROJECT, { dry: process.argv.includes("--dry"), memberOf });
-for (const j of freed) console.error(`watchdog: ${process.argv.includes("--dry") ? "would free" : "freed"} the ${j.machine === "pc" ? "PC" : "laptop"} slot of ${j.label} (pid ${j.pid}): ${j.branch} has merged into main`);
+for (const j of freed) console.error(`watchdog: ${process.argv.includes("--dry") ? "would free" : "freed"} the ${j.machine === "pc" ? "PC" : j.on ?? "laptop"} slot of ${j.label} (pid ${j.pid}): ${j.branch} has merged into main`);
 const heavyJobs = allJobs.filter(j => !freed.includes(j));
 /** A person's oldest heavy job (started in its worktree or below it), with its minutes in its current state and its
  *  words for the card, or null. */
@@ -189,14 +192,14 @@ function jobOf(tree) {
   // a later bench (T516) is no one's wait: its member has moved on
   const j = heavyJobs.filter(x => { if (x.later) return false; const r = real(x.tree); return r === t || r.startsWith(t + "/"); }).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))[0];
   if (!j) return null;
-  const where = j.machine === "pc" ? "the PC" : "the laptop";
+  const where = j.machine === "pc" ? "the PC" : j.on ?? "the laptop"; // `on`: the name of a computer that was added (T988)
   // a job whose link to the PC dropped (T284), or stopped at its limit (T360): its card says so, and it no longer covers silence
   if (endedCard(j)) return { ...j, mins: Math.max(0, Math.round((now - Date.parse(j.since)) / 60000)), words: j[j.state] || (j.state === "lost" ? "lost the PC" : "stopped at its limit") };
   // on the PC (T329): "working on the PC" or (the designer's words) "waiting for PC", and what the board's box needs for its line (its kind, label, start, and its
-  // estimate or its place in the PC's line); on the laptop (the PC down), the words as before
+  // estimate or its place in the PC's line), the same for a computer that was added; on the laptop (the PC down), the words as before
   const words = j.machine === "pc" ? (j.state === "running" ? "working on the PC" : "waiting for PC")
     : j.state === "running" ? `${j.kind === "suite" ? "tests" : j.kind || "job"} running on ${where}` : `waiting for ${where}`;
-  const pcJob = j.machine !== "pc" ? null : { kind: j.kind ?? null, label: j.label, state: j.state, since: j.since, ...(j.state === "running" ? { est: estimateSecs(runsSoFar(), j) } : { place: placeOf(j.pid) }) };
+  const pcJob = j.machine !== "pc" && !j.on ? null : { kind: j.kind ?? null, label: j.label, state: j.state, since: j.since, ...(j.state === "running" ? { est: estimateSecs(runsSoFar(), j) } : j.on ? {} : { place: placeOf(j.pid) }) };
   return { ...j, mins: Math.max(0, Math.round((now - Date.parse(j.since)) / 60000)), words, pcJob };
 }
 // heavy's record of past runs, read once a tick and only when a job runs on the PC
@@ -291,8 +294,8 @@ function transcriptAt(tree) {
 /** Last commit time (ms), branch, and newest uncommitted file's mtime (ms) in a worktree. */
 function gitAt(tree) {
   try {
-    const [ct, branch] = execFileSync("git", ["-C", tree, "log", "-1", "--format=%ct%x09%D"], { encoding: "utf8" }).trim().split("\t");
-    const dirty = execFileSync("git", ["-C", tree, "status", "--porcelain"], { encoding: "utf8" }).split("\n").filter(Boolean).slice(0, 40);
+    const [ct, branch] = treeGit(tree, ["log", "-1", "--format=%ct%x09%D"]).trim().split("\t");
+    const dirty = treeGit(tree, ["status", "--porcelain"]).split("\n").filter(Boolean).slice(0, 40);
     let edited = 0;
     for (const l of dirty) { try { edited = Math.max(edited, fs.statSync(`${tree}/${l.slice(3).replace(/^"|"$/g, "")}`).mtimeMs); } catch {} }
     return { commit: Number(ct) * 1000, edited, branch: (branch ?? "").replace(/^HEAD -> /, "").split(",")[0] || "detached" };
@@ -424,7 +427,7 @@ for (const p of board.people ?? []) {
   if (alive && !done) for (const c of procs.filter(c => inTree(c.cwd, p.tree))) {
     try { flagShells(name, longShells(c.pid), { now, dry: process.argv.includes("--dry") }); } catch (e) { console.error("watchdog: shell check failed:", e); }
   }
-  people[name] = { state, lastSeen: lastSeen ? localIso(new Date(lastSeen)) : null, alive, branch: g.branch, ...(isBusy ? { busy: true } : {}), ...(jobOk ? { job: job.words, ...(job.pcJob ? { pcJob: job.pcJob } : {}) } : lostJob ? { job: lostJob.words, lost: true, ...(lostJob.state === "limit" && !lostJob.silent ? { limit: true } : {}) } : {}), ...(parked ? { parked: parkWhy } : {}), ...(gone.length ? { parkGone: gone } : {}), ...(agy ? (agy.agent === "codex" ? { agent: "codex", allowance: codexWords() } : { agent: "agy", allowance: allowanceWords() }) : {}) };
+  people[name] = { state, lastSeen: lastSeen ? localIso(new Date(lastSeen)) : null, alive, branch: g.branch, ...(isBusy ? { busy: true } : {}), ...(jobOk ? { job: job.words, ...(job.pcJob ? { pcJob: job.pcJob } : {}) } : lostJob ? { job: lostJob.words, lost: true, ...(lostJob.state === "limit" && !lostJob.silent ? { limit: true } : {}) } : {}), ...((jobOk || lostJob) && job.on ? { on: job.on } : {}), ...(parked ? { parked: parkWhy } : {}), ...(gone.length ? { parkGone: gone } : {}), ...(agy ? (agy.agent === "codex" ? { agent: "codex", allowance: codexWords() } : { agent: "agy", allowance: allowanceWords() }) : {}) };
   // An explicit park covers stopped runs too. A designer wait alone still flags an exit.
   // nor while it compacts (T446): no prompt to answer, and its transcript is still until the compaction lands
   if (p.now && !done && !isBusy && !compacting && quiet >= SILENT_MIN && (prompt || (!park && !(theirs && alive)))) {
@@ -489,7 +492,8 @@ if (pcDownItem()) {
 // answered. It catches a doorbell gone deaf (a sync removed its folder at 11:05 on 2026-11-24) or a PM that isn't running.
 // T614 heals it (core/doorbell-check.mjs, healPlan): an answer whose item left the queue clears; a PM that can't ring (gone,
 // or its doorbell not loaded or silent) is restarted, a slow one never; W-unrung-heal when healing fails. Blind (T432) it
-// can't tell a gone PM from one it can't see, so it only raises W-unrung.
+// can't tell a gone PM from one it can't see, so it only raises W-unrung. A PM window still coming up (pm-start.json) is
+// waited for, never doubled (T978).
 {
   const left = unrungAnswers({ answers: ANSWERS, queue: QUEUE, bell: projectPaths(PROJECT).bell, state: STATE, now });
   let marked = left;
@@ -504,13 +508,14 @@ if (pcDownItem()) {
  *  scope of its own under the timer's service, as the board page's build: the service's end kills what's left in its
  *  control group), W-unrung-heal raised. Returns the answers still marked unrung. --dry decides and writes nothing. */
 function unrungHeal(left) {
-  const terminal = MACHINE.terminal ?? "";
+  const terminal = MACHINE.terminal ?? "", win = startWindow(STATE) ? windowRecord(STATE) : null;
   const plan = healPlan({
     left, onQueue: queueIds(QUEUE), heal: readHeal(STATE), restart: readRestart(STATE), rings: pmRings(STATE, proc, now),
-    login: readJson(`${STATE}/pm-login.json`, {})?.run ?? null, terminal, now,
+    login: readJson(`${STATE}/pm-login.json`, {})?.run ?? null, terminal, window: win && { ...win, ageS: proc.ageS(win.pid) }, now,
   });
   let alarm = plan.alarm;
   const dryRun = process.argv.includes("--dry");
+  if (plan.log && !dryRun) console.error(`watchdog: ${plan.log}`);
   if (plan.launch && !dryRun) {
     const pm = readJson(pmFile(STATE), null) ?? {};
     // a live PM is ended only when it is the PM's own process (as Restart anyway checks); the fresh window gets the
@@ -661,3 +666,6 @@ else writeJson(WATCH, watch);
 // now conflicts gets its rebase notice (core/notices.mjs), once per main head and branch head. After watch.json, so an
 // idle member reads as idle.
 if (!dry) { try { watchMain(); } catch (e) { console.error("watchdog: rebase notices failed:", e); } }
+// A member whose branch is stacked on another hears when that one is sent back, done again or dropped (T1037). After
+// watchMain, which drops the unseen notices that no longer hold.
+if (!dry) { try { watchBases({ ring: (id, text) => bell(projectPaths(PROJECT), { kind: "held-merge", id, text }) }); } catch (e) { console.error("watchdog: base notices failed:", e); } }

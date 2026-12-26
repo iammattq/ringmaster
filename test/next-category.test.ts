@@ -112,6 +112,7 @@ describe("ringmaster next and the category (T213)", () => {
 
   it("take refuses a card with no category, naming the command; with one, taken.json carries it", () => {
     write(data("next.json"), [{ at: "t", text: "a", id: "T5" }, { at: "t", text: "b", id: "T6", category: "fix" }]);
+    write(data("tasks/T6-x.md"), "# T6: x\n");
     let r = next("take", "T5");
     expect(r.code).toBe(1);
     expect(r.err).toContain("T5 has no category");
@@ -124,6 +125,7 @@ describe("ringmaster next and the category (T213)", () => {
 
   it("take keeps the + conversation a card came from (T506): its question, and study when set; none when it had none", () => {
     write(data("next.json"), [{ at: "t", text: "a", id: "T7", category: "research", question: "Q12", study: "s1" }, { at: "t", text: "b", id: "T8", category: "fix" }]);
+    for (const id of ["T7", "T8"]) write(data(`tasks/${id}-x.md`), `# ${id}: x\n`);
     expect(next("take", "T7").code).toBe(0);
     expect(next("take", "T8").code).toBe(0);
     const [t7, t8] = read(data("taken.json"));

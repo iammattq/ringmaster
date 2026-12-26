@@ -9,8 +9,6 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-ignore
 import { briefTitle, prCheck, prText, section, stuckPrItems, touchedTests } from "../core/pr.mjs";
-// @ts-ignore
-import { suiteOnce } from "../core/paths.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
 const CORE = ROOT + "/core";
@@ -188,14 +186,6 @@ describe("pr open at the member's first done, before review (T515)", () => {
     expect(s).toMatchObject({ head: sha, state: "green" });
     expect(fs.readFileSync(s.log, "utf8")).not.toContain("a member doesn't run the whole suite");
   });
-
-  it("a member's whole suite is refused in every project with a devRemote, unless suiteOncePerCard is false (suiteOnce, T513)", () => {
-    expect(suiteOnce({ suiteOncePerCard: true, devRemote: DEV })).toBe(true);
-    expect(suiteOnce({ devRemote: DEV })).toBe(true);
-    expect(suiteOnce({ devRemote: DEV, suiteOncePerCard: false })).toBe(false);
-    expect(suiteOnce({ suiteOncePerCard: true })).toBe(false);
-    expect(suiteOnce({ suiteOncePerCard: true, devRemote: " " })).toBe(false);
-  });
 });
 
 describe("the PR's check: touched tests, not the whole suite (T515)", () => {
@@ -266,7 +256,8 @@ describe("the PR's checks on GitHub (.github/workflows/release-check.yml, T321)"
     const yml = fs.readFileSync(ROOT + "/.github/workflows/release-check.yml", "utf8");
     const job = (name: string) => { const m = new RegExp(`\\n  ${name}:\\n([\\s\\S]*?)(?=\\n  [a-z-]+:\\n|$)`).exec(yml); return m?.[1] ?? ""; };
     expect(job("suite")).toContain("name: Test suite");
-    expect(job("suite")).toContain("if: ${{ !github.event.repository.private }}");
+    expect(job("suite")).toContain("if: ${{ always() && !github.event.repository.private }}");
+    expect(job("suite-part")).toContain("if: ${{ !github.event.repository.private }}");
     // the scan is its own workflow, run from main's copy on every PR (T486, D-T486scan)
     // the scan here covers PRs before main holds private-data-scan.yml (T486 round 1); that file is the real one
     expect(job("scan")).toContain("name: Private-data scan");

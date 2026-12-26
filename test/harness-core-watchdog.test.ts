@@ -7,18 +7,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CORE, BIN, dir, repo, state, env, PM, data, write, read, config, guard } from "./helpers/harness";
 import { fakeClaude } from "./helpers/fake-claude";
+import { memberTree } from "./helpers/member-tree";
 
 describe("watchdog", () => {
   /** A worktree whose last commit was `mins` minutes ago. */
-  function tree(name: string, mins: number) {
-    const t = path.join(dir, name);
-    fs.mkdirSync(t);
-    const date = new Date(Date.now() - mins * 60000).toISOString();
-    const g = (...a: string[]) => execFileSync("git", ["-C", t, ...a], { env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }, stdio: "pipe" });
-    g("init", "-q", "-b", "work");
-    g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
-    return t;
-  }
+  const tree = (name: string, mins: number) => memberTree(repo, path.join(dir, name), mins);
   const watch = (busy = "") => {
     fs.mkdirSync(dir + "/locks", { recursive: true });
     fs.writeFileSync(dir + "/locks/heavy-pc.who", busy);
@@ -383,8 +376,8 @@ cat ${dir}/print
   it("suggests resuming a stopped member's own conversation, by its recorded task, and only on its branch (MP1)", () => {
     write(data("team-status.json"), { people: [{ who: "eng1", tree: tree("eng1", 40), now: "a task" }] });
     const last = (branch: string) => write(state + "/sessions.json", { members: [], last: { eng1: { session: "s-1", branch, task: "tasks/T9-x.md", at: 1 } } });
-    last("work");
-    expect(watch().runs[0].commands).toEqual(["CONTINUE=1 ringmaster team eng1 work tasks/T9-x.md"]);
+    last("work-eng1");
+    expect(watch().runs[0].commands).toEqual(["CONTINUE=1 ringmaster team eng1 work-eng1 tasks/T9-x.md"]);
     last("feature/older");
     fs.rmSync(data("watch.json"));
     expect(watch().runs[0].commands).toEqual([]);
@@ -469,6 +462,14 @@ if (fs.existsSync(process.env.RINGMASTER_STATE + "/pc-down.json")) console.log(J
       expect(w.people.eng1).toMatchObject({ busy: true, job: "working on the PC", pcJob: { kind: "suite", label: "t96-suite", state: "running", est: null } });
       card({ tree: t, state: "running", machine: "laptop", kind: "build" });
       expect(tick().people.eng1.job).toBe("build running on the laptop");
+      expect(tick().people.eng1.on).toBeUndefined();
+      // on a computer that was added (T988): its name goes along, running, waiting or lost
+      card({ tree: t, state: "running", machine: "n1", on: "workshop" });
+      expect(tick().people.eng1).toMatchObject({ job: "tests running on workshop", on: "workshop", pcJob: { state: "running", est: null } });
+      card({ tree: t, state: "waiting", machine: "n1", on: "workshop" });
+      w = tick();
+      expect(w.people.eng1).toMatchObject({ job: "waiting for workshop", on: "workshop", pcJob: { state: "waiting" } });
+      expect(w.people.eng1.pcJob.place).toBeUndefined();
       // the job ended (its card gone), or its process died (the card is dropped): silent at 15 minutes again
       fs.rmSync(`${dir}/locks/heavy-jobs/${process.pid}.json`);
       card({ tree: t }, 1, 999999999);

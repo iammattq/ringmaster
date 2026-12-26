@@ -52,7 +52,7 @@ export function QuestionActions({ q, idea, task, study, onOpenIdea, archive, una
   archive: () => void; unarchive: () => void; dismiss: () => void
   /** each Make, given the answer's option picked to make it (T646), or none (its button) */ makeIdea: (option?: string) => void
   makeTask: (option?: string) => void; makeStudy: (option?: string) => void
-  /** the last answer's Park:, Drop: or Decided: option (T858), on a thread that is an idea's */ settle?: (option: string) => void
+  /** the last answer's Park: or Drop: option, or an old one's Decided: (T858, T1027), on a thread that is an idea's */ settle?: (option: string) => void
   /** that idea is parked: no Park */ parked?: boolean; respond: (text: string, images?: string[]) => Promise<boolean>
   /** on its For you card (T806): a Reply button that opens the full card for typing, in the reply box's place */ reply?: () => void
 }) {

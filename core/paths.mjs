@@ -38,7 +38,7 @@ export function projectPaths(root) {
   const override = process.env.RINGMASTER_PROJECT_CONFIG && (!only || path.resolve(only) === path.resolve(project)) ? process.env.RINGMASTER_PROJECT_CONFIG : "";
   const config = project ? readJson(override || path.join(project, ".ringmaster", "config.json"), {}) : {};
   const name = config.name || (project ? path.basename(project) : "");
-  const data = project ? path.resolve(project, config.dataDir || ".ringmaster") : "";
+  const data = project ? path.resolve(project, String(config.dataDir || ".ringmaster")) : "";
   return {
     project, config, name, data,
     /** The PM's Claude session name: pm-<project>, unless the config's pmName says otherwise (D252). */
@@ -148,7 +148,7 @@ export function wellNamed({ name, root }) {
 export const namedRoots = (roots) => roots.filter(root => wellNamed({ name: projectPaths(root).name, root }));
 export const MACHINE_FILE = process.env.RINGMASTER_CONFIG || os.homedir() + "/.config/ringmaster/config.json";
 /** The machine's settings: { designer, terminal, workspace, source, projects }. */
-export const MACHINE = readJson(MACHINE_FILE, {});
+export const MACHINE = readJson(MACHINE_FILE, {}) ?? {}; // a file of `null` mustn't keep the board from starting (T975)
 /** Claude Code's record of each running session: <pid>.json with its name, cwd, status and statusUpdatedAt. */
 export const CLAUDE_SESSIONS = process.env.RINGMASTER_CLAUDE_SESSIONS || os.homedir() + "/.claude/sessions";
 /** Claude Code's transcripts: one folder per working directory (its path with every non-alphanumeric as "-"). */

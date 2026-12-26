@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { codexPrompt, countFindings, findingsIn } from "../core/security-review.mjs";
+import { pmAsks } from "./helpers/rounds-ask";
 
 const CORE = path.resolve(__dirname, "../core");
 let dir: string, repo: string;
@@ -45,6 +46,8 @@ function round(...found: Found[]) {
   expect(r.status, r.stderr).toBe(0);
   return r;
 }
+/** A run at the round limit; the PM posts the rounds question it is refused with. */
+const refused = () => pmAsks(cmd(["T1"]), data("."), item => cmd([item], PM, "ask"));
 const verdict = (...a: string[]) => cmd(["T1", "--verdict", head(), ...a], PM);
 const accept = (...a: string[]) => cmd(["T1", "--accept", ...a], PM);
 const answered = (id: string, text: string) => put("decisions-answers.json", { ...json("decisions-answers.json"), [id]: text });
@@ -67,6 +70,7 @@ beforeEach(() => {
   fs.mkdirSync(repo + "/.ringmaster/tasks", { recursive: true });
   put("config.json", { name: "proj" });
   put("taken.json", [{ id: "T1", tier: "H", agent: "claude" }]);
+  put("settings.json", { pm: { harness: "codex" } }); // whose reviewer is Codex (T970)
   put("decisions.json", { decide: [], look: [] });
   fs.writeFileSync(dir + "/codex", `#!${process.execPath}\nconst fs = require("fs"), a = process.argv.slice(2);\nfs.writeFileSync(${JSON.stringify(dir + "/prompt")}, a.at(-1));\nfs.copyFileSync(${JSON.stringify(dir + "/out.md")}, a[a.indexOf("--output-last-message") + 1]);\n`, { mode: 0o755 });
   fs.writeFileSync(repo + "/.gitignore", ".ringmaster/\n");
@@ -176,7 +180,7 @@ it("a tag to a point still to be fixed, or never ruled on, keeps the line rule: 
   round([at(20), "round 2, finding 1"]);
   expect(rounds().map(r => r.new)).toEqual([1, 1, 1]);
   fix(20);
-  expect(cmd(["T1"]).stderr).toContain("D-T1rounds3");
+  expect(refused().stderr).toContain("D-T1rounds3");
 });
 
 describe("the dispute question", () => {
@@ -236,7 +240,7 @@ describe("a repeat that isn't settled after all", () => {
     round([at(100)]); fix(100);
     expect(prompt()).toContain("- round 2, finding 1 (to be fixed)");
     // rounds 1, 2 (by the PM's word) and 3
-    expect(cmd(["T1"]).stderr).toContain("D-T1rounds3");
+    expect(refused().stderr).toContain("D-T1rounds3");
   });
 
   it("--not-repeat on the last round at the limit names the finding in the rounds question", () => {
@@ -244,7 +248,7 @@ describe("a repeat that isn't settled after all", () => {
     round([at(60), "round 1, finding 1"]);
     expect(verdict("confirmed", "--not-repeat", "1", "Another hole.").status).toBe(0);
     fix(60);
-    expect(cmd(["T1"]).stderr).toContain("D-T1rounds3");
+    expect(refused().stderr).toContain("D-T1rounds3");
     expect(questions().at(-1).q).toContain(`The last one: Finding 1 at ${at(60)}`);
   });
 
@@ -387,7 +391,7 @@ describe("which ruling a tagged finding goes by", () => {
     answered(first(), "Dismiss the finding");
     round([at(80), "round 1, finding 1"]);
     answered(first(), "Require a fix");
-    expect(cmd(["T1"]).stderr).toContain("D-T1rounds3");
+    expect(refused().stderr).toContain("D-T1rounds3");
   });
 
   it("a tag inside a quote, a list or code doesn't count; the ways to write it bold do", () => {
@@ -417,7 +421,7 @@ it("at the limit, a last round of only repeats the PM confirmed is named in the 
   round([at(60), "round 1, finding 1"]);
   expect(verdict("confirmed", "It must be fixed after all.").status).toBe(0);
   fix(60);
-  expect(cmd(["T1"]).stderr).toContain("D-T1rounds3");
+  expect(refused().stderr).toContain("D-T1rounds3");
   expect(questions().at(-1).q).toContain(`The last one: Finding 1 at ${at(60)}`);
 });
 
@@ -427,7 +431,7 @@ it("at the limit, the question leaves out a repeat the PM didn't reopen", () => 
   round([at(60), "round 1, finding 1"], [at(80), "round 1, finding 1"]);
   expect(verdict("confirmed", "--reopen", "2", "It must be fixed after all.").status).toBe(0);
   fix(80);
-  expect(cmd(["T1"]).stderr).toContain("D-T1rounds3");
+  expect(refused().stderr).toContain("D-T1rounds3");
   expect(questions().at(-1).q).toContain(`The last one: Finding 2 at ${at(80)}.`);
 });
 
@@ -436,11 +440,11 @@ it("an answered One more round isn't used twice when the count would fall back t
   for (const n of [60, 80]) { round([at(n), "round 1, finding 1"]); fix(n); }
   const first = questions()[0].id;
   answered(first, "Require a fix");
-  expect(cmd(["T1"]).stderr).toContain("D-T1rounds3");
+  expect(refused().stderr).toContain("D-T1rounds3");
   answered("D-T1rounds3", "One more round");
   round([at(100)]); fix(100);
   answered(first, "Dismiss the finding"); // the two rounds of repeats are covered again
-  expect(cmd(["T1"]).stderr).toContain("D-T1rounds4");
+  expect(refused().stderr).toContain("D-T1rounds4");
 });
 
 it("at the limit, a last round of only repeats asks nothing", () => {
