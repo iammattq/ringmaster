@@ -10,6 +10,7 @@ import { Button, Modal } from '@levain/ui-react';
 import { Play, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useOpensInBoard } from './ImageViewer';
+import { closes } from './windows';
 
 /** A clip's length as the phone's Photos says it: "0:07", "1:02". */
 export function clipLength(s: number) {
@@ -46,7 +47,7 @@ function Face({ src, label, onLength, broken, onBroken, length }: {
 /** The viewer over the dialog: the clip playing with its controls on levain's solid scrim, levain's ✕ to close. */
 function VideoViewer({ open, onClose, src, label }: { open: boolean; onClose: () => void; src: string; label: string }) {
   return (
-    <Modal isOpen={open} onClose={onClose} scrim="solid" bare label={label}>
+    <Modal isOpen={open} onClose={closes('clip', onClose)} scrim="solid" bare label={label}>
       {close => (
         <div data-video-viewer="" onClick={e => { if (e.target === e.currentTarget) close(); }}
           className="absolute inset-0 grid place-items-center"

@@ -172,15 +172,15 @@ for (const [rule, text] of hard) refuse(rule, text);
 // line past the doorbell's offset, under 30 minutes old) rings as its own turn when this one ends: not raised here too
 // (T202: one wake per ask; the guard's "asked 0m ago" and the bell's "asks" were the same question twice).
 {
-  const ringing = unrung(), agy = agyMembers();
+  const ringing = new Set(unrung("member").map(b => `${b.who}\t${b.text}`)), agy = agyMembers();
   // an agy member's blocker (T239): its run has ended, so once the PM parks its card or clears its now, it is dealt with
   const people = readJson(BOARD, {}).people ?? [];
   const person = (who) => people.find(p => String(p.who).split(" ")[0] === who);
   const settled = (a) => a.kind === "blocked" && agy.has(a.who) && (!person(a.who)?.now || person(a.who)?.park);
   const asks = openAsks({ inbox: INBOX, board: BOARD }).filter(a => !ringing.has(`${a.who}\t${a.text}`) && !settled(a));
   const open = asks.map(a => a.kind === "blocked" ? `${a.who} is blocked (${a.age}m ago): "${a.text}"` : `${a.who} asked ${a.age}m ago: "${a.text}"`);
-  // an agy member has no SendMessage: ringmaster reply resumes its run (T239)
-  if (open.length) refuse("member-ask", `${open.join("; ")}. Answer each with ringmaster reply <member> "<answer>"${asks.every(a => agy.has(a.who)) ? "." : `, and send it with SendMessage too${asks.some(a => agy.has(a.who)) ? ` (not to ${[...new Set(asks.filter(a => agy.has(a.who)).map(a => a.who))].join(", ")}: on Antigravity or Codex, the reply alone resumes it)` : ""}.`}`);
+  // the reply alone reaches each (T965 refuses a second copy by SendMessage; T1036), or resumes an agy or Codex run (T239)
+  if (open.length) refuse("member-ask", `${open.join("; ")}. Answer each with ringmaster reply <member> "<answer>" (it says if anything more is needed).`);
 }
 /**
  * The board's age (T293, PM review v0.21.0: it fired at 313 min after a quiet night). Time when nothing was running
@@ -244,10 +244,16 @@ function liveMember() {
   // count as held: a ready card past the free members' count waits "no free member", and queued-no-reason leaves it be
   const list = refreshNext(writeJson);
   const waiting = (Array.isArray(list) ? list : []).filter(x => !x.hold);
+  // a card whose own bell line hasn't reached the PM is left to the bell (T1054: named here first, the designer was
+  // answered twice about it); the next stop asks. The counts below still count it as waiting. Not one whose bell is
+  // still unread and that is held or classified by now: the doorbell drops that bell as it reads it (handled,
+  // doorbell/hooks/bell.ts, tests the same two), so it is asked here. A bell read this turn passed that test already: it rings
+  const ringing = new Map(unrung("next").filter(b => b.id).map(b => [b.id, b]));
+  const told = x => { const b = ringing.get(x.id); return !b || (!b.read && (!!x.hold || (!!x.category && x.categoryBy !== "board" && !(b.study && x.category === "research")))); };
   // every queued card gets its category for the metrics (T213): the PM classifies it, the board can't
-  const unclassed = (Array.isArray(list) ? list : []).filter(x => !x.category);
+  const unclassed = (Array.isArray(list) ? list : []).filter(x => !x.category && told(x)), unheld = waiting.filter(told);
   if (unclassed.length) refuse("no-category", `${unclassed.length} queued card${unclassed.length === 1 ? " has" : "s have"} no category: ${unclassed.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Classify each: ringmaster next category <id> <${namesOf(readCategories(DATA))}>.`);
-  if (waiting.length) refuse("queued-no-reason", `${waiting.length} queued card${waiting.length === 1 ? " is" : "s are"} waiting with no reason: ${waiting.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Start each one that doesn't conflict with running work (ringmaster next take <id>), or hold it: ringmaster next hold <id> "<reason>".`);
+  if (unheld.length) refuse("queued-no-reason", `${unheld.length} queued card${unheld.length === 1 ? " is" : "s are"} waiting with no reason: ${unheld.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Start each one that doesn't conflict with running work (ringmaster next take <id>), or hold it: ringmaster next hold <id> "<reason>".`);
   // a hold's links match its words (T116): a known card its reason names that --after doesn't list. Not one that waits for
   // the designer (T929: being sorted, or for their answer): every command these checks name is refused on it
   const held = (Array.isArray(list) ? list : []).filter(x => x.hold && !x.hold.auto && !isCapacityHold(x.hold) && !designerHold(projectPaths(PROJECT), x));
@@ -431,11 +437,12 @@ function agyMembers() {
   const last = readJson(STATE + "/sessions.json", {}).last ?? {};
   return new Set(Object.keys(last).filter(k => ["agy", "codex"].includes(last[k]?.agent)));
 }
-/** The member asks ("<who>\t<text>") in bell lines the doorbell hasn't read yet, written in the last 30 minutes. None
- *  unless doorbellStatus has the doorbell up (loaded, and not behind: an old release's may have gone deaf, T124), nor
- *  while it has no offset: a dead doorbell never hides a member's question or blocker, the guard raises it itself. */
-function unrung() {
-  const out = new Set();
+/** The bell lines of `kind` ("member": an ask; "next": a queued card, T1054) the PM hasn't been given: those the doorbell
+ *  hasn't read yet, or read during this turn (marked `read`), written in the last 30 minutes. None unless doorbellStatus has the doorbell
+ *  up (loaded, and not behind: an old release's may have gone deaf, T124), nor while it has no offset: a dead doorbell
+ *  never hides a member's question or blocker, or a card, the guard raises it itself. */
+function unrung(kind) {
+  const out = [];
   const d = doorbellStatus(STATE);
   if (!d.version || d.behind) return out;
   const offset = Number(readJson(`${STATE}/bell-offset.json`, {})?.offset);
@@ -444,11 +451,11 @@ function unrung() {
   try { buf = fs.readFileSync(bellFile(projectPaths(PROJECT))); } catch { return out; }
   // an offset past the file's end (a fresh file) reads from the start, as the doorbell does
   const from = offset > buf.length ? 0 : offset;
-  const fresh = b => b?.kind === "member" && Date.now() - Date.parse(b.at) < 30 * 60_000;
+  const fresh = b => b?.kind === kind && Date.now() - Date.parse(b.at) < 30 * 60_000;
   for (const line of buf.subarray(from).toString("utf8").split("\n")) {
     let b;
     try { b = JSON.parse(line); } catch { continue; }
-    if (fresh(b)) out.add(`${b.who}\t${b.text}`);
+    if (fresh(b)) out.push(b);
   }
   // T221: one the doorbell read during this turn is rung too: its prompt waits for this turn to end (a plugin's prompt
   // runs as a turn of its own once the session is idle), so the guard raising it was the same ask twice (eng2's T205
@@ -457,7 +464,7 @@ function unrung() {
   if (start) for (const line of buf.subarray(Math.max(0, from - 65536), from).toString("utf8").split("\n")) {
     let b;
     try { b = JSON.parse(line); } catch { continue; }
-    if (fresh(b) && Date.parse(b.at) >= start) out.add(`${b.who}\t${b.text}`);
+    if (fresh(b) && Date.parse(b.at) >= start) out.push({ ...b, read: true });
   }
   return out;
 }

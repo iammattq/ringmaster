@@ -48,6 +48,7 @@ import { ModelPicker, picksModel } from './ModelPicker';
 import { ideaNumber, lookless, openStudy, OpenStudyCard, PrototypeCard, StudyList, studyLine, studyOf } from './PrototypeCard';
 import { closeSide, SideButtons, SideLine, useSide } from './SideThread';
 import { ABOUT, TrackOpenContext } from './Track';
+import { closes } from '../../windows';
 
 export type ChatLine = { at: string; who: 'you' | 'model' | 'event'; text: string; event?: IdeaEvent };
 
@@ -575,7 +576,7 @@ function More({ idea, q, study, drop }: { idea: Idea; q?: BoardQuestion; study?:
   if (!q && !study && !moves) return null;
   const move = (how: string, label: string, go: () => void) => <button type="button" role="menuitem" className={'chat-job' + (how === 'drop' ? ' rm-idea-danger' : '')} data-move={how} onClick={() => { change(false); go(); }}>{label}</button>;
   return (
-    <Popover label="More" open={open} onOpenChange={change} role="menu" placement="bottom" align="end" sideOffset={6} className="chat-jobs" data-chat-jobs=""
+    <Popover label="More" open={open} onOpenChange={closes(asking ? 'raise' : 'more', change)} role="menu" placement="bottom" align="end" sideOffset={6} className="chat-jobs" data-chat-jobs=""
       trigger={p => <Button {...p} size="sm" variant="ghost" aria-label="More" data-chat-more><Ellipsis size={16} aria-hidden /></Button>}>
       {asking?.asks && q ? (
         <div className="chat-ask" data-chat-raise>

@@ -23,6 +23,7 @@ import type { Project } from '../../../core/types';
 import { pickProject } from '../api';
 import { othersOf, type OthersState } from '../others';
 import { StatusIcon } from './status';
+import { closes } from '../windows';
 
 const s = (ms: number) => ms / 1000;
 /** The menu's corner, in px: a number, so the layout animation keeps it round while the shape is stretched. */
@@ -103,7 +104,7 @@ export function Switcher({ current, projects, onAdd }: { current: string; projec
   useEffect(() => {
     if (!open) return;
     // the mark toggles the menu itself (a press on it isn't "elsewhere")
-    const down = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node) && !mark.current?.contains(e.target as Node)) close('pointer'); };
+    const down = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node) && !mark.current?.contains(e.target as Node)) closes('switcher', close)('pointer'); };
     document.addEventListener('pointerdown', down, true);
     return () => document.removeEventListener('pointerdown', down, true);
   }, [open]);

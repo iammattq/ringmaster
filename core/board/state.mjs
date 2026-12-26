@@ -19,7 +19,8 @@ import { originsFor } from "./origins.mjs";
 import { oneCard } from "./onecard.mjs";
 import { poolAnswered, poolSlots } from "./pool-slots.mjs";
 import { readInboxes } from "../tiers.mjs";
-import { poolWhy } from "./pool-why.mjs";
+import { poolWhy, queueCards } from "./pool-why.mjs";
+import { briefTitle } from "../pr.mjs";
 import { withPageCards } from "./idea-links.mjs";
 import { ideasOf } from "./ideas.mjs";
 import { summaries } from "../idea-summary.mjs";
@@ -386,7 +387,8 @@ export function readState(root, { readOnly = false, later } = {}) {
   const watch = watched || runs.length ? { ...watched, runs } : watched;
   const sessions = readJson(stateFor(p.name) + "/sessions.json", {}) ?? {};
   const landingState = readJson(`${stateFor(p.name)}/landing.json`, null), heldMerges = [].concat(readJson(`${stateFor(p.name)}/held-merges.json`, []) ?? []);
-  const progress = progressFor(p, { held: heldMerges, landing: landingState, work, queue, answers, next, taken, registry: sessions.members ?? [], git: gitOf(root) });
+  const inboxes = readInboxes(p.inbox); // read once, for the stages and for what each held card waits for
+  const { titles, ...progress } = progressFor(p, { inbox: inboxes, titleOf: briefTitle, held: heldMerges, landing: landingState, work, queue, answers, next, taken, registry: sessions.members ?? [], git: gitOf(root) });
   // what each member in progress waits on (T187), and the alerts silenced now
   const codes = progress.members ?? {};
   const lines = inbox(p.inbox);
@@ -405,6 +407,7 @@ export function readState(root, { readOnly = false, later } = {}) {
   // repeat resolution and surface the error without starting a chat.
   let featurePick;
   try { featurePick = featureDefault(pm, pmConfig); } catch {}
+  const waitFacts = { taken, questions, answers, stages: progress.stages, inbox: inboxes };
   // one card per code (T127): started cards go to In progress, the PM's line drops what a card there shows
   return oneCard({
     project: { name: p.name, root: p.project },
@@ -414,9 +417,9 @@ export function readState(root, { readOnly = false, later } = {}) {
     environments: Array.isArray(p.config.environments) ? p.config.environments : [],
     pool,
     poolSlots: slots,
-    poolWhy: slots?.free ? poolWhy(next, open, {
-      taken, questions, answers, stages: progress.stages, inbox: next.some(x => x.hold) ? readInboxes(p.inbox) : {},
-    }) : undefined,
+    poolWhy: slots?.free ? poolWhy(next, open, waitFacts) : undefined,
+    // each queued card's brief title and what it waits for (T1051): the Flow map's Queued
+    queueCards: queueCards(next.filter(t => !progress.started.some(x => x.id === t.id)), open, waitFacts, titles),
     workerHarness: workerHarnessOf(p.data),
     queue,
     answers,

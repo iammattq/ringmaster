@@ -54,7 +54,7 @@ import { ConnectionNotices, useOffline } from './Offline';
 import { PoolRow, PoolSettings } from './PoolSettings';
 import { NotifyBell, type NoticeCard } from './NotifyBell';
 import { noticesFor } from '../notices';
-import { fits, IdeaActions, Thumbs, TodoFields } from './TodoDialog';
+import { closesWhole, fits, IdeaActions, sameNote, Thumbs, TodoFields } from './TodoDialog';
 import { DialogBody } from '../dialog';
 import { FromQuestion, QuestionActions } from './QuestionActions';
 import { FromRule, lifted, useRuleRequests } from '../passage';
@@ -64,6 +64,7 @@ import { lastOf } from '../apply.mjs';
 import { PmStrip } from './PmLog';
 import { PmPanel } from './PmPanel';
 import type { FlowPm } from '../flow/PmStop';
+import { CardHistory, turnOf } from '../flow/Queued';
 import { elapsed, stations, stoppedCards } from '../flow/model';
 import { RestartConfirm } from './RestartPm';
 import { PmContextBar } from './context';
@@ -72,6 +73,7 @@ import { pmOf } from '../vitals';
 import { Wordmark } from './Wordmark';
 import { AddMenu, type Preset } from './AddMenu';
 import { Guard, maybeThrow } from '../boundary';
+import { closes } from '../windows';
 
 const narrowQuery = () => window.matchMedia('(max-width: 767px)');
 /** What the served page was built from (T168): sync writes page.json into the page as it lands; read once, as the page
@@ -146,8 +148,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const saveNote = () => {
     if (noteHeld.gone) return;
     const t = shownNote, text = draft.trim(), images = draftImages;
-    const same = images.join('\n') === (t?.images ?? []).join('\n');
-    if (t?.id && text && fits(text) && (text !== t.text || !same)) {
+    if (t?.id && text && fits(text) && !sameNote(t, { text, images })) {
       return board.act({ kind: 'edit', id: t.id, text, images }, s => ({ ...s, todo: s.todo.map(x => (x.id === t.id ? { ...x, text, images } : x)) }));
     }
   };
@@ -464,13 +465,13 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const shownAssessment = shownNote ? m.assessmentOf(shownNote.id!) : undefined;
   const assessing = !!shownAssessment && !shownAssessment.answer;
   const noteDialog = shownNote && (
-    <StatusCardDialog id={'note-' + shownNote.id + plainId} open={noteHeld.open} onClose={closeNote} number={shownNote.id} kind={{ label: <StatusLabel status="todo" /> }}
+    <StatusCardDialog id={'note-' + shownNote.id + plainId} open={noteHeld.open} onClose={closes('note', closeNote)} number={shownNote.id} kind={{ label: <StatusLabel status="todo" /> }}
       title={shownNote.text.split('\n')[0]} markers={[cardIdeaMarker(state, [shownNote.id]), { icon: Clock, label: <RelativeTime at={shownNote.at} />, title: 'parked ' + formatSpan(secondsSince(shownNote.at)) + ' ago' }]}>
       <CardChat key={'chat-' + shownNote.id} ids={[shownNote.id!]} chats={chats} act={cardAct} narrow={narrow} bodyClass="space-y-sm"
         filed={filedOf(shownNote)}
         footer={noteHeld.gone ? <div data-dialog-actions><GoneNote why={ideaGone(shownNote, state)} /></div> : <IdeaActions ok={fits(draft) && !noteBusy} assessing={assessing} queue={() => noteAct(() => void m.queue(shownNote.id!, null))}
         assess={() => noteAct(() => void m.assess(shownNote.id!))} start={() => noteAct(() => void m.start(shownNote.id!))} drop={() => noteAct(() => void m.drop(shownNote.id!))} />}>
-      <fieldset disabled={noteHeld.gone} className="contents">
+      <fieldset disabled={noteHeld.gone} className="contents" data-saves-itself={closesWhole(shownNote, { text: draft, images: draftImages }, { gone: !!noteHeld.gone, busy: noteBusy }) || undefined}>
       <TodoFields id={'todo-' + shownNote.id} text={draft} onText={setDraft} onBlur={() => void saveNote()} images={draftImages} onBusy={setNoteBusy}
         onImages={setDraftImages} />
       </fieldset>
@@ -483,7 +484,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // a blocking wait's key only: a wait on a Your work item never repeats, so has no Silence (T222)
   const agentSilence = shownAgent?.wait?.key;
   const agentDialog = shownAgent && (
-    <StatusCardDialog id={'agent-' + shownAgent.who + plainId} open={agentHeld.open} onClose={() => setOpenAgent(null)} number={[shownAgent.who, ...shownAgent.codes].join(' · ')}
+    <StatusCardDialog id={'agent-' + shownAgent.who + plainId} open={agentHeld.open} onClose={closes('member', () => setOpenAgent(null))} number={[shownAgent.who, ...shownAgent.codes].join(' · ')}
       kind={{ label: <StatusLabel status={agentStatus(shownAgent)}>{agentWord(shownAgent)}</StatusLabel> }} title={shownAgent.title || (shownAgent.pm ? 'The PM' : '')}
       markers={!shownAgent.pm ? [cardIdeaMarker(state, shownAgent.codes), ...categoryMarker(shownAgent.ticket ?? undefined)] : undefined}>
       {/* the card's chat (T453): one per code, a switch when the member has two; the PM's own strip has none */}
@@ -504,7 +505,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // T828: the member dialog's header, stopped box and chat, for a card with no member to show
   const aloneStop = shownAlone && stations(state).flatMap(s => s.cards).find(c => c.id === shownAlone.id && c.reason);
   const aloneDialog = shownAlone && (
-    <StatusCardDialog id={'card-' + shownAlone.id + plainId} open={aloneHeld.open} onClose={() => setOpenAlone(null)} number={shownAlone.id}
+    <StatusCardDialog id={'card-' + shownAlone.id + plainId} open={aloneHeld.open} onClose={closes('card', () => setOpenAlone(null))} number={shownAlone.id}
       kind={{ label: aloneStop ? <StatusLabel status="blocked">Stopped</StatusLabel> : <StatusLabel status="idle">{state.inReview?.some(c => c.id === shownAlone.id) ? 'In review' : state.progress?.stages?.[shownAlone.id]?.nobody ? 'Not started' : 'Started'}</StatusLabel> }}
       title={shownAlone.text} markers={[cardIdeaMarker(state, [shownAlone.id]), ...categoryMarker(shownAlone.id)]}>
       <CardChat key={'chat-' + shownAlone.id} ids={[shownAlone.id]} chats={chats} act={cardAct} narrow={narrow}
@@ -527,10 +528,13 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     if (why) setForceRefused(why);
     else setOpenAlarm(null);
   };
+  const stuckOf = (r: Run) => (r.id === 'W-pm-prompt' && pm?.stuck ? pm.stuck : undefined);
+  /** Whether an alarm has a button of its own below (alarmActs): one that has needs a response (windows.ts, T1052). */
+  const alarmAsks = (r: Run) => r.auto !== 'pm-guard' || r.dismiss !== false || !!stuckOf(r);
   /** An alarm's actions (T806: the same on its For you card, `card` its key there, with Dismiss held like an answer):
    *  Silence, Restart anyway for the PM stuck at a prompt, Dismiss. */
   const alarmActs = (r: Run, card?: string) => {
-    const stuck = r.id === 'W-pm-prompt' && pm?.stuck ? pm.stuck : undefined;
+    const stuck = stuckOf(r);
     return <>
       {r.auto !== 'pm-guard' && <SilenceActions key={'Alarm:' + r.id} k={'Alarm:' + r.id} until={state.silences?.['Alarm:' + r.id]} silence={board.silence} />}
       {(r.auto === 'suite' || r.dismiss !== false || stuck) && (
@@ -544,7 +548,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     </>;
   };
   const alarmDialog = shownAlarm && (
-    <StatusCardDialog id={'alarm-' + shownAlarm.id} open={alarmHeld.open} onClose={() => { if (m.failed?.key.startsWith('alarm-')) m.setFailed(null); setOpenAlarm(null); }}
+    <StatusCardDialog id={'alarm-' + shownAlarm.id} open={alarmHeld.open} onClose={closes(alarmHeld.gone || !alarmAsks(shownAlarm) ? 'alarm-cleared' : 'alarm', () => { if (m.failed?.key.startsWith('alarm-')) m.setFailed(null); setOpenAlarm(null); })}
       number={shownAlarm.id} kind={{ label: shownAlarm.tone === 'warning' ? <StatusLabel status="warning" /> : <StatusLabel status="blocked">Needs you</StatusLabel> }} title={shownAlarm.title ?? plainText(shownAlarm.what)}>
       {/* an alarm's words carry long unbroken paths (the red card's log): they wrap, never run past the edge (T156) */}
       <DialogBody className="space-y-sm [overflow-wrap:anywhere]">
@@ -563,9 +567,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   );
   // kept out of the alarm's dialog so it stays mounted as that dialog closes on success
   const forceConfirm = <RestartConfirm open={forcing && !!(stuckAlarm ?? pm?.stuck)} onClose={() => setForcing(false)} onConfirm={forceFromAlarm} stuck={stuckAlarm ?? pm?.stuck ?? undefined} />;
-  const rule = ruleHold(shownTicket?.hold); // T914: its words name the card it waits for
+  const rule = turnOf(shownTicket?.hold) ?? ruleHold(shownTicket?.hold); // T914: its words name the card it waits for; T1051: or why it waits its turn
   const ticketDialog = shownTicket && (
-    <StatusCardDialog id={'ticket-' + shownTicket.id + plainId} open={ticketHeld.open} onClose={() => setOpenTicket(null)} number={ticketNumber(shownTicket)} kind={{ label: <StatusLabel status="queued" /> }}
+    <StatusCardDialog id={'ticket-' + shownTicket.id + plainId} open={ticketHeld.open} onClose={closes('ticket', () => setOpenTicket(null))} number={ticketNumber(shownTicket)} kind={{ label: <StatusLabel status="queued" /> }}
       title={shownTicket.text.split('\n')[0]} markers={[cardIdeaMarker(state, [shownTicket.id]), ...categoryMarker(shownTicket.id, shownTicket), { icon: Clock, label: <RelativeTime at={shownTicket.at} />, title: 'queued ' + formatSpan(secondsSince(shownTicket.at)) + ' ago' }]}>
       <CardChat key={'chat-' + shownTicket.id} ids={[shownTicket.id!]} chats={chats} act={cardAct} narrow={narrow} filed={filedOf(shownTicket)}
         footer={ticketHeld.gone ? <div data-dialog-actions><GoneNote why={ticketGone(shownTicket, state)} /></div> : (
@@ -579,6 +583,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       <FromRule of={shownTicket} />
       <Thumbs images={shownTicket.images} />
       {shownTicket.question && <FromQuestion id={shownTicket.question} known={m.allQuestions.some(q => q.id === shownTicket.question)} onOpen={openQuestion} />}
+      {shownTicket.id && <CardHistory key={'history-' + shownTicket.id} id={shownTicket.id} project={state.project.name} />}
       </CardChat>
     </StatusCardDialog>
   );
@@ -614,7 +619,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   };
   // a question still waiting on the PM (T80): read only, the thread's chat (T230) with "Waiting for the PM", no actions
   const waitingDialog = shownAnswer && !shownAnswer.answer && (
-    <StatusCardDialog id={'answer-' + shownAnswer.id} open={!!answerOpen} onClose={closeAnswer} number={shownAnswer.id}
+    <StatusCardDialog id={'answer-' + shownAnswer.id} open={!!answerOpen} onClose={closes('question', closeAnswer)} number={shownAnswer.id}
       kind={{ label: <StatusLabel status="ask">Question</StatusLabel> }} title={shownAnswer.text.split('\n')[0]}
       markers={[{ icon: Clock, label: <RelativeTime at={shownAnswer.at} />, title: 'asked ' + formatSpan(secondsSince(shownAnswer.at)) + ' ago' }]}>
       <QuestionThread q={shownAnswer} data-question-waiting />
@@ -628,7 +633,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     if (actionOf(o).kind === 'drop') { closeAnswer(); askDropIn(shownAnswer!.id); } else void m.settleIdea(shownAnswer!.id, from, o);
   };
   const answerDialog = shownAnswer?.answer ? (
-    <StatusCardDialog id={'answer-' + shownAnswer.id} open={!!answerOpen} onClose={closeAnswer} number={shownAnswer.id}
+    <StatusCardDialog id={'answer-' + shownAnswer.id} open={!!answerOpen} onClose={closes('answer', closeAnswer)} number={shownAnswer.id}
       kind={{ label: shownAnswer.archived ? <StatusLabel status="done">{shownAnswer.closed ? 'Closed' : 'Archived'}</StatusLabel> : <StatusLabel status={shownAnswer.done ? 'done' : 'stack'}>{shownAnswer.done ? 'Answered' : 'Answer'}</StatusLabel> }} title={shownAnswer.text.split('\n')[0]}
       markers={[{ icon: Clock, label: <RelativeTime at={lastAt} />, title: (shownLast?.answer ? 'answered ' : 'responded ') + formatSpan(secondsSince(lastAt)) + ' ago' }]}>
       {/* the thread as a chat (T230), scrolling inside; the header, the actions and the reply box stay on screen (T69) */}

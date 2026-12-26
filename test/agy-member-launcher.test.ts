@@ -64,6 +64,7 @@ describe("the launcher (need 4: start headless in the worktree, exit when done, 
     // T415: worktree .git, DATA, and STATE are passed via --add-dir so git and report.sh work inside agy's sandbox
     expect(turn.args.slice(6)).toEqual(["--add-dir", `${repo}/.git`, "--add-dir", `${repo}/.ringmaster`, "--add-dir", state]);
     // need 6: agy compacts at the members' cap
+    // reads: core/settings
     expect(turn.compact).toBe(String(read(CORE + "/settings/context-limits.json").members.compactAt));
     // the hooks: written into the worktree, kept out of git
     expect(read(tree + "/.agents/hooks.json").ringmaster.PreToolUse[0].hooks[0].command).toBe(`node ${CORE}/agy-member.mjs hook PreToolUse`);

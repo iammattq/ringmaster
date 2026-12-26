@@ -15,7 +15,7 @@ describe("an agy member's blocker in the Stop guard (T239)", () => {
     blocked("eng1", "the guard refuses invoke_subagent");
     board([{ who: "eng1", now: "T236: the image test" }]);
     const out = guard({});
-    expect(out).toContain('eng1 is blocked (5m ago): "the guard refuses invoke_subagent". Answer each with ringmaster reply <member> "<answer>".');
+    expect(out).toContain('eng1 is blocked (5m ago): "the guard refuses invoke_subagent". Answer each with ringmaster reply <member> "<answer>" (it says if anything more is needed).');
     expect(out).not.toContain("SendMessage");
     board([{ who: "eng1", now: "T236: the image test", park: "on D-T236stop" }]);
     expect(guard({})).not.toContain("eng1 is blocked");
@@ -23,13 +23,16 @@ describe("an agy member's blocker in the Stop guard (T239)", () => {
     expect(guard({})).not.toContain("eng1 is blocked");
   });
 
-  it("a Claude member's blocker is raised parked or not, with SendMessage; mixed, the agy one is named as needing none", () => {
+  it("a Claude member's blocker is raised parked or not, with the reply alone too (T1036); mixed, both are named", () => {
     sessions({ eng1: { session: "s", branch: "feature/t236-x", agent: "agy" }, eng2: { session: "t", branch: "feature/t1-y" } });
     blocked("eng2", "the PC is down");
     board([{ who: "eng2", now: "T1: y", park: "waiting" }]);
-    expect(guard({})).toContain('eng2 is blocked (5m ago): "the PC is down". Answer each with ringmaster reply <member> "<answer>", and send it with SendMessage too.');
+    expect(guard({})).toContain('eng2 is blocked (5m ago): "the PC is down". Answer each with ringmaster reply <member> "<answer>" (it says if anything more is needed).');
     blocked("eng1", "stuck");
     board([{ who: "eng2", now: "T1: y" }, { who: "eng1", now: "T236: z" }]);
-    expect(guard({})).toContain("and send it with SendMessage too (not to eng1: on Antigravity or Codex, the reply alone resumes it).");
+    const both = guard({});
+    expect(both).toContain('eng1 is blocked (5m ago): "stuck"');
+    expect(both).toContain('eng2 is blocked (5m ago): "the PC is down"');
+    expect(both).not.toContain("SendMessage");
   });
 });

@@ -18,6 +18,11 @@ import { VideoThumb } from '../VideoThumb';
 export const TODO_MAX = 2000;
 const fmt = (n: number) => n.toLocaleString('en-CA');
 export const fits = (text: string) => text.trim().length <= TODO_MAX;
+type Written = { text: string; images?: string[] };
+export const sameNote = (was: Written, now: Written) => now.text.trim() === was.text && (now.images ?? []).join('\n') === (was.images ?? []).join('\n');
+/** Whether a note's dialog can close with nothing lost (T1052): it is as it was, or closing it saves it. */
+export const closesWhole = (was: Written, now: Written, { gone, busy }: { gone: boolean; busy: boolean }) =>
+  !busy && (sameNote(was, now) || (!gone && !!now.text.trim() && fits(now.text)));
 /** The cap's line: the error past it, a quiet count near it, nothing otherwise. A question's cap is the same 2,000
  *  (core/board/questions.mjs MAX_QUESTION). */
 export const capError = (text: string, noun: Noun) => { const n = text.trim().length; return n > TODO_MAX ? `This ${noun === 'idea' ? 'feature' : noun} is ${fmt(n)} characters; the most is ${fmt(TODO_MAX)}.` : ''; };

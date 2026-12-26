@@ -25,6 +25,7 @@ import { PRODUCT, VIEW_NAMES } from './pageTitle';
 import { RowMarks } from './Switcher';
 import { Wordmark } from './Wordmark';
 import { versionTap } from '../phone/Debug';
+import { closes } from '../windows';
 
 /** How long the logo shows after the board loads, before it slides away. */
 export const LOGO_HOLD = 1000;
@@ -335,7 +336,7 @@ export function PhoneMenu({ open, onClose, under, ...rows }: MenuProps & {
     <AnimatePresence>
       {open && (
         // the whole screen (T237: over the header bar too); the dialog holds the X and the panel (T240)
-        <div key="menu" ref={overlay} role="dialog" aria-label="Menu" data-menu-overlay className="fixed inset-0 z-40 overflow-hidden" onClick={onClose}>
+        <div key="menu" ref={overlay} role="dialog" aria-label="Menu" data-menu-overlay className="fixed inset-0 z-40 overflow-hidden" onClick={closes('phone-menu', onClose)}>
           <motion.div aria-hidden data-menu-dim className="absolute inset-0 bg-[var(--color-surface-inverted)]/30 dark:bg-[var(--color-surface-0)]/50" {...mo.dim} />
           {/* the drop (T240): the panel slides down from above the screen's top edge, full width, no scale; closing, back
               up. Its ground runs on above it, so the spring's overshoot never opens a gap under the status bar */}

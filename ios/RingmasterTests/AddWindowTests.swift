@@ -12,9 +12,10 @@ private actor Spy: AnswerSource {
         pressed.append(press)
         try await Task.sleep(for: .milliseconds(60))
         if let error { throw error }
-        return await sample.press(press, project: project)
+        return try await sample.press(press, project: project)
     }
     func needsKey(_ press: Press, project: String) async throws -> Bool { false }
+    func dropAsk(_ id: String, study: String?, project: String) async throws -> DropAsk { try await sample.dropAsk(id, study: study, project: project) }
     func upload(_ data: Data, type: String, project: String) async throws -> String { "attachments/a.png" }
     func file(_ file: BoardFile, project: String) async throws -> Data { Data() }
     func reports(project: String) async throws -> [FeedbackReport] { [] }

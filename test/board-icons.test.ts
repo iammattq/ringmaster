@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 
+// reads: board/index.html board/public board/icon board/src/ly1/board.css
 const B = new URL("../board/", import.meta.url);
 const read = (p: string) => fs.readFileSync(new URL(p, B));
 const html = read("index.html").toString();

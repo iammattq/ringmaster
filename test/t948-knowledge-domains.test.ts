@@ -25,6 +25,7 @@ const dir = await vi.hoisted(async () => {
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+// reads: board/e2e/fixture
 const DIR = path.join(import.meta.dirname, "../board/e2e/fixture/knowledge");
 const STATE = JSON.parse(fs.readFileSync(path.join(DIR, "../ideas.json"), "utf8"));
 const DOMAINS = [{ key: "mechanics", name: "Mechanics" }, { key: "platform", name: "Platform" }, { key: "audio", name: "Audio" }];

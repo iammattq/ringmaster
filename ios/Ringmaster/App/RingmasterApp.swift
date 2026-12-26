@@ -94,12 +94,12 @@ final class Session {
         }
         UserDefaults.standard.removeObject(forKey: Self.kept)
         showing?.cancel(); tapped = nil
-        board?.stop(); board = nil; connect.phase = .start; nav.home()
+        board?.stop(); board = nil; nav.drop.keep(); connect.phase = .start; nav.home()
     }
     private func lost() {
         guard let address = board?.address else { return }
         showing?.cancel() // a tap waits for the next approval
-        board?.stop(); board = nil; nav.home(); notices.lost()
+        board?.stop(); board = nil; nav.drop.keep(); nav.home(); notices.lost()
         connect.address = address; connect.phase = .failed(.notApproved)
     }
 }

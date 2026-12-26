@@ -23,6 +23,7 @@ import { ImageField } from './ly1/TodoDialog';
 import { ShapeContext } from './ly1/shape/context';
 import { IdeaChip } from './ly1/shape/IdeaChip';
 import { toPrototype, type Carried } from './ly1/shape/arriving';
+import { closes } from './windows';
 
 /** A run, with the machine its commands run on ("your Mac", T841), when the PM named one. */
 export type RunItem = Run & { where?: string };
@@ -500,7 +501,7 @@ export function PairDialog({ pair, open, onClose, send, project, gone }: { pair:
         return ok;
       }} />),
   ];
-  return <StatusCardDialogStack dialogs={pairStack(steps, step, open)} onClose={onClose} cardId={pair.id} />;
+  return <StatusCardDialogStack dialogs={pairStack(steps, step, open)} onClose={closes(gone ? 'gone-item' : 'pair', onClose)} cardId={pair.id} />;
 }
 
 /** A step's content, named for assistive technology ("Step 1 of 2: Look L8"), scrolling between the header and its

@@ -22,6 +22,7 @@ import { Button, ImageViewer, Modal, type ImageCompareImage } from '@levain/ui-r
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { PairZoom } from './PairZoom';
+import { closes } from './windows';
 
 /** The Home Screen app, and phone widths (the board's narrow layout, Board.tsx). */
 export const STANDALONE = '(display-mode: standalone)';
@@ -143,7 +144,7 @@ function PairViewer({ open, onClose, pair }: { open: boolean; onClose: () => voi
   openRef.current = open;
   return (
     <>
-      <Modal isOpen={open} onClose={onClose} scrim="solid" bare label={`${pair[0].label} and ${pair[1].label}`}>
+      <Modal isOpen={open} onClose={closes('image', onClose)} scrim="solid" bare label={`${pair[0].label} and ${pair[1].label}`}>
         {close => (
           // a tap on an image, its label or the gap between them is on the image; only the scrim around them closes.
           // T227: the pair zooms and pans by itself (PairZoom); the pan is the stack's scroll too
@@ -162,7 +163,7 @@ function PairViewer({ open, onClose, pair }: { open: boolean; onClose: () => voi
           </div>
         )}
       </Modal>
-      <ImageViewer open={open && !!alone} onClose={() => setAlone(null)} src={alone?.src ?? ''} alt={alone?.label ?? ''} />
+      <ImageViewer open={open && !!alone} onClose={closes('image', () => setAlone(null))} src={alone?.src ?? ''} alt={alone?.label ?? ''} />
     </>
   );
 }
@@ -198,10 +199,10 @@ export function ImageThumb({ src, label, title, className, children, inBoard, co
       <button ref={setThumb} type="button" data-thumb aria-haspopup="dialog" aria-label={`View ${label}`} onClick={tap}
         className={'cursor-zoom-in text-left ' + (className ?? '')}>{children}</button>
       {compare && view === 'slider'
-        ? <ImageViewer open={open && mounted} onClose={close} compare={compare} />
+        ? <ImageViewer open={open && mounted} onClose={closes('image', close)} compare={compare} />
         : compare
         ? <PairViewer open={open && mounted} onClose={close} pair={compare} />
-        : <ImageViewer open={open && mounted} onClose={close} src={src} alt={label} />}
+        : <ImageViewer open={open && mounted} onClose={closes('image', close)} src={src} alt={label} />}
     </>
   );
 }

@@ -7,6 +7,7 @@
 import { Modal } from '@levain/ui-react';
 import { FileText, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { closes } from './windows';
 
 const frame = 'h-24 w-32 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)]';
 const muted = 'text-[var(--color-text-muted)]';
@@ -68,7 +69,7 @@ export function TextChip({ src, label, onRemove, as: Tag = 'li' }: { src: string
           <X size={14} />
         </button>
       )}
-      <Modal isOpen={open} onClose={() => setOpen(false)} size="2xl" title={name}>
+      <Modal isOpen={open} onClose={closes('document', () => setOpen(false))} size="2xl" title={name}>
         {() => (
           <div className="space-y-2xs" data-text-reader>
             <p className={'type-caption m-0 ' + muted}>{label} · {text === null ? '' : sizeOf(text)}</p>

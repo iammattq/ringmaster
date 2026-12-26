@@ -24,6 +24,7 @@ import type { PmStuck, PmVitals } from '../../../core/types';
 import { forceWords, restartOffered, restartView } from '../vitals';
 import { placeTip } from './stageTip';
 import { ThinkingMark } from './ThinkingMark';
+import { closes } from '../windows';
 
 /** Posts the restart: "" when the board took it, else why not. */
 export type OnRestart = () => Promise<string>;
@@ -40,7 +41,7 @@ export function RestartConfirm({ open, onClose, onConfirm, stuck }: { open: bool
   const message = stuck ? <ForceMessage stuck={stuck} /> : RESTART_MESSAGE;
   if (phone) return <RestartSheet open={open} onClose={onClose} onConfirm={onConfirm} words={words} message={message} />;
   return (
-    <ConfirmationModal isOpen={open} onClose={onClose} onConfirm={onConfirm} variant={stuck ? 'danger' : 'warning'}
+    <ConfirmationModal isOpen={open} onClose={closes('restart', onClose)} onConfirm={onConfirm} variant={stuck ? 'danger' : 'warning'}
       title={words.title} message={message} confirmButtonText={words.confirm} cancelButtonText="Cancel" />
   );
 }
@@ -69,7 +70,7 @@ function RestartSheet({ open, onClose, onConfirm, words, message }: { open: bool
     try { await onConfirm(); onClose(); } catch { /* stays open: the caller says why */ } finally { setBusy(false); }
   };
   return (
-    <BottomSheet open={open} onClose={onClose} title={words.title}>
+    <BottomSheet open={open} onClose={closes('restart', onClose)} title={words.title}>
       <div className="type-body-sm text-[var(--color-text-muted)]">{message}</div>
       <div className="flex justify-end gap-3 pt-2" data-restart-sheet>
         <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>

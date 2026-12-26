@@ -13,12 +13,13 @@ ios/tools/mac.sh ios-tests out/tests ios/tools/test.sh   # the unit tests
 ios/tools/mac.sh ios-shots out/shots ios/tools/shots.sh   # frames.txt, light and dark
 ios/tools/mac.sh ios-clips out/clips ios/tools/clips.sh   # clips.txt, recorded
 ios/tools/mac.sh ios-all out/all ios/tools/all.sh        # all three
+ios/tools/mac.sh ios-drop out/drop ios/tools/push.sh drop # Drop against the real server, and the swipes' pictures and clip
 ```
 
 `ONLY=<regex> HEAVY_ENV=ONLY` takes some of the frames. A debug build opens any screen by launch arguments
 (`App/Launch.swift`): `-board sample`, `-tab`, `-page`, `-menu yes`, `-sheet`, `-connect start|checks|failed|approve`, `-look`,
 `-demo`, `-idea <id>` (its chat; `new` is an empty one), `-ask yes` (the keyboard up, in a new chat if there is no `-idea`),
-`-search <words>` and `-scroll end` (the list), `-scroll top` (a chat), `-item <id>` with `-sheet foryou`, `-fill note|box`,
+`-search <words>`, `-open done,line` and `-scroll end|done` (the list), `-drop <id>` (its confirm, on the list or over `-idea`), `-scroll top` (a chat), `-item <id>` with `-sheet foryou`, `-fill note|box`,
 `-press <n>` (an answer of the card), `-touch yes` (the board wants the key), `-report <id>`, and `-add feature|task|ask` (New's
 window on that tab, with `-keys yes` for the keyboard, `-fill` for words, `-send yes` to send them and `-fail yes` for a board
 that can't be reached). `SETTLE=5 HEAVY_ENV=ONLY,SETTLE`
@@ -63,6 +64,12 @@ with `board.send`.
   while `Nav.chat` says so. The stack is never more than that one page deep: New in an open chat shows an empty one in its
   place, so back is always the list. A chat opened by a launch argument shows the chevron without "Ideas" (the list
   was never on screen to name it); one opened from the list has both. What has to outlive the page (words, a send on its way) is in `Desk` and `IdeaChat.Talk`.
+- **Ideas' groups and moves (T1029):** `Ideas/IdeaRules.swift` has the board's rules: which group an idea is in, its lines, and
+  what can be done with it, which the row, its swipes, its long-press menu and the chat's bar all read. The web's are in
+  `board/src/ly1/shape/IdeasList.tsx`. `RingmasterTests/idea-places.json` holds the two together: a test on each side reads it, so change
+  it with them. A board is offered only what it takes, told by what it sends (`ideaItems`: Done and Park; `dropped`: Drop).
+- **Drop (T1029):** `Ideas/DropConfirm.swift`. It asks `GET /api/idea-drop` what goes, says that in the system's alert and sends the
+  key it came with; when the board says the list changed, it asks again. Never send a Drop without a key someone was shown.
 - **New (T1022):** the web's + window, `Product/AddWindow.swift`, over everything by `RootView`; `Nav.adding` says it
   is open and holds each project's last tab, what is on its way and what didn't go (a line each, until dismissed or
   sent again). Its words are drafts in `Desk`, one a tab. New on Ideas and in an open chat starts a chat instead.

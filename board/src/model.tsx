@@ -19,6 +19,7 @@ import { dropDraft } from './update';
 import { opensRelease, releaseView, shownCut as pickCut, type ReleaseView } from './release-lists';
 import { StatusLabel } from './ly1/status';
 import type { RuleAt, SentKind } from './passage';
+import { closes } from './windows';
 
 export const tag = (p: Person) => p.who.split(' ')[0] ?? p.who;
 
@@ -362,7 +363,7 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     <PairDialog key={state.project.name + ' ' + shown.id} pair={shown} open={dialogOpen} gone={goneNote} onClose={() => setOpen(null)} project={state.project.name}
       send={async list => { setOpen(null); return answerAll(list); }} />
   ) : (
-    <StatusCardDialog id={shown.id} open={dialogOpen} onClose={() => setOpen(null)} number={shown.id} title={shown.title} width={shown.kind === 'look' ? LOOK_WIDTH : undefined}
+    <StatusCardDialog id={shown.id} open={dialogOpen} onClose={closes(goneNote ? 'gone-item' : shown.kind, () => setOpen(null))} number={shown.id} title={shown.title} width={shown.kind === 'look' ? LOOK_WIDTH : undefined}
       kind={{ label: <StatusLabel status={shown.kind === 'decide' && shown.d.blocks ? 'stack-blocks' : 'stack'}>{KIND[shown.kind].label}</StatusLabel> }} markers={itemMarkers(shown)}>
       <ItemBody key={state.project.name + ' ' + shown.id} item={shown} project={state.project.name} gone={goneNote} failed={failed?.key === shown.id ? failed : undefined}
         answer={async (text, images) => { setOpen(null); return answer(shown.id, text, images); }} />

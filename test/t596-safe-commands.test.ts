@@ -129,6 +129,7 @@ describe("T596 (1): the reviewer's repo, compared at its start and stop", () => 
   });
 
   it("team sessions send SubagentStop to the tool guard", () => {
+    // reads: core/settings
     const s = JSON.parse(fs.readFileSync(CORE + "/settings/team-settings.json", "utf8"));
     expect(JSON.stringify(s.hooks.SubagentStop)).toContain("tool-guard.mjs");
   });

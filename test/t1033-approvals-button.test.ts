@@ -74,13 +74,12 @@ describe("the button", () => {
     expect(document.activeElement).toBe(panel());
   });
 
-  it.each<[string, () => Promise<void>, boolean]>([
-    ["its X", () => click($(".tray-x")), true],
-    ["Escape in the panel", () => key(panel(), "Escape"), true],
-    ["Escape on the button", () => key(button(), "Escape"), true],
-    ["the button again", () => click(button()), true],
-    ["a press outside", () => down($("#elsewhere")!), false],
-  ])("closes by %s, and keeps what waits", async (_, close, focus) => {
+  it.each<[string, () => Promise<void>]>([
+    ["its X", () => click($(".tray-x"))],
+    ["Escape in the panel", () => key(panel(), "Escape")],
+    ["Escape on the button", () => key(button(), "Escape")],
+    ["the button again", () => click(button())],
+  ])("closes by %s, and keeps what waits", async (_, close) => {
     const t = await page(["D-1"]);
     await click(button());
     await down($(".tray-row")!);
@@ -88,9 +87,17 @@ describe("the button", () => {
     await close();
     await until("the panel is gone", () => !panel());
     expect(button()!.getAttribute("aria-expanded")).toBe("false");
-    if (focus) expect(document.activeElement).toBe(button());
+    expect(document.activeElement).toBe(button());
     expect(t.view("p").entries.map(e => e.key)).toEqual(["D-1"]);
     await click(button());
+    expect(open()).toBe(true);
+  });
+
+  it("stays through a press outside (T1052)", async () => {
+    await page(["D-1"]);
+    await click(button());
+    await down($("#elsewhere")!);
+    await click($("#elsewhere")); // the press's own end
     expect(open()).toBe(true);
   });
 

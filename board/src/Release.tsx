@@ -18,6 +18,7 @@ import { ThinkingMark } from './ly1/ThinkingMark';
 import type { DeployState, Releases } from '../../core/types';
 import type { ReleaseView } from './release-lists';
 import { day } from './time';
+import { closes } from './windows';
 
 /** Where a release stands for the dialog: waiting on the go, given and being tagged, or tagged. */
 export type ReleasePhase = 'ready' | 'releasing' | 'released';
@@ -193,8 +194,10 @@ export function ReleaseDialog({ id, open, onClose, number, v, phase, onRelease, 
   deploy?: Releases['deploy']; onDeploy?: (version: string, command: string) => Promise<boolean>
 }) {
   const label = phase === 'released' ? 'Released' : phase === 'releasing' ? 'Releasing' : 'Release';
+  // a Release or a Deploy to press; without one it only says what shipped
+  const asks = phase === 'ready' || (phase === 'released' && deploy?.next?.version === v.version && !!onDeploy);
   return (
-    <StatusCardDialog id={id} open={open} onClose={onClose} number={number}
+    <StatusCardDialog id={id} open={open} onClose={closes(asks ? 'release' : 'shipped', onClose)} number={number}
       kind={{ label: <StatusLabel status={phase === 'released' ? 'done' : phase === 'releasing' ? 'active' : 'stack'}>{label}</StatusLabel> }}
       title={`Release ${v.version}`}
       markers={[{ label: v.kind }, { label: plural(v.count, 'change', 'changes') }, ...(v.since ? [{ label: 'since ' + v.since }] : [])]}>

@@ -10,6 +10,7 @@ import { duration, ease, recipe } from '@levain/tokens';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { transparentShadow } from './shadow';
+import { closes } from '../windows';
 
 const s = (ms: number) => ms / 1000;
 const FOCUSABLE = 'input, button, select, textarea, a[href]';
@@ -64,7 +65,7 @@ export function HeadPopover({ icon, label, title, side = 'right', menu = 'pool',
   }, [open]);
   useEffect(() => {
     if (!open) return;
-    const down = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) close('pointer'); };
+    const down = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) closes('head', close)('pointer'); };
     document.addEventListener('pointerdown', down, true);
     return () => document.removeEventListener('pointerdown', down, true);
   }, [open]);

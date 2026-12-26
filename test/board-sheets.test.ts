@@ -21,7 +21,7 @@ describe("bottom sheets on the phone (T93)", () => {
     expect(confirm).toMatch(/const phone = useIsPhone\(\);[\s\S]*if \(phone\) return <RestartSheet/);
     expect(confirm).toContain("<ConfirmationModal");
     // T172: Restart PM's words or Restart anyway's
-    expect(confirm).toMatch(/<BottomSheet open=\{open\} onClose=\{onClose\} title=\{words\.title\}>/);
+    expect(confirm).toMatch(/<BottomSheet open=\{open\} onClose=\{closes\('restart', onClose\)\} title=\{words\.title\}>/);
   });
   it("inside levain's sheet the same promises hold: below --rm-top, actions above --rm-bottom, only the body scrolls", () => {
     expect(css).toContain(".rmb [data-sheet] { max-height: calc(100dvh - var(--rm-top, env(safe-area-inset-top, 0px)) - 2rem - var(--rm-keyboard-top, 0px)); }");

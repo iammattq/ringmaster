@@ -10,6 +10,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Check, ChevronDown, GitMerge, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { linesIn, placesIn, TRAY_MAX, type TrayEntry, type TrayView } from '../stack/tray';
+import { stays } from '../windows';
 
 const faint = 'text-[var(--color-text-faint)]';
 
@@ -71,11 +72,8 @@ export function Tray({ view, onTake, onSend, onHush, onPointed }: { view: TrayVi
   useEffect(() => { if (open && !n) setOpen(false); }, [open, n]);
   useEffect(() => {
     if (!shown) return;
-    const away = (e: PointerEvent) => {
-      if ([box, fab].some(r => r.current?.contains(e.target as Node))) return;
-      refocus.current = null; // the designer has gone on to something else
-      setOpen(false);
-    };
+    // a press outside: the list needs a response, so it stays, and nothing under it is pressed (windows.ts, T1052)
+    const away = (e: PointerEvent) => { if (![box, fab].some(r => r.current?.contains(e.target as Node))) stays('approvals', e); };
     document.addEventListener('pointerdown', away, true);
     return () => document.removeEventListener('pointerdown', away, true);
   }, [shown]);

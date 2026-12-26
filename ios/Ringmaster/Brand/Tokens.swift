@@ -37,6 +37,10 @@ extension Color {
     /// The outlined button's edge, from the left to the right.
     static let cobalt = pair(0x3A4FC8, 0x3A4FC8)
     static let cobaltDeep = pair(0x172075, 0x172075)
+    /// Behind a swiped row's button, whose words the phone draws white in the dark too: the light side's own colours.
+    static let swipeEnds = pair(0x721C1C, 0x721C1C)
+    static let swipeGood = pair(0x004F0D, 0x004F0D)
+    static let swipeQuiet = pair(0x4B4943, 0x4B4943)
     /// Behind the open tab's icon.
     static let pill = pair(0xE5E3DE, 0x2D2A26)
     /// The add button: cream in the dark, the board's pale blue in the light.

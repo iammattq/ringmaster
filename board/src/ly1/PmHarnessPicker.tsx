@@ -3,6 +3,7 @@ import { Button, Popover } from '@levain/ui-react';
 import { Check, ChevronDown } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Effort, Harnesses, PmConfig, PmHarness, PmVitals } from '../../../core/types';
+import { closes } from '../windows';
 
 export type OnSwitchPm = (pick: { harness: PmHarness; model?: string; effort?: Effort; restart?: boolean }) => Promise<string>;
 
@@ -108,7 +109,7 @@ export function PmHarnessPicker({
     <Popover
       label="PM harness"
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={closes('pm-harness', setOpen)}
       placement="bottom"
       align="end"
       sideOffset={6}

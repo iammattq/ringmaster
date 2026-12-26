@@ -86,6 +86,7 @@ describe("the private-data scan never runs the PR's own code (T486 step 1, D-T48
 
 describe("CodeRabbit's progress check run is off (T486 step 2)", () => {
   it("sets reviews.review_progress: false, keeping commit_status off", () => {
+    // reads: .coderabbit.yaml
     const y = read(".coderabbit.yaml");
     expect(y).toMatch(/^reviews:\n(?: {2}.*\n|\s*\n)*? {2}review_progress: false$/m);
     expect(y).toMatch(/^ {2}commit_status: false$/m);

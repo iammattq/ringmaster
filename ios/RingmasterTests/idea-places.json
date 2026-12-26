@@ -1,0 +1,59 @@
+{
+  "why": "Where the web board and the app both put these ideas, after the sample's own (ios/Ringmaster/Sample/sample-state.json), and what each row says and offers. test/t1029-ios-ideas.test.ts reads it from the web's list, IdeaStatesTests.swift from the app's.",
+  "ideas": [
+    {"id": "Q101", "title": "The idea Q101", "state": "active", "at": "2026-12-19T09:00:00.000Z", "from": "brainstorm", "cards": ["T101", "T102"], "messages": 1, "track": {}, "events": [], "badge": "Building 1 of 2", "build": {"landed": 1, "total": 2, "cards": ["T101", "T102"]}, "tasks": ["T101", "T102"]},
+    {"id": "Q102", "title": "The idea Q102", "state": "active", "at": "2026-12-19T09:00:00.000Z", "from": "brainstorm", "cards": ["T103"], "messages": 1, "track": {}, "events": [], "badge": "Shipped, 1 task", "you": true, "build": {"landed": 1, "total": 1, "cards": ["T103"]}, "tasks": ["T103"], "stand": "It is out"},
+    {"id": "Q103", "title": "The idea Q103", "state": "active", "at": "2026-12-19T09:00:00.000Z", "from": "brainstorm", "cards": [], "messages": 1, "track": {}, "events": [], "badge": "Proceed: tasks being written", "build": {"landed": 0, "total": 0, "cards": []}},
+    {"id": "Q104", "title": "The idea Q104", "state": "parked", "at": "2026-12-19T09:00:00.000Z", "from": "brainstorm", "cards": [], "messages": 1, "track": {}, "events": [], "doc": "docs/plans/snow.md", "reason": "After the winter"},
+    {"id": "Q105", "title": "The idea Q105", "state": "parked", "at": "2026-12-19T09:00:00.000Z", "from": "brainstorm", "cards": [], "messages": 1, "track": {}, "events": [], "doc": "docs/plans/ferries.md", "stand": "Two ferries read"},
+    {"id": "T105", "title": "The idea T105", "state": "parked", "at": "2026-12-19T09:00:00.000Z", "from": "todo", "cards": [], "messages": 1, "track": {}, "events": [], "of": "Q101", "reason": "A second card"},
+    {"id": "study:reef", "title": "The idea study:reef", "state": "parked", "at": "2026-12-19T09:00:00.000Z", "from": "study", "cards": [], "messages": 1, "track": {}, "events": [], "doc": "previews/reef/"},
+    {"id": "Q106", "title": "The idea Q106", "state": "done", "at": "2026-12-19T09:00:00.000Z", "from": "brainstorm", "cards": [], "messages": 1, "track": {}, "events": [], "dropped": true},
+    {"id": "Q107", "title": "The idea Q107", "state": "done", "at": "2026-12-19T09:00:00.000Z", "from": "brainstorm", "cards": [], "messages": 1, "track": {}, "events": [], "release": "v1.3.0", "reason": "Its cards are done", "cardsDone": true},
+    {"id": "Q108", "title": "The idea Q108", "state": "done", "at": "2026-12-19T09:00:00.000Z", "from": "brainstorm", "cards": [], "messages": 1, "track": {}, "events": [], "release": "v1.3.0", "reason": "Good enough for a day out", "still": "1 task still being built, 2 tasks still queued"},
+    {"id": "Q109", "title": "The idea Q109", "state": "done", "at": "2026-12-19T09:00:00.000Z", "from": "brainstorm", "cards": ["T109"], "messages": 1, "track": {}, "events": [], "tasks": ["T109"]}
+  ],
+  "studies": [{"name": "ferry-times", "title": "Ferries along the coast", "card": "T101", "at": "2026-12-19T09:00:00.000Z", "path": "T101-ferry-times/", "url": "http://localhost:4790/T101-ferry-times/", "note": "Seven piers"}],
+  "places": {
+    "active": [
+      {"id": "Q14", "number": "Q14", "name": "Hike with friends, live", "badge": "It asked you something", "line": "Needs one answer: what ends a shared hike", "still": null, "row": [], "menu": ["Done", "Park", "Drop"]},
+      {"id": "Q102", "number": "Q102", "name": "The idea Q102", "badge": "Shipped, 1 task", "line": "It is out", "still": null, "row": ["Done"], "menu": ["Done", "Park"]},
+      {"id": "Q11", "number": "Q11", "name": "A yearly summary", "badge": "Building", "line": "The height chart is being drawn; the page comes after it", "still": null, "row": [], "menu": ["Done", "Park"]},
+      {"id": "Q8", "number": "Q8", "name": "A map that reads in the sun", "badge": "Shipped, 2 tasks", "line": "Both are in: larger names and larger buttons", "still": null, "row": ["Done"], "menu": ["Done", "Park"]},
+      {"id": "Q9", "number": "Q9", "name": "Trail conditions from other hikers", "badge": "Talking", "line": "", "still": null, "row": [], "menu": ["Done", "Park", "Drop"]},
+      {"id": "Q101", "number": "Q101", "name": "The idea Q101", "badge": "Building 1 of 2", "line": "", "still": null, "row": [], "menu": ["Done", "Park"]},
+      {"id": "Q103", "number": "Q103", "name": "The idea Q103", "badge": "Proceed: tasks being written", "line": "", "still": null, "row": [], "menu": ["Done", "Park", "Drop"]}
+    ],
+    "parked": [
+      {"id": "Q7", "number": "Q7", "name": "Sounds of the trail", "badge": null, "line": "Two ways to record drawn; neither is small enough yet", "still": "a study still being made", "row": ["Pick up"], "menu": ["Done"]},
+      {"id": "T31", "number": "T31", "name": "Badges for peaks", "badge": null, "line": "Not until routes work offline", "still": null, "row": ["Start", "Drop", "Pick up"], "menu": []},
+      {"id": "Q104", "number": "Q104", "name": "The idea Q104", "badge": null, "line": "After the winter · snow.md", "still": null, "row": ["Pick up"], "menu": ["Done"]},
+      {"id": "Q105", "number": "Q105", "name": "The idea Q105", "badge": null, "line": "ferries.md", "still": null, "row": ["Pick up"], "menu": ["Done"]},
+      {"id": "T105", "number": "T105", "name": "The idea T105", "badge": null, "line": "A second card", "still": null, "row": ["Start", "Drop"], "menu": []},
+      {"id": "study:reef", "number": "Study", "name": "The idea study:reef", "badge": null, "line": "", "still": null, "row": ["Pick up"], "menu": ["Done"]}
+    ],
+    "done": [
+      {"id": "Q6", "number": "Q6", "name": "Feet or metres, by country", "badge": null, "line": "The phone’s own setting already says which", "still": null, "row": ["Pick up"], "menu": []},
+      {"id": "Q5", "number": "Q5", "name": "Weather for the start time", "badge": null, "line": "shipped v1.4.0", "still": null, "row": ["Pick up"], "menu": []},
+      {"id": "Q4", "number": "Q4", "name": "A torch for the way down", "badge": null, "line": "It would use too much battery after a day out", "still": null, "row": ["Pick up"], "menu": []},
+      {"id": "Q3", "number": "Q3", "name": "Race against a friend", "badge": null, "line": "dropped: Hikes aren't races", "still": null, "row": [], "menu": []},
+      {"id": "Q106", "number": "Q106", "name": "The idea Q106", "badge": null, "line": "dropped", "still": null, "row": [], "menu": []},
+      {"id": "Q107", "number": "Q107", "name": "The idea Q107", "badge": null, "line": "shipped v1.3.0", "still": null, "row": ["Pick up"], "menu": []},
+      {"id": "Q108", "number": "Q108", "name": "The idea Q108", "badge": null, "line": "shipped v1.3.0 · Good enough for a day out", "still": "1 task still being built, 2 tasks still queued", "row": ["Pick up"], "menu": []},
+      {"id": "Q109", "number": "Q109", "name": "The idea Q109", "badge": null, "line": "", "still": null, "row": ["Pick up"], "menu": []}
+    ],
+    "line": [
+      {"id": "Q12", "number": "Q12", "name": "How big is an offline map?", "badge": null, "line": "", "still": null, "row": [], "menu": []},
+      {"id": "study:map-colours", "number": "Study", "name": "Map colours, a first try", "badge": null, "line": "", "still": null, "row": [], "menu": []}
+    ]
+  },
+  "finds": [
+    {"words": "fades", "ids": ["Q9"]},
+    {"words": "PIERS coast", "ids": ["Q101"]},
+    {"words": "offline", "ids": ["T31", "Q12"]},
+    {"words": "battery", "ids": ["Q4"]},
+    {"words": "colours", "ids": ["study:map-colours"]},
+    {"words": "snow fallen", "ids": ["Q9"]},
+    {"words": "nothing like it", "ids": []}
+  ]
+}

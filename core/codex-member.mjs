@@ -376,7 +376,7 @@ export function hook(event, input, env = process.env, { guard = runGuard, claude
     const out = call?.heavy ? heavyAnswer(call, input, name, run, genv, guard)
       : call ? harnessAnswer(call, name, run, genv)
       : !["Bash", "apply_patch"].includes(input.tool_name)
-      ? deny(`${input.tool_name || "That tool"} isn't open to a team member: use the shell and apply_patch. You can't start a subagent or browse; for the role's self-review, answer its three questions yourself.`)
+      ? deny(`${input.tool_name || "That tool"} isn't open to a team member: use the shell and apply_patch. You can't start a subagent or browse; for the role's self-review, answer its four questions yourself.`)
       : input.tool_name === "apply_patch" && movesFile(input.tool_input?.command) ? deny(MOVE_REFUSAL)
       : memberGuard(input, genv) ?? codexGuard(input, genv, guard);
     // the guard's every call in the member's log (T645): what it saw and what it said
@@ -712,7 +712,7 @@ Run report.sh progress "<step>", report.sh question "<question>" or report.sh bl
 Request only touched tests with ringmaster heavy <label> --kind suite --on pc <command>. Use --kind capture for browsers and --kind repeat for repeats. Never run the whole suite or local tests, builds or browsers. Ask the PM for benchmarks. Laptop typecheck and lint are unavailable. Record that in the report.
 Run each PC request alone from the worktree root in plain words. End your turn when recorded. The harness stops remaining processes and returns the exit code and output here. One job per turn, at most ${HEAVY_MAX} per run. Set --out or CAPDIR inside the worktree or scratch. Read returned files in the harness folder named in the result. On exit 75 report.sh blocked "PC down" with the job needed.
 After a cut-off capture, retry in this conversation with ringmaster heavy <label> --kind capture --on pc --out <same-dir> --resume <command>. Use the same card, branch, resolved output folder and HEAVY_COMMIT setting. The script can skip completed shots in HEAVY_OUT. A fresh capture at that destination starts over.
-Before finishing, review your worktree changes yourself. Answer the role's three questions in ## Self-review, name unchecked items and state that no independent reviewer ran (tier S needs only a short report). For changes to containment files, flag the PM's post-commit security review as pending.
+Before finishing, review your worktree changes yourself. Answer the role's four questions in ## Self-review, name unchecked items and state that no independent reviewer ran (tier S needs only a short report). For changes to containment files, flag the PM's post-commit security review as pending.
 ${FINISH_HOW}
 
 After the harness accepts codex-finish, end your turn. It verifies the exact changed paths, branch and starting head, commits the work and report, then notifies the PM.`;

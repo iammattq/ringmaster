@@ -84,7 +84,11 @@ private let bodies: [(Press, String)] = [
     (.pickUp("Q14", cards: ["T1", "T2"]), #"{"kind":"idea-pickup","id":"Q14","cards":["T1","T2"]}"#),
     (.talk(note: "T31", text: "Start small", images: []), #"{"kind":"idea-pickup","id":"T31","text":"Start small"}"#),
     (.settle(idea: "Q14", on: "Q17", option: "Park: wait"), #"{"kind":"idea-option","id":"Q14","on":"Q17","option":"Park: wait"}"#),
-    (.reviewed(idea: "Q11", at: "", cards: ["T44"], key: "k"), #"{"kind":"idea-reviewed","id":"Q11","build":{"at":"","cards":["T44"]},"key":"k"}"#),
+    (.done("Q11"), #"{"kind":"idea-done","id":"Q11"}"#),
+    (.park("Q9"), #"{"kind":"idea-park","id":"Q9","how":"later"}"#),
+    (.drop("Q9", study: nil, confirm: "k9"), #"{"kind":"idea-drop","id":"Q9","confirm":"k9"}"#),
+    (.drop("Q9", study: "report-fade", confirm: "k9"), #"{"kind":"idea-drop","id":"Q9","study":"report-fade","confirm":"k9"}"#),
+    (.keep("Q9"), #"{"kind":"idea-drop","id":"Q9","keep":true}"#),
     (.report("F-20", act: "card", text: nil), #"{"kind":"feedback","id":"F-20","act":"card"}"#),
     (.report("F-21", act: "words", text: "The map is slow"), #"{"kind":"feedback","id":"F-21","act":"words","text":"The map is slow"}"#),
     (.release(version: "v1.5.0", lines: ["One", "Two"]), #"{"kind":"release-go","version":"v1.5.0","lines":["One","Two"]}"#),
@@ -120,6 +124,17 @@ struct AnswerTests {
         #expect(Wire.sent.last?.headers["x-board-key"] == "k1")
     }
 
+    /// What a Drop would delete is only read: nothing is pressed by asking.
+    @Test func aDropAsksTheBoardWhatGoes() async throws {
+        Wire.start(touch: nil); Wire.replies["/api/idea-drop"] = (200, #"{"ok":true,"id":"Q9","whole":false,"key":"k9","title":"Drop this study?","lines":["This deletes it."],"button":"Drop"}"#)
+        let answers = try #require(try await live().answers)
+        #expect(try await answers.dropAsk("Q9", study: "report-fade", project: "Trailhead") == DropAsk(key: "k9", title: "Drop this study?", lines: ["This deletes it."]))
+        #expect(Wire.paths == ["/api/idea-drop"] && Wire.sent[0].body.isEmpty)
+        #expect(Set(Wire.sent[0].query.split(separator: "&")) == ["project=Trailhead", "id=Q9", "study=report-fade"])
+        Wire.replies["/api/idea-drop"] = (409, #"{"ok":false,"error":"Q9 has a task in the works (T1)"}"#)
+        await #expect(throws: BoardError.refused("Q9 has a task in the works (T1)")) { try await answers.dropAsk("Q9", study: nil, project: "Trailhead") }
+    }
+
     // MARK: a press that needs the key
 
     @Test(arguments: [Press.answer(.init(id: "D-12", text: "30 days")), .answers([.init(id: "D-12", text: "30 days")]), .make(.task, from: "D-12", option: "Task: x")])
@@ -141,7 +156,7 @@ struct AnswerTests {
         #expect(out == .key(URL(string: "https://studio.example.ts.net/?project=Trailhead&open=D-12")!))
         #expect(Wire.paths.count { $0 == "/api/action" } == 1)
     }
-    @Test(arguments: [Press.answer(.init(id: "D-12", text: "30 days")), .reviewed(idea: "Q11", at: "", cards: [], key: "k"), .mark(.start, "T-1")])
+    @Test(arguments: [Press.answer(.init(id: "D-12", text: "30 days")), .done("Q11"), .park("Q9"), .mark(.start, "T-1")])
     func aPressWithoutTheSocketsKeyIsNotSent(_ press: Press) async {
         Wire.start(touch: (200, #"{"ok":true,"touch":false}"#))
         await #expect(throws: BoardError.refused("The board is reconnecting. Nothing was sent.")) { try await live(key: nil).press(press) }
@@ -338,7 +353,10 @@ struct AnswerTests {
     /// Every press the sample can take leaves a board that still reads (a change made while the board is read stops the app).
     @Test func theSampleTakesEveryPress() async throws {
         let board = sample()
-        for (press, _) in bodies where press.answered.isEmpty { #expect(try await board.press(press) == .done) }
+        for (press, _) in bodies where press.answered.isEmpty {
+            if case .drop = press { continue } // it wants the key of the list as it is: DropTests
+            #expect(try await board.press(press) == .done)
+        }
         #expect(board.state?.ideas?.contains { $0.title == "Badges" } == true)
     }
 

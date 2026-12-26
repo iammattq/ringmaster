@@ -45,6 +45,7 @@ describe("tool-guard", () => {
     expect(writeTo(`${repo}/notes/T200-x.md`)).toBe("");
     expect(writeTo(`${tasks}/T200-new-thing.md`, {})).toBe("");
     // the PM's settings send Write to the guard
+    // reads: core/settings
     const pre = read(CORE + "/settings/pm-settings.json").hooks.PreToolUse.find((h: any) => JSON.stringify(h).includes("tool-guard.mjs"));
     expect(pre.matcher.split("|")).toContain("Write");
   });

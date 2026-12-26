@@ -12,6 +12,7 @@ import { videoKind } from "../core/board/actions.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
 const CLIPS = path.join(__dirname, "fixtures", "t229");
+// reads: test/fixtures/t229
 const clip = (name: string) => fs.readFileSync(path.join(CLIPS, name));
 let dir: string, repo: string, child: ChildProcess | null, port: number;
 

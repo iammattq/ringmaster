@@ -216,7 +216,9 @@ describe("pm-guard", () => {
     const r = guard({});
     expect(r).toContain('eng10 asked 6m ago: "which port?"');
     expect(r).toContain('eng3 is blocked (2m ago): "the PC is down"');
-    expect(r).toContain("ringmaster reply <member>");
+    // the reply alone: a second copy by SendMessage is refused (T965, T1036)
+    expect(r).toContain('ringmaster reply <member> "<answer>" (it says if anything more is needed).');
+    expect(r).not.toContain("SendMessage");
     expect(r).not.toContain("eng4");
     expect(r).not.toContain("long ago");
     expect(guard({ stop_hook_active: true })).toBe("");
@@ -384,6 +386,99 @@ describe("pm-guard", () => {
     expect(why).toContain("Tag v1 has no release (s9) second line");
     config({ extraGuards: ["guards/broken.mjs"] });
     expect(guard({})).toContain("The project's guard guards/broken.mjs failed");
+  });
+});
+
+describe("a queued card whose bell hasn't reached the PM (T1054)", () => {
+  const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const bell = (id: string, m: number) => fs.appendFileSync(state + "/bell.jsonl", JSON.stringify({ v: 1, at: ago(m), kind: "next", id, text: "a card" }) + "\n");
+  const offset = (n: number) => write(state + "/bell-offset.json", { offset: n });
+  const readAll = () => offset(fs.statSync(state + "/bell.jsonl").size);
+  /** A transcript whose turn began `m` minutes ago. */
+  const turn = (m: number) => {
+    const f = path.join(dir, "turn.jsonl");
+    fs.writeFileSync(f, [{ type: "user", timestamp: ago(m), message: { role: "user", content: "go" } }, { type: "assistant", timestamp: ago(0), message: { role: "assistant", content: [{ type: "text", text: "Done." }] } }].map(l => JSON.stringify(l)).join("\n") + "\n");
+    return { transcript_path: f };
+  };
+  const NAMED = ["1 queued card has no category: T50.", "1 queued card is waiting with no reason: T50."];
+  const named = (g: string) => { for (const n of NAMED) expect(g).toContain(n); };
+  beforeEach(() => {
+    write(data("next.json"), [{ at: ago(1), text: "a card", id: "T50" }]);
+    write(state + "/doorbell.json", { version: "abc1234567", live: true });
+    fs.writeFileSync(state + "/bell.jsonl", "");
+    offset(0);
+  });
+
+  it("isn't named while the doorbell hasn't read its bell; once read before this turn, it is", () => {
+    bell("T50", 1);
+    expect(guard(turn(5))).toBe("");
+    readAll();
+    named(guard(turn(0)));
+  });
+
+  it("isn't named at the stop of the turn the doorbell read it in; the next turn's stop names it", () => {
+    bell("T50", 1);
+    readAll();
+    expect(guard(turn(5))).toBe("");
+    named(guard(turn(0)));
+  });
+
+  it("is named once its bell is 31 minutes old, unread or read during this turn", () => {
+    bell("T50", 31);
+    named(guard(turn(40)));
+    readAll();
+    named(guard(turn(40)));
+  });
+
+  it("is named at once with no doorbell, an old release's, or no offset", () => {
+    bell("T50", 1);
+    fs.rmSync(state + "/doorbell.json");
+    named(guard(turn(5)));
+    for (const v of ["old1234567", "new1234567"]) write(`${dir}/h/releases/${v}/doorbell/a.ts`, v);
+    fs.rmSync(dir + "/h/current", { force: true });
+    fs.symlinkSync("releases/new1234567", dir + "/h/current");
+    write(state + "/doorbell.json", { version: "old1234567" });
+    named(guard(turn(5)));
+    write(state + "/doorbell.json", { version: "new1234567" });
+    expect(guard(turn(5))).toBe("");
+    fs.rmSync(state + "/bell-offset.json");
+    named(guard(turn(5)));
+  });
+
+  it("is named with its bell unread once the PM classified it, as the doorbell won't ring it then; not on the board's guess, nor a study's own category", () => {
+    const card = (extra: object) => write(data("next.json"), [{ at: ago(1), text: "a card", id: "T50", ...extra }]);
+    bell("T50", 1);
+    card({ category: "feature" });
+    expect(guard(turn(5))).toContain(NAMED[1]);
+    card({ category: "feature", categoryBy: "board" });
+    expect(guard(turn(5))).toBe("");
+    card({ category: "research" });
+    expect(guard(turn(5))).toContain(NAMED[1]);
+    fs.writeFileSync(state + "/bell.jsonl", JSON.stringify({ v: 1, at: ago(1), kind: "next", id: "T50", text: "a card", study: true }) + "\n");
+    expect(guard(turn(5))).toBe("");
+  });
+
+  it("is named with its bell unread once it is held with no category, as the doorbell drops a held card's bell", () => {
+    write(data("next.json"), [{ at: ago(1), text: "a card", id: "T50", hold: { at: ago(1), reason: "after the holidays" } }]);
+    bell("T50", 1);
+    expect(guard(turn(5))).toContain(NAMED[0]);
+  });
+
+  it("isn't named once classified after its bell was read this turn, as that bell still rings; the next turn's stop names it", () => {
+    bell("T50", 1);
+    readAll();
+    write(data("next.json"), [{ at: ago(1), text: "a card", id: "T50", category: "feature" }]);
+    expect(guard(turn(5))).toBe("");
+    expect(guard(turn(0))).toContain(NAMED[1]);
+  });
+
+  it("still names a second card with no unread bell, and only that one; a member's ask line hides no card", () => {
+    write(data("next.json"), [{ at: ago(1), text: "a card", id: "T51" }, { at: ago(1), text: "a card", id: "T50" }]);
+    bell("T51", 1);
+    fs.appendFileSync(state + "/bell.jsonl", JSON.stringify({ v: 1, at: ago(1), kind: "member", id: "T50", who: "eng2", said: "question", text: "T50?" }) + "\n");
+    const g = guard(turn(5));
+    named(g);
+    expect(g).not.toContain("T51");
   });
 });
 

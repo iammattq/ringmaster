@@ -18,6 +18,7 @@ import { onLaptop, openTerminal, screenOf, storyOf, type Screen, type Ssh } from
 import { cssOf, parseAnsi } from '../ansi';
 import { WorkerDetails } from './faces';
 import { HolderWords, useHolder } from './shape/Kanban';
+import { closes } from '../windows';
 
 export const WATCH_MS = 3000;
 /** The PM's name in the state's `hidden` and to GET /api/screen (T346; core/board/screen.mjs PM_WATCH). */
@@ -66,7 +67,7 @@ export function WatchPanel({ member, card, state, onClose }: { member: string | 
   }, [card, project, onClose]);
   const title = card ? (live ? `${card} · ${live}'s screen` : `${card}'s story`) : member ? `${member}'s screen` : undefined;
   return (
-    <Modal isOpen={!!(member || card)} onClose={onClose} size={card && !live ? '2xl' : '6xl'} title={title}>
+    <Modal isOpen={!!(member || card)} onClose={closes('session', onClose)} size={card && !live ? '2xl' : '6xl'} title={title}>
       {() => card && state ? <CardWatch card={card} live={live} state={state} /> : privateScreen ? <p>No current card.</p> : member && <WatchBody member={member} />}
     </Modal>
   );

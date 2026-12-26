@@ -142,7 +142,7 @@ describe("selfReviewText and doneCard", () => {
     expect(tasksDirs("/p/proj", "/p/proj/docs/tasks", "/p/proj")).toEqual(["/p/proj/docs/tasks"]);
     expect(tasksDirs("", "/p/proj/docs/tasks", "/p/proj")).toEqual(["/p/proj/docs/tasks"]);
   });
-  it("tells an agy member to answer the three questions itself (it can't start a subagent)", () => {
-    expect(AGY_NOTE).toContain("answer its three questions yourself, say so in the report's ## Self-review");
+  it("tells an agy member to answer the four questions itself (it can't start a subagent)", () => {
+    expect(AGY_NOTE).toContain("answer its four questions yourself, say so in the report's ## Self-review");
   });
 });

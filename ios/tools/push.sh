@@ -4,10 +4,11 @@
 # (core/board/apns.mjs) and handed over by simctl, as nothing here has Apple's key. Each kind's buttons are pressed on the
 # Lock Screen (press/), and the stand-in board is read for the answer:
 #   ios/tools/mac.sh <label> <out> ios/tools/push.sh
+# With "drop" after it, what drop.sh does instead, on the same signed-in app: Drop, against the real server (T1029).
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
-at=$(mktemp -d) bg=() ok=1 n=0
+mode=${1:-push} at=$(mktemp -d) bg=() ok=1 n=0
 mkdir "$at/press"
 sim() { xcrun simctl "$@" </dev/null; }
 trap 'echo end > "$at/press/$((n + 1)).do"; sleep 1; kill "${bg[@]}" 2>/dev/null; cp "$at"/press/*.png "$at"/*.log "$at"/press/*.txt "$HEAVY_OUT/" 2>/dev/null; rm -rf "$at"' EXIT
@@ -46,7 +47,7 @@ xcodebuild build-for-testing -project ios/tools/press/Press.xcodeproj -scheme Pr
 sim keychain "$IOS_UDID" add-root-cert "$at/ca.pem" || exit 1
 wait $app || { grep error: "$at/build.log" | cut -c1-300 | head; exit 1; }
 wait $presser || { grep -E "error|FAILED" "$at/press-build.log" | cut -c1-300 | head; exit 1; }
-node ios/tools/stand-in-board.mjs "$at" push > "$at/board.log" 2>&1 & bg+=($!)
+node ios/tools/stand-in-board.mjs "$at" "$mode" > "$at/board.log" 2>&1 & bg+=($!)
 until_ "the board is up" 40 '[ -s "$at/port" ]' || { cat "$at/board.log"; exit 1; }
 sim install "$IOS_UDID" "$HOME/ringmaster-heavy/ios-signed-dd/Build/Products/Debug-iphonesimulator/Ringmaster.app" || exit 1
 # pressing goes through iOS's accessibility, which a simulator loads only if it starts with it on
@@ -69,6 +70,7 @@ code=$(node -e 'import(process.cwd()+"/core/board/devices.mjs").then(m=>console.
 sim launch "$IOS_UDID" "$IOS_BUNDLE_ID" -scan "https://studio.localhost/pair#$code" > /dev/null
 until_ "the app is approved" 80 'asked "^200 POST /api/pair by=nothing origin=no"'
 sleep 2; press tap app "Open the board"
+[ "$mode" = drop ] && { . ios/tools/drop.sh; [ $ok = 1 ]; exit; }
 press see app "Turn on"; sleep 1; shot ask-dark
 press tap app "Turn on"; press tap ios "Allow"
 sleep 2

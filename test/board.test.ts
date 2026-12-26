@@ -1595,6 +1595,7 @@ describe("projects and the page", () => {
   });
 
   it("is a Home Screen app (RM3): the page links a manifest whose icons exist at their sizes, served as a manifest", async () => {
+    // reads: board/index.html board/public
     const B = ROOT + "/board";
     const html = fs.readFileSync(B + "/index.html", "utf8");
     expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" />');

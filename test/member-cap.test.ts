@@ -62,6 +62,7 @@ describe("the members' context cap", () => {
   const handoff = () => `${dir}/tmp/ringmaster/proj/eng2/context-handoff.md`;
 
   it("Claude Code compacts members at 200k: the window is the cap plus the 33k it keeps back, and the ask comes first", () => {
+    // reads: core/settings
     const s = read(CORE + "/settings/team-settings.json");
     const l = read(CORE + "/settings/context-limits.json").members;
     expect(s.autoCompactWindow - 33_000).toBe(l.compactAt);

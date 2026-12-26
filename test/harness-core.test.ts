@@ -9,6 +9,7 @@ import { CORE, BIN, dir, repo, state, env, PM, data, write, read, guard, git, cl
 
 describe("context limits", () => {
   it("the doorbell compacts the PM from 120k (D-PMctx), and anyway from 400k; members stay at 200k", () => {
+    // reads: core/settings
     const l = read(CORE + "/settings/context-limits.json");
     // T63: the warning's second cap is the ring's red (300k); the PM compacts at a finishing point from 120k (D-PMctx,
     // superseding D-T81context's 200k), under both. The top-level compactAt is the PM's; the members' is their own

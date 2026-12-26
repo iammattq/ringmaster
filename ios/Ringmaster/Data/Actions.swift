@@ -22,7 +22,13 @@ enum Press: Encodable, Equatable, Sendable {
     /// The first words on a To do note pick it up.
     case talk(note: String, text: String, images: [String])
     case settle(idea: String, on: String, option: String)
-    case reviewed(idea: String, at: String, cards: [String], key: String)
+    /// The only thing that ends an idea, and putting one away for later.
+    case done(String)
+    case park(String)
+    /// Deletes the idea, or one of its studies: `confirm` is the key of the list that was shown (DropConfirm.swift).
+    case drop(String, study: String?, confirm: String)
+    /// Puts away a Drop that failed.
+    case keep(String)
     case report(String, act: String, text: String?)
     case release(version: String, lines: [String])
     case keepAdding(version: String)
@@ -72,9 +78,11 @@ enum Press: Encodable, Equatable, Sendable {
         case let .talk(note, text, images): try words("idea-pickup", text, images); try c.encode(note, forKey: "id")
         case let .settle(idea, on, option):
             try c.encode("idea-option", forKey: "kind"); try c.encode(idea, forKey: "id"); try c.encode(on, forKey: "on"); try c.encode(option, forKey: "option")
-        case let .reviewed(idea, at, cards, key):
-            struct Shown: Encodable { var at: String; var cards: [String] }
-            try c.encode("idea-reviewed", forKey: "kind"); try c.encode(idea, forKey: "id"); try c.encode(Shown(at: at, cards: cards), forKey: "build"); try c.encode(key, forKey: "key")
+        case let .done(id): try c.encode("idea-done", forKey: "kind"); try c.encode(id, forKey: "id")
+        case let .park(id): try c.encode("idea-park", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encode("later", forKey: "how")
+        case let .drop(id, study, confirm):
+            try c.encode("idea-drop", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encodeIfPresent(study, forKey: "study"); try c.encode(confirm, forKey: "confirm")
+        case let .keep(id): try c.encode("idea-drop", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encode(true, forKey: "keep")
         case let .report(id, act, text):
             try c.encode("feedback", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encode(act, forKey: "act"); try c.encodeIfPresent(text, forKey: "text")
         case let .release(version, lines): try c.encode("release-go", forKey: "kind"); try c.encode(version, forKey: "version"); try c.encode(lines, forKey: "lines")
@@ -99,6 +107,8 @@ protocol AnswerSource: BoardSource {
     /// Whether the board wants the designer's key for this press. Nothing is done by asking.
     func needsKey(_ press: Press, project: String) async throws -> Bool
     func press(_ press: Press, project: String) async throws -> BoardState
+    /// What a Drop of this idea, or of one study of it, would delete now. Fails with why when it can't be dropped.
+    func dropAsk(_ id: String, study: String?, project: String) async throws -> DropAsk
     /// Keeps a picture or a text with the project, and gives the path an answer names it by.
     func upload(_ data: Data, type: String, project: String) async throws -> String
     func file(_ file: BoardFile, project: String) async throws -> Data
@@ -135,6 +145,10 @@ extension LiveSource: AnswerSource {
     func press(_ press: Press, project: String) async throws -> BoardState {
         if press.needsSocket { _ = try await newKey(project, not: nil, within: 5) } // the first socket may still be opening
         return try await send(.press(press), project: project)
+    }
+    func dropAsk(_ id: String, study: String?, project: String) async throws -> DropAsk {
+        let (data, http) = try await ask("/api/idea-drop", ["id": id].merging(study.map { ["study": $0] } ?? [:]) { $1 }, project: project)
+        return try Self.read(data, http)
     }
     func upload(_ data: Data, type: String, project: String) async throws -> String {
         let (reply, http) = try await ask("/api/upload", [:], project: project, body: data, type: type, timeout: 60)

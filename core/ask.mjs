@@ -74,7 +74,8 @@
 //        It needs `checked` too (T239, PM review v0.16.0 finding 2): one line, what is already installed or set up and how
 //        the step was checked to work; it goes on the end of its `what` ("Checked: …"), which the designer reads.
 //        `verify` (optional, T434): one shell command line, run in the project folder when the designer answers Done
-//        (core/board/actions.mjs): exit 0 means the step happened; a failure or a 30 s timeout rings the PM at once.
+//        (core/board/actions.mjs): exit 0 means the step happened; a failure or a 30 s timeout is tried once
+//        more a minute later, and only a second one rings the PM.
 //        A run item whose commands name a session's scratch path (/tmp/claude-*, /tmp/ringmaster/…, a scratchpad) is
 //        refused: only the laptop can reach it, and the designer may be remote (another project's T262, R-T261-publish). Give
 //        `notCheckable: "<why>"` to post it anyway.

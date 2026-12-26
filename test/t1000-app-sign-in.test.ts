@@ -76,7 +76,7 @@ describe("an app that was approved", () => {
   it("reads the board, opens its socket and answers", async () => {
     const token = await pairApp();
     expect((await ask("GET", STATE, app(token))).json).toMatchObject({ queue: { decide: [{ id: "D-T1m" }, { id: "D-T2q" }] } });
-    for (const r of ["hello", "usage", "flow", "knowledge", "knowledge-docs", "month", "landed", "devices", "computers", "press-keys", "feedback", "feedback-quote", "file", "attachment"])
+    for (const r of ["hello", "usage", "flow", "knowledge", "knowledge-docs", "month", "landed", "devices", "computers", "press-keys", "feedback", "feedback-quote", "file", "attachment", "idea-drop"])
       expect([r, (await ask("GET", `/api/${r}?project=proj`, app(token))).status]).toEqual([r, (await ask("GET", `/api/${r}?project=proj`, local())).status]);
     expect((await ask("POST", "/api/upload?project=proj", app(token), {})).status).not.toBe(403);
     expect((await live(app(token))).status).toBe(101);
@@ -104,6 +104,34 @@ describe("an app that was approved", () => {
     for (const url of ["/api/devices/remove", "/api/press-keys?project=proj", "/api/push/subscribe", "/api/state?project=proj"])
       expect([url, (await ask("POST", url, app(token), { id: devices(dir)[0]!.id })).json]).toEqual([url, no]);
     expect(devices(dir)).toHaveLength(1);
+  });
+});
+
+describe("a Drop from the app (T1029)", () => {
+  const LIST = "/api/idea-drop?project=proj&id=Q1", files = () => ["questions.json", "question-answers.json"].map(f => fs.readFileSync(data(f), "utf8"));
+  beforeEach(() => {
+    put(data("questions.json"), [{ id: "Q1", brainstorm: true, text: "Kites that fold flat", at: "2026-12-26T01:00:00.000Z" }]);
+    put(data("question-answers.json"), { Q1: { text: "Use thin rods.", at: "2026-12-26T01:05:00.000Z" } });
+  });
+
+  it("may ask what would go, once approved and not before", async () => {
+    for (const no of [passed(), app(""), app("made-up")]) expect((await ask("GET", LIST, no)).status).toBe(403);
+    const list = await ask("GET", LIST, app(await pairApp()));
+    expect([list.status, list.json]).toEqual([200, { ok: true, id: "Q1", whole: true, key: expect.stringMatching(/./), title: "Drop this idea?", lines: expect.any(Array), button: expect.any(String) }]);
+    expect(list.json).toEqual((await ask("GET", LIST, local())).json);
+  });
+
+  // what the board does with a missing or an old key from the designer's own page is in t1028-idea-drop.test.ts
+  it("deletes nothing with no key or an old one, nor by the token alone, and the list's key is another once it changed", async () => {
+    const me = app(await pairApp()), was = files(), old = (await ask("GET", LIST, me)).json.key;
+    put(data("questions.json"), [...JSON.parse(was[0]!), { id: "Q2", followUp: "Q1", text: "And the string?", at: "2026-12-26T02:00:00.000Z" }]);
+    const longer = files(), now = (await ask("GET", LIST, me)).json.key;
+    expect(now).not.toBe(old);
+    for (const more of [{}, { confirm: "" }, { confirm: true }, { confirm: old }, { confirm: now }]) {
+      const r = await ask("POST", ACTION, me, { kind: "idea-drop", id: "Q1", ...more });
+      expect([more, r.status, r.json.ok]).toEqual([more, 400, false]);
+    }
+    expect(files()).toEqual(longer);
   });
 });
 

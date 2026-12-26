@@ -20,6 +20,7 @@ function mjs(dir: string): string[] {
 function readsFrom(): Map<string, string[]> {
   const out = new Map<string, string[]>();
   const tracked = new Set(execFileSync("git", ["-C", ROOT, "ls-tree", "--name-only", "HEAD"], { encoding: "utf8" }).split("\n").filter(Boolean));
+  // reads: core
   for (const file of mjs(path.join(ROOT, "core"))) {
     const src = fs.readFileSync(file, "utf8").split("\n").filter(l => !/^\s*(\/\/|\*)/.test(l)).join("\n");
     for (const m of src.matchAll(/["'`](?:\$\{\w+\}\/)?((?:\.\.\/)+[A-Za-z][\w.-]*)/g)) {

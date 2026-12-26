@@ -14,6 +14,7 @@ import { DialogBody } from '../../dialog';
 import { Markdown } from '../../markdown';
 import { conceptBody } from '../QuestionThread';
 import { ThinkingMark } from '../ThinkingMark';
+import { closes } from '../../windows';
 
 /** What the dialog shows: a Brainstorm's concept (a draft, or one saved), or a saved file by its slug (a look's chip). */
 export type ConceptTarget = { id: string; slug?: string; concept?: BoardConcept; /** its idea's number */ of?: string };
@@ -69,7 +70,7 @@ export function ConceptDialog({ target, open, onClose, plain }: { target: Concep
   const branch = c?.save?.branch && !c.save.saved ? c.save.branch.name : undefined;
   const state = stage === 'writing' ? 'loading' : stage === 'lost' ? 'lost' : stage === 'draft' ? 'draft' : f.state;
   return (
-    <StatusCardDialog id={conceptKey(target.id) + (plain ? '-plain' : '')} open={open} onClose={onClose} number={target.of}
+    <StatusCardDialog id={conceptKey(target.id) + (plain ? '-plain' : '')} open={open} onClose={closes('concept', onClose)} number={target.of}
       kind={{ label: <span className="rm-status"><FileText className="ic st" aria-hidden />Concept</span> }} title={file}>
       <DialogBody data-concept-dialog={state}>
         {stage === 'writing' && <div className="flex items-center gap-xs"><ThinkingMark /><p className="type-body-sm m-0 text-[var(--color-text-muted)]">Writing the concept…</p></div>}

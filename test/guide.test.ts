@@ -85,6 +85,7 @@ describe("ringmaster guide CLI (T416)", () => {
   });
 
   it("allows ringmaster guide in pm-settings.json without prompting", () => {
+    // reads: core/settings
     const settings = JSON.parse(fs.readFileSync(path.join(CORE, "settings", "pm-settings.json"), "utf8"));
     expect(settings.permissions.allow).toContain("Bash(ringmaster guide *)");
   });

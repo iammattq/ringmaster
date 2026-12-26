@@ -9,6 +9,7 @@ import { Markdown } from '../../markdown';
 import { reviewLabel } from '../QuestionThread';
 import { StatusLabel } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
+import { closes } from '../../windows';
 
 /** The review's dialog, by its id: the track's item has its layoutId, so the row grows into it. */
 export const reviewKey = (id: string) => 'review-' + id;
@@ -29,7 +30,7 @@ export const runningLine = (r: BoardReview, now = Date.now()) => `${runningAge(r
 export function ReviewDialog({ review: r, of, open, onClose, plain }: { /** opened from the chat: not grown from the track's item */ plain?: boolean; review: BoardReview; /** its idea's number */ of?: string; open: boolean; onClose: () => void }) {
   const state = reviewState(r), text = r.answer?.text?.trim() ?? '';
   return (
-    <StatusCardDialog id={reviewKey(r.id) + (plain ? '-plain' : '')} open={open} onClose={onClose} number={of}
+    <StatusCardDialog id={reviewKey(r.id) + (plain ? '-plain' : '')} open={open} onClose={closes('review', onClose)} number={of}
       kind={{ label: <StatusLabel status={state === 'running' ? 'active' : state === 'done' || state === 'capped' ? 'done' : 'idle'}>Review</StatusLabel> }} title={reviewLabel(r, { why: state !== 'capped' })}>
       <DialogBody data-review={state}>
         {state === 'running' && (

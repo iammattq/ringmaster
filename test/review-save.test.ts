@@ -16,6 +16,7 @@ const tmps: string[] = [];
 afterEach(() => { for (const t of tmps.splice(0)) fs.rmSync(t, { recursive: true, force: true }); });
 const NOW = new Date(2026, 11, 12, 1, 19);
 
+// reads: test/fixtures/review-save
 const rowsOf = (name: string) => fs.readFileSync(`${FIX}/${name}.jsonl`, "utf8").trim().split("\n");
 const handbackOf = (name: string) => rowsOf(name).map(l => JSON.parse(l)).flatMap(r => Array.isArray(r.message?.content) ? r.message.content : [])
   .find((c: { name?: string }) => c.name === "SubagentHandback").input.message.trim() as string;

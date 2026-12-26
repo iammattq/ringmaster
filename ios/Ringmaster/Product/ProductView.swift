@@ -12,7 +12,7 @@ struct ProductView: View {
                 .background { BackTitle(words: "Ideas") }
                 .navigationDestination(isPresented: $nav.chat) { IdeaChat() }
         }
-        .onChange(of: board.project) { nav.toList() }
+        .onChange(of: board.project) { nav.toList(); nav.drop.keep() } // what is asked about is that one's too
     }
 
     private func pages(_ nav: Nav) -> some View {

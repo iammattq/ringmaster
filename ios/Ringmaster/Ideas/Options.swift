@@ -26,8 +26,9 @@ enum Options {
     }
 
     enum Does: Equatable { case reply, make(Press.Made), settle(String) }
-    /// What an option does when it is pressed: "Task:", "Study:" and "Idea:" make a card of it, "Park:", "Drop:" and
-    /// "Decided:" settle the idea, and any other is a reply.
+    static func isDrop(_ press: Press) -> Bool { if case let .settle(_, _, option) = press { does(option).does == .settle("drop") } else { false } }
+    /// What an option does when it is pressed: "Task:", "Study:" and "Idea:" make a card of it, "Park:" and "Drop:"
+    /// settle the idea, and any other is a reply. "Decided:" is offered no more (T1027): on an old answer it is Done, as on the board.
     static func does(_ option: String) -> (does: Does, words: String) {
         guard let m = option.wholeMatch(of: /(?is)\s*(?:\*\*|__)?(task|study|idea|park|drop|decided)(?:\*\*|__)?\s*:(?:\*\*|__)?\s*(\S.*?)\s*/) else { return (.reply, option.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let words = String(m.2)
