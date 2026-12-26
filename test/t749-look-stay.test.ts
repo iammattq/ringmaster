@@ -5,7 +5,8 @@ import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 
 // jsdom has no motion taps. Exercise the board's actual stack callback and observe its open key.
-vi.mock("../board/src/stack/CardStack", () => ({
+vi.mock("../board/src/stack/CardStack", async original => ({
+  ...(await original<object>()),
   CardStack: ({ onOpen, openKey }: { onOpen: (key: string) => void; openKey: string | null }) =>
     createElement("button", { id: "tap", "data-open": openKey, onClick: () => onOpen("L-T7") }),
 }));
@@ -50,12 +51,12 @@ const notify = (detail: string) => window.dispatchEvent(new CustomEvent("rm-open
 const shape = () => document.querySelector<HTMLElement>("[data-shape]")!.dataset;
 for (const tab of ["project", "idea"]) {
   for (const paired of [false, true]) {
-    // Ideas has no For you to tap (T900): a look opens there from a notification alone
-    for (const entry of [...(tab === "idea" ? [] : ["tap"]), "L-T7", ...(paired ? ["D12"] : [])]) {
+    // (For you is on Ideas as well since T1045)
+    for (const entry of ["tap", "L-T7", ...(paired ? ["D12"] : [])]) {
       it(`${tab} keeps its place through ${paired ? "paired" : "single"} look via ${entry}`, async () => {
         await draw(tab, paired);
         const tap = document.getElementById("tap");
-        expect(!!tap).toBe(tab !== "idea");
+        expect(tap).toBeTruthy();
         const open = () => !!document.querySelector("[data-dialog-actions]");
         const stayed = () => {
           expect(shape().want).toBe(tab);

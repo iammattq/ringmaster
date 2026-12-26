@@ -60,7 +60,7 @@ beforeEach(() => {
   repo = path.join(dir, "proj"); data = path.join(repo, ".ringmaster");
   put(path.join(data, "config.json"), JSON.stringify({ name: "proj", knowledge: "private" }));
 });
-afterEach(() => { child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }); });
 
 describe("a document split into its parts", () => {
   it("gives each rule its words, group, decisions, files and end date", () => {

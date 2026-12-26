@@ -83,7 +83,7 @@ process.on("SIGUSR2", () => block(2000));
     release("aaaa"); release("bbbb"); point("aaaa");
     await serve("aaaa");
   }, 30_000);
-  afterEach(() => { child?.kill("SIGKILL"); child = null; fs.rmSync(dir, { recursive: true, force: true }); });
+  afterEach(() => { child?.kill("SIGKILL"); child = null; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }); });
 
   describe("its journal", () => {
     /** Past its start, whose first jobs can be slow on a busy machine (and are then rightly named). */

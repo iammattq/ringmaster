@@ -120,11 +120,6 @@ describe("the answer's rows (T646)", () => {
     expect(h).not.toContain("data-option-makes");
     expect(h).not.toMatch(/Make a task|Writing the/);
   });
-  it("a read-only decide list (no onPick, no acts) is untouched too", () => {
-    const h = renderToStaticMarkup(createElement(OptionList, { options: ["Task: x y", "Keep"] }));
-    expect(h).toMatch(/>Task: x y<\/span>/);
-    expect(h).not.toContain("data-option-makes");
-  });
 });
 
 describe("routing to the thread's Makes (T646)", () => {

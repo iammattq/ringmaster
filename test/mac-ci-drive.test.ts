@@ -24,14 +24,15 @@ describe("drive.py setup", () => {
       read -r -p "Do you want to continue? [Y/n] " a; echo "got:$a"
       printf '\nPress \\033[1mRETURN\\033[0m/\\033[1mENTER\\033[0m to continue or any other key to abort:\n'; read -r a; echo "got:[$a]"
       printf '        Where should it go?\\n        [~/Projects/] '; read -r a; echo "got:$a"
+      printf '        Name this computer.\\n        [mac] '; read -r a; echo "got:[$a]"
       printf '        enter begin · q quit: '; read -r a; echo "got:[$a]"
       printf '        r check again · s go on without them (no timers) · q quit: '; read -r a; echo "got:$a"
       echo "done  (4 of 4 · done)"`);
     expect(r.stdout.match(/got:y\r?\n/g)).toHaveLength(2);
     expect(r.stdout).toContain("got:/tmp/ci-folder");
-    expect(r.stdout.match(/got:\[\]/g)).toHaveLength(2);
+    expect(r.stdout.match(/got:\[\]/g)).toHaveLength(3);
     expect(r.stdout).toContain("got:s");
-    expect(r.stdout).toContain("answers given: 6");
+    expect(r.stdout).toContain("answers given: 7");
     expect(r.status).toBe(0);
     expect(fs.readFileSync(path.join(dir, "log"), "utf8")).toContain("4 of 4 · done");
   });

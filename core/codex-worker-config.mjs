@@ -19,6 +19,9 @@ import path from "node:path";
 
 /** Codex's hook events the harness answers, and each one's key label in Codex's trust records. */
 export const HOOK_EVENTS = { SessionStart: "session_start", UserPromptSubmit: "user_prompt_submit", PreToolUse: "pre_tool_use", PostToolUse: "post_tool_use", PostCompact: "post_compact", Stop: "stop" };
+/** Every hook event the harness gives any Codex session, for the trust records: the PM's PermissionRequest too, which no
+ *  worker has (T1016). */
+const EVENT_LABELS = { ...HOOK_EVENTS, PermissionRequest: "permission_request" };
 /** Codex features a worker never uses: subagents (the role's self-review is done by hand), the tools past the shell and
  *  apply_patch, plugins and their hooks, memories, and unified exec (its write_stdin feeds a running command input no
  *  PreToolUse sees). Each a feature name in Codex 0.177.3's config schema. */
@@ -66,12 +69,12 @@ const sorted = v => Array.isArray(v) ? v.map(sorted) : v && typeof v === "object
 /** Codex's trust hash for one hook (no matcher), as it computes it: sha256 over the sorted JSON of
  *  { event_name, hooks: [the normalized handler] }; the handler normalized with its timeout and async: false. */
 export function trustHash(event, handler) {
-  const identity = { event_name: HOOK_EVENTS[event], hooks: [{ async: false, ...handler }] };
+  const identity = { event_name: EVENT_LABELS[event], hooks: [{ async: false, ...handler }] };
   return "sha256:" + crypto.createHash("sha256").update(JSON.stringify(sorted(identity))).digest("hex");
 }
 
 /** The key Codex keeps a hook's trust under: <source file>:<event label>:<group>:<handler>. */
-export const trustKey = (file, event) => `${file}:${HOOK_EVENTS[event]}:0:0`;
+export const trustKey = (file, event) => `${file}:${EVENT_LABELS[event]}:0:0`;
 
 /** The worker's config.toml text. `home` is its CODEX_HOME (a real path: Codex names hooks by the file they came from). */
 export function workerConfig({ home, core, scratch, node = process.execPath }) {

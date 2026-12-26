@@ -317,7 +317,8 @@ describe("next.mjs", () => {
     expect(ctx).toContain("1. fix the mixer rim");
     expect(ctx).toContain("ringmaster next take <n>");
     expect(run()).toContain("2. [feature] tune audio");
-    expect(run("take", "1").trim()).toBe("fix the mixer rim");
+    for (const id of ["T2", "T3"]) write(data(`tasks/${id}-x.md`), `# ${id}: x\n`);
+    expect(run("take", "1", "--as", "T3").trim()).toBe("fix the mixer rim"); // a brief needs a number to be named by (T962)
     expect(read(data("next.json")).map((x: { text: string }) => x.text)).toEqual(["tune audio"]);
     expect(() => execFileSync("node", [CORE + "/next.mjs", "take", "5"], { env: env(), stdio: "pipe" })).toThrow();
     // by card number, wherever the line sits now
@@ -330,6 +331,7 @@ describe("next.mjs", () => {
   it("take records the item in taken.json under its card number, or under --as", () => {
     write(data("next.json"), [{ category: "feature", at: "t", text: "a", id: "T28" }, { category: "feature", at: "t", text: "b" }, { category: "feature", at: "t", text: "c", id: "T9" }]);
     const run = (...a: string[]) => execFileSync("node", [CORE + "/next.mjs", ...a], { env: env(PM), encoding: "utf8" });
+    for (const id of ["T28", "NA1", "T9"]) write(data(`tasks/${id}-x.md`), `# ${id}: x\n`);
     expect(run("take", "T28").trim()).toBe("a");
     expect(read(data("taken.json")).map((x: { id: string; text: string }) => [x.id, x.text])).toEqual([["T28", "a"]]);
     // renamed as it's taken: recorded under the new code
@@ -351,6 +353,7 @@ describe("next.mjs", () => {
   it("take keeps the card's screenshots in taken.json (T73: the merge decide shows them)", () => {
     write(data("next.json"), [{ category: "feature", at: "t", text: "zooms on tap", id: "T60", images: ["attachments/a.png"] }, { category: "feature", at: "t", text: "plain", id: "T61" }]);
     const run = (...a: string[]) => execFileSync("node", [CORE + "/next.mjs", ...a], { env: env(PM), encoding: "utf8" });
+    for (const id of ["T60", "T61"]) write(data(`tasks/${id}-x.md`), `# ${id}: x\n`);
     run("take", "T60");
     run("take", "T61");
     const taken = read(data("taken.json"));
@@ -379,6 +382,7 @@ describe("next.mjs", () => {
     expect(fails("unhold", "T99")).toBe(2);
     expect(read(data("next.json"))[1].hold).toBeUndefined();
     // taken: off the queue with its hold, and taken.json carries none
+    write(data("tasks/T30-x.md"), "# T30: x\n");
     expect(run("take", "T30").trim()).toBe("a");
     expect(JSON.stringify(read(data("next.json")))).not.toContain("hold");
     expect(read(data("taken.json"))[0].hold).toBeUndefined();
@@ -436,7 +440,7 @@ describe("ringmaster init", () => {
     expect(read(path.join(repo, ".ringmaster/config.json"))).toEqual({ name: "proj", dataDir: ".ringmaster" });
     // the volatile files stay out of git; the config, the ledger and the briefs go in
     expect(git("status", "--porcelain", "--untracked-files=all").trim().split("\n").sort()).toEqual([
-      "?? .ringmaster/.gitignore", "?? .ringmaster/config.json", "?? .ringmaster/decided.md", "?? .ringmaster/tasks/.gitkeep"]);
+      "?? .ringmaster/.gitignore", "?? .ringmaster/config.json", "?? .ringmaster/decided.md", "?? .ringmaster/knowledge/index.md", "?? .ringmaster/tasks/.gitkeep"]);
     expect(read(dir + "/machine.json").projects).toEqual([repo]);
     expect(execFileSync(BIN, ["init"], { cwd: repo, env: env({ RINGMASTER_PROJECT: "" }), encoding: "utf8" })).toContain("set up already");
   });
@@ -457,7 +461,7 @@ describe("main guards", () => {
   it("every script's main guard compares real paths through isMain", () => {
     const raw = scripts.filter(([f, src]) => f !== "queue-lib.mjs" && /process\.argv\[1\][^\n]*import\.meta|import\.meta[^\n]*process\.argv\[1\]|import\.meta\.main/.test(src));
     expect(raw.map(([f]) => f)).toEqual([]);
-    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "answer.mjs", "asker.mjs", "bench-later.mjs", "brief-checks.mjs", "card-chat.mjs", "checkin.mjs", "codex-member.mjs", "codex.mjs", "commit-hook.mjs", "concepts.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "experiments.mjs", "feedback-sort.mjs", "feedback.mjs", "flaky.mjs", "frames.mjs", "heavy.mjs", "knowledge-check.mjs", "knowledge.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "pm-agy.mjs", "pm-codex.mjs", "pm-config.mjs", "pm-restart.mjs", "pool.mjs", "pr.mjs", "pre-push.mjs", "previews.mjs", "proc.mjs", "release-scan.mjs", "release.mjs", "review-gate.mjs", "reviewed.mjs", "rule-guard.mjs", "security-review.mjs", "self-review.mjs", "session-context.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stamps.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
+    expect(scripts.filter(([, src]) => /isMain\(import\.meta\.url\)/.test(src)).map(([f]) => f)).toEqual(["agy-member.mjs", "answer.mjs", "asker.mjs", "bench-later.mjs", "brief-checks.mjs", "card-chat.mjs", "checkin.mjs", "codex-member.mjs", "codex.mjs", "commit-hook.mjs", "concepts.mjs", "decisions.mjs", "doctor.mjs", "done.mjs", "experiments.mjs", "feedback-sort.mjs", "feedback.mjs", "flaky.mjs", "frames.mjs", "heavy.mjs", "kept-asks.mjs", "knowledge-check.mjs", "knowledge.mjs", "laptop.mjs", "launchd.mjs", "looks.mjs", "machine.mjs", "merge.mjs", "metrics.mjs", "page.mjs", "permission.mjs", "phone.mjs", "pm-agy.mjs", "pm-codex.mjs", "pm-config.mjs", "pm-restart.mjs", "pool.mjs", "pr.mjs", "pre-push.mjs", "press-check.mjs", "previews.mjs", "proc.mjs", "release-scan.mjs", "release.mjs", "review-gate.mjs", "reviewed.mjs", "rule-guard.mjs", "security-review.mjs", "self-review.mjs", "session-context.mjs", "sessions.mjs", "show.mjs", "slots.mjs", "stamps.mjs", "stats.mjs", "status.mjs", "suite.mjs", "tiers.mjs", "tool-guard.mjs", "withdraw.mjs"]);
   });
 
   it("guarded scripts run through a linked copy, as from HARNESS/current", () => {

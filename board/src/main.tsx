@@ -10,8 +10,11 @@ import { getTheme, isDarkMode, setTheme, themeManager } from '@levain/tokens';
 import { LevainProvider } from '@levain/ui-react';
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { AddProject } from './add-project/AddProject';
+import { Settings } from './settings/Settings';
 import { DEMO, useBoard } from './api';
 import { useStartup } from './startup/handoff';
+import { KeysPage } from './Keys';
 import { Ly1Board } from './ly1/Board';
 import { isStandalone, PreviewSheet } from './preview';
 import { themeIndex, themeName } from './theme';
@@ -19,12 +22,13 @@ import { useReloadOnUpdate } from './update';
 import { registerWorker } from './notifications';
 import { Guard, maybeThrow, PageFallback } from './boundary';
 import { installErrorReporting, setReportVersion } from './report';
+import { Welcome } from './welcome/Welcome';
 import { lockZoom } from './zoomLock';
 
 function App() {
   const board = useBoard();
-  const { state, live, loaded, error } = board;
-  const updated = useReloadOnUpdate(loaded, state?.version);
+  const { state, hello, unopened, live, loaded, error } = board;
+  const updated = useReloadOnUpdate(loaded, state ? state.version : hello?.version);
   setReportVersion(loaded);
   const [dark, setDark] = useState(isDarkMode());
   // the levain theme: ?theme= wins, then the machine's `boardTheme`, then Cobalt Warm (T201)
@@ -34,19 +38,24 @@ function App() {
   const painted = (p: Promise<void>) => void p.then(() => setPage(getComputedStyle(document.body).backgroundColor));
   const switchTheme = (i: number) => { if (i === theme) return; setThemeAt(i); painted(themeManager.applyTheme(i)); };
   useEffect(() => { painted(started); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!askedTheme && !DEMO && state) switchTheme(themeIndex(state.boardTheme)); }, [state?.boardTheme]); // eslint-disable-line react-hooks/exhaustive-deps
+  const themed = state ?? hello;
+  useEffect(() => { if (!askedTheme && !DEMO && themed) switchTheme(themeIndex(themed.boardTheme)); }, [themed?.boardTheme]); // eslint-disable-line react-hooks/exhaustive-deps
   const onTheme = () => { setTheme(dark ? 'light' : 'dark'); painted(themeManager.applyTheme(theme)); setDark(!dark); };
 
   // T185: before the first state, index.html's startup page shows (the ring, the word mark, the connecting line); an
-  // error is a quiet line under it, and it fades out once the state arrives
-  useStartup(!!state, !state && error ? 'The board server isn’t answering: ' + error : null);
-  if (!state) return null;
+  // error is a quiet line under it, and it fades out once the state arrives; or (T955) the welcome, with no projects yet
+  const ready = !!state || !!hello;
+  useStartup(ready, !ready && error ? 'The board server isn’t answering: ' + error : null);
+  // the add screen is one element at one place, so it stays up when the welcome gives way to a board (T959)
+  if (!state) return hello ? <><Welcome hello={hello} lost={!!error} unopened={unopened} /><AddProject key="add" /></> : null;
   // ?throw=page: the browser checks' crash above every column's Guard, on the first state (e2e/t185-check.mjs)
   maybeThrow('page');
   // T174: in the Home Screen app, a same-origin link (a preview) opens in a sheet over the board, with a way back
   return <>
     <Ly1Board board={board} state={state} live={live} dark={dark} onTheme={onTheme} updated={updated}
       readout={DEMO ? `Theme ${themeName(theme)} · ${dark ? 'dark' : 'light'} · page ${hex(page)}` : undefined} />
+    {!DEMO && <AddProject key="add" />}
+    {!DEMO && <Settings project={state.project.name} />}
     <PreviewSheet />
   </>;
 }
@@ -67,4 +76,4 @@ registerWorker();
 installErrorReporting();
 // T175: the Home Screen app never zooms the page (levain's image viewer zooms the image); a browser tab keeps page zoom
 lockZoom(document, isStandalone(q => matchMedia(q).matches, (navigator as { standalone?: boolean }).standalone === true));
-createRoot(document.getElementById('root')!).render(<StrictMode><LevainProvider><Guard where="page" fallback={e => <PageFallback error={e} />}><App /></Guard></LevainProvider></StrictMode>);
+createRoot(document.getElementById('root')!).render(<StrictMode><LevainProvider><Guard where="page" fallback={e => <PageFallback error={e} />}>{!DEMO && location.pathname === '/keys' ? <KeysPage /> : <App />}</Guard></LevainProvider></StrictMode>);

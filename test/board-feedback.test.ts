@@ -85,7 +85,7 @@ beforeEach(() => {
   }
   put(dir + "/machine.json", { designer: "Sam", projects: [repo, other, third] });
 });
-afterEach(() => { child?.removeAllListeners("exit"); child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { child?.removeAllListeners("exit"); child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }); });
 
 describe("reading", () => {
   it("the list has checked fields and found evidence only", async () => {

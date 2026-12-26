@@ -142,18 +142,15 @@ describe("T813 styles", () => {
   });
 
   it("fades in place under reduced motion", () => {
-    const reduce = css.slice(css.lastIndexOf("@media (prefers-reduced-motion: reduce)"));
+    // the block that holds the bar's own rule: the file has others, before it and after
+    const reduce = (css.match(/@media \(prefers-reduced-motion: reduce\) \{\n[\s\S]*?\n\}/g) ?? []).find(b => b.includes(".fy-floating[data-gone] .fy-bar")) ?? "";
     expect(reduce).toContain(".fy-floating[data-gone] .fy-bar { translate: none; opacity: 0; transition: opacity var(--fy-out-t) var(--fy-ease-in), visibility 0s var(--fy-out-t) !important; }");
     expect(reduce).toContain(".fy-floating .fy-bar { transition: opacity var(--fy-in-t) var(--ease-out), visibility 0s !important; }");
   });
 
-  it("nudges as the slide lands after an arrival", () => {
-    expect(css).toContain('.fy-floating[data-arrived][data-open="false"] .fy-bar[data-unread="true"]:not(.fy-pulse, :active)::after { animation-delay: var(--fy-in-t); }');
-  });
-
-  it("keeps the board's bottom room for the bar only while it shows", () => {
-    expect(css).toContain(".rmb:has(:where(.fy-floating:not([data-gone]))) .rm-shell.fab-room { padding-bottom: calc(64px + 1.5rem");
-    expect(css).toContain(":root[data-chat-in-view]:has(:where(.fy-floating:not([data-gone]))) .rmb .chat-pane[data-phone] { padding-bottom: calc(var(--chat-foot-h, 7.5rem) + 76px); }");
+  // the board's own bottom room is the +'s, the bar being its height (T1045)
+  it("keeps the thread's room for it over a chat only while it shows", () => {
+    expect(css).toContain("&:has(.tray-fab), &:has(.fy-floating:not([data-gone])) { --rm-stack: calc(var(--rm-step) + 8px); }");
     expect(css).not.toMatch(/^\.rmb \.rm-shell\.fab-room \{/m);
   });
 });

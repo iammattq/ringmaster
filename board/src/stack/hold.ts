@@ -72,6 +72,8 @@ export function createHold(ms: number, now: () => number = Date.now) {
     /** Withdraws the held press: nothing is sent. */
     undo() { if (pending) settle(pending); },
     withdraw,
+    /** Sends `key`'s press now if it is still held: one that needs a touch of the designer's key asks for it at the press (T803). */
+    sendNow(key: string) { if (pending?.key === key) void flush(); },
     flush,
     pending: () => shown,
     subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },

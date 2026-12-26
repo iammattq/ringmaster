@@ -58,8 +58,9 @@ describe("the PM's panel has the worker settings (T856)", () => {
   it("a computer: the row reads the count and harness, under the PM's head and over its lines; not in In progress's strip", async () => {
     await board({ pmLog: [{ at: "2026-01-15T14:00:00Z", text: "Reviewing", kind: "reviewing" }] });
     expect(row().textContent).toBe("Workers 7 · Claude");
+    // the sample has no PM running, so Start the PM (T954) comes first under the head
     const parts = [...$("[data-pm-panel] [data-pm-log]")!.children];
-    expect(parts.map(e => (e.matches("[data-pm-head]") ? "head" : e.contains(row()) ? "workers" : e.matches(".pm-lines") ? "lines" : "?"))).toEqual(["head", "workers", "lines"]);
+    expect(parts.map(e => (e.matches("[data-pm-head]") ? "head" : e.matches("[data-pm-start]") ? "start" : e.contains(row()) ? "workers" : e.matches(".pm-lines") ? "lines" : "?"))).toEqual(["head", "start", "workers", "lines"]);
     expect(document.querySelectorAll("[data-pool-row]").length).toBe(1);
   });
 

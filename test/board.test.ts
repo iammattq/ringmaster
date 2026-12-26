@@ -6,8 +6,9 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { imageKind } from "../core/board/actions.mjs";
+import { newCode, redeem } from "../core/board/devices.mjs";
 import { augmentedPath } from "../core/pm-config.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -18,6 +19,8 @@ let logged = "";
 const put = (f: string, v: unknown) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === "string" ? v : JSON.stringify(v, null, 2)); };
 const read = (f: string) => JSON.parse(fs.readFileSync(f, "utf8"));
 const data = (rel: string) => path.join(repo, ".ringmaster", rel);
+/** The cookie of a phone approved on this board (T957). */
+const phone = () => `__Host-ringmaster=${redeem(dir + "/state/.devices", newCode(dir + "/state/.devices"), { name: "iPhone" })!.token}`;
 const bells = () => { try { return fs.readFileSync(data("bell.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
 
 function env(extra: Record<string, string> = {}) {
@@ -49,6 +52,15 @@ function req(method: string, url: string, { body, headers = {} }: { body?: unkno
   });
 }
 const act = (a: object, q = "") => req("POST", "/api/action" + q, { body: a });
+/** An action only the designer may do, as the server applies one of theirs: over HTTP, `act` sends it as anyone else. */
+const press = async (a: object) => {
+  for (const [k, v] of Object.entries(env())) if (k.startsWith("RINGMASTER_")) vi.stubEnv(k, v);
+  try {
+    vi.resetModules();
+    const error = (await import("../core/board/actions.mjs")).apply(repo, a as never, { designer: true });
+    return { json: { ok: !error, error, state: (await req("GET", "/api/state")).json } };
+  } finally { vi.unstubAllEnvs(); }
+};
 
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "board-test-"));
@@ -62,7 +74,7 @@ beforeEach(async () => {
   put(dir + "/machine.json", { designer: "Sam", projects: [repo] });
   await serve();
 });
-afterEach(() => { child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }); });
 
 describe("state", () => {
   it("names the board's theme from the machine's `boardTheme` (TH1)", async () => {
@@ -1009,24 +1021,25 @@ describe("a study's outcome (T406)", () => {
     // decided once
     expect((await act({ kind: "study-go", name: "rim" })).json).toMatchObject({ ok: false, error: "rim is decided already" });
     expect((await act({ kind: "study-needs-work", name: "rim", text: "x" })).json).toMatchObject({ ok: false, error: "rim is decided already" });
-    expect((await act({ kind: "study-drop", name: "sky", text: "x" })).json).toMatchObject({ ok: false, error: "sky is decided already" });
     expect(names((await state()).studiesDecided)).toEqual(["rim", "sky"]);
   });
 
-  it("Drop needs a one-line reason; it archives the study with the reason kept, and writes no decided.md line", async () => {
+  it("Drop (T1028): what it would delete is asked first, and only the designer's own press with that list's key is taken", async () => {
     await setup();
-    const md = fs.readFileSync(data("decided.md"), "utf8");
-    expect((await act({ kind: "study-drop", name: "sky", text: " " })).json).toMatchObject({ ok: false, error: "Say why it's dropped, in a line" });
-    expect((await act({ kind: "study-drop", name: "sky", text: "x".repeat(201) })).json).toMatchObject({ ok: false, error: "A reason is one line of at most 200 characters (this one is 201)" });
-    const r = await act({ kind: "study-drop", name: "sky", text: " Not needed:\n the sky stays " });
-    expect(r.json.ok).toBe(true);
-    expect(read(data("studies-archived.json"))).toHaveProperty("sky");
-    expect(read(data("studies-outcomes.json")).sky.decided).toMatchObject({ how: "drop", words: "Not needed: the sky stays" });
-    expect(fs.readFileSync(data("decided.md"), "utf8")).toBe(md);
-    expect(bells().filter(b => b.kind === "study")).toEqual([]);
-    expect(names(r.json.state.studies)).toEqual(["rim"]);
-    expect(r.json.state.studiesArchived).toEqual([]);
-    expect(r.json.state.studiesDecided).toEqual([expect.objectContaining({ name: "sky", archived: expect.any(String), decided: expect.objectContaining({ how: "drop", words: "Not needed: the sky stays" }) })]);
+    const ask = await req("GET", "/api/idea-drop?id=study:sky");
+    expect(ask.json).toMatchObject({ ok: true, id: "study:sky", whole: true, title: "Drop this idea?", button: "Drop", key: expect.stringMatching(/^[0-9a-f]{32}$/) });
+    expect(ask.json.lines.join(" ")).toMatch(/Sky.*can’t be undone/);
+    expect((await req("GET", "/api/idea-drop?id=study:sky", { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
+    expect((await req("GET", "/api/idea-drop?id=../sky")).json).toMatchObject({ ok: false, error: expect.stringContaining("isn't an idea") });
+    expect((await req("GET", "/api/idea-drop?id=Q99")).json).toMatchObject({ ok: false, error: "no idea Q99 on this board" });
+    // over HTTP without the page's own key it's anyone's: an agent, a command, an old app
+    expect((await act({ kind: "idea-drop", id: "study:sky", confirm: ask.json.key })).json).toMatchObject({ ok: false, error: "Only the designer drops an idea, on the board" });
+    for (const a of [{ kind: "study-drop", name: "sky" }, { kind: "idea-park", id: "study:sky", how: "no" }, { kind: "idea-verdict", id: "study:sky", verdict: "drop" }])
+      expect((await act(a)).json).toMatchObject({ ok: false, error: expect.stringMatching(/^Drop now deletes for good.*update the app or reload the page/) });
+    expect((await press({ kind: "idea-drop", id: "study:sky" })).json).toMatchObject({ ok: false, error: expect.stringMatching(/update the app or reload/) });
+    expect((await press({ kind: "idea-drop", id: "study:sky", confirm: "0".repeat(32) })).json).toMatchObject({ ok: false, error: expect.stringMatching(/^Something on it changed/) });
+    expect(names((await state()).studies).sort()).toEqual(["rim", "sky"]);
+    expect(fs.existsSync(data("studies-archived.json"))).toBe(false);
   });
 
   it("refuses an archived study (restore it first), one not on this board, and a bad name", async () => {
@@ -1034,17 +1047,17 @@ describe("a study's outcome (T406)", () => {
     await act({ kind: "study-archive", name: "rim" });
     expect((await act({ kind: "study-go", name: "rim" })).json).toMatchObject({ ok: false, error: "rim is archived: restore it first" });
     expect((await act({ kind: "study-needs-work", name: "nope", text: "x" })).json).toMatchObject({ ok: false, error: "no study nope on this board" });
-    expect((await act({ kind: "study-drop", name: "../x", text: "x" })).json.ok).toBe(false);
+    expect((await act({ kind: "study-go", name: "../x", text: "x" })).json.ok).toBe(false);
     expect(fs.existsSync(data("studies-outcomes.json"))).toBe(false);
   });
 
-  it("refuses another project's study (T403: a page recorded as its in .studies.json): Needs work, Go ahead and Drop write nothing", async () => {
+  it("refuses another project's study (T403: a page recorded as its in .studies.json): Needs work and Go ahead write nothing", async () => {
     await setup();
     const previews = dir + "/previews";
     put(previews + "/theirs/index.html", "<title>Theirs</title>");
     put(previews + "/.studies.json", { ...read(previews + "/.studies.json"), theirs: { project: "other", at: "2026-01-04T00:00:00Z" } });
     const md = fs.readFileSync(data("decided.md"), "utf8"), rung = bells().length;
-    for (const a of [{ kind: "study-needs-work", text: "x" }, { kind: "study-go", text: "x" }, { kind: "study-drop", text: "x" }])
+    for (const a of [{ kind: "study-needs-work", text: "x" }, { kind: "study-go", text: "x" }])
       expect((await act({ ...a, name: "theirs" })).json).toMatchObject({ ok: false, error: "no study theirs on this board" });
     expect(bells()).toHaveLength(rung);
     expect(fs.readFileSync(data("decided.md"), "utf8")).toBe(md);
@@ -1175,11 +1188,13 @@ describe("a brainstorm's conclusion (T406 step 2)", () => {
     expect(s.questions.find((q: { id: string }) => q.id === "Q3").archived).toBeUndefined();
     expect(s.questions.find((q: { id: string }) => q.id === "Q3").thread[0]).toMatchObject({ id: "Q4", tasks: ["T4"] });
     // an empty conclusion is refused; nothing written
-    expect((await act({ kind: "brainstorm-close", id: "Q3", text: " \n " })).json).toMatchObject({ ok: false, error: "Say the conclusion, in a line" });
-    expect((await act({ kind: "brainstorm-close", id: "Q3", text: "x".repeat(2001) })).json).toMatchObject({ ok: false, error: "A conclusion is at most 2,000 characters (this one is 2,001)" });
+    expect((await press({ kind: "brainstorm-close", id: "Q3", text: " \n " })).json).toMatchObject({ ok: false, error: "Say the conclusion, in a line" });
+    expect((await press({ kind: "brainstorm-close", id: "Q3", text: "x".repeat(2001) })).json).toMatchObject({ ok: false, error: "A conclusion is at most 2,000 characters (this one is 2,001)" });
+    // only the designer's own press (T1027): it ends the idea
+    expect((await act({ kind: "brainstorm-close", id: "Q3", text: "Frosted" })).json).toMatchObject({ ok: false, error: "Only the designer's Done ends an idea, on the board" });
     expect(ledger()).not.toContain("B-");
     const before = bells().length;
-    const r = await act({ kind: "brainstorm-close", id: "Q3", text: " Frosted rim —\n on both [sizes] " });
+    const r = await press({ kind: "brainstorm-close", id: "Q3", text: " Frosted rim —\n on both [sizes] " });
     expect(r.json.ok).toBe(true);
     expect(ledger()).toMatch(/## Mixer\n- D-T4 · 2026-11-20 · Rim\? — frosted\n- B-Q3 · \d{4}-\d\d-\d\d · Brainstorm: which rim\? — Frosted rim - on both \(sizes\)\n/);
     expect(bells().length).toBe(before);
@@ -1187,7 +1202,7 @@ describe("a brainstorm's conclusion (T406 step 2)", () => {
     // out of the open list, where archived brainstorms go, still there to open
     expect(r.json.state.questions.find((q: { id: string }) => q.id === "Q3")).toMatchObject({ closed: expect.any(String), archived: expect.any(String), answer: expect.anything() });
     // closed stays closed: no second close, no unarchive, no pick
-    expect((await act({ kind: "brainstorm-close", id: "Q3", text: "again" })).json).toMatchObject({ ok: false, error: "Q3 is closed already" });
+    expect((await press({ kind: "brainstorm-close", id: "Q3", text: "again" })).json).toMatchObject({ ok: false, error: "Q3 is closed already" });
     expect((await act({ kind: "question-unarchive", id: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 is closed: its conclusion is in decided.md" });
     expect((await act({ kind: "brainstorm-pick", id: "Q3", from: "Q4" })).json).toMatchObject({ ok: false, error: "Q3 is closed already" });
     expect(ledger().match(/B-Q3/g)).toHaveLength(1);
@@ -1201,21 +1216,21 @@ describe("a brainstorm's conclusion (T406 step 2)", () => {
     await start();
     // Make a study from it leaves it open, and while it's written Close waits
     await act({ kind: "question", makeStudy: "Q3" });
-    expect((await act({ kind: "brainstorm-close", id: "Q3", text: "Frosted" })).json).toMatchObject({ ok: false, error: "Q3's study is being written: close it once it's made" });
+    expect((await press({ kind: "brainstorm-close", id: "Q3", text: "Frosted" })).json).toMatchObject({ ok: false, error: "Q3's study is being written: close it once it's made" });
     answer("Q4", "Compare three rims.");
     const s = (await req("GET", "/api/state")).json;
     expect(s.questions.find((q: { id: string }) => q.id === "Q3")).toMatchObject({ studies: ["T4"] });
     expect(s.questions.find((q: { id: string }) => q.id === "Q3").archived).toBeUndefined();
     // T4 has no decided.md line: Brainstorms
     // review 1: a trailing "(superseded by …)" is rewritten, so the line doesn't read as superseded
-    expect((await act({ kind: "brainstorm-close", id: "Q3", text: "Frosted (superseded by D8)" })).json.ok).toBe(true);
+    expect((await press({ kind: "brainstorm-close", id: "Q3", text: "Frosted (superseded by D8)" })).json.ok).toBe(true);
     expect(ledger()).toMatch(/## Brainstorms\n- B-Q3 · \d{4}-\d\d-\d\d · Brainstorm: which rim\? — Frosted - superseded by D8\n/);
     expect(ledger()).not.toContain("(superseded by");
     // an archived one: unarchive first
     const g = (await act({ kind: "question", text: "glow?", brainstorm: true })).json.state.questions.find((q: { text: string }) => q.text === "glow?").id;
     answer(g, "Maybe.");
     await act({ kind: "question-archive", id: g });
-    expect((await act({ kind: "brainstorm-close", id: g, text: "No glow" })).json).toMatchObject({ ok: false, error: `${g} is archived: unarchive it first` });
+    expect((await press({ kind: "brainstorm-close", id: g, text: "No glow" })).json).toMatchObject({ ok: false, error: `${g} is archived: unarchive it first` });
   });
 
   it("refuses a plain question and another project's brainstorm (as T403's other-project studies are)", async () => {
@@ -1227,9 +1242,9 @@ describe("a brainstorm's conclusion (T406 step 2)", () => {
     put(other + "/.ringmaster/decided.md", "# Decided\n");
     await act({ kind: "question", text: "plain?" });
     answer("Q3", OPTIONS);
-    expect((await act({ kind: "brainstorm-close", id: "Q50", text: "Frosted" })).json).toMatchObject({ ok: false, error: "no brainstorm Q50 on this board" });
+    expect((await press({ kind: "brainstorm-close", id: "Q50", text: "Frosted" })).json).toMatchObject({ ok: false, error: "no brainstorm Q50 on this board" });
     expect((await act({ kind: "brainstorm-pick", id: "Q50", from: "Q51" })).json).toMatchObject({ ok: false, error: "no brainstorm Q50 on this board" });
-    expect((await act({ kind: "brainstorm-close", id: "Q3", text: "Frosted" })).json).toMatchObject({ ok: false, error: "no brainstorm Q3 on this board" });
+    expect((await press({ kind: "brainstorm-close", id: "Q3", text: "Frosted" })).json).toMatchObject({ ok: false, error: "no brainstorm Q3 on this board" });
     expect(fs.readFileSync(other + "/.ringmaster/decided.md", "utf8")).toBe("# Decided\n");
     expect(ledger()).not.toContain("B-");
     expect(read(other + "/.ringmaster/questions.json")[0].closed).toBeUndefined();
@@ -1402,12 +1417,12 @@ describe("the PM's vitals for the header (T31)", () => {
       expect((await act({ kind: "pm-restart-force" })).json.error).toBe("A restart is already running");
       await until(() => !alive());
       // the window (core/open-window, T271): systemd-run --user outside the board, in the project, with the board's
-      // augmented PATH (not pm.json's untrusted path), the terminal running ringmaster pm
+      // augmented PATH (not pm.json's untrusted path), the terminal running ringmaster pm, recorded by pm-window.sh (T967)
       await until(() => fs.existsSync(dir + "/systemd-run.args"));
       const args = fs.readFileSync(dir + "/systemd-run.args", "utf8").trim().split("\n");
       expect(args.slice(0, 4)).toEqual(["--user", "--quiet", "--collect", "--unit"]);
       expect(args[4]).toMatch(/^proj-pm-\d+$/);
-      expect(args.slice(5)).toEqual([`--working-directory=${repo}`, `--setenv=PATH=${augmentedPath()}`, "ghostty", `--working-directory=${repo}`, "-e", dir + "/h/current/bin/ringmaster", "pm"]);
+      expect(args.slice(5)).toEqual([`--working-directory=${repo}`, `--setenv=PATH=${augmentedPath()}`, "ghostty", `--working-directory=${repo}`, "-e", ROOT + "/core/pm-window.sh", dir + "/state/proj", r.json.state.pm.restart.at, dir + "/h/current/bin/ringmaster", "pm"]);
       // no PM session until the fresh one is live: the vitals say down, with the step
       await until(async () => (await state())?.restart?.step === "opening");
       expect(await state()).toMatchObject({ state: "down", tokens: null, cost: null, restart: { step: "opening", forced: true } });
@@ -1751,9 +1766,9 @@ describe("read-only (the switch-over's step 2)", () => {
 describe("the phone over Tailscale (RM3): the tailnet name only when configured", () => {
   const TS = "laptop.example-tail.ts.net";
   const restart = async (machine: object) => { child?.kill(); put(dir + "/machine.json", { designer: "Sam", projects: [repo], ...machine }); await serve(); };
-  const sock = (host: string, origin: string) => new Promise<string>(r => {
+  const sock = (host: string, origin: string, cookie: string) => new Promise<string>(r => {
     const k = Buffer.from("0123456789abcdef").toString("base64");
-    const q = http.request({ host: "127.0.0.1", port, path: "/api/live", headers: { host, origin, connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": k } });
+    const q = http.request({ host: "127.0.0.1", port, path: "/api/live", headers: { host, origin, cookie, connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": k } });
     q.on("upgrade", (_res, s) => { s.destroy(); r("open"); });
     q.on("response", () => r("refused"));
     q.on("error", () => r("refused"));
@@ -1766,19 +1781,20 @@ describe("the phone over Tailscale (RM3): the tailnet name only when configured"
 
   it("accepts it as Host (with or without :443) and as an https Origin, for reads, actions and the socket; never another name", async () => {
     await restart({ remoteHost: TS });
-    expect((await req("GET", "/api/state", { headers: { host: TS } })).status).toBe(200);
-    expect((await req("GET", "/api/state", { headers: { host: TS.toUpperCase() + ":443" } })).status).toBe(200);
-    expect((await req("GET", "/", { headers: { host: TS } })).status).toBe(200);
-    expect((await req("POST", "/api/action", { body: { kind: "todo", text: "from the phone" }, headers: { host: TS, origin: `https://${TS}` } })).status).toBe(200);
+    const cookie = phone();
+    expect((await req("GET", "/api/state", { headers: { host: TS, cookie } })).status).toBe(200);
+    expect((await req("GET", "/api/state", { headers: { host: TS.toUpperCase() + ":443", cookie } })).status).toBe(200);
+    expect((await req("GET", "/", { headers: { host: TS, cookie } })).status).toBe(200);
+    expect((await req("POST", "/api/action", { body: { kind: "todo", text: "from the phone" }, headers: { host: TS, origin: `https://${TS}`, cookie } })).status).toBe(200);
     expect(read(data("todo.json")).map((t: any) => t.text)).toContain("from the phone");
-    expect(await sock(TS, `https://${TS}`)).toBe("open");
+    expect(await sock(TS, `https://${TS}`, cookie)).toBe("open");
     // another name, a look-alike, plain http from it, or another site: refused
-    expect((await req("GET", "/api/state", { headers: { host: "other.example-tail.ts.net" } })).status).toBe(421);
-    expect((await req("GET", "/api/state", { headers: { host: TS + ".evil.example" } })).status).toBe(421);
-    expect((await req("GET", "/api/state", { headers: { host: TS + ":8080" } })).status).toBe(421);
-    expect((await req("POST", "/api/action", { body: { kind: "todo", text: "x" }, headers: { host: TS, origin: `http://${TS}` } })).status).toBe(403);
-    expect((await req("POST", "/api/action", { body: { kind: "todo", text: "x" }, headers: { host: TS, origin: "https://evil.example" } })).status).toBe(403);
-    expect(await sock(TS, "https://evil.example")).toBe("refused");
+    expect((await req("GET", "/api/state", { headers: { host: "other.example-tail.ts.net", cookie } })).status).toBe(421);
+    expect((await req("GET", "/api/state", { headers: { host: TS + ".evil.example", cookie } })).status).toBe(421);
+    expect((await req("GET", "/api/state", { headers: { host: TS + ":8080", cookie } })).status).toBe(421);
+    expect((await req("POST", "/api/action", { body: { kind: "todo", text: "x" }, headers: { host: TS, origin: `http://${TS}`, cookie } })).status).toBe(403);
+    expect((await req("POST", "/api/action", { body: { kind: "todo", text: "x" }, headers: { host: TS, origin: "https://evil.example", cookie } })).status).toBe(403);
+    expect(await sock(TS, "https://evil.example", cookie)).toBe("refused");
     // localhost still works as before
     expect((await req("GET", "/api/state")).status).toBe(200);
   });
@@ -2107,11 +2123,13 @@ describe("Respond and Make an idea (T105)", () => {
     expect((await state()).questions.map((q: { id: string }) => q.id)).toEqual(["Q3"]);
   });
 
-  it("Respond is refused on an archived, dismissed or unknown question", async () => {
+  it("Respond is refused on a dismissed or unknown question; an archived one it brings back (T1027)", async () => {
     await answered();
     expect((await act({ kind: "question", text: "x", followUp: "Q9" })).json).toMatchObject({ ok: false, error: "no question Q9" });
     await act({ kind: "question-archive", id: "Q3" });
-    expect((await act({ kind: "question", text: "x", followUp: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 is archived: unarchive it first" });
+    expect((await act({ kind: "question", text: "x", followUp: "Q3" })).json.ok).toBe(true);
+    expect((await state()).questions.find((q: { id: string }) => q.id === "Q3").archived).toBeUndefined();
+    answer("Q4", "Because.");
     await act({ kind: "question-dismiss", id: "Q3" });
     expect((await act({ kind: "question", text: "x", followUp: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 was dismissed" });
   });
@@ -2322,12 +2340,12 @@ describe("client errors (T62)", () => {
     expect(events()).toHaveLength(1);
   });
 
-  it("takes the phone's, through tailscale serve", async () => {
+  it("takes an approved phone's, through tailscale serve", async () => {
     const TS = "laptop.tail1234.ts.net";
     child?.kill(); child = null;
     put(dir + "/machine.json", { designer: "Sam", projects: [repo], remoteHost: TS });
     await serve();
-    expect((await post(report, { host: TS, origin: `https://${TS}` })).status).toBe(200);
+    expect((await post(report, { host: TS, origin: `https://${TS}`, cookie: phone() })).status).toBe(200);
   });
 
   it("refuses another site, a form's body, a report too big and one that isn't a report", async () => {

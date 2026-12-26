@@ -4,7 +4,8 @@
 // Run from board/ after pnpm build, on the PC (t914-pc.sh). `--before` (FIXTURE_DIST: main's build) prints the same
 // paint without checking it; `--state=<file>` only writes the board, for the designer's preview; `--frames=` takes only the pictures it names (flow-dark-390, or one side of the pair: flow-dark-390-before), none when empty. Frames, each
 // -{dark,light}-{1440,390}-{before,after}: board (the kanban's Queued), dialog (the card at the limit), dialog-same-file (the
-// card held for the same file), flow (Queued, zoomed).
+// card held for the same file), flow (Queued, zoomed), held and ready (T1038: one Queued card, the one held for the same
+// file and the one that can start since the card it shares a file with is done).
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -27,11 +28,13 @@ s.next = [
   queued('T841', 'Sample card at the limit', { reason: 'after T817, four harness cards being built', auto: { after: 'T817', why: 'H' } }),
   queued('T842', 'Sample card on the same file', { reason: 'after T817, same core/tool-guard.mjs', auto: { after: 'T817', why: 'H' } }),
   queued('T843', 'Sample card the PM held for the same file', { reason: 'same core/tool-guard.mjs as T817', after: ['T817'], stacked: ['T817'] }),
+  queued('T845', 'Sample card whose other card is done', { reason: 'after T831, same core/pool.mjs', auto: { after: 'T831', why: 'H', cards: ['T831'], base: 'feature/t831-sample' } }),
   queued('T844', 'Sample card that needs another card’s work', { reason: 'needs the intake from T831', after: ['T831'] }),
 ];
 /** Each card's words on its Queued card and in its dialog, as painted, and which are a rule's. */
-const RULES = { T841: true, T842: true, T843: true };
-const HOLDS = { T841: [['blue', 'Waits for a place'], ['plain', ': 4 Ringmaster cards run at once']], T842: [['blue', 'Waits for T817'], ['plain', ': both change core/tool-guard.mjs']],
+const RULES = { T841: true, T842: true, T843: true, T845: true };
+const HOLDS = { T841: [['blue', 'Waits for a place'], ['plain', ': 4 Ringmaster cards run at once']], T842: [['blue', 'Waits for T817 to be done'], ['plain', ': both change core/tool-guard.mjs']],
+  T845: [['blue', 'Can start'], ['plain', ': T831 is done, both change core/pool.mjs']],
   T843: [['blue', 'Waits for T817'], ['plain', ': both change core/tool-guard.mjs']], T844: [['blue', 'Waiting'], ['plain', ': needs the intake from T831']] };
 const words = 'the PC is down', blocked = { kind: 'blocked', text: words, at: ago(12) };
 s.waiting = { eng2: blocked };
@@ -79,7 +82,7 @@ try {
     await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
     await p.goto(url + '/?mode=' + mode + '&tab=project', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    const shot = frame => { const name = `${frame}-${mode}-${width}`; return (!only || only.includes(name) || only.includes(`${name}-${tag}`)) && p.screenshot({ path: `${out}/${name}-${tag}.png` }); };
+    const shot = (frame, of = p) => { const name = `${frame}-${mode}-${width}`; return (!only || only.includes(name) || only.includes(`${name}-${tag}`)) && of.screenshot({ path: `${out}/${name}-${tag}.png` }); };
     const say = (what, said) => console.log(where, what, JSON.stringify(said));
 
     await show(p, 'Kanban');
@@ -93,6 +96,7 @@ try {
     }
     if (!phone) { const said = await painted(card('T818')); say('T818 card', said); assert(said.some(([c]) => c === 'red'), `${where}: blocked is not red`); }
     await shot('board');
+    for (const [frame, id] of [['held', 'T842'], ['ready', 'T845']]) await shot(frame, card(id));
     for (const id of Object.keys(HOLDS)) {
       await card(id).click();
       const dialog = p.locator('[role="dialog"][aria-modal="true"]');
@@ -119,7 +123,7 @@ try {
       return { chips: Object.fromEntries([...map.querySelectorAll('[data-station="0"] .chips [data-chip]')].map(e => [e.dataset.chip, paint(e.querySelector('rect'))])),
         lines: Object.fromEntries([...map.querySelectorAll('[data-waits]')].map(e => [e.dataset.waits, paint(e)])) };
     });
-    is('flow', map, { chips: { T841: 'blue', T842: 'blue', T843: 'blue', T844: 'red' }, lines: { 'T842 T817': 'blue', 'T843 T817': 'blue', 'T844 T831': 'red' } });
+    is('flow', map, { chips: { T841: 'blue', T842: 'blue', T843: 'blue', T844: 'red', T845: 'blue' }, lines: { 'T842 T817': 'blue', 'T843 T817': 'blue', 'T844 T831': 'red' } });
     await shot('flow');
     if (before) return p.close();
     // the reason in full: over its chip, once, and in the station's details
@@ -128,7 +132,7 @@ try {
       const peek = p.locator(`[role="tooltip"][data-flow-peek="${id}"]`);
       await peek.locator('.card').waitFor();
       const said = (await painted(peek)).filter(([, t]) => /Waits for|Waiting|both change/.test(t));
-      is(id + ' preview', said, id === 'T842' ? [[colour, 'Waits for T817: both change core/tool-guard.mjs']] : [['plain', 'Waiting: needs the intake from T831'], [colour, 'Waits for T831']]);
+      is(id + ' preview', said, id === 'T842' ? [[colour, 'Waits for T817 to be done: both change core/tool-guard.mjs']] : [['plain', 'Waiting: needs the intake from T831'], [colour, 'Waits for T831']]);
       if (id === 'T842') assert.match(await peek.locator('.flow-reason').textContent(), /tool-guard\.mjs · 12\smin$/, `${where}: the preview's rule without its age`);
       await p.mouse.move(5, 5);
       await peek.waitFor({ state: 'detached' });

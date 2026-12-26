@@ -15,10 +15,9 @@
 // right pile's top the last of them), none under a pile; in the pile, its top card; spread out, the cards at least half
 // in the window (an IntersectionObserver: one never scrolled to isn't); none once the stack leaves the page.
 import { motion as motionFor, tiltSpring } from '@levain/tokens';
-import { useOpener } from '../items';
 import { afterGone, heldOrder, unreadFirst, useUnread } from './unread';
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, type MotionValue, type PanInfo } from 'framer-motion';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 export interface CardStackProps<T> {
   items: T[];
@@ -104,8 +103,7 @@ export function CardStack<T>(p: CardStackProps<T>) {
   return <InlineStack {...p} />;
 }
 
-function InlineStack<T>({ onOpen, ...rest }: CardStackProps<T>) {
-  const p: CardStackProps<T> = { ...rest, onOpen: useOpener(onOpen) };
+function InlineStack<T>(p: CardStackProps<T>) {
   const [expanded, setExpanded] = useState(false);
   const n = p.items.length;
   const toggle = () => { setExpanded(e => !e); p.onEvent?.(expanded ? 'stacked' : 'shown all'); };
@@ -395,7 +393,13 @@ function Pile<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutI
 // stack has closed by then), and an arrival slides it back up and nudges at once in place of the pulse. Empty at mount,
 // it's simply not there. The bar stays, or comes back, while it has a `note` to show (T804's dropped press).
 // The board's bottom room for it follows `data-gone` (board.css).
+// Over an idea's chat it's a circle above the message box (T1045): its place and look are all board.css's, by what the
+// chat says on the page's root; `data-folding` is the way back from the open stack, while the bar moves to its place.
 export const HIDE_AFTER = 1000;
+/** Counts the presses that go to an idea's chat. One while the stack is open ("Go to its card", a prototype's option, an
+ *  idea's chip, an answer's Drop, which asks in the chat) closes it (T1045: it's on Ideas as well, so it doesn't go by
+ *  itself). An idea the board picks by itself, one just sent, isn't counted: the stack is still in use. */
+export const WentToIdea = createContext(0);
 function FloatingStack<T>(p: CardStackProps<T>) {
   const reduce = useReducedMotion();
   const bar = useRef<HTMLButtonElement>(null);
@@ -403,6 +407,15 @@ function FloatingStack<T>(p: CardStackProps<T>) {
   const last = useRef(n);
   const [expanded, setExpanded] = useState(false);
   const open = expanded && n > 0;
+  const [wasOpen, setWasOpen] = useState(open), [folding, setFolding] = useState(false);
+  if (open !== wasOpen) { setWasOpen(open); setFolding(wasOpen); }
+  useEffect(() => {
+    if (!folding) return;
+    const t = setTimeout(() => setFolding(false), 500);
+    return () => clearTimeout(t);
+  }, [folding]);
+  const went = useContext(WentToIdea);
+  useLayoutEffect(() => { if (went && expanded) { setExpanded(false); p.onClose?.(); } }, [went]); // eslint-disable-line react-hooks/exhaustive-deps
   const idle = !n && !p.note;
   const [gone, setGone] = useState(idle);
   const [arrived, setArrived] = useState(false);
@@ -463,8 +476,7 @@ function FloatingStack<T>(p: CardStackProps<T>) {
     p.onClose?.();
     bar.current?.focus({ preventScroll: true });
   };
-  // a prototype's look opens its idea (T872): the stack is out of its way first
-  const openCard = useOpener(p.onOpen, close);
+  const openCard = (key: string) => p.onOpen?.(key);
   const [move, setMove] = useState({ away: '', rising: '' });
   const step = (delta: number) => {
     if (!active || n < 2) return;
@@ -510,7 +522,7 @@ function FloatingStack<T>(p: CardStackProps<T>) {
   const name = `${p.label}, ${n ? `${n} item${n > 1 ? 's' : ''}` : 'nothing waiting'}${unread.size ? `, ${unread.size} unread` : ''}`;
   return (
     <section ref={layer} data-stack="floating" className="fy-floating" data-open={open} aria-label={gone ? undefined : p.label}
-      data-gone={gone || undefined} data-arrived={arrived || undefined}
+      data-gone={gone || undefined} data-folding={folding || undefined} data-arrived={arrived || undefined}
       role={open ? 'dialog' : undefined} aria-modal={open || undefined} inert={!!p.openKey}
       onKeyDown={e => {
         if (!active) return;

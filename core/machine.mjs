@@ -23,8 +23,10 @@ import { MACHINE_FILE, badName } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 
 export const read = () => readJson(MACHINE_FILE, {});
+/** Writes the settings, keeping the file's permissions: one closed to other users stays closed. */
+export const write = (m) => { let mode; try { mode = fs.statSync(MACHINE_FILE).mode & 0o777; } catch {} writeJson(MACHINE_FILE, m, mode); };
 /** Sets one value in the machine's settings, keeping the rest. */
-export const set = (key, value) => writeJson(MACHINE_FILE, { ...read(), [key]: value });
+export const set = (key, value) => write({ ...read(), [key]: value });
 /** How members run (T289): "windows" only when the config says so, else "hidden". */
 // MACHINE_MEMBER_WINDOWS overrides the machine's (the test config sets "windows": the older tests are of windows)
 export const memberWindows = (m = read()) => ((process.env.MACHINE_MEMBER_WINDOWS || m.memberWindows) === "windows" ? "windows" : "hidden");
@@ -40,12 +42,12 @@ if (isMain(import.meta.url)) {
   const [cmd, a, b] = process.argv.slice(2);
   const m = read();
   if (cmd === "get" && a) console.log(m[a] ?? "");
-  else if (cmd === "set-default" && a && b !== undefined) { if (m[a] === undefined) { m[a] = b; writeJson(MACHINE_FILE, m); } }
+  else if (cmd === "set-default" && a && b !== undefined) { if (m[a] === undefined) { m[a] = b; write(m); } }
   else if (cmd === "register" && a) {
     const dir = path.resolve(a), bad = badName(dir);
     if (bad) { console.error(`machine.mjs register: ${bad}. Nothing was changed`); process.exit(2); }
     m.projects = [...new Set([...(m.projects ?? []), dir])];
-    writeJson(MACHINE_FILE, m);
+    write(m);
   } else if (cmd === "projects") { for (const p of m.projects ?? []) if (fs.existsSync(p)) console.log(p); }
   else if (cmd === "member-windows") console.log(memberWindows(m));
   else { console.error("usage: machine.mjs get <key> | set-default <key> <value> | register <dir> | projects | member-windows"); process.exit(2); }

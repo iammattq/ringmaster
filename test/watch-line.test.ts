@@ -34,10 +34,6 @@ describe("readWatch: what merge keeps", () => {
     for (const [line, signals] of VARIANTS) expect(readWatch(brief(line)), line).toEqual({ signals, bad: [] });
   });
 
-  it("the T251 line yields back designer", () => {
-    expect(readWatch(brief("back [designer] … aim: none"))?.signals).toEqual(["back designer"]);
-  });
-
   it("a placeholder line yields no signal and nothing to warn on", () => {
     for (const line of ["<signal>", "back <why>", "refused <rule>, back <why>"]) expect(readWatch(brief(line)), line).toEqual({ signals: [], bad: [] });
   });

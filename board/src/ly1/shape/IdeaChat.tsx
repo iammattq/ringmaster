@@ -1,10 +1,10 @@
 // The idea's chat (T538, T506 step two): the picked idea's whole conversation, Idea view's second panel (T866). Its head
-// is the idea's line, its title, "This idea" (IdeaSide.tsx's panel) and a "…" menu: the Fable review and Summarize to doc.
+// is the idea's line, its title, Done on an Active one (T1027), "This idea" (IdeaSide.tsx's panel) and a "…" menu: the Fable review and
+// Summarize to doc, a study's makes, and Park and Drop (Done, on a Parked one).
 // The thread is plain text (T868, levain's Transcript), with the idea's events between the messages as boxed lines that
-// open what they name; an idea with a summary opens on it, the messages it covers folded (T870); under it one reply box, its words and images kept for each idea. Everything else is asked for: a
-// task or a study is made from the options the agent offers, and so are Park, Drop and Decided. A Parked idea has Pick up
-// over its box; a Done one is read only, with one bar in the box's place (a study's outcomes and makes on a study's,
-// T541). New is the same pane with no idea yet: its first message starts one.
+// open what they name; an idea with a summary opens on it, the messages it covers folded (T870); under it one reply box, its words and images kept for each idea. A task or a study is made from the options
+// the agent offers. A Parked or a Done idea has its line and Pick up over its box: writing in it brings it back (T1027). A
+// dropped one is read only, with one bar in the box's place (a study's on a study's, T541). New is the same pane with no idea yet: its first message starts one.
 //
 // Desktop: the thread scrolls inside the pane, the head and the composer fixed (the recorded exception to D242); it
 // lands on its newest message (its summary, when folded) and follows it only from the bottom ("Newest ↓" otherwise). T619: a message sent goes to
@@ -20,6 +20,9 @@ import { Ellipsis } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { BoardQuestion, BoardReview, Idea, IdeaEvent, IdeaOpen } from '../../../../core/types';
+import { droppedSaid, wasDropped } from '../../../../core/board/drop-words.mjs';
+import { looksOf } from '../../../../core/board/idea-extras.mjs';
+import { actionOf } from '../../../../core/board/options.mjs';
 import { draftKey } from '../../../../core/board/reload.mjs';
 import { lastOf } from '../../apply.mjs';
 import { watchKeyboard } from '../../dialog';
@@ -36,11 +39,13 @@ import { actsOf, ANSWERER, answererOf, atNewest, boxScroller, Bubble, Jumps, mes
 import { StatusIcon } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
 import { fits, ImageField, Thumbs } from '../TodoDialog';
+import { dropAskThere, toPrototype } from './arriving';
 import { useShapeContext, type Started } from './context';
+import { DropConfirm, DropState, type DropTarget } from './DropConfirm';
 import { showPlace, useJumps, useKeeping, type Place } from './Highlights';
 import { unreadOf } from './IdeasList';
 import { ModelPicker, picksModel } from './ModelPicker';
-import { ideaNumber, lookless, OpenStudyCard, PrototypeCard, studyLine, studyOf } from './PrototypeCard';
+import { ideaNumber, lookless, openStudy, OpenStudyCard, PrototypeCard, StudyList, studyLine, studyOf } from './PrototypeCard';
 import { closeSide, SideButtons, SideLine, useSide } from './SideThread';
 import { ABOUT, TrackOpenContext } from './Track';
 
@@ -131,16 +136,17 @@ const SIDE = 'side-';
 /** A draft's key in the browser: one for each idea, one for a new idea's first message. */
 export const draftId = (idea?: string) => 'idea-chat-' + (idea ?? 'new');
 
-/** What stands in the composer's place on an idea that takes no response, or over it on a Parked one: its reason (with
- *  Pick up; a study has its own line, studyLine), a shipped one's release, a dropped one's reason. */
-export function restLine(i: Idea): { text: string; pickUp?: true } | null {
+/** What stands over the composer on a Parked or a Done idea, or in its place on one that takes no response: how it is put
+ *  away, with its reason if it has one (T1027 asks for none), what still goes on under it, and Pick up. */
+export function restLine(i: Idea): { text: string; pickUp?: true; still?: string } | null {
+  const why = i.reason ? `: ${i.reason}` : '', still = i.still ? { still: i.still } : {};
   // a To do note an idea made (T661) is that idea's card: no Park or Pick up of its own (its row has Start and Drop)
-  if (i.state === 'parked' && i.of) return { text: `Parked: ${i.reason ?? 'no reason given'} · a card of ${i.of}` };
-  if (i.state === 'parked') return { text: `Parked: ${i.reason ?? 'no reason given'}`, ...(i.from === 'study' ? {} : { pickUp: true as const }) };
-  // a Done idea whose cards are done (T632) keeps its composer: writing in it brings it back to Active
-  if (i.state !== 'done' || i.cardsDone) return null;
-  if (i.dropped) return { text: `Dropped: ${i.reason ?? 'no reason given'}` };
-  return { text: i.release ? `Shipped in ${i.release}` : i.reason ? `Done: ${i.reason}` : 'Done' };
+  if (i.state === 'parked' && i.of) return { text: `Parked${why} · a card of ${i.of}` };
+  if (i.state === 'parked') return { text: `Parked${why}`, pickUp: true, ...still };
+  // one in the closed line isn't put away: a question nothing was made from takes a message like any other
+  if (i.state !== 'done' || i.aside) return null;
+  if (i.dropped) return { text: `Dropped${why}`, ...still };
+  return { text: i.release ? `Shipped in ${i.release}` : `Done${why}`, pickUp: true, ...still };
 }
 
 /**
@@ -157,6 +163,23 @@ function EventLine({ m, open }: { m: Message; open: (t: IdeaOpen, plain?: boolea
       <span className="chat-event-text">{e.you && <StatusIcon status="you" decorative />}{m.text}</span>
       {e.open && opens(e.open) && <button type="button" className="text-action chat-open" aria-label={`Open: ${m.text}`} onClick={() => open(e.open!, true)}>Open</button>}
     </div>
+  );
+}
+
+/** The look or decide the idea's badge counts (T982), over the reply box: in view wherever the chat is scrolled, folded or
+ *  not. A prototype's look goes to its card, which gives its verdict; any other opens where it is answered. Gone once
+ *  Your work has nothing to open for it (it was just answered). */
+export function NeedsYou({ idea, open }: { idea: Idea; open: (t: IdeaOpen, plain?: boolean) => void }) {
+  const { opens } = useContext(TrackOpenContext);
+  const n = idea.you && idea.needs;
+  if (!n || !opens({ kind: n.kind, id: n.id })) return null;
+  const card = looksOf(idea).includes(n.id), lead = idea.prototype?.look === n.id, word = n.kind === 'look' ? 'Look' : 'Decide';
+  return (
+    <section className="chat-needs" data-needs-you={n.kind} aria-label={`${word} needs you`}>
+      <StatusIcon status="you" decorative />
+      <p className="type-body-sm m-0 min-w-0 flex-1"><strong>{word} needs you</strong><span className="chat-needs-title">{n.title}</span></p>
+      <Button size="sm" variant="outline" onClick={() => (card ? toPrototype(idea.id, undefined, lead ? undefined : n.id) : open({ kind: n.kind, id: n.id }, true))}>{card ? 'Go to its card' : `Open the ${n.kind}`}</Button>
+    </section>
   );
 }
 
@@ -321,6 +344,9 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', asked = 0, to
   };
   const follow = useFollow(list, () => (phone ? pageScroller() : boxScroller(box.current)), messages, `${swap}|${phone}|${top}`, { lands: !phone && !top });
   // phone: where the pane ends on the page, and the page put there (only ever down to it: a short thread stays put)
+  // (`ended`: left at its end, with these messages: back to that end, whatever came to stand over the box since, T1045)
+  const newest = `${messages.length}|${messages.at(-1)?.key}|${messages.at(-1)?.waiting}`, thread = useRef(newest); thread.current = newest;
+  const ended = useRef(''), short = useRef(NaN);
   const stick = useRef(false), landed = useRef(false), settling = useRef(false), settled = useRef(() => {});
   const paneEnd = () => (pane.current ? pane.current.getBoundingClientRect().bottom + window.scrollY : 0);
   // (`land`: an idea just come into view goes to its end from wherever the page was left, up as well as down)
@@ -332,7 +358,11 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', asked = 0, to
   };
   const toPaneEnd = (land = false) => {
     const top = landingTop({ paneEnd: paneEnd(), screen: window.innerHeight, scrollY: window.scrollY, stripTop: land ? stripTop() : 0, land });
-    if (top !== null) window.scrollTo({ top, behavior: 'instant' as ScrollBehavior });
+    short.current = NaN;
+    if (top === null) return;
+    window.scrollTo({ top, behavior: 'instant' as ScrollBehavior });
+    // (T1045: the strip grows after the pane: until it has, the page stops short. That stop isn't the reader's)
+    if (window.scrollY < top - 1) short.current = window.scrollY;
   };
 
   // where an idea just come into view goes: its newest message, or its top when it opens on its summary (T870)
@@ -409,13 +439,19 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', asked = 0, to
       if (h !== reach) column.style.minHeight = reach = h;
     };
     // another idea in the same pane lands afresh: the page was left where the last one's thread ended
-    landed.current = false;
+    landed.current = false; ended.current = '';
     const place = () => {
       const r = page.getBoundingClientRect(), f = footBox.current;
       fill();
       inView.current = Math.abs(r.left) < r.width / 2;
+      const was = here.current;
       here.current = Math.abs(r.left) <= 1 && !body?.style.transform;
+      if (was && !here.current) ended.current = stick.current && !follow.held() ? thread.current : '';
       root.toggleAttribute('data-chat-in-view', inView.current);
+      // T1045: For you and the approvals change places halfway between the list and the chat, where they've faded to nothing
+      const way = r.width ? Math.min(1, Math.abs(r.left) / r.width) : 0, between = way > 0.01 && way < 0.99;
+      root.toggleAttribute('data-chat-moving', between);
+      if (between) root.style.setProperty('--rm-chat-moving', Math.abs(1 - 2 * way).toFixed(3)); else root.style.removeProperty('--rm-chat-moving');
       if (!f) return;
       f.style.transform = `translate3d(${r.left}px, 0, 0)`;
       f.style.width = `${r.width}px`;
@@ -431,7 +467,7 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', asked = 0, to
         settled.current = () => { settling.current = false; window.clearTimeout(timer); for (const k of HANDS) window.removeEventListener(k, settled.current); settled.current = () => {}; };
         for (const k of HANDS) window.addEventListener(k, settled.current, { passive: true });
       }
-      else if (here.current && stick.current && !follow.held()) toPaneEnd();
+      else if (here.current && ((stick.current && !follow.held()) || (!was && ended.current === thread.current))) { stick.current = true; toPaneEnd(); }
     };
     place();
     strip.addEventListener('scroll', place, { passive: true });
@@ -439,11 +475,41 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', asked = 0, to
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
     if (footBox.current) ro?.observe(footBox.current);
     // the pinned pills too (T599): a pill that wraps changes their height, and with it the column's room
-    ro?.observe(strip); ro?.observe(el); if (pills) ro?.observe(pills);
+    // (the pane with its padding: the room it keeps for For you and the approvals comes and goes, T1045)
+    ro?.observe(strip); ro?.observe(el, { box: 'border-box' }); if (pills) ro?.observe(pills);
     const mo = body && typeof MutationObserver !== 'undefined' ? new MutationObserver(place) : null;
     if (body) mo?.observe(body, { attributes: true, attributeFilter: ['style'] });
-    return () => { if (column) column.style.minHeight = ''; settled.current(); stop(); ro?.disconnect(); mo?.disconnect(); strip.removeEventListener('scroll', place); window.removeEventListener('resize', place); root.removeAttribute('data-chat-in-view'); root.style.removeProperty('--rm-chat-height'); };
+    return () => { if (column) column.style.minHeight = ''; settled.current(); stop(); ro?.disconnect(); mo?.disconnect(); strip.removeEventListener('scroll', place); window.removeEventListener('resize', place); root.removeAttribute('data-chat-in-view'); root.removeAttribute('data-chat-moving'); root.style.removeProperty('--rm-chat-moving'); root.style.removeProperty('--rm-chat-height'); };
   }, [phone, swap]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // desktop: where the message box starts and the chat ends, and whether there is room over it at all, for For you and the approvals over it (T1045, board.css)
+  useLayoutEffect(() => {
+    const el = pane.current, root = document.documentElement;
+    if (!el || el.closest('[data-strip]')) return;
+    const place = () => {
+      const p = el.getBoundingClientRect(), f = footBox.current?.getBoundingClientRect();
+      root.style.setProperty('--rm-chat-height', `${Math.round(window.innerHeight - (f?.top ?? p.bottom))}px`);
+      root.style.setProperty('--rm-chat-right', `${Math.round(root.clientWidth - p.right)}px`);
+      root.toggleAttribute('data-chat-tight', !!f && f.top < OVER_BOX);
+    };
+    beside = el;
+    root.setAttribute('data-chat-beside', '');
+    place();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    // what stands above moves the pane without changing its size (a lost response's line, the guide): all that is beside the
+    // pane on the way up to the page is watched, and a line that comes or goes is a new child
+    const ways: Element[] = [];
+    for (let at = el.parentElement; at; at = at.hasAttribute('data-shape') ? null : at.parentElement) ways.push(at);
+    const watch = () => { ro?.disconnect(); ro?.observe(el); if (footBox.current) ro?.observe(footBox.current); for (const way of ways) for (const box of way.children) ro?.observe(box); };
+    watch();
+    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { watch(); place(); });
+    for (const way of ways) mo?.observe(way, { childList: true });
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, { passive: true });
+    return () => { ro?.disconnect(); mo?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place);
+      if (beside !== el) return; // a wipe takes the old pane away once the new one is there
+      root.removeAttribute('data-chat-beside'); root.removeAttribute('data-chat-tight'); root.style.removeProperty('--rm-chat-height'); root.style.removeProperty('--rm-chat-right'); };
+  }, [phone, swap, !foot]);
 
   // phone: the page follows a new message only from the thread's end, while Chat is the column in view. The end is
   // the pane's (its padding clears the pinned foot), not the page's: a taller column beside it makes the page longer.
@@ -451,6 +517,7 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', asked = 0, to
     if (!phone) return;
     const onScroll = () => {
       if (settling.current && here.current) return land();
+      if (here.current && stick.current && Math.abs(window.scrollY - short.current) <= 1) return;
       stick.current = here.current && atNewest(paneEnd(), window.scrollY, window.innerHeight);
     };
     window.addEventListener('scroll', onScroll, { passive: true });
@@ -481,30 +548,36 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', asked = 0, to
     </section>
   );
 }
+/** The computer's pane that last said where it is. */
+let beside: HTMLElement | null = null;
+/** The room For you and the approvals take over the message box, one on the other: 44 px and a gap of 12 each, and the window's edge. */
+const OVER_BOX = 2 * (44 + 12) + 4;
 const NONE: Message[] = [];
 /** What a reader's hand does to a page: the landing stops holding the thread's end once one of these happens. */
 const HANDS = ['touchstart', 'wheel', 'keydown', 'pointerdown'] as const;
 
-/**
- * The head's "…" menu (T868): what the idea's agent can be sent to do that no reply asks for: a Fable review, with its
- * spending limit (Raise asks first, in the panel), and Summarize to doc. A task or a study is made from the options the
- * agent offers, and Park, Drop and Decided are asked for in the chat (T858, T864).
- */
-function More({ q }: { q: BoardQuestion }) {
-  const { m } = useShapeContext();
+/** The chat's "…" menu (T868, T872, T1027). `q`: a Brainstorm's jobs, a Fable review with its spending limit (Raise asks
+ *  first, in the panel) and Summarize to doc. `study`: New task opens the + window's Task tab, New brainstorm the chat's New,
+ *  each with the study named and linked in its draft. Then the idea's own moves: Park and Drop on an Active one, Done on a
+ *  Parked one (an Active one's Done is in the head). None with none of these. */
+function More({ idea, q, study, drop }: { idea: Idea; q?: BoardQuestion; study?: { title: string; url: string }; drop?: () => void }) {
+  const { m, newTask, newIdea } = useShapeContext();
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState<JobRow | null>(null);
   const change = (on: boolean) => { setOpen(on); if (!on) setAsking(null); };
   const pick = (r: JobRow) => {
     if (r.asks) return setAsking(r);
-    void m.startReview(q.id);
+    void m.startReview(q!.id);
     change(false);
   };
-  const summarizing = !!q.concepts?.some(c => c.writing);
+  const make = (start: (text: string) => void) => { change(false); start(studyText(study!.title, study!.url)); };
+  const summarizing = !!q?.concepts?.some(c => c.writing), moves = idea.state === 'active' || (idea.state === 'parked' && idea.from !== 'todo');
+  if (!q && !study && !moves) return null;
+  const move = (how: string, label: string, go: () => void) => <button type="button" role="menuitem" className={'chat-job' + (how === 'drop' ? ' rm-idea-danger' : '')} data-move={how} onClick={() => { change(false); go(); }}>{label}</button>;
   return (
     <Popover label="More" open={open} onOpenChange={change} role="menu" placement="bottom" align="end" sideOffset={6} className="chat-jobs" data-chat-jobs=""
       trigger={p => <Button {...p} size="sm" variant="ghost" aria-label="More" data-chat-more><Ellipsis size={16} aria-hidden /></Button>}>
-      {asking?.asks ? (
+      {asking?.asks && q ? (
         <div className="chat-ask" data-chat-raise>
           <p className="type-body-sm m-0">{asking.asks.line}</p>
           <div className="flex items-center gap-3xs">
@@ -513,9 +586,15 @@ function More({ q }: { q: BoardQuestion }) {
           </div>
         </div>
       ) : <>
-        {jobRows(q).map(r => <button key={r.value} type="button" role="menuitem" className="chat-job" disabled={r.disabled} data-job={r.value} onClick={() => pick(r)}>{r.label}</button>)}
-        <button type="button" role="menuitem" className="chat-job" disabled={!lastOf(q).answer || summarizing} data-summarize={summarizing ? 'writing' : 'ready'}
-          onClick={() => { void m.summarize(q.id); change(false); }}>{summarizing ? <><ThinkingMark />Summarizing…</> : 'Summarize to doc'}</button>
+        {q && jobRows(q).map(r => <button key={r.value} type="button" role="menuitem" className="chat-job" disabled={r.disabled} data-job={r.value} onClick={() => pick(r)}>{r.label}</button>)}
+        {q && <button type="button" role="menuitem" className="chat-job" disabled={!lastOf(q).answer || summarizing} data-summarize={summarizing ? 'writing' : 'ready'}
+          onClick={() => { void m.summarize(q.id); change(false); }}>{summarizing ? <><ThinkingMark />Summarizing…</> : 'Summarize to doc'}</button>}
+        {study && <button type="button" role="menuitem" className="chat-job" onClick={() => make(newTask)}>New task</button>}
+        {study && <button type="button" role="menuitem" className="chat-job" onClick={() => make(newIdea)}>New brainstorm</button>}
+        {moves && (<>
+          {idea.state === 'parked' ? move('done', 'Done', () => void m.doneIdea(idea.id)) : move('park', 'Park', () => void m.parkIdea(idea.id))}
+          {drop && move('drop', 'Drop', drop)}
+        </>)}
       </>}
     </Popover>
   );
@@ -566,37 +645,17 @@ function NoteComposer({ idea }: { idea: Idea }) {
   );
 }
 
-/** A study's "…" menu (T872): New task opens the + window's Task tab, New brainstorm the chat's New, each with the study
- *  named and linked in its draft. */
-function StudyMore({ study }: { study: { title: string; url: string } }) {
-  const { newTask, newIdea } = useShapeContext();
-  const [open, setOpen] = useState(false);
-  const make = (start: (text: string) => void) => { setOpen(false); start(studyText(study.title, study.url)); };
-  return (
-    <Popover label="More" open={open} onOpenChange={setOpen} role="menu" placement="bottom" align="end" sideOffset={6} className="chat-jobs" data-chat-jobs=""
-      trigger={p => <Button {...p} size="sm" variant="ghost" aria-label="More" data-chat-more><Ellipsis size={16} aria-hidden /></Button>}>
-      <button type="button" role="menuitem" className="chat-job" onClick={() => make(newTask)}>New task</button>
-      <button type="button" role="menuitem" className="chat-job" onClick={() => make(newIdea)}>New brainstorm</button>
-    </Popover>
-  );
-}
-
-/** On a Parked idea, over its composer, or in the composer's place on a Done one: what it is, and Pick up on a Parked one
- *  (dropping it is asked for in its chat, T868). A study's is its own line, with no buttons: its verdict is the
- *  prototype's card's (T872), what it makes is in the "…" menu. */
+/** Over the composer on a Parked or a Done idea, or in its place on one with no chat: what it is, what still goes on under
+ *  it, and Pick up. A study's says its own line; its verdict is the prototype's card's (T872). */
 function Rest({ idea }: { idea: Idea }) {
   const { state, m } = useShapeContext();
-  if (idea.from === 'study') return (
-    <div className="chat-rest" data-chat-rest={idea.state} data-chat-study>
-      <p className="type-body-sm m-0 min-w-0 [overflow-wrap:anywhere]" data-study-line>{studyLine(idea, studyOf(state, idea)?.study)}</p>
-    </div>
-  );
-  const line = restLine(idea);
-  if (!line) return null;
+  const study = idea.from === 'study', line = restLine(idea);
+  if (!line && !study) return null;
   return (
-    <div className="chat-rest" data-chat-rest={idea.state}>
-      <p className="type-body-sm m-0 min-w-0 flex-1 [overflow-wrap:anywhere]">{line.text}</p>
-      {line.pickUp && <Button size="sm" variant="primary" onClick={() => void m.pickUpIdea(idea.id, idea.shelved?.map(c => c.id))} data-pick-up>Pick up</Button>}
+    <div className="chat-rest" data-chat-rest={idea.state} data-chat-study={study ? '' : undefined}>
+      <p className="type-body-sm m-0 min-w-0 flex-1 [overflow-wrap:anywhere]"><span data-study-line={study ? '' : undefined}>{study ? studyLine(idea, studyOf(state, idea)?.study) : line!.text}</span>
+        {line?.still && <span className="chat-rest-still" data-still>{line.still}</span>}</p>
+      {line?.pickUp && <Button size="sm" variant="primary" onClick={() => void m.pickUpIdea(idea.id, idea.shelved?.map(c => c.id))} data-pick-up>Pick up</Button>}
     </div>
   );
 }
@@ -621,18 +680,18 @@ function Hold({ on, children }: { on: boolean; children: ReactNode }) {
   return <div className="side-hold"><div inert={on}>{children}</div>{on && <p className="side-held type-body-sm">Replying in the side thread</p>}</div>;
 }
 
-/** An idea's chat: its thread, and its composer (Active, Done by its cards, or Parked under its bar) or its bar (Done). */
+/** An idea's chat: its thread, and its composer, under its bar when Parked or Done, or the bar alone (dropped, or no chat). */
 function IdeaThread({ idea }: { idea: Idea }) {
   const { state, m, open, chatSeen, about, setAbout, newIdea } = useShapeContext();
   const q = threadOf(idea, state.questions);
   const messages = paneMessages(idea, q), side = useSide(idea, q);
   // the chat on screen marks its last answer read (T633): the Ideas row's dot goes; one that comes while it's open too
-  const unread = chatSeen && !!q && idea.state !== 'done' && !q.read && !!lastOf(q).answer;
+  const unread = chatSeen && !!q && (idea.state !== 'done' || !!idea.aside) && !q.read && !!lastOf(q).answer;
   useReadWhileShown(unread, () => void m.markRead(idea.id));
-  // the composer on an Active idea, on one Done because its cards are (T632: a response brings it back), and on a Parked
-  // one, which stays parked (T858). A question made into a card takes one too: the talk goes on, on the same idea (T858)
-  const active = idea.state === 'active', parked = idea.state === 'parked', live = active || idea.cardsDone || parked ? q : undefined;
-  const study = idea.from === 'study' ? studyOf(state, idea)?.study ?? idea.prototype : undefined, bare = lookless(state, idea);
+  // the composer on every idea with a chat but a dropped one: writing in a Parked or a Done one brings it back (T1027). A
+  // question made into a card takes one too: the talk goes on, on the same idea (T858)
+  const active = idea.state === 'active', away = !active && !idea.aside, live = active || !idea.dropped ? q : undefined;
+  const study = idea.from === 'study' ? studyOf(state, idea)?.study ?? idea.prototype : undefined, bare = (idea.studies?.length ?? 0) > 1 ? null : lookless(state, idea); // (with more on it, its own study is a row of the list)
   const [said, hush] = useReplied(messages);
   const respond = live && ((...a: [text: string, images?: string[]]) => { hush(); return m.respond(live.id, ...a); });
   const arrival = useArrivals(idea.id, messages);
@@ -647,10 +706,15 @@ function IdeaThread({ idea }: { idea: Idea }) {
   useJumps(p => (messages.findIndex(x => x.key === p.key) < from ? unfold(p) : setGoal({ ...p })));
   // T870: words picked in the chat, kept on the idea; whatever state it's in, as long as it has a chat
   const keeping = useKeeping(idea, !!q);
-  // an answer's Park:, Drop: and Decided: options (T858; no Park on a Parked one: it's a plain reply there), and its
+  // an answer's Park: and Drop: options, and an old one's Decided: (T858; no Park on a Parked one, and none on a Done one: a plain reply there), and its
   // Task:, Study: and Idea: ones while the idea makes cards
-  const acts = live && actsOf(live, { ...settleActs((from, o) => void m.settleIdea(idea.id, from, o), parked),
-    ...(parked || isShut(live) ? {} : { task: (from, o) => void m.makeTask(live.id, from, o), study: (from, o) => void m.makeStudy(live.id, from, o), idea: (from, o) => void m.makeIdea(live.id, from, o) }) });
+  // a Drop asks over the reply box (T1028), from the menu or an answer's option; one of its studies' asks on that study
+  const [asking, setAsking] = useState<DropTarget | null>(null);
+  const drop = () => setAsking({ id: idea.id });
+  useEffect(() => dropAskThere(idea.id, drop), [idea.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const settle = (from: string, o: string) => { if (actionOf(o).kind === 'drop') drop(); else void m.settleIdea(idea.id, from, o); };
+  const acts = live && actsOf(live, { ...(away && idea.state === 'done' ? {} : settleActs(settle, away)),
+    ...(away || isShut(live) ? {} : { task: (from, o) => void m.makeTask(live.id, from, o), study: (from, o) => void m.makeStudy(live.id, from, o), idea: (from, o) => void m.makeIdea(live.id, from, o) }) });
   return (
     <>
       <Frame kind={idea.state} id={idea.id} swap={idea.id} messages={messages} top={from > 0}
@@ -658,11 +722,11 @@ function IdeaThread({ idea }: { idea: Idea }) {
           {/* a new idea, the form Ideas' New opens (T900) */}
           <Button size="sm" variant="subtle" onClick={() => newIdea()} data-new-chat>New chat</Button>
           <Button size="sm" variant="subtle" aria-expanded={!!about && !side} onClick={() => { closeSide(); setAbout(!!side || !about); }} data-this-idea>{ABOUT}</Button>
-          {/* a question the designer asked (T639) has none until its third turn makes it a Brainstorm */}
-          {live?.brainstorm && live.answer && !parked && !isShut(live) && <More q={live} />}
-          {study && <StudyMore study={study} />}
+          {active && <Button size="sm" variant="outline" onClick={() => void m.doneIdea(idea.id)} data-chat-done>Done</Button>}
+          {/* a question the designer asked (T639) has no jobs until its third turn makes it a Brainstorm */}
+          <More idea={idea} q={live?.brainstorm && live.answer && !away && !isShut(live) ? live : undefined} study={study} drop={!active || idea.tasks?.length || state.drops?.[idea.id] ? undefined : drop} />
         </div>} />}
-        foot={keeping.foot(<Hold on={!!side}>{parked && (live || isNote(idea)) ? <div className="chat-parked"><Rest idea={idea} />{live ? <Composer idea={idea} q={live} respond={respond!} /> : <NoteComposer idea={idea} />}</div> : live ? <Composer idea={idea} q={live} respond={respond!} /> : active ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} />}</Hold>)}>
+        foot={<><NeedsYou idea={idea} open={open} />{asking ? <DropConfirm key={asking.study ?? ''} target={asking} close={() => setAsking(null)} /> : <DropState id={idea.id} again={setAsking} />}{keeping.foot(<Hold on={!!side}>{away && (live || isNote(idea)) ? <div className="chat-parked"><Rest idea={idea} />{live ? <Composer idea={idea} q={live} respond={respond!} /> : <NoteComposer idea={idea} />}</div> : live ? <Composer idea={idea} q={live} respond={respond!} /> : active && !openStudy(state, idea) ? <div className="chat-rest" data-chat-rest="plain"><p className="type-body-sm m-0 text-[var(--color-text-muted)]">This feature has no chat to respond to.</p></div> : <Rest idea={idea} />}</Hold>)}</>}>
         {list => <>
           {from > 0 && idea.summary && <Fold summary={idea.summary} older={messages.slice(0, from)} more={from < messages.length} open={() => unfold({ key: messages.slice(0, from).findLast(x => x.from === 'you' || x.from === 'pm')?.key ?? folded! })} />}
           <Conversation listRef={list} id={idea.id} label={`Chat about ${idea.name ?? idea.title}`} messages={from ? messages.slice(from) : messages} itemClass={arrival} respond={respond} hold={!!live && m.picking[live.id]}
@@ -670,6 +734,8 @@ function IdeaThread({ idea }: { idea: Idea }) {
             saveConcept={q ? m.saveConcept : undefined}
             line={e => { const s = q?.sides?.find(x => SIDE + x.id === e.key); return s ? <SideLine idea={idea} side={s} /> : <EventLine m={e} open={open} />; }} />
           {/* last in the thread, so a chat that lands on its newest shows it (T872) */}
+          <StudyList idea={idea} />
+          {idea.prototypes?.map(p => <PrototypeCard key={idea.id + p.study} idea={idea} prototype={p} project={state.project.name} lead={false} />)}
           {idea.prototype && <PrototypeCard key={idea.id + idea.prototype.study} idea={idea} prototype={idea.prototype} project={state.project.name} />}
           {bare && <OpenStudyCard key={idea.id} idea={idea} study={bare} />}
         </>}
@@ -742,11 +808,11 @@ function NewIdea() {
 }
 
 export function IdeaChat() {
-  const { state, idea, fresh } = useShapeContext();
+  const { state, idea, fresh, picked } = useShapeContext();
   if (fresh) return <NewIdea key={state.project.name} />;
   if (!idea) return (
     <Frame kind="none">
-      {() => <p className="chat-empty" data-chat-empty>This feature isn’t on the board. Pick another from the list, or press New.</p>}
+      {() => <p className="chat-empty" data-chat-empty data-was-dropped={wasDropped(state.dropped, picked) ? '' : undefined}>{wasDropped(state.dropped, picked) ? `${droppedSaid(wasDropped(state.droppedAlone, picked))}.` : 'This feature isn’t on the board.'} Pick another from the list, or press New.</p>}
     </Frame>
   );
   // keyed by the idea: its box, its Park dialog and its arrivals are its own

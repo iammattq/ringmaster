@@ -68,7 +68,12 @@ const guard = () => {
   return r.stdout ? JSON.parse(r.stdout).reason as string : "";
 };
 /** A card made from the rule, queued: being sorted. */
-const sorting = () => { expect(act({ kind: "task", text: "Say it better", passage: FROM })).toBe(""); return next().at(-1); };
+const sorting = () => {
+  expect(act({ kind: "task", text: "Say it better", passage: FROM })).toBe("");
+  const made = next().at(-1);
+  write(data(`tasks/${made.id}-x.md`), `# ${made.id}: x\n`);
+  return made;
+};
 /** One whose question is up: { id, ask }. */
 const asked = () => {
   const { id } = sorting();

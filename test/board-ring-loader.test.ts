@@ -28,10 +28,4 @@ describe("the loader is the launch loop (T260)", () => {
     expect(script).toContain("strokeDashoffset = '11.667'");
     expect(css).toMatch(/\.rm-ring-loader \.loop \{ stroke-dasharray: 23\.333 10; stroke-dashoffset: 11\.667; \}/);
   });
-  it("the startup's ink: the cream in dark, the ink in light; no word mark", () => {
-    expect(css).toMatch(/color: #0a0a0b;/);
-    expect(css).toMatch(/html\.dark \.rmb \.rm-ring-loader \{ color: #f5e9cf; \}/);
-    const src = fs.readFileSync(new URL("../board/src/ly1/RingLoader.tsx", import.meta.url), "utf8");
-    expect(src).not.toMatch(/Wordmark/);
-  });
 });

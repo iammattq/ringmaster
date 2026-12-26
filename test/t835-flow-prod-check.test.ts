@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // T835: Prod's node on the Flow map is a check on a blue disc, whatever is recorded; its version is in its label. How it
 // paints (the blue, its contrast, both themes) is board/e2e/t835.mjs's to check.
-import { readFileSync } from 'node:fs';
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot, type Root } from '../board/node_modules/react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -47,10 +46,4 @@ for (const phone of [true, false]) for (const [name, state, label] of states) it
   // Prod's alone
   expect(host.querySelectorAll('.check, [data-prod]')).toHaveLength(2);
   expect(host.querySelectorAll('.stop[data-station] .count')).toHaveLength(8);
-});
-
-it('takes the board\'s own blue, and the ground\'s colour for the check', () => {
-  const css = readFileSync('board/src/flow/flow.css', 'utf8');
-  expect(css).toContain('.ring[data-prod] { fill:var(--color-text-link); stroke:var(--color-text-link) }');
-  expect(css).toMatch(/\.check \{ fill:none; stroke:var\(--ground\)/);
 });

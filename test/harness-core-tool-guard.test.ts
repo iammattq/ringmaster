@@ -74,9 +74,9 @@ describe("tool-guard", () => {
     expect(out).toContain("isn't watching this window");
     expect(hook(ask, {})).toBe("");
     expect(read(CORE + "/settings/pm-settings.json").hooks.PreToolUse.find((h: any) => JSON.stringify(h).includes("tool-guard.mjs")).matcher.split("|")).toContain("AskUserQuestion");
-    // members' guard: Bash, Monitor (its command is a shell's, T881), the file tools for their briefs (T518) and the reading tools for the feedback intake (T877); never AskUserQuestion (their questions go by
+    // members' guard: Bash, Monitor (its command is a shell's, T881), the file tools for their briefs (T518), the reading tools for the feedback intake (T877) and the two Chrome tools that open an address (T1011); never AskUserQuestion (their questions go by
     // report.sh; their permission hook already takes any tool to the board)
-    expect(read(CORE + "/settings/team-settings.json").hooks.PreToolUse.find((h: any) => JSON.stringify(h).includes("tool-guard.mjs")).matcher).toBe("Agent|SendMessage|Bash|Monitor|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit|Skill");
+    expect(read(CORE + "/settings/team-settings.json").hooks.PreToolUse.find((h: any) => JSON.stringify(h).includes("tool-guard.mjs")).matcher).toBe("Agent|SendMessage|Bash|Monitor|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit|Skill|mcp__claude-in-chrome__navigate|mcp__claude-in-chrome__browser_batch");
   });
 
   it("refuses a member's write to a brief by any path, file tool or shell; reports, reading and the PM go through (T518)", () => {
@@ -155,8 +155,11 @@ describe("tool-guard", () => {
     deny("builds", ["pnpm build", "npm run build", "yarn build", "pnpm run build", "pnpm -C board build", "cd board && pnpm build", "vite build", "npx vite build --mode demo", "pnpm exec vite build", "tsc -b", "npx tsc --build", "pnpm tsc -b tsconfig.json", "next build", "npx next build"]);
     deny("headless browsers", ["npx playwright test", "pnpm playwright test e2e/a.spec.ts", "playwright screenshot http://x a.png", "node -e \"require('playwright-core').chromium.launch()\"", "chromium --headless --screenshot http://x", "google-chrome-stable --headless=new http://x", "/usr/bin/chromium --headless http://x", "node board/e2e/capture.mjs http://localhost:4791/ out", "cd board && node e2e/interact.mjs http://localhost:4791/", "sh board/e2e/pc.sh out", "ringmaster heavy c --kind capture node board/e2e/capture.mjs u o"]);
     deny("test runs, touched files included,", ["pnpm vitest run --maxWorkers=2 test/harness.test.ts", "pnpm vitest run --maxWorkers=2 test/harness.test.ts -t tool-guard", "npx jest --maxWorkers=2 src/a.test.ts", "pnpm test test/a.test.ts", "node --test scripts/version.test.mjs", "pnpm test:root", "pnpm check:test", "turbo run test", "ringmaster laptop pnpm vitest run test/a.test.ts"]);
-    for (const c of ["pnpm install", "pnpm install --frozen-lockfile --silent", "ringmaster laptop tsc --noEmit", "ringmaster laptop pnpm tsc --noEmit -p board", "claude plugin validate doorbell", "node board/e2e/fixture-server.mjs 4791", "grep build package.json", "git log --grep playwright", "chromium --version", "pnpm playwright install chromium", "ringmaster heavy mt1 --kind suite --on pc pnpm test", "ringmaster heavy b --kind build --on pc pnpm build", "ringmaster heavy wb2 --kind capture --on pc --out x sh board/e2e/pc.sh x", "ringmaster heavy d --on pc claude plugin test doorbell"])
+    for (const c of ["pnpm install", "pnpm install --frozen-lockfile --silent", "ringmaster laptop tsc --noEmit", "ringmaster laptop pnpm tsc --noEmit -p board", "claude plugin validate doorbell", "node board/e2e/fixture-server.mjs 4791", "grep build package.json", "git log --grep playwright", "chromium --version", "pnpm playwright install chromium", "ringmaster heavy mt1 --kind suite --on pc pnpm test", "ringmaster heavy b --kind build --on pc pnpm build", "ringmaster heavy wb2 --kind capture --on pc --out x sh board/e2e/pc.sh x", "ringmaster heavy d --on pc claude plugin test doorbell",
+      // by name to a computer that was added (T988): heavy runs it there or not at all
+      "ringmaster heavy a --kind suite --on workshop pnpm vitest run test/a.test.ts", "ringmaster heavy a --kind capture --on workshop-2 --out x sh board/e2e/pc.sh x"])
       expect(bash(c), c).toBe("");
+    for (const on of ["laptop", '"laptop"', "'laptop'", "mac", "$M", "work\\shop", "workshop --on laptop"]) expect(bash(`ringmaster heavy a --kind suite --on ${on} pnpm vitest run test/a.test.ts`), on).toContain("on the laptop while the PC is up");
   }, 30_000);
 
   it("takes more patterns from the config's wholeSuite.deny, and its allow rules loosen the defaults", () => {
@@ -171,10 +174,13 @@ describe("tool-guard", () => {
 
   it("refuses the PM every test run, every typecheck and a suite through ringmaster heavy, even on the PC (D261)", () => {
     const pm = (command: string) => hook({ tool_name: "Bash", tool_input: { command }, cwd: "/x" });
-    for (const c of ["pnpm test", "pnpm test test/a.test.ts", "pnpm vitest run --maxWorkers=2 test/harness.test.ts", "npx jest --maxWorkers=2 src/a.test.ts", "pnpm run test:doorbell", "tsc --noEmit", "pnpm tsc --noEmit -p board", "pnpm typecheck", "cd ../ringmaster-team/eng1 && npx tsc --noEmit", "ringmaster heavy mt1 --kind suite --on pc pnpm test", "ringmaster heavy x --on pc pnpm vitest run test/a.test.ts", "bin/ringmaster heavy x --on pc --kind suite sh run.sh"])
+    for (const c of ["pnpm test", "pnpm test test/a.test.ts", "pnpm vitest run --maxWorkers=2 test/harness.test.ts", "npx jest --maxWorkers=2 src/a.test.ts", "pnpm run test:doorbell", "tsc --noEmit", "pnpm tsc --noEmit -p board", "pnpm typecheck", "cd ../ringmaster-team/eng1 && npx tsc --noEmit", "ringmaster heavy mt1 --kind suite --on pc pnpm test", "ringmaster heavy x --on pc pnpm vitest run test/a.test.ts", "bin/ringmaster heavy x --on pc --kind suite sh run.sh",
+      // nor by name to a computer that was added (T988)
+      "ringmaster heavy x --kind suite --on workshop pnpm test", "ringmaster heavy x --on workshop pnpm vitest run test/a.test.ts", "ringmaster heavy x --kind build --on workshop pnpm typecheck"])
       expect(pm(c), c).toContain("the member runs it on the PC and reports (D261)");
-    for (const c of ["git diff main..feature/x", "pnpm install", "ringmaster heavy b --kind build --on pc pnpm build", "ringmaster heavy wb2 --kind capture --on pc --out x sh board/e2e/pc.sh x", "grep vitest package.json"])
+    for (const c of ["git diff main..feature/x", "pnpm install", "ringmaster heavy b --kind build --on pc pnpm build", "ringmaster heavy wb2 --kind capture --on pc --out x sh board/e2e/pc.sh x", "grep vitest package.json", "ringmaster heavy b --kind build --on workshop pnpm build", "ringmaster heavy c --kind capture --on workshop --out x sh board/e2e/pc.sh x"])
       expect(pm(c), c).toBe("");
+    for (const c of ["ringmaster heavy b --kind build --on workshop --on laptop pnpm build", 'ringmaster heavy b --kind build --on "laptop" pnpm build', "ringmaster heavy b --kind build --on workshop true && pnpm build"]) expect(pm(c), c).toContain("No builds");
     // no release exception: the config's allow and allowCwd don't loosen it for the PM, only for members
     config({ wholeSuite: { scripts: ["test:all"], wrappers: { "heavy.sh": { args: 1, flags: ["--kind", "--on", "--out"] } }, allow: ["scripts/heavy\\.sh\\s+[\"']?pm release", "cd /tmp/rel-v[^/\\s]*"], allowCwd: ["/tmp/rel2"] } });
     for (const [c, cwd] of [["scripts/heavy.sh \"pm release\" pnpm test:all", "/x"], ["cd /tmp/rel-v1 && pnpm test:all", "/x"], ["pnpm test:all", "/tmp/rel2"], ["pnpm typecheck", "/tmp/rel2/a"]]) {

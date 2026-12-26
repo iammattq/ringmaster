@@ -1,7 +1,7 @@
 // The member pool (core/pool.mjs, MP1): its size from the config, picking a free member, `team auto`, fresh vs continued
 // conversations, and the prune of old worktrees. Live sessions are faked through SESSIONS_PROBE, systemctl through
 // SESSIONS_SYSTEMCTL, the terminal through the machine config's `terminal`; every path points into a scratch folder.
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -200,14 +200,22 @@ describe("ringmaster team pick", () => {
   });
 
   it("refuses a worktree with uncommitted work or a session the registry didn't start", () => {
-    const git = (...a: string[]) => spawnSync("git", ["-C", team + "/eng1", ...a], { encoding: "utf8" });
-    fs.mkdirSync(team + "/eng1", { recursive: true });
-    git("init", "-q");
+    const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, stdio: "pipe" });
+    git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "one");
+    git("worktree", "add", "-q", "-b", "feature/a", team + "/eng1");
     put(team + "/eng1/stray.txt", "x");
     put(`${dir}/sessions/${process.pid}.json`, { pid: process.pid, procStart: procStart(), cwd: `${team}/eng2`, name: "proj-eng2", status: "idle" });
     const r = pool("pick");
     expect(r.stderr).toContain(`eng1: 1 uncommitted file in ${team}/eng1`);
     expect(r.stderr).toContain("eng2: a Claude session the registry didn't start is running in its worktree (proj-eng2)");
+  });
+
+  it("refuses a repo of its own in a member's place: nothing says what's uncommitted in it (T973)", () => {
+    for (const at of [repo, team + "/eng1"]) execFileSync("git", ["init", "-q", "-b", "main", at]);
+    const r = pool("pick");
+    expect([r.stdout.trim(), r.stderr]).toEqual(["eng2", `git not run in ${team}/eng1: not a worktree of ${repo}\n`]);
+    put(`${dir}/sessions/${process.pid}.json`, { pid: process.pid, procStart: procStart(), cwd: `${team}/eng2`, name: "proj-eng2", status: "idle" });
+    expect(pool("pick").stderr).toContain(`eng1: ${team}/eng1 is a repo of its own, not a worktree of this project`);
   });
 });
 

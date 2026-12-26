@@ -33,7 +33,7 @@ beforeEach(async () => {
   child = spawn(process.execPath, [`${harness}/releases/aaaa/core/board/server.mjs`], { stdio: "ignore", env: { ...env, INVOCATION_ID: "test", RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_HARNESS: harness, RINGMASTER_STATE_ROOT: dir + "/states", RINGMASTER_STATE: dir + "/states/proj", RINGMASTER_BOARD_PORT: String(port), RINGMASTER_BOARD_DIST: dir + "/dist", RINGMASTER_NOTIFY: "off", RINGMASTER_USAGE_DIR: dir + "/usage", RINGMASTER_ASKER: "off" } });
   for (let i = 0; i < 100 && await ask("GET", "/api/version") !== 200; i++) await wait(100);
 });
-afterEach(() => { child?.kill("SIGCONT"); child?.kill("SIGKILL"); child = null; fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { child?.kill("SIGCONT"); child?.kill("SIGKILL"); child = null; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }); });
 
 it("answers that reached a busy server before a new version took over are all saved", { timeout: 40_000 }, async () => {
   const gone = new Promise(r => child!.once("exit", r));

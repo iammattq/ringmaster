@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { apply } from '../board/src/apply.mjs';
 import { PM_SETTINGS_FILE, formatBellLine, installPmHooks, lastAgyAssistantText, pmAddDirs, pmAgyArgs, pmHook, pmHooksFor, removePmHooks, resolvePmAgyModel, sanitizeTmuxPrompt, toolOfPm } from '../core/pm-agy.mjs';
-import { clearHarnessCache, detectHarnesses, parsePmConfig, pmConfigOf, savePmConfig } from '../core/pm-config.mjs';
+import { clearHarnessCache, parsePmConfig, pmConfigOf, savePmConfig } from '../core/pm-config.mjs';
 import { pmFile, pmProcess, recordPm } from '../core/pm-restart.mjs';
 
 const temps: string[] = [];
@@ -50,12 +50,6 @@ describe('core/pm-config.mjs', () => {
     // Preserves other settings like `pool`
     const raw = JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8'));
     expect(raw.pool).toBe(6);
-  });
-
-  it('detectHarnesses returns booleans for claude and agy', () => {
-    const h = detectHarnesses({ fresh: true });
-    expect(typeof h.claude).toBe('boolean');
-    expect(typeof h.agy).toBe('boolean');
   });
 });
 

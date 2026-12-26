@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { callSummary, summarize, sweepAskers, withLock } from "../core/asker.mjs";
 import { ideasOf } from "../core/board/ideas.mjs";
 import { CHAT_MAX, chatOf, due, KEEP_MS, MIN_MESSAGES, QUIET_MS, readSummary, summaries, summariesFile, SUMMARY_CAP, summaryPrompt } from "../core/idea-summary.mjs";
+let olderDrop: typeof import("./older-drop").olderDrop;
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const T0 = Date.parse("2026-12-21T10:00:00.000Z"), MIN = 60_000;
@@ -35,7 +36,8 @@ beforeAll(async () => {
   vi.stubEnv("RINGMASTER_STATE_ROOT", path.join(dir, "states"));
   vi.stubEnv("RINGMASTER_ASKER", "");
   vi.stubEnv("INVOCATION_ID", "");
-  mod = await import("../core/board/actions.mjs"); qmod = await import("../core/board/questions.mjs"); paths = await import("../core/paths.mjs");
+  mod = await import("../core/board/actions.mjs");
+  ({ olderDrop } = await import("./older-drop")); qmod = await import("../core/board/questions.mjs"); paths = await import("../core/paths.mjs");
 });
 afterAll(() => { vi.unstubAllEnvs(); fs.rmSync(dir, { recursive: true, force: true }); });
 beforeEach(() => {
@@ -263,7 +265,7 @@ describe("a fresh session on the idea starts from the summary", () => {
   });
   it.each([["later", "parked"], ["no", "dropped"]])("picked up after %s: the summary and why it was %s, never the chat", async (how, word) => {
     await saved();
-    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how, reason: "not this month" } as Any)).toBe("");
+    expect(how === "no" ? olderDrop(root, "Q1", "not this month") : mod.apply(root, { kind: "idea-park", id: "Q1", how, reason: "not this month" } as Any)).toBe("");
     expect(mod.apply(root, { kind: "idea-pickup", id: "Q1" } as Any)).toBe("");
     const { full } = say("back to it");
     expect(full).toContain(`it was ${word}: not this month`);
@@ -295,9 +297,9 @@ describe("a fresh session on the idea starts from the summary", () => {
     expect(jobs.at(-1).full).toContain("Answer 2");
     expect(jobs.at(-1).full).not.toContain(GOOD.summary);
   });
-  it("answered while parked: the prompt says it is parked and why", async () => {
+  it("a message in a parked idea picks it up (T1027): the prompt says so, never that it is parked", async () => {
     await saved();
     mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "not this month" } as Any);
-    expect(say("one thing").full).toContain("The idea is parked: not this month.");
+    expect(say("one thing").full).not.toContain("The idea is parked");
   });
 });

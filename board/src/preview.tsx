@@ -38,9 +38,12 @@ export const isStandalone = (matches: (query: string) => boolean, iosStandalone 
 /** Where "Open in Safari" goes: on iOS, Safari's own scheme for an https page; elsewhere the page itself. */
 export const safariHref = (url: string, ios: boolean) => (ios && url.startsWith('https://') ? 'x-safari-' + url : url);
 
-/** Whether a frame that has loaded shows the page: a refused one shows an error page of another origin (reading its
- *  address throws) or stays blank. */
-export function showsPage(win: { location: { href: string } } | null | undefined): boolean {
+/** Whether a frame that has loaded `url` shows the page: a refused one shows an error page of another origin (reading its
+ *  address throws) or stays blank. A published page has no origin either (T1041, core/previews.mjs) and its address can't
+ *  be read, so there the load is the answer: that server never refuses a frame. A project's own study starts at the
+ *  board's /api/study, which leads to one. */
+export function showsPage(win: { location: { href: string } } | null | undefined, url: string): boolean {
+  if (/^\/(preview\/|api\/study$)/.test(new URL(url, 'https://board').pathname)) return !!win;
   try { return !!win && win.location.href !== 'about:blank'; } catch { return false; }
 }
 
@@ -128,8 +131,9 @@ function Page({ url, name, ios }: { url: string; name: string; ios: boolean }) {
           {state === 'refused' ? `This page won’t show inside the board. Open it ${ios ? 'in Safari' : 'in a tab'}, or go back to the board.` : `Loading ${name}…`}
         </p>
       )}
-      <iframe ref={frame} src={url} title={name} data-preview-frame
-        onLoad={() => { const shows = showsPage(frame.current?.contentWindow); setState(s => afterLoad(s, shows)); }}
+      {/* a published page has no origin, and a frame without the board's may use a copy button only when told so (T1041) */}
+      <iframe ref={frame} src={url} title={name} data-preview-frame allow="clipboard-write *"
+        onLoad={() => { const shows = showsPage(frame.current?.contentWindow, url); setState(s => afterLoad(s, shows)); }}
         className={'min-h-0 w-full flex-1 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)] bg-transparent ' + (state === 'refused' ? 'invisible' : '')} />
     </div>
   );

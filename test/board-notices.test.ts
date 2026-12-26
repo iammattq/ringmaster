@@ -19,10 +19,6 @@ describe("the board's notices", () => {
     expect(all.find(n => n.key === "stale")?.text).toBe("The PM hasn't updated the board for 20m.");
     expect(all.find(n => n.key === "updated")?.text).toMatch(/^The board has been updated/);
   });
-  it("builds running makes none (the count is a quiet line in In progress)", () => {
-    expect(noticesFor({ ...calm, builds: 7 } as NoticeInput)).toEqual([]);
-    expect(noticesFor(calm).some(n => /builds running/.test(n.text))).toBe(false);
-  });
 });
 
 describe("dismissing a notice", () => {

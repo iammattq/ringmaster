@@ -101,6 +101,11 @@ describe("which things are ideas", () => {
 });
 
 describe("a card belongs to one idea", () => {
+  it("a study under a chat is on it with all that came out of it, however many steps down (T1026)", () => {
+    const f = { questions: [brainstorm("Q1", { study: "T1" })], taken: [{ id: "T1", text: "a study", at: ago(90) }, { id: "T2", text: "a fix", from: "T1", at: ago(80) }, { id: "T3", text: "a study of the fix", from: "T2", at: ago(70) }], studies: [{ name: "one", card: "T1", title: "One", at: ago(60), url: "u" }, { name: "two", card: "T3", title: "Two", at: ago(50), url: "u" }] } as Parts;
+    expect(read(f).ideas.map(i => i.id)).toEqual(["Q1"]);
+    expect(idea(f, "Q1").cards).toEqual(["T1", "T2", "T3"]);
+  });
   it("the oldest idea that names it; a quick fix has none", () => {
     const f = { questions: [brainstorm("Q1", { tasks: ["T5"] }), brainstorm("Q3", { tasks: ["T5", "T6"] })], next: [{ id: "T5", at: ago(8), text: "Shared" }, { id: "T6", at: ago(7), text: "Its own" }, { id: "T9", at: ago(6), text: "A quick fix" }] };
     const r = read(f);
@@ -118,31 +123,31 @@ describe("the track and the badge", () => {
   });
   it("Queued: a card in the queue", () => {
     const i = idea({ questions: [brainstorm("Q1", { tasks: ["T5"] })], next: [{ id: "T5", at: ago(8), text: "Build the rail" }] }, "Q1");
-    expect(i.badge).toBe("Queued");
+    expect(i.badge).toBe("Building 0 of 1");
     expect(i.track.Cards).toEqual([{ text: "T5 · Build the rail", line: "queued", open: { kind: "card", id: "T5" } }]);
   });
   it("Building: its T510 line", () => {
     const i = idea(withCard("building", {}, { last: { text: "T5 step 2: the face, its tests", at: ago(4) } }), "Q1");
-    expect(i.badge).toBe("Building");
+    expect(i.badge).toBe("Building 0 of 1");
     expect(i.track.Build).toEqual([{ text: "T5 · Build the rail", line: "eng2 · step 2: the face · 4 min ago", open: { kind: "card", id: "T5" } }]);
     expect(i.track.Cards).toBeUndefined();
   });
   it("In review: its line; a look naming it waits on you and opens the look", () => {
     const f = withCard("review", {}, { doneAt: ago(3) });
-    expect(idea(f, "Q1")).toMatchObject({ badge: "In review", track: { "In review": [{ text: "T5 · Build the rail", line: "Waiting for review · 3 min", open: { kind: "card", id: "T5" } }] } });
+    expect(idea(f, "Q1")).toMatchObject({ badge: "Building 0 of 1", track: { "In review": [{ text: "T5 · Build the rail", line: "Waiting for review · 3 min", open: { kind: "card", id: "T5" } }] } });
     expect(idea(f, "Q1").you).toBeUndefined();
     const look = withCard("you", { queue: { decide: [], look: [{ id: "L-T5", title: "The rail (T5)", what: "see it" }] } }, { item: { kind: "look", at: ago(20) } });
     const i = idea(look, "Q1");
-    expect(i).toMatchObject({ badge: "Look needs you", you: true });
+    expect(i).toMatchObject({ badge: "Needs you: a look", you: true });
     expect(i.track["In review"]).toEqual([{ text: "T5 · Build the rail", line: "Look · waiting on you · 20 min", open: { kind: "look", id: "L-T5" }, you: true }]);
     expect(read(look).inReview).toEqual([{ id: "T5", text: "Build the rail", line: "Look · waiting on you · 20 min", who: "eng2", you: true }]);
   });
   it("a decide naming it: Decide needs you; an answered one no longer waits", () => {
     const f = withCard("you", { queue: { look: [], decide: [{ id: "D-T5merge", title: "Merge T5", q: "merge?" }] } }, { item: { kind: "decide", at: ago(2) } });
-    expect(idea(f, "Q1")).toMatchObject({ badge: "Decide needs you", you: true });
+    expect(idea(f, "Q1")).toMatchObject({ badge: "Needs you: a decide", you: true });
     const answered = idea({ ...f, answers: { "D-T5merge": "Merge" } }, "Q1");
     expect(answered.you).toBeUndefined();
-    expect(answered.badge).toBe("In review");
+    expect(answered.badge).toBe("Building 0 of 1");
     expect(answered.events.map(e => e.text)).toContain("Decide: Merge");
   });
   it("a review running outranks Building; a finished one says its cost", () => {
@@ -171,7 +176,7 @@ describe("the track and the badge", () => {
     const f = { questions: [brainstorm("Q1", { tasks: ["T5"] })], taken: [{ id: "T5", at: ago(6000), text: "Build the rail", finished: { by: "merge", at: ago(5000) } }], completed: completed([{ text: "The rail is in (T5)", release: "v0.36.0" }]) };
     const i = idea(f, "Q1");
     expect(i.track).toEqual({ Talk: [{ text: "This chat", line: "2 messages" }], Done: [{ text: "v0.36.0", line: "shipped Dec 4", open: { kind: "release", id: "v0.36.0" } }] });
-    expect(i).toMatchObject({ release: "v0.36.0", state: "active", badge: "Talking" });
+    expect(i).toMatchObject({ release: "v0.36.0", state: "active", badge: "Shipped, 1 task" });
     expect(i.events.at(-1)).toEqual({ at: "2026-12-04T23:59:59.999Z", text: "T5 shipped in v0.36.0", open: { kind: "release", id: "v0.36.0" } });
   });
   it("a closed card's stale stage is not In review", () => {
@@ -202,13 +207,13 @@ describe("a look or decide on the idea itself (T549)", () => {
   const colour = { id: "D-Q1colour", title: "Should a stalled mixer keep its colour?", q: "keep or grey?", asked: ago(30) };
   it("a decide naming the idea's Q, by its id or in its title, marks the idea as needing you", () => {
     const f = { questions: [brainstorm("Q1"), brainstorm("Q12")], queue: { look: [], decide: [colour] } };
-    expect(idea(f, "Q1")).toMatchObject({ badge: "Decide needs you", you: true });
+    expect(idea(f, "Q1")).toMatchObject({ badge: "Needs you: a decide", you: true });
     expect(idea(f, "Q1").events).toEqual([{ at: ago(30), text: "Decide asked: Should a stalled mixer keep its colour?", open: { kind: "decide", id: "D-Q1colour" }, you: true }]);
     // Q12 is another idea: "D-Q1colour" isn't its item, and nothing waits on it
     expect(idea(f, "Q12")).toMatchObject({ badge: "Talking", events: [] });
     expect(idea(f, "Q12").you).toBeUndefined();
     const titled = { questions: [brainstorm("Q1")], queue: { look: [], decide: [{ id: "D-colour", title: "Q1: keep its colour?", q: "?" }] } };
-    expect(idea(titled, "Q1")).toMatchObject({ badge: "Decide needs you", you: true });
+    expect(idea(titled, "Q1")).toMatchObject({ badge: "Needs you: a decide", you: true });
     // answered, it no longer waits
     expect(idea({ ...f, answers: { "D-Q1colour": "Keep its colour" } }, "Q1").you).toBeUndefined();
   });
@@ -220,8 +225,8 @@ describe("a look or decide on the idea itself (T549)", () => {
     };
     const r = read(f);
     expect(r.itemIdea).toEqual({ "L-T5": "Q1", "D-Q1colour": "Q1", "D-Q3": "Q3" });
-    expect(r.ideas.find(i => i.id === "Q1")).toMatchObject({ badge: "Look needs you", you: true });
-    expect(r.ideas.find(i => i.id === "Q3")).toMatchObject({ badge: "Decide needs you", you: true });
+    expect(r.ideas.find(i => i.id === "Q1")).toMatchObject({ badge: "Needs you: a look", you: true });
+    expect(r.ideas.find(i => i.id === "Q3")).toMatchObject({ badge: "Needs you: a decide", you: true });
   });
   it("its event stays on the idea once the item is cleared from the queue: what decided.md kept, for the idea and its cards", () => {
     const decisions = [
@@ -274,16 +279,16 @@ describe("a Done idea reopened", () => {
       completed: completed([{ text: "The rail is in (T5)", release: "v0.36.0" }]),
       progress: { stages: { T8: { stage: "briefed" } }, started: [], members: {}, facts: {} },
     };
-    expect(idea(f, "Q1")).toMatchObject({ state: "active", reason: "Shipped it", release: "v0.36.0", badge: "Shipped v0.36.0 · fix open" });
+    expect(idea(f, "Q1")).toMatchObject({ state: "active", release: "v0.36.0", badge: "Building 1 of 2" });
     const after = { ...f, taken: [shippedCard, { id: "T8", at: ago(30), text: "Fix the rail's edge", finished: { by: "merge", at: ago(1) } }], progress: undefined };
     expect(idea(after, "Q1").state).toBe("done");
   });
-  it("its badge: Shipped <version> · fix open, a look on the fix first; a saved note doesn't reopen it", () => {
+  it("its badge counts the fix with what shipped, a look on the fix first; a saved note doesn't reopen it", () => {
     const base = { questions: [done(["T5", "T8"])], completed: completed([{ text: "The rail is in (T5)", release: "v0.36.0" }]) };
-    expect(idea({ ...base, taken: [shippedCard], next: [{ id: "T8", at: ago(3), text: "Fix" }] }, "Q1").badge).toBe("Shipped v0.36.0 · fix open");
+    expect(idea({ ...base, taken: [shippedCard], next: [{ id: "T8", at: ago(3), text: "Fix" }] }, "Q1").badge).toBe("Building 1 of 2");
     const look = { ...base, taken: [shippedCard, { id: "T8", at: ago(30), text: "Fix" }], queue: { decide: [], look: [{ id: "L-T8", title: "The fix (T8)", what: "see" }] },
       progress: { stages: { T8: { stage: "you", who: "eng1" } }, started: [], members: {}, facts: {} } };
-    expect(idea(look, "Q1")).toMatchObject({ state: "active", badge: "Look needs you", you: true });
+    expect(idea(look, "Q1")).toMatchObject({ state: "active", badge: "Needs you: a look", you: true });
     expect(idea({ ...base, taken: [shippedCard], todo: [{ id: "T8", at: ago(3), text: "Fix" }] }, "Q1").state).toBe("done");
   });
 });
@@ -344,7 +349,7 @@ describe("doneGroups", () => {
     const g = read({ completed: completed(lines) }).doneGroups[0]!;
     expect([g.cards.length, g.count]).toEqual([DONE_SHOWN, DONE_SHOWN + 20]);
     expect(read({}).doneGroups).toEqual([]);
-    expect(read({})).toEqual({ ideas: [], cardIdea: {}, itemIdea: {}, inReview: [], doneGroups: [] });
+    expect(read({})).toEqual({ ideas: [], cardIdea: {}, itemIdea: {}, ideaItems: {}, studyIdeas: {}, inReview: [], doneGroups: [] });
   });
 });
 
@@ -371,7 +376,7 @@ describe("an idea whose cards are done moves to Done (T632)", () => {
   });
   it("a card still open holds it Active", () => {
     const f = twoCards({ taken: [merged("T5", 300)], next: [{ id: "T6", at: ago(250), text: "Card T6" }] });
-    expect(idea(f, "Q1")).toMatchObject({ state: "active", badge: "Queued" });
+    expect(idea(f, "Q1")).toMatchObject({ state: "active", badge: "Building 1 of 2" });
   });
   it("a To do card doesn't hold it (D-T632todo), as Q730 had T397 done and T396 in the To do", () => {
     const f = { questions: [brainstorm("Q1", { tasks: ["T397"], ideas: ["T396"] })], taken: [merged("T397", 200)], todo: [{ id: "T396", at: ago(590), text: "Later" }] };
@@ -397,7 +402,7 @@ describe("an idea whose cards are done moves to Done (T632)", () => {
     });
     it("a new queued card keeps it Active", () => {
       const f = { questions: [brainstorm("Q1", { tasks: ["T6", "T9"] })], unqueued: [off(150)], next: [{ id: "T9", at: ago(50), text: "Card T9" }] } as Parts;
-      expect(idea(f, "Q1")).toMatchObject({ state: "active", badge: "Queued" });
+      expect(idea(f, "Q1")).toMatchObject({ state: "active", badge: "Building 0 of 1" });
     });
     it("no take-off time known: Active", () => {
       expect(idea({ ...q(), taken: [{ id: "T6", at: ago(300), text: "Card T6", closed: { why: "x" } }] } as Parts, "Q1").state).toBe("active");
@@ -414,16 +419,16 @@ describe("an idea whose cards are done moves to Done (T632)", () => {
   });
   it("a message after the last card landed brings it back to Active", () => {
     const f = twoCards({ questions: [brainstorm("Q1", { tasks: ["T5", "T6"], thread: [{ id: "Q2", at: ago(100), text: "one more thing", followUp: "Q1" }] })] });
-    expect(idea(f, "Q1")).toMatchObject({ state: "active", badge: "Talking" });
+    expect(idea(f, "Q1")).toMatchObject({ state: "active", badge: "Shipped, 2 tasks" });
     // a message before the last landing doesn't
     const before = twoCards({ questions: [brainstorm("Q1", { tasks: ["T5", "T6"], thread: [{ id: "Q2", at: ago(250), text: "and", followUp: "Q1" }] })] });
     expect(idea(before, "Q1").state).toBe("done");
   });
   it("a new card after the last landing brings it back: a To do note made since, or a card that starts", () => {
     const note = { questions: [brainstorm("Q1", { tasks: ["T5"], ideas: ["T7"] })], taken: [merged("T5", 300)], todo: [{ id: "T7", at: ago(50), text: "A follow-up" }] };
-    expect(idea(note, "Q1")).toMatchObject({ state: "active", badge: "Talking" });
+    expect(idea(note, "Q1")).toMatchObject({ state: "active", badge: "Shipped, 1 task" });
     const started = twoCards({ questions: [brainstorm("Q1", { tasks: ["T5", "T6", "T8"] })], taken: [merged("T5", 300), merged("T6", 200), { id: "T8", at: ago(10), text: "A fix" }], progress: { stages: { T8: { stage: "building", who: "eng2" } }, started: [], members: { eng2: ["T8"] }, facts: {} } });
-    expect(idea(started, "Q1")).toMatchObject({ state: "active", badge: "Building" });
+    expect(idea(started, "Q1")).toMatchObject({ state: "active", badge: "Building 2 of 3" });
   });
   it("Pick up after the last landing holds it Active", () => {
     const f = twoCards({ marks: { Q1: { pickedUp: ago(50) } } });
@@ -431,7 +436,7 @@ describe("an idea whose cards are done moves to Done (T632)", () => {
   });
   it("a look or decide on the idea still waiting holds it Active", () => {
     const f = twoCards({ queue: { look: [], decide: [{ id: "D-Q1colour", title: "keep its colour?", q: "?", asked: ago(400) }] } });
-    expect(idea(f, "Q1")).toMatchObject({ state: "active", badge: "Decide needs you" });
+    expect(idea(f, "Q1")).toMatchObject({ state: "active", badge: "Needs you: a decide" });
   });
   it("a card shipped in a release with no merge time lands the day it shipped", () => {
     const f = { questions: [brainstorm("Q1", { at: "2026-12-01T10:00:00.000Z", answer: { at: "2026-12-01T10:01:00.000Z", text: "a" }, tasks: ["T5"] })], completed: completed([{ text: "The rail is in (T5)", release: "v0.36.0" }]) };

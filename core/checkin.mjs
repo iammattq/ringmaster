@@ -35,9 +35,13 @@
 // The idle alarm (T728) leaves out a card a real limit holds (T905, limitOf); with only such cards waiting it's quiet, and the
 // next check-in's lines say why once: "idle: eng1, eng2; every waiting card is held by a real limit: T21 same core/x.mjs as T20".
 // Two running cards whose branches change the same files (T765, tiers.mjs overlapAlarms) ring once per pair, and again
-// when a new file joins; what rang is kept in the snapshot's alerts.overlaps. A card stacked on the other is quiet.
+// when a new file joins; what rang is kept in the snapshot's alerts.overlaps. A card stacked on the other is quiet, and so
+// is a test or a guide both change (T1039).
 // A card taken NOBODY_MIN (30) minutes ago that the board's state marks `nobody` (T784, board/progress.mjs: no member, no
 // branch ahead of main, no now line) rings once per take (`nobodyLines`); what rang is kept in the snapshot's alerts.nobody.
+// A card In review (board/ideas.mjs `inReview`) REVIEW_STALE_MIN (180) minutes after its member's done with nothing on it
+// (T995, `reviewLines`) rings once, until it leaves Review or something opens on it: a look, a decide, a run, a merge
+// question kept back, a pull request, a landing entry, one of the PM's reviewers, another member. A running safety review leaves no record, so it isn't checked.
 // A member idle IDLE_FINISHED_MIN minutes after its card landed or closed (T561, `idleWatch`), slot registry or not, gets
 // one run item asking the designer to close it (never twice per member and card; it never closes one itself).
 // `node core/checkin.mjs idle [--dry]` lists who it flags now.
@@ -48,22 +52,26 @@
 // command at the tested commit; a fail posts none, naming the run's link and its failed step; a run never found or
 // still going past MAC_STALL_MIN is lost. Each settles at once, the first check-in too: its line rings, the record goes,
 // releases.json's `mac` says how it ended and the release-prep/<v> branch is deleted from the dev repo (T511 r1).
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { codexReplyChoices } from "./member-bell.mjs";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { ANSWERS, BOARD, CONFIG, DATA, INBOX, NEXT, PROJECT, projectPaths, QUEUE, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
 import { branchCodes } from "./board/origins.mjs";
-import { NOBODY_MIN, cardCode, leadingCodes, progressFor } from "./board/progress.mjs";
-import { addRun, isMain, pastBand, readJson, writeJson } from "./queue-lib.mjs";
-import { READY_RUNG, blockerDone, briefOf, finishedCodes, firstOverlap, harnessRoom, holdKey, isCapacityHold, onHarnessLine, outsideReason, overlapAlarms, ownFiles, parseTouches, pmHold, runningBranches, runningCards } from "./tiers.mjs";
+import { cardCode, leadingCodes, progressFor } from "./board/progress.mjs";
+import { ideasOf } from "./board/ideas.mjs";
+import { addRun, isMain, pastBand, readJson, stateFile, writeJson } from "./queue-lib.mjs";
+import { READY_RUNG, blockerDone, briefOf, finishedCodes, folderOverlap, harnessRoom, holdKey, isCapacityHold, onHarnessLine, outsideReason, overlapAlarms, ownFiles, parseTouches, pmHold, refreshHolds, rungHold, runningBranches, runningCards, startWords, startableHolds } from "./tiers.mjs";
 import { flowWatch } from "./flow-watch.mjs";
 import { dirtyCount } from "./pool.mjs";
+import { isTree, treeGit } from "./tree-git.mjs";
 import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks, publicResult } from "./publish.mjs";
 import { heldVersion, releaseItem } from "./board/release-item.mjs";
 import { releasesFor } from "./release.mjs";
 import { readPrs, sentBackBranches, GH_CALL_MS, pollChecks, retryUnrun } from "./pr.mjs";
 import { codesOf, kickLanding, readHeld, reviveLanding, ringStuck } from "./suite.mjs";
+import { keptAsks } from "./kept-asks.mjs";
 import { openAsks } from "./asker.mjs";
 import { dueWatches, readEvents } from "./metrics-events.mjs";
 import { longParks, parkedSilence, readBoardFile, writeBoardFile } from "./status.mjs";
@@ -73,7 +81,7 @@ const STALE_MIN = 15;
 const cut = (t, n = 160) => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 const short = w => String(w).split(" ")[0];
 function git(tree, ...a) {
-  try { return execFileSync("git", ["-C", tree, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; }
+  try { return treeGit(tree, a).trim(); } catch { return ""; }
 }
 function lines(file) {
   try { return fs.readFileSync(file, "utf8").split("\n").filter(Boolean); } catch { return []; }
@@ -83,7 +91,8 @@ function lines(file) {
  * What really keeps a held card waiting while members sit idle (T905), for the idle alarm and the Stop check's idle rule: a
  * function of the queued card, giving the words, or "" when a member could take it now or another hold would free it.
  * The limits: the designer's answer or a release its reason names; the harness line having no room for an H card
- * (harnessRoom, the check its take is refused by); a file in its Touches that a running card touches too. A done card
+ * (harnessRoom, the check its take is refused by); a file in its Touches that a running card touches too (not a test or a
+ * guide, T1039). A done card
  * limits nothing, waited for or not: this one can stack on its branch. A missing Touches line is
  * the PM's to write, so it's no limit; nor is another card's code with no file in common. The running cards' files (git; not
  * those of a branch theirs is stacked on) are read once, on the first card that needs them. `facts` as holdFacts gives them.
@@ -108,8 +117,7 @@ export function limitOf(facts = {}) {
     const mine = [...(Array.isArray(item.touches) ? item.touches : []), ...(item.id ? parseTouches(briefOf(item.id)) : [])];
     for (const t of mine.length ? theirs() : []) {
       if (t.id === item.id) continue;
-      // two cards naming one folder (T245, as harnessBlock has it) or two patterns needn't touch one file
-      const f = firstOverlap(mine.filter(p => !wide(p)), t.touches) ?? firstOverlap(mine.filter(wide), t.touches.filter(p => !wide(p)));
+      const f = folderOverlap(mine, t.touches, wide); // as harnessBlock has it; here two patterns needn't touch one file either
       if (f) return `same ${f} as ${t.id}`;
     }
     return "";
@@ -128,8 +136,9 @@ export function queueAlerts({ now, list, idleSince = {}, jobs = [], cut: release
   const why = new Map(idle.length >= 2 ? held.map(x => [x, limit(x)]) : []);
   // a card with no hold can start: it's named when a real limit holds every held one (else those ring, and with no held
   // card it's the Stop check's, queued-no-reason); it's kept as seen either way, so the change between the two is no news
-  const free = held.length ? list.filter(x => !x.hold) : [], open = held.filter(x => !why.get(x)), loose = open.length ? open : free;
-  if (idle.length >= 2 && !loose.length && list.length && list.every(x => x.hold && !isCapacityHold(x.hold)))
+  // an automatic hold on shared files that is ready (T1038) can start too: the Stop check asks for it as well
+  const free = held.length ? list.filter(x => !x.hold || x.hold.auto?.base) : [], open = held.filter(x => !why.get(x)), loose = open.length ? open : free;
+  if (idle.length >= 2 && !loose.length && list.length && list.every(x => x.hold && !isCapacityHold(x.hold) && !x.hold.auto?.base))
     waits = `idle: ${idle.join(", ")}; every waiting card is held by a real limit: ${list.map(x => `${x.id || cut(x.text, 40)} ${why.get(x) || cut(x.hold.reason, 80)}`).join("; ")}`;
   if (idle.length >= 2 && loose.length) {
     const keysOf = l => l.map(x => JSON.stringify([x.id || x.text, x.hold?.reason, x.hold?.after, x.hold?.merged])).sort();
@@ -150,7 +159,7 @@ export function queueAlerts({ now, list, idleSince = {}, jobs = [], cut: release
         return done || (list.some(x => x.id === code) ? "queued" : "building");
       };
       const words = loose.map(x => {
-        const ids = x.hold?.after ?? [];
+        const ids = x.hold?.after ?? (x.hold?.auto?.base ? x.hold.auto.cards : []) ?? [];
         return [x.id || x.text, x.hold?.reason ?? "no hold", ...ids.map(c => c + " " + state(c))].join(" · ");
       });
       lines.push(`alarm: ${idle.join(", ")} idle over 20 min. Holds: ${words.join("; ")}`);
@@ -203,7 +212,7 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
     const who = short(p.who);
     people[who] = p.now || "";
     const tree = treeAt(p.tree);
-    if (tree && fs.existsSync(tree)) heads[who] = { tree, branch: git(tree, "branch", "--show-current"), head: git(tree, "rev-parse", "HEAD") };
+    if (tree && isTree(tree)) heads[who] = { tree, branch: git(tree, "branch", "--show-current"), head: git(tree, "rev-parse", "HEAD") };
   }
   let files = [];
   try { files = fs.readdirSync(INBOX).filter(f => f.endsWith(".jsonl")); } catch {}
@@ -218,11 +227,16 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   const list = readJson(NEXT, []);
   const taken = readJson(TAKEN, []);
   const finished = finishedCodes(taken);
-  const held = canStart({ list: Array.isArray(list) ? list : [], taken, finished, inbox: boxes, branchOf: who => heads[who]?.branch || "" });
+  // the automatic holds on shared files as they stand now (T1038), on a copy read only for them: nothing written or logged
+  const holds = Array.isArray(list) ? structuredClone(list) : [];
+  if (holds.some(x => x.hold?.auto?.cards)) refreshHolds(holds, { taken, board, members: () => ({ size: 0, free: [], busy: [], since: {} }), log: () => {}, saveStates: () => {} });
+  // the copy's cards with no hold on disk either start first: with no member counted free, the copy has them waiting for one
+  const free = holds.filter((x, i) => !list[i].hold && (!x.hold || isCapacityHold(x.hold)));
+  const held = canStart({ list: holds, free, taken, finished, inbox: boxes, branchOf: who => heads[who]?.branch || "" });
   // not a card on the harness line (onHarnessLine) while it has no room for it (T887): its take would be refused; it rings once there is room
-  const card = (id) => list.find(x => x.id === id);
+  const card = (id) => holds.find(x => x.id === id);
   for (const id of Object.keys(held)) if (onHarnessLine(card(id)) && harnessRoom(card(id))) delete held[id];
-  const holdKeys = Object.fromEntries((Array.isArray(list) ? list : []).filter(x => x.id && pmHold(x)?.after?.length).map(x => [x.id, holdKey(pmHold(x))]));
+  const holdKeys = Object.fromEntries(holds.filter(x => x.id && (rungHold(x)?.auto || rungHold(x)?.after?.length)).map(x => [x.id, holdKey(rungHold(x))]));
   const age = (now - Date.parse(board.updated)) / 60000;
   // the PM's own alarms (watch.json `pm`, T571: the passed-PR ones, off the designer's board) ring like the rest
   const w = readJson(WATCH, {}) ?? {};
@@ -280,17 +294,21 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   const shared = overlapAlarms(runningBranches({ running, members, events, inbox: boxes }), previous.overlaps);
   if (Object.keys(shared.seen).length) seen.overlaps = shared.seen;
   // a taken card nobody is on (T784), as the board's state marks it: once per take
-  const waited = running.filter(t => now - Date.parse(t.at) >= NOBODY_MIN * 60000);
-  let nobody = { seen: previous.nobody ?? {}, lines: [] };
+  let nobody = { seen: previous.nobody ?? {}, lines: [] }, review = { seen: previous.review ?? {}, lines: [] };
   try {
-    const stages = !waited.length ? {} : progressFor(projectPaths(PROJECT), {
-      now, held: readHeld(), landing: readJson(`${STATE}/landing.json`, null), work: board, queue, answers, next: queued, taken: waited,
+    const progress = !running.length ? {} : progressFor(projectPaths(PROJECT), {
+      now, held: readHeld(), landing: readJson(`${STATE}/landing.json`, null), work: board, queue, answers, next: queued, taken: running,
       registry: readJson(`${STATE}/sessions.json`, {})?.members ?? [], git: {},
-    }).stages;
-    nobody = nobodyLines({ running, stages, now }, previous.nobody);
-  } catch (e) { console.error(`checkin: the taken cards nobody is on weren't checked (${e.message})`); }
+    });
+    nobody = nobodyLines({ running, stages: progress.stages, now }, previous.nobody);
+    // a card In review with nothing on it (T995): once, until it leaves Review or something opens on it
+    const done = (Array.isArray(board.done) ? board.done : []).map(t => ({ text: String(t?.text ?? t ?? "") }));
+    const { inReview } = ideasOf({ next: queued, taken: running, queue, answers, progress, completed: { lines: done, releases: [] } }, now);
+    review = reviewLines({ inReview, running, facts: progress.facts, busy: onCard({ queue, parked, queued, agents: w.agents, now }), now }, previous.review);
+  } catch (e) { console.error(`checkin: the taken cards nobody is on and the cards In review weren't checked (${e.message})`); }
   if (Object.keys(nobody.seen).length) seen.nobody = nobody.seen;
-  alerts.push(...alarms, ...flow.lines, ...shared.lines, ...nobody.lines);
+  if (Object.keys(review.seen).length) seen.review = review.seen;
+  alerts.push(...alarms, ...flow.lines, ...shared.lines, ...nobody.lines, ...review.lines);
   return { alerts: seen, ...(waits ? { waits } : {}), at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, levels, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, holdKeys, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
 }
 
@@ -307,6 +325,41 @@ export function nobodyLines({ running = [], stages = {}, now = Date.now() }, pre
     if (!previous[key]) lines.push(`alarm: ${code} was taken ${Math.floor((now - Date.parse(t.at)) / 60000)} min ago and nobody is on it: start it, hold it, or unqueue it (it's off the queue: ringmaster next close ${id} "<why>", then next add to hold it)`);
   }
   return { seen, lines };
+}
+
+/** How long a card may sit In review with nothing on it before it rings (T995). */
+export const REVIEW_STALE_MIN = 180;
+/** A PM's reviewer older than this ended without a word (tool-guard.mjs RUN_LIMIT_MS), or watch.json is an old one. */
+const REVIEWER_MIN = 60;
+
+/** The cards In review with nothing on them (T995): `inReview` is the board's (ideasOf), `facts` its progression's, `busy(card)`
+ *  whether something is open on it. A line per card REVIEW_STALE_MIN past its member's done; a rung one stays in `seen`
+ *  until it leaves Review or something opens on it, so it can ring again after that. */
+export function reviewLines({ inReview = [], running = [], facts = {}, busy = () => false, now = Date.now() }, previous = {}) {
+  const seen = {}, lines = [];
+  for (const card of inReview) {
+    // `next close` takes the id the card was taken as (nobodyLines); one that isn't taken has nothing to close
+    const t = running.find(x => cardCode(x) === card.id);
+    // no doneAt: another member has the card since that done (progress.mjs factsOf), so it isn't left
+    const min = (now - Date.parse(facts[card.id]?.doneAt)) / 60000;
+    if (!t || !Number.isFinite(min) || busy(card)) continue;
+    if (!previous[card.id] && !(min > REVIEW_STALE_MIN)) continue;
+    seen[card.id] = previous[card.id] ?? new Date(now).toISOString();
+    if (!previous[card.id]) lines.push(`alarm: ${card.id} in Review ${Math.floor(min / 60)}h with nothing open on it: close it (ringmaster next close ${/\s/.test(t.id) ? JSON.stringify(t.id) : t.id} "<why>"), or post what it waits for`);
+  }
+  return { seen, lines };
+}
+
+/** Whether something is open on a card In review (T995): a look, decide or run naming it, until it leaves the queue (one
+ *  answered waits on the PM, whom the Stop guard tells); a merge question kept back (kept-asks.mjs); an open pull request, at an older head too; a landing entry, a sent-back one too (it has
+ *  its own ring); one of the PM's reviewers running for it (watch.json `agents`); its member parked; or queued again. */
+function onCard({ queue, parked, queued, agents, now }) {
+  const open = [...["decide", "look", "run"].flatMap(k => Array.isArray(queue[k]) ? queue[k] : []).filter(it => it?.id), ...keptAsks().map(e => ({ ...e.item, id: e.id, branch: e.branch }))];
+  const landing = new Set(readHeld().flatMap(codesOf));
+  const pulls = new Set(Object.entries(readPrs()).filter(([, pr]) => pr?.state === "open").flatMap(([branch, pr]) => [...branchCodes(branch), ...(Array.isArray(pr.codes) ? pr.codes : [])]));
+  const reviewers = (Array.isArray(agents) ? agents : []).filter(a => now - Date.parse(a?.at) < REVIEWER_MIN * 60000);
+  return ({ id, who }) => landing.has(id) || pulls.has(id) || (who && parked.includes(short(who))) || queued.some(t => cardCode(t) === id)
+    || open.some(it => names(it, id)) || reviewers.some(a => names({ title: a.description }, id));
 }
 
 /** The open PRs' checks (pollChecks), and the landing queue's runner (T517) started when cards wait and none is
@@ -404,12 +457,15 @@ export function blockerState(code, facts, { merged = false } = {}) {
 }
 
 /** The held cards whose `--after` blockers (T116) are all done or finished (T125): { <card>: "<card> can start: …" }.
- *  Automatic holds (Touches, H) clear themselves and aren't listed; nor is a hold written after they were all done (T887):
+ *  Of the automatic holds only those on shared files are listed, once they can start on one branch (T1038, startableHolds),
+ *  with the command; the others clear themselves. `free`: the cards with no hold, when `list`'s own don't show them. Nor is a hold written after they were all done (T887):
  *  the PM held it knowing that. */
-export function canStart({ list = [], ...facts }) {
+export function canStart({ list = [], free, ...facts }) {
   const out = {};
+  for (const r of list.some(x => x.hold?.auto?.base) ? startableHolds(list, facts, harnessRoom, { free }) : [])
+    if (r.id && r.base) out[r.id] = `${r.id} can start: ${r.blockers.map(b => `${b.code} is done`).join("; ")}; ${startWords(r)}`;
   for (const item of list) {
-    const after = item.hold?.after ?? [];
+    const after = item.hold?.auto ? [] : item.hold?.after ?? [];
     if (!item.id || !after.length) continue;
     const words = after.map(c => blockerState(c, facts, { merged: !!item.hold.merged }));
     if (!words.every(Boolean)) continue;
@@ -649,7 +705,7 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
   // a job is its line (label and start time, T119): only those the last snapshot's lines don't hold are new. (A count
   // of lines once did this, and with none new, slice(-0) showed every old line again: D-checkinNoise.)
   const seen = new Set((a.pc?.last ?? []).map(parse).filter(Boolean).map(jobKey));
-  for (const j of b.pc.last.map(parse).filter(j => j && !seen.has(jobKey(j)))) out.push(`pc job ${j.label} (${j.kind ?? "job"}) on the ${j.machine}: exit ${j.code}, ${Math.round(j.secs)} s`);
+  for (const j of b.pc.last.map(parse).filter(j => j && !seen.has(jobKey(j)))) out.push(`pc job ${j.label} (${j.kind ?? "job"}) on ${j.on ?? `the ${j.machine}`}: exit ${j.code}, ${Math.round(j.secs)} s`);
   if (b.pc.down && !a.pc?.down) out.push(`pc: down since ${b.pc.down}`);
   // a held card that can start (T125): once per hold (T887, holdKey), not again as its blocker is merged or sent back and
   // done again, nor after the Stop guard named it (`rang.holds`). A snapshot from before T887 has only the line
@@ -879,4 +935,15 @@ if (isMain(import.meta.url) && process.argv[2] === "idle") {
   try { await (await import("./flaky.mjs")).run(PROJECT, { state: process.env.HEAVY_STATE || STATE }); } catch (e) { console.error(e.message); }
   // T865: the Knowledge documents against the ledger, at most once a day; never fails the check-in
   try { (await import("./knowledge-check.mjs")).run(PROJECT); } catch (e) { console.error(`knowledge check: ${e.message}`); }
+  // T936: the merge questions kept back, whose base may have been withdrawn or landed with no answer or merge after it.
+  // On its own: it may ask for 20 seconds, and a check-in is cut off after 15 (core/pm-interactive.mjs), its lines lost;
+  // what it says goes to STATE/kept-asks.log
+  try {
+    if ((await import("./kept-asks.mjs")).keptAsks().length) {
+      const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = fs.constants, log = fs.openSync(stateFile(STATE, "kept-asks.log"), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW);
+      spawn(process.execPath, [fileURLToPath(new URL("./kept-asks.mjs", import.meta.url))], { detached: true, stdio: ["ignore", "ignore", log], env: { ...process.env, RINGMASTER_PROJECT: PROJECT, RINGMASTER_STATE: STATE }, cwd: PROJECT })
+        .on("error", e => console.error(`kept questions: ${e.message}`)).unref();
+      fs.closeSync(log);
+    }
+  } catch (e) { console.error(`kept questions: ${e.message}`); }
 }

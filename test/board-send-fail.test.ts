@@ -2,6 +2,7 @@
 import { createElement as h, act } from "../board/node_modules/react";
 import { createRoot } from "../board/node_modules/react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PRESS_AGAIN_MS } from "../board/src/connection";
 
 class N {
   kids: N[] = []; parent: N | null = null; attrs: Record<string, string> = {}; data = ""; namespaceURI = "http://www.w3.org/1999/xhtml";
@@ -27,6 +28,9 @@ vi.spyOn(console, "error").mockImplementation(() => {});
 const board = (answers: Record<string, string> = {}) => ({ project: { name: "p" }, queue: { decide: [], look: [], run: [] }, answers, todo: [], next: [], ids: { queued: {} }, work: { people: [] }, questions: [] });
 const list = [{ id: "D1", text: "Yes" }, { id: "L1", text: "Good" }];
 
+/** What a test that waits out a press's retries fakes: the waits and the clock they're counted on. */
+const CLOCK = { toFake: ["setTimeout", "clearTimeout", "Date"] as ("setTimeout" | "clearTimeout" | "Date")[] };
+
 const roots: ReturnType<typeof createRoot>[] = [];
 
 /** Mounts useBoard against a fake server: `action` answers POST /api/action. */
@@ -48,6 +52,7 @@ async function mount(action: () => Promise<Response>, initial = board({ X1: "kep
   return { socket, send, get: () => b!, answers: () => b!.state!.answers };
 }
 afterEach(async () => {
+  vi.useRealTimers();
   await act(async () => { for (const root of roots.splice(0)) root.unmount(); });
   vi.unstubAllGlobals();
 });
@@ -136,7 +141,10 @@ describe("a Send that fails", () => {
   });
   it("a plain network error: the card comes back and the lost line shows", async () => {
     const m = await mount(async () => { throw new TypeError("Failed to fetch"); });
-    expect(await m.send()).toBe(false);
+    vi.useFakeTimers(CLOCK);
+    const sent = m.send();
+    await vi.advanceTimersByTimeAsync(PRESS_AGAIN_MS + 1000);
+    expect(await sent).toBe(false);
     expect(m.answers()).toEqual({ X1: "kept" });
     expect(m.get().lost).toMatch(/Your answers to D1 and L1 didn't go through.*send it again/);
   });
@@ -148,8 +156,11 @@ describe("a Send that fails", () => {
     });
     // the interleaved change: a second answer applied through its own optimistic step
     const w2 = (await import("../board/src/model")).withAnswers([{ id: "Z9", text: "Later" }]);
+    vi.useFakeTimers(CLOCK);
     const other = m.get().act({ kind: "answer", id: "Z9", text: "Later" }, w2.optimistic);
-    expect(await m.send()).toBe(false);
+    const sent = m.send();
+    await vi.advanceTimersByTimeAsync(PRESS_AGAIN_MS + 1000);
+    expect(await sent).toBe(false);
     await act(async () => { await other; });
     expect(m.answers()).toEqual({ X1: "kept", Z9: "Later" });
     expect(m.get().lost).toMatch(/didn't go through/);

@@ -139,6 +139,7 @@ describe("each command adds its line, with its kind", () => {
 
   it("next take: started", () => {
     write(data("next.json"), [{ category: "feature", id: "T9", text: "the search page\nwith filters", at: "2026-11-24T10:00:00.000Z" }]);
+    write(data("tasks/T9-x.md"), "# T9: x\n");
     const r = run("next", ["take", "T9"]);
     expect(r.code, r.err).toBe(0);
     expect(log()).toMatchObject([{ text: "Started T9: the search page", kind: "started" }]);

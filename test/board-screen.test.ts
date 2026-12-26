@@ -7,6 +7,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { newCode, redeem } from "../core/board/devices.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
 let dir: string, repo: string, child: ChildProcess | null, port: number, server: string;
@@ -38,6 +39,8 @@ function req(method: string, url: string, { body, headers = {} }: { body?: unkno
   });
 }
 const TS = "laptop.example-tail.ts.net";
+/** The cookie of a phone approved on this board (T957). */
+const phone = () => `__Host-ringmaster=${redeem(dir + "/state/.devices", newCode(dir + "/state/.devices"), { name: "iPhone" })!.token}`;
 
 beforeEach(async () => {
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "board-screen-")));
@@ -58,7 +61,7 @@ afterEach(() => {
   child?.kill(); child = null;
   tmux("kill-server");
   fs.rmSync(`/tmp/tmux-${process.getuid!()}/${server}`, { force: true });
-  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 });
 });
 
 describe("GET /api/screen (Watch)", () => {
@@ -93,9 +96,9 @@ describe("GET /api/screen (Watch)", () => {
     expect(fs.existsSync(dir + "/tmux-ran")).toBe(true);
   });
 
-  it("answers the phone too (the tailnet name), and never another site", async () => {
+  it("answers an approved phone too (the tailnet name), and never another site", async () => {
     tmux("new-session", "-d", "-s", "proj-eng1", "--", "sleep", "60");
-    expect((await req("GET", "/api/screen?project=proj&member=eng1", { headers: { host: TS, origin: `https://${TS}` } })).status).toBe(200);
+    expect((await req("GET", "/api/screen?project=proj&member=eng1", { headers: { host: TS, origin: `https://${TS}`, cookie: phone() } })).status).toBe(200);
     expect((await req("GET", "/api/screen?project=proj&member=eng1", { headers: { origin: "https://evil.example" } })).status).toBe(403);
   });
 });
@@ -112,13 +115,15 @@ describe("POST /api/terminal (Open terminal)", () => {
     expect((await req("POST", "/api/terminal?project=proj&member=eng1", { body: {}, headers: { host: `127.0.0.1:${port}` } })).status).toBe(200);
   });
 
-  it("refuses the phone (the tailnet name, or anything a proxy forwarded), a plain form, and a member not hidden", async () => {
-    const no = { status: 403, json: { ok: false, error: "Open terminal works on the laptop only" } };
-    expect(await req("POST", "/api/terminal?project=proj&member=eng1", { body: {}, headers: { host: TS, origin: `https://${TS}` } })).toEqual(no);
-    expect(await req("POST", "/api/terminal?project=proj&member=eng1", { body: {}, headers: { host: TS + ":443" } })).toEqual(no);
+  it("refuses an approved phone (the tailnet name, or anything a proxy forwarded), a plain form, and a member not hidden", async () => {
+    const no = { status: 403, json: { ok: false, error: "Open terminal works on the laptop only" } }, cookie = phone();
+    expect(await req("POST", "/api/terminal?project=proj&member=eng1", { body: {}, headers: { host: TS, origin: `https://${TS}`, cookie } })).toEqual(no);
+    expect(await req("POST", "/api/terminal?project=proj&member=eng1", { body: {}, headers: { host: TS + ":443", origin: `https://${TS}`, cookie } })).toEqual(no);
     for (const h of ["x-forwarded-for", "forwarded", "x-forwarded-host", "tailscale-user-login"]) {
-      expect(await req("POST", "/api/terminal?project=proj&member=eng1", { body: {}, headers: { [h]: "100.64.0.2" } })).toEqual(no);
+      expect(await req("POST", "/api/terminal?project=proj&member=eng1", { body: {}, headers: { [h]: "100.64.0.2", origin: `http://localhost:${port}`, cookie } })).toEqual(no);
     }
+    // a browser names its origin with every press: one with its cookie and no Origin is refused before that (T1041)
+    expect(await req("POST", "/api/terminal?project=proj&member=eng1", { body: {}, headers: { host: TS + ":443", cookie } })).toEqual({ status: 403, json: { ok: false, error: "not from the board" } });
     expect((await req("POST", "/api/terminal?project=proj&member=eng1", { headers: { "content-type": "text/plain" } })).status).toBe(403);
     expect((await req("POST", "/api/terminal?project=proj&member=eng1", { body: {}, headers: { origin: "https://evil.example" } })).status).toBe(403);
     expect(await req("POST", "/api/terminal?project=proj&member=eng2", { body: {} })).toEqual({ status: 400, json: { ok: false, error: "eng2 isn't running hidden" } });

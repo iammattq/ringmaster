@@ -126,7 +126,7 @@ describe("GET /api/screen for the PM (the server's response)", () => {
     child?.kill(); child = null;
     tmux("kill-server");
     fs.rmSync(`/tmp/tmux-${process.getuid!()}/${server}`, { force: true });
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 });
   });
 
   it("(1) SSH on: the attach command from pm.json and ssh on, with the user and the tailnet name", async () => {

@@ -94,6 +94,10 @@ export function sshCache({ read = readSsh, ms = 30_000, now = Date.now } = {}) {
   };
 }
 
+/** Whether a proxy says it forwarded this request, as `tailscale serve` does with everything it passes on. The Host alone
+ *  doesn't tell: it passes on the one the client named, localhost included (T957). */
+export const forwarded = (req) => ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "tailscale-user-login"].some(k => req.headers[k] !== undefined);
+
 /** Whether a request comes from the laptop itself: its Host is localhost or 127.0.0.1 at the board's port, its Origin
  *  (if any) too, no proxy says it forwarded it (`tailscale serve`, the phone's way in, comes from 127.0.0.1 too, but with
  *  the tailnet name as its Host), and its socket is the loopback. */
@@ -103,7 +107,7 @@ export function fromLaptop(req, port) {
   const o = req.headers.origin;
   if (!local.includes(h)) return false;
   if (o !== undefined && !local.map(x => `http://${x}`).includes(String(o).toLowerCase())) return false;
-  for (const k of ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "tailscale-user-login"]) if (req.headers[k] !== undefined) return false;
+  if (forwarded(req)) return false;
   const a = req.socket?.remoteAddress ?? "";
   return a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
 }

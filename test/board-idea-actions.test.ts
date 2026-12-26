@@ -1,9 +1,12 @@
 // T535: Park, Drop and Pick up on an idea (core/board/actions.mjs idea-park, idea-pickup): kept in <data>/ideas.json,
 // each rung to the PM; a picked-up idea's next turn starts a fresh model session from its concept and conclusion.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+let DROP_ASKS: typeof import("../core/board/idea-drop.mjs").DROP_ASKS;
+let olderDrop: typeof import("./older-drop").olderDrop;
 
 type Job = { id: string; thread: string; text: string; full?: string; since?: string; images?: string[]; brainstorm?: boolean };
 let dir: string, root: string, data: string;
@@ -40,6 +43,8 @@ beforeAll(async () => {
   vi.stubEnv("RINGMASTER_CONFIG", path.join(dir, "machine.json"));
   vi.stubEnv("RINGMASTER_STATE_ROOT", path.join(dir, "states"));
   mod = await import("../core/board/actions.mjs");
+  ({ DROP_ASKS } = await import("../core/board/idea-drop.mjs"));
+  ({ olderDrop } = await import("./older-drop"));
   ideas = await import("../core/board/ideas.mjs");
   qmod = await import("../core/board/questions.mjs");
   paths = await import("../core/paths.mjs");
@@ -61,15 +66,20 @@ beforeEach(() => {
 afterEach(() => mod.setAskerStarter(null));
 
 describe("idea-park", () => {
-  it("needs a reason, one line; and an idea on the board", () => {
+  it("takes a reason of one line at most; and an idea on the board", () => {
     start();
-    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "  " })).toBe("Say why it's parked, in a line");
-    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "no", reason: "" })).toBe("Say why it's dropped, in a line");
     expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "x".repeat(201) })).toMatch(/at most 200 characters/);
     expect(mod.apply(root, { kind: "idea-park", id: "Q9", how: "later", reason: "later" })).toBe("no idea Q9 on this board");
-    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "maybe", reason: "later" })).toBe("Park it for later, or say no");
+    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "maybe", reason: "later" })).toBe("Park it for later");
     expect(marks()).toEqual({});
     expect(bells()).toEqual([]);
+  });
+  it.each([["later", "parked"]] as const)("needs no reason (T1027): %s leaves it %s, and the bell says no more", (how, word) => {
+    start();
+    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how, reason: "  " })).toBe("");
+    expect(marks().Q1).toEqual({ [word]: { at: expect.any(String) } });
+    expect(idea("Q1").reason).toBeUndefined();
+    expect(bells()).toMatchObject([{ kind: "idea", id: "Q1", how, text: `The designer ${word} the idea Q1 (A rail for ideas). Cards of it already in progress finish.` }]);
   });
   it("Later: Parked with its reason; its queued card leaves Queued and stays on the idea; the PM is rung", () => {
     start(true);
@@ -83,16 +93,19 @@ describe("idea-park", () => {
     ]);
     expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "again" })).toBe("Q1 is parked already");
   });
-  it("No (Drop): Done, dropped, with its reason", () => {
+  it("No, an older page's Drop, does nothing (T1028); one dropped before is Done, with its reason", () => {
     start();
-    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "no", reason: "too slow to read" })).toBe("");
+    const was = marks();
+    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "no", reason: "too slow to read" })).toBe(DROP_ASKS);
+    expect(marks()).toEqual(was);
+    expect(bells()).toEqual([]);
+    olderDrop(root, "Q1", "too slow to read");
     expect(idea("Q1")).toMatchObject({ state: "done", dropped: true, reason: "too slow to read" });
-    expect(bells()).toMatchObject([{ kind: "idea", id: "Q1", how: "no", text: "The designer dropped the idea Q1 (A rail for ideas): too slow to read. Cards of it already in progress finish." }]);
   });
-  it("a To do idea is parked already, and can be dropped", () => {
+  it("a To do idea is parked already; one dropped before keeps its note", () => {
     put(file("todo.json"), [{ id: "T7", at: "2026-12-06T09:00:00.000Z", text: "A thought" }]);
     expect(mod.apply(root, { kind: "idea-park", id: "T7", how: "later", reason: "later" })).toBe("T7 is parked already");
-    expect(mod.apply(root, { kind: "idea-park", id: "T7", how: "no", reason: "not this year" })).toBe("");
+    olderDrop(root, "T7", "not this year");
     expect(idea("T7")).toMatchObject({ state: "done", dropped: true, reason: "not this year" });
     expect(read(file("todo.json"))).toHaveLength(1);
   });
@@ -106,7 +119,7 @@ describe("idea-park", () => {
     expect(jobs[0]!.text).toMatch(/^Summarize Q1 to doc/);
     expect(idea("Q1").state).toBe("parked");
   });
-  it("an archived or closed Brainstorm is Done already: neither parked nor dropped, no mark, no bell", () => {
+  it("an archived or closed Brainstorm is Done already: not parked, no mark, no bell; Pick up brings it back (T1027)", () => {
     for (const [field, word] of [["archived", "archived"], ["closed", "closed"]] as const) {
       fresh();
       start();
@@ -114,39 +127,38 @@ describe("idea-park", () => {
       put(file("questions.json"), read(file("questions.json")).map((q: { id: string }) => (q.id === "Q1" ? { ...q, archived: at, ...(field === "closed" ? { closed: at, conclusion: { text: "Go with the rail", at } } : {}) } : q)));
       const rung = bells().length;
       expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "later" })).toBe(`Q1 is done already: it's ${word}`);
-      expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "no", reason: "no" })).toBe(`Q1 is done already: it's ${word}`);
       expect(marks()).toEqual({});
       expect(bells()).toHaveLength(rung);
       expect(idea("Q1").state).toBe("done");
-      // one parked before, then closed: Pick up refuses too, and rings nobody
+      // one parked before, then closed
       put(file("ideas.json"), { Q1: { parked: { at, reason: "later" } } });
-      expect(mod.apply(root, { kind: "idea-pickup", id: "Q1" })).toBe(`Q1 is done: it's ${word}, so it can't be picked up`);
-      expect(marks()).toEqual({ Q1: { parked: { at, reason: "later" } } });
-      expect(bells()).toHaveLength(rung);
+      expect(mod.apply(root, { kind: "idea-pickup", id: "Q1" })).toBe("");
+      expect(marks().Q1).not.toHaveProperty("parked");
+      expect(idea("Q1").state).toBe("active");
+      expect(bells()).toHaveLength(rung + 1);
     }
   });
-  it("one rule (T549): a parked Brainstorm can be dropped, and its park is lifted; a dropped one takes neither", () => {
+  it("a dropped Brainstorm takes no Park (T549)", () => {
     start(true);
     mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "after the release" });
-    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "no", reason: "not after all" })).toBe("");
+    olderDrop(root, "Q1", "not after all");
     expect(marks().Q1).toMatchObject({ dropped: { reason: "not after all" }, cards: [{ id: "T1" }] });
     expect(marks().Q1).not.toHaveProperty("parked");
     expect(idea("Q1")).toMatchObject({ state: "done", dropped: true, reason: "not after all" });
     expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "later" })).toBe("Q1 is dropped already");
-    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "no", reason: "no" })).toBe("Q1 is dropped already");
   });
-  it("a To do note a Brainstorm made is that idea's card, not an idea (T549): neither dropped nor picked up", () => {
+  it("a To do note a Brainstorm made is that idea's card, not an idea (T549): neither parked nor picked up", () => {
     start();
     put(file("todo.json"), [{ id: "T7", at: "2026-12-06T09:00:00.000Z", text: "A note of Q1's" }, { id: "T8", at: "2026-12-06T09:01:00.000Z", text: "A thought" }]);
     put(file("questions.json"), read(file("questions.json")).map((q: { id: string }) => (q.id === "Q1" ? { ...q, ideas: ["T7"] } : q)));
     expect(state().cardIdea).toMatchObject({ T7: "Q1" });
-    expect(mod.apply(root, { kind: "idea-park", id: "T7", how: "no", reason: "no" })).toBe("no idea T7 on this board");
+    expect(mod.apply(root, { kind: "idea-park", id: "T7", how: "later", reason: "no" })).toBe("no idea T7 on this board");
     expect(mod.apply(root, { kind: "idea-pickup", id: "T7" })).toBe("no idea T7 on this board");
     expect(marks()).toEqual({});
     expect(read(file("todo.json"))).toHaveLength(2);
     expect(jobs).toEqual([]);
     // the note beside it, which no Brainstorm made, is an idea
-    expect(mod.apply(root, { kind: "idea-park", id: "T8", how: "no", reason: "no" })).toBe("");
+    expect(mod.apply(root, { kind: "idea-park", id: "T8", how: "later" })).toBe("T8 is parked already");
   });
   it("summarize refused (the thread still waits on its answer): nothing is parked", () => {
     mod.apply(root, { kind: "question", text: "A rail", brainstorm: true });
@@ -167,6 +179,42 @@ describe("the Done groups' release notes (T536) on the ideas' part of the state"
   });
 });
 
+describe("a message in a Parked idea (T1027)", () => {
+  it("picks it up as Pick up in its view does: its queued card is back in Queued, and the PM is told", () => {
+    start(true);
+    mod.apply(root, { kind: "idea-park", id: "Q1", how: "later" });
+    const before = bells().length;
+    expect(mod.apply(root, { kind: "question", text: "And on the phone?", followUp: "Q1" })).toBe("");
+    expect(idea("Q1")).toMatchObject({ state: "active", cards: ["T1"] });
+    expect(idea("Q1").shelved).toBeUndefined();
+    expect(read(file("next.json")).map((t: { id: string }) => t.id)).toEqual(["T2", "T1"]);
+    expect(bells().slice(before)).toMatchObject([
+      { kind: "idea", id: "Q1", how: "pickup", cards: ["T1"], text: "The designer wrote in the parked idea Q1 (A rail for ideas): it is Active again. Back in Queued: T1." },
+      { kind: "next", id: "T1", text: "Build the rail" },
+    ]);
+    expect(jobs).toHaveLength(1);
+  });
+  it("is refused with nothing saved while the queue is busy", () => {
+    start(true);
+    mod.apply(root, { kind: "idea-park", id: "Q1", how: "later" });
+    const was = [read(file("questions.json")), marks(), read(file("next.json"))];
+    const lock = fs.openSync(path.join(data, ".queue-lock"), "r");
+    try {
+      expect(spawnSync("flock", ["-n", "3"], { stdio: ["ignore", "ignore", "ignore", lock] }).status).toBe(0);
+      expect(mod.apply(root, { kind: "question", text: "And on the phone?", followUp: "Q1" })).toBe("The queue is busy, try again");
+    } finally { fs.closeSync(lock); }
+    expect([read(file("questions.json")), marks(), read(file("next.json"))]).toEqual(was);
+    expect(jobs).toEqual([]);
+  });
+  it("Close with a conclusion on a dropped one is refused, with nothing written (a page from before)", () => {
+    start();
+    olderDrop(root, "Q1");
+    expect(mod.apply(root, { kind: "brainstorm-close", id: "Q1", text: "Left side" }, { designer: true })).toBe("Q1 is dropped already");
+    expect(read(file("questions.json"))[0].closed).toBeUndefined();
+    expect(fs.existsSync(file("decided.md"))).toBe(false);
+  });
+});
+
 describe("idea-pickup", () => {
   it("a parked idea is Active again, the same id; its card is offered back, not queued", () => {
     start(true);
@@ -175,7 +223,7 @@ describe("idea-pickup", () => {
     expect(idea("Q1")).toMatchObject({ id: "Q1", state: "active", badge: "Talking", shelved: [{ id: "T1", text: "Build the rail" }] });
     expect(read(file("next.json")).map((t: { id: string }) => t.id)).toEqual(["T2"]);
     expect(bells().at(-1)).toMatchObject({ kind: "idea", id: "Q1", how: "pickup", text: "The designer picked the idea Q1 (A rail for ideas) up again. Offered back, not queued: T1." });
-    expect(mod.apply(root, { kind: "idea-pickup", id: "Q1" })).toBe("Q1 isn't parked");
+    expect(mod.apply(root, { kind: "idea-pickup", id: "Q1" })).toBe("Q1 is Active already");
   });
   it("its offered card goes back to Queued only when named", () => {
     start(true);
@@ -184,7 +232,7 @@ describe("idea-pickup", () => {
     expect(mod.apply(root, { kind: "idea-pickup", id: "Q1", cards: ["T9"] })).toBe("T9 isn't a card Q1 offers back");
     expect(mod.apply(root, { kind: "idea-pickup", id: "Q1", cards: ["T1"] })).toBe("");
     expect(read(file("next.json")).map((t: { id: string }) => t.id)).toEqual(["T2", "T1"]);
-    expect(idea("Q1")).toMatchObject({ badge: "Queued", cards: ["T1"] });
+    expect(idea("Q1")).toMatchObject({ badge: "Building 0 of 1", cards: ["T1"] });
     expect(idea("Q1").shelved).toBeUndefined();
     expect(bells().at(-1)).toMatchObject({ kind: "next", id: "T1", text: "Build the rail" });
   });
@@ -267,8 +315,8 @@ describe("idea-pickup", () => {
     expect(state().ideas.map(i => [i.id, i.state])).toEqual([["Q1", "active"]]);
     expect(bells()).toMatchObject([{ kind: "idea", id: "Q1", how: "pickup", text: "The designer picked up the To do idea T7 (A thought): it is the Brainstorm Q1 now, and T7 is off To do." }]);
   });
-  it("an idea not on the board, or a study, is refused", () => {
+  it("an idea or a study not on the board is refused", () => {
     expect(mod.apply(root, { kind: "idea-pickup", id: "Q4" })).toBe("no idea Q4 on this board");
-    expect(mod.apply(root, { kind: "idea-pickup", id: "study:x" })).toBe("A study is picked up from its card: New brainstorm");
+    expect(mod.apply(root, { kind: "idea-pickup", id: "study:x" })).toBe("no idea study:x on this board");
   });
 });

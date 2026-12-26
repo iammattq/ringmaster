@@ -54,7 +54,7 @@ describe("ideasOf: a question the designer asked", () => {
   it("a card made from it is its card: Queued while it waits, Done once it merged", () => {
     const q = asked("Q1", { archived: ago(30), task: "T5" });
     const queued = idea({ questions: [q], next: [{ id: "T5", at: ago(29), text: "Group the optics changes" }] }, "Q1");
-    expect(queued).toMatchObject({ state: "active", badge: "Queued", cards: ["T5"] });
+    expect(queued).toMatchObject({ state: "active", badge: "Building 0 of 1", cards: ["T5"] });
     expect(read({ questions: [q], next: [{ id: "T5", at: ago(29), text: "x" }] }).cardIdea).toEqual({ T5: "Q1" });
     const merged = idea({ questions: [q], taken: [{ id: "T5", at: ago(29), text: "x", finished: { at: ago(10), by: "merge" } }] }, "Q1");
     expect(merged).toMatchObject({ state: "done", cardsDone: true });
@@ -69,7 +69,7 @@ describe("ideasOf: a question the designer asked", () => {
     expect(idea({ questions: [asked("Q1")], marks: { Q1: { parked: { at: ago(1), reason: "after the release" } } } }, "Q1")).toMatchObject({ state: "parked", reason: "after the release" });
     const r = read({ questions: [asked("Q1")], queue: { look: [], decide: [{ id: "D-Q1split", title: "Split the release?" }] } });
     expect(r.itemIdea).toEqual({ "D-Q1split": "Q1" });
-    expect(r.ideas[0]).toMatchObject({ badge: "Decide needs you", you: true });
+    expect(r.ideas[0]).toMatchObject({ badge: "Needs you: a decide", you: true });
   });
   it("an Assess, a card's answer and a dismissed question are no idea", () => {
     const qs = [asked("Q1", { about: "T7" }), asked("Q2", { cardAnswer: "T8" }), asked("Q3", { dismissed: ago(1) })];
@@ -158,12 +158,13 @@ describe("the question's chat", () => {
       setView: () => {}, pickIdea: () => {}, open: () => {}, chatSeen: true } as unknown as ShapeValue,
   }, createElement(IdeaChat))));
 
-  it("its answer is Sonnet's; the composer takes a response; its last answer's options make the task or study (T868); no … menu", async () => {
+  it("its answer is Sonnet's; the composer takes a response; its last answer's options make the task or study (T868); its … menu has Park and Drop alone (T1027)", async () => {
     const q: Any = asked("Q743");
     expect(paneMessages(ideaOf() as Any, q as Any).map(x => `${x.from}:${x.label}`)).toEqual(["you:You", "pm:Sonnet"]);
     await draw(q, ideaOf({ unread: true }));
     expect(host.querySelector("[data-reply-box]")).not.toBeNull();
-    expect(host.querySelector("[data-chat-more]")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-chat-more]")!.click());
+    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Park", "Drop"]);
     // the chat on screen reads it (T633)
     expect(calls.filter(c => c[0] === "markRead")).toEqual([["markRead", "Q743"]]);
     const respond = host.querySelector<HTMLTextAreaElement>("[data-reply-box] textarea, textarea[data-reply-box]");
@@ -180,9 +181,9 @@ describe("the question's chat", () => {
     expect(host.querySelector("[data-reply-box]")).not.toBeNull();
     expect(host.querySelector("[data-chat-rest]")).toBeNull();
   });
-  it("a Done one from before QUESTIONS_FROM reads as Done", async () => {
-    await draw(asked("Q5", { at: before(60) }), ideaOf({ id: "Q5", state: "done", reason: "asked before questions were features" }));
-    expect(host.querySelector("[data-reply-box]")).toBeNull();
-    expect(host.querySelector('[data-chat-rest="done"]')!.textContent).toBe("Done: asked before questions were features");
+  it("one from before QUESTIONS_FROM, in the closed line (T1027), takes a message like any other", async () => {
+    await draw(asked("Q5", { at: before(60) }), ideaOf({ id: "Q5", state: "done", reason: "asked before questions were features", aside: "question" }));
+    expect(host.querySelector("[data-reply-box]")).not.toBeNull();
+    for (const none of ["[data-chat-rest]", "[data-chat-more]", "[data-chat-done]"]) expect(host.querySelector(none), none).toBeNull();
   });
 });

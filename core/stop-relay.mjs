@@ -72,5 +72,5 @@ export function stopNote(lines, branch) {
 /** How a hook labels an inbox answer line it shows the member (member-notes.mjs; the mailbox mirrors it). */
 export function label(l, void_) {
   if (void_.has(l.at)) return "Void, superseded by the designer's stop";
-  return l.stop ? "The designer stops you (their words, relayed unchanged)" : l.notice === "rebase" ? "From the harness" : l.back ? "The PM sends your work back" : l.cardNote ? "From the designer's card chat" : "The PM answers";
+  return l.stop ? "The designer stops you (their words, relayed unchanged)" : l.notice === "rebase" || l.notice === "base" ? "From the harness" : l.back ? "The PM sends your work back" : l.cardNote ? "From the designer's card chat" : "The PM answers";
 }

@@ -8,6 +8,7 @@
 // A T number two lines share (two writers numbering in the same moment) stays with the first; the other gets a new one.
 import path from "node:path";
 import { QueueBusy, readJson, withQueueLock, writeJson } from "../queue-lib.mjs";
+import { readDropped } from "../previews.mjs";
 import { readBoard } from "./normalize.mjs";
 
 const fresh = () => ({ last: { T: 0, Q: 0, F: 0 }, queued: {}, done: {} });
@@ -38,6 +39,8 @@ function number(p, write) {
   // (git) would hand out their numbers again, and two questions with one id can't be told apart (T214)
   const qs = readJson(p.questions, []);
   if (Array.isArray(qs)) for (const q of qs) { const m = /^Q(\d+)$/.exec(q?.id ?? ""); if (m) ids.last.Q = Math.max(ids.last.Q, Number(m[1])); }
+  // a dropped idea's numbers are in no list any more, only in its Drop's one line (T1028): never another's
+  for (const d of readDropped(path.dirname(p.next))) for (const id of [d.id, ...d.also, ...d.cards]) { const m = /^([QT])(\d+)$/.exec(id); if (m) ids.last[m[1]] = Math.max(ids.last[m[1]], Number(m[2])); }
   const taken = new Set();
   const out = [];
   for (const [file, l] of lists) {

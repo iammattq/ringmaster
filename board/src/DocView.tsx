@@ -214,6 +214,18 @@ export function DocView({ doc, phone, pressed, at, project, rule, onRule, sendin
   const foot = touch && pick
     ? box || <div onPointerDown={hold}><SelectionBar open label="The rule you picked" onClose={() => { focusRule(); stop(); }} actions={ORDER.map(k => ({ label: KINDS[k].label, icon: KINDS[k].Icon, onClick: () => choose(k) }))} /></div>
     : got && !wide && reading && <p role="status" data-sent-note className="type-body-sm m-0 flex min-h-11 items-center justify-between gap-sm"><span>{got.where}</span><Button size="md" variant="ghost" onClick={() => sending.see(got)}>See it</Button></p>;
+  // the phone's foot is as tall as what is in it, and grows with the words typed: its height is on the page for what stands
+  // over it (the approvals' line, board.css), as the chat's box has its own (IdeaChat)
+  const footBox = useRef<HTMLDivElement>(null), footed = phone && !!foot;
+  useLayoutEffect(() => {
+    const el = footBox.current, root = document.documentElement.style;
+    if (!footed || !el) return;
+    const say = () => root.setProperty('--rm-doc-foot-h', `${el.offsetHeight}px`);
+    say();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(say);
+    ro?.observe(el, { box: 'border-box' }); // its padding too, which the keyboard changes
+    return () => { ro?.disconnect(); root.removeProperty('--rm-doc-foot-h'); };
+  }, [footed]);
   const outline = <><Outline label="Contents" current={here} onSelect={select}
     items={sections.map(s => ({ id: s.id, label: s.title, content: cards(sent.filter(x => s.rules.some(r => r.name === x.rule))) }))} />
     {lost.length > 0 && <div className="flex flex-col gap-3xs"><h3 className={'type-caption m-0 font-medium! ' + muted}>Rules no longer here</h3>{cards(lost)}</div>}</>;
@@ -255,7 +267,7 @@ export function DocView({ doc, phone, pressed, at, project, rule, onRule, sendin
         ) : <div className="rm-doc-contents">{outline}</div>}
         {wide && listed && <aside ref={aside} aria-label="This document" className="rm-doc-contents"><h3 className={'type-caption m-0 font-medium! ' + muted}>Contents</h3>{outline}</aside>}
       </div>
-      {foot && <div className="rm-doc-foot" data-phone={phone || undefined}>{foot}</div>}
+      {foot && <div ref={footBox} className="rm-doc-foot" data-phone={phone || undefined}>{foot}</div>}
       {!touch && <>
         <Menu label="The rule you picked" anchor={pick?.at ?? null} open={!!pick && !kind} returnFocus={back}
           // (choosing closes the menu too, and its rule stays picked)

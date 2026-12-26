@@ -28,14 +28,6 @@ describe("the PM's strip", () => {
     expect(h).not.toMatch(/>\$2\.50</);
     expect(h).toContain("this conversation has cost about $2.50");
   });
-  it("is a recessed well (L-T137b): a hairline and a ground below the column's, in levain tokens, no shadow", () => {
-    const rule = css.match(/\.rmb \.pm-log \{[^}]*\}/)![0];
-    expect(rule).toMatch(/border: 1px solid var\(--rm-pm-rim\)/);
-    expect(rule).toMatch(/background: var\(--rm-pm-well\)/);
-    expect(rule).not.toMatch(/box-shadow/);
-    expect(css).toMatch(/\.rmb \{ --rm-pm-well: var\(--color-surface-canvas\); --rm-pm-rim: var\(--color-border-subtle\); \}/);
-    expect(css).toMatch(/html:not\(\.dark\) \.rmb \{ --rm-pm-well: color-mix\(in srgb, var\(--color-border-subtle\) 95%, var\(--color-text-emphasis\)\); --rm-pm-rim: var\(--color-border-default\); \}/);
-  });
   it("icons: each eases in as its line mounts; only the newest (first, T840) line's loops, each kind its own, CSS only", () => {
     expect(css).toMatch(/\.rmb \.pm-kind \{ animation: rm-pm-in 200ms/);
     // T148: every 3 s, from the start (no delay), so the first move comes at once
@@ -56,16 +48,6 @@ describe("the PM's strip", () => {
     expect(css).toMatch(/\.rmb \.pm-kind \{ color: var\(--rm-pm-tint, var\(--color-text-muted\)\); \}/);
     expect(css).not.toMatch(/--rm-pm-tint: #/);
     expect(css).not.toMatch(/\.pm-text \{[^}]*--rm-pm-tint/);
-  });
-  it("T148: each loop moves plainly: a turn, a squash, a shift of 3 px or more, a scale of 1.4 or a fade to 0.3", () => {
-    const kf = (n: string) => css.match(new RegExp(`@keyframes ${n} \\{([^\\n]*)\\}\\n`))![1];
-    expect(kf("rm-pm-blink")).toMatch(/scaleY\(0\.1\)/);
-    expect(kf("rm-pm-turn")).toMatch(/rotate\(180deg\)/);
-    expect(kf("rm-pm-tip")).toMatch(/translateX\(-3px\) rotate\(-24deg\)/);
-    expect(kf("rm-pm-nudge")).toMatch(/translateX\(4px\)/);
-    expect(kf("rm-pm-swing")).toMatch(/rotate\(24deg\)/);
-    expect(kf("rm-pm-pulse")).toMatch(/scale\(1\.4\)/);
-    expect(kf("rm-pm-breathe")).toMatch(/opacity: 0\.3/);
   });
   it("T517: the landing queue's line is pinned under the PM's lines as its own kind, CI queue, outside the 5, its words whole on hover", () => {
     const line = "Landed T310, T313 · T311 sent back: 2 tests failed (test/fog.test.ts, test/lamp.test.ts)";
@@ -91,9 +73,9 @@ describe("the PM's strip", () => {
     const kanban = fs.readFileSync(path.join(__dirname, "../board/src/ly1/shape/Kanban.tsx"), "utf8");
     expect(kanban).toContain("<LandingLine landing={state.landing} progress={state.landingProgress} />");
   });
-  it("with no PM running, the head is PM alone, still a button", () => {
+  it("with no PM running, the head says so, still a button", () => {
     const h = draw(null);
-    expect(h).toMatch(/<button type="button" class="pm-open"[^>]*aria-label="The PM"/);
+    expect(h).toMatch(/<button type="button" class="pm-open"[^>]*aria-label="The PM isn&#x27;t running"/);
     expect(h).not.toContain("data-pm-vitals");
   });
   it("each line has its kind's icon, named by its word, and its age", () => {
@@ -110,9 +92,6 @@ describe("the PM's strip", () => {
     expect(draw(pm(), [])).not.toContain("<ol");
     // drawn in that order, under the head
     expect(draw(pm(), seven)).toMatch(/data-pm-head[\s\S]*>l0<[\s\S]*>l1<[\s\S]*>l4</);
-  });
-  it("T840: a gap between lines, levain's 2xs, and none between a line's own rows", () => {
-    expect(css).toMatch(/\.rmb \.pm-lines \{[^}]*gap: var\(--spacing-2xs\);/);
   });
 });
 

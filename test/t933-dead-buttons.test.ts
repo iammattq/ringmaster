@@ -44,7 +44,7 @@ describe("a prototype's look with options of its own, in its dialog", () => {
       await press(rows()[i]);
       expect(box()?.value).toBe(OPTIONS[i]);
     }
-    expect(pickIdea).toHaveBeenLastCalledWith("Q3");
+    expect(pickIdea).toHaveBeenLastCalledWith("Q3", true);
     expect(setOpen).toHaveBeenLastCalledWith(null);
     // a plain answer would close the look, and its card's verdict would go with it
     expect(answer).not.toHaveBeenCalled();

@@ -1,5 +1,5 @@
 // `ringmaster heavy` (core/heavy.mjs): the PC's slot locks, run in bash under a fake home (split from heavy.test.ts,
-// T335; the 5-round bench-order test is test/heavy-bench-order-<n>.test.ts, one round a file).
+// T335; the bench-order test is test/heavy-bench-order-<n>.test.ts, one round a file).
 import fs from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { slotLocks } from "./helpers/heavy-slots";

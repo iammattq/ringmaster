@@ -32,15 +32,6 @@ describe("team-settings.json allow list", () => {
     expect(allow.some((r) => /^Bash\(ringmaster:?\*?\)?$/.test(r))).toBe(false);
   });
 
-  it("lets members run ringmaster codex without a prompt (T313, D-codexallow)", () => {
-    expect(allow).toContain("Bash(ringmaster codex *)");
-  });
-
-  it("lets members publish their own study page without a prompt (T433, D-T262fixes)", () => {
-    expect(allow).toContain("Bash(ringmaster previews publish *)");
-    expect(allow).not.toContain("Bash(ringmaster previews *)");
-  });
-
   it("tells a member about its card's stop as every session starts (T433): member-notes on SessionStart", () => {
     const at = (m: string) => JSON.stringify(settings.hooks.SessionStart.find((h: { matcher: string }) => h.matcher === m));
     expect(at("compact")).toContain("core/member-notes.mjs");

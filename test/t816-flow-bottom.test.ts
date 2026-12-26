@@ -180,11 +180,11 @@ describe('the Flow map\'s bottom', () => {
   it('keeps room for the bar only while it is there, and none of it is the kanban\'s', () => {
     const flow = readFileSync('board/src/flow/flow.css', 'utf8'), board = readFileSync('board/src/ly1/board.css', 'utf8');
     expect(flow).toContain('.rmb:has(.fy-floating:not([data-gone])) .rm-flow { --cover:var(--float) }');
-    // the strip is the bar's own height and gap (board.css): 64 and 48 px high, 1.5rem up, 4 px more on the phone
-    expect(board).toContain('--fy-bottom: calc(1.5rem + var(--safe-bottom, 0px)); --fy-barh: 64px;');
-    expect(flow).toContain('--float:calc(64px + 1.5rem + var(--safe-bottom,0px))');
-    expect(board).toContain('--fy-bottom: calc(1.5rem + 4px + var(--safe-bottom, 0px)); --fy-barh: 48px;');
-    expect(flow).toContain('--float:calc(48px + 1.5rem + 4px + var(--safe-bottom,0px))');
-    expect(board).toContain('.rmb .fab-room { padding-bottom: calc(56px + 1.5rem + var(--safe-bottom) + var(--spacing-sm)); }');
+    // the strip is the bar's own height and gap (board.css): 44 px high and 1.5rem up, on a computer and a phone (T1045)
+    expect(board).toContain('--fy-bottom: calc(1.5rem + var(--safe-bottom, 0px)); --fy-barh: var(--rm-round);');
+    expect(flow).toContain('--float:calc(var(--rm-round) + 1.5rem + var(--safe-bottom,0px))');
+    expect(flow).not.toMatch(/\.rm-flow\[data-phone\] \{ --float/);
+    expect(board.match(/--fy-barh:/g)).toHaveLength(1);
+    expect(board).toContain('.rmb .fab-room { padding-bottom: calc(var(--rm-round) + 1.5rem + var(--safe-bottom) + var(--spacing-sm)); }');
   });
 });

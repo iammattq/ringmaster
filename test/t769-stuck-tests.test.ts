@@ -107,11 +107,13 @@ describe("a silent PC test job, end to end", () => {
     expect(via("head -c 10 >/dev/null")).toBe("exit 3\n");
   });
 
+  /** A reader that takes nothing: it goes once the file $1 is there (heavy has ended), or after `secs`. */
+  const idle = (secs: number) => `timeout ${secs} bash -c 'until [ -e "$0" ]; do sleep 0.1; done' "$1"`;
   it("a reader that takes nothing doesn't keep heavy up once the job has ended", { timeout: 40_000 }, () => {
     // small enough for the job to end: past RELAY_MAX it would be held back until the reader goes
     fs.writeFileSync(laptop + "/big.sh", 'head -c 700000 /dev/zero | tr "\\0" x\n');
-    // the reader never reads, and goes 15 s in; heavy itself is timed
-    const r = spawnSync("bash", ["-c", `exec 3>&1; { "$0" heavy t769 --kind suite --on pc bash big.sh 2>/dev/null; echo "exit $? after $SECONDS" >&3; } | sleep 15`, path.resolve(__dirname, "../bin/ringmaster")], { cwd: laptop, env: h.env({ HEAVY_READER_MS: "500" }) as NodeJS.ProcessEnv, encoding: "utf8" });
+    // the reader never reads, and goes once heavy has ended, or 15 s in; heavy itself is timed
+    const r = spawnSync("bash", ["-c", `exec 3>&1; { "$0" heavy t769 --kind suite --on pc bash big.sh 2>/dev/null; echo "exit $? after $SECONDS" >&3; touch "$1"; } | ${idle(15)}`, path.resolve(__dirname, "../bin/ringmaster"), home + "/ended"], { cwd: laptop, env: h.env({ HEAVY_READER_MS: "500" }) as NodeJS.ProcessEnv, encoding: "utf8" });
     const [, code, secs] = /^exit (\d+) after (\d+)\n$/.exec(r.stdout) ?? [];
     expect(code).toBe("0");
     expect(Number(secs)).toBeLessThan(10);
@@ -120,7 +122,7 @@ describe("a silent PC test job, end to end", () => {
 
   it("a job held back by a reader that takes nothing is stopped too, and its slot freed", { timeout: 40_000 }, () => {
     fs.writeFileSync(laptop + "/big.sh", 'head -c 5000000 /dev/zero | tr "\\0" x\n');
-    const r = spawnSync("bash", ["-c", `exec 3>&1; { "$0" heavy t769 --kind suite --on pc bash big.sh 2>&3; echo "exit $? after $SECONDS" >&3; } | sleep 25`, path.resolve(__dirname, "../bin/ringmaster")], { cwd: laptop, env: h.env({ HEAVY_READER_MS: "500" }) as NodeJS.ProcessEnv, encoding: "utf8" });
+    const r = spawnSync("bash", ["-c", `exec 3>&1; { "$0" heavy t769 --kind suite --on pc bash big.sh 2>&3; echo "exit $? after $SECONDS" >&3; touch "$1"; } | ${idle(25)}`, path.resolve(__dirname, "../bin/ringmaster"), home + "/ended"], { cwd: laptop, env: h.env({ HEAVY_READER_MS: "500" }) as NodeJS.ProcessEnv, encoding: "utf8" });
     expect(r.stdout).toContain("held back because nothing reads its output here");
     const [, code, secs] = /^exit (\d+) after (\d+)$/m.exec(r.stdout) ?? [];
     expect(code).toBe("124");
@@ -129,7 +131,7 @@ describe("a silent PC test job, end to end", () => {
 
   it("the same with both streams in one pipe, the output on stderr", { timeout: 40_000 }, () => {
     fs.writeFileSync(laptop + "/big.sh", 'head -c 5000000 /dev/zero | tr "\\0" x >&2\n');
-    const r = spawnSync("bash", ["-c", `exec 3>&1; { "$0" heavy t769 --kind suite --on pc bash big.sh 2>&1; echo "exit $? after $SECONDS" >&3; } | sleep 25`, path.resolve(__dirname, "../bin/ringmaster")], { cwd: laptop, env: h.env({ HEAVY_READER_MS: "500" }) as NodeJS.ProcessEnv, encoding: "utf8" });
+    const r = spawnSync("bash", ["-c", `exec 3>&1; { "$0" heavy t769 --kind suite --on pc bash big.sh 2>&1; echo "exit $? after $SECONDS" >&3; touch "$1"; } | ${idle(25)}`, path.resolve(__dirname, "../bin/ringmaster"), home + "/ended"], { cwd: laptop, env: h.env({ HEAVY_READER_MS: "500" }) as NodeJS.ProcessEnv, encoding: "utf8" });
     const [, code, secs] = /^exit (\d+) after (\d+)$/m.exec(r.stdout) ?? [];
     expect(code).toBe("124");
     expect(Number(secs)).toBeLessThan(20);

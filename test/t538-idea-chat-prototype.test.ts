@@ -6,7 +6,7 @@ import { act, createElement, Fragment, useState } from "../board/node_modules/re
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { apply } from "../board/src/apply.mjs";
-import { choicesOf, ItemBody, useOpener, type Item } from "../board/src/items";
+import { choicesOf, ItemBody, type Item } from "../board/src/items";
 import { ItemFace } from "../board/src/ly1/faces";
 import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
 import { IdeaChat } from "../board/src/ly1/shape/IdeaChat";
@@ -60,10 +60,17 @@ describe("the prototype's card", () => {
     expect(verdicts()).toEqual(["Proceed", "Refine", "Park", "Drop"]);
     expect($("[data-chat-composer]")).not.toBeNull();
   });
-  it.each(["proceed", "park", "drop"])("%s goes in one press", async how => {
+  it.each(["proceed", "park"])("%s goes in one press", async how => {
     await draw(value(open, STUDY));
     await press($(`[data-verdict=${how}]`));
     expect(did("giveVerdict")).toEqual([["giveVerdict", STUDY, "S31", how, "", []]]);
+  });
+  it("Drop asks first, in the card (T1028)", async () => {
+    await draw(value(open, STUDY));
+    await press($("[data-verdict=drop]"));
+    expect(did("giveVerdict")).toEqual([]);
+    expect(did("askDrop")).toEqual([["askDrop", STUDY, "wire-colours"]]);
+    expect($("[data-prototype-card] [data-drop-ask]")).not.toBeNull();
   });
   it("Refine asks for its words first, then sends them", async () => {
     await draw(value(open, STUDY));
@@ -156,11 +163,9 @@ describe("the prototype's card", () => {
     expect($("[data-verdict-change]")).toBeNull();
     expect($("[data-prototype-card]")!.textContent).toContain("The PM has started: T900 is on it");
   });
-  it("a Park or Drop asks why afterwards, in a line", async () => {
-    await draw(value(given({ how: "park", asks: "why" }), STUDY));
-    await typeIn($("[data-verdict-why] input"), "after netcode");
-    await press($("[data-verdict-why] button[type=submit]"));
-    expect(did("verdictWhy")).toEqual([["verdictWhy", STUDY, "after netcode"]]);
+  it("a Park or Drop asks for nothing after it (T1027)", async () => {
+    await draw(value(given({ how: "park" }), STUDY));
+    expect($$("[data-prototype-card] input, [data-prototype-card] form")).toEqual([]);
   });
 });
 
@@ -170,49 +175,21 @@ describe("an open study with no look up", () => {
     expect($$("[data-prototype-card]")).toHaveLength(1);
     expect($("[data-prototype-card] a")!.getAttribute("href")).toBe(proto.url);
     expect($$("[data-prototype-card] button").map(b => b.textContent)).toEqual(["Drop"]);
-    expect(parkRefusal({ id: STUDY, parked: true }, "later")).toBe(`${STUDY} is parked already`);
+    expect(parkRefusal({ id: STUDY, state: "parked" }, "later")).toBe(`${STUDY} is parked already`);
   });
-  /** The page's own model over a board that answers when `reply` is called, its state changing as api.ts's does: an
-   *  optimistic change shows at once and is taken back by a refusal; a taken action's state shows before its promise ends. */
-  const live = async () => {
-    const sent: Any[] = [];
-    let reply: (r: { ok: boolean; error?: string }) => Promise<void> = async () => {};
-    const Page = () => {
-      const [state, setState] = useState<Any>(chat);
-      const tell = (a: Any, optimistic?: (s: Any) => Any) => new Promise(res => {
-        sent.push(a);
-        if (optimistic) setState(optimistic);
-        reply = r => act(async () => { setState(r.ok ? (apply(state, a) as Any).state : state); res(r); });
-      });
-      const m = useBoardModel({ act: async () => true, tell } as Any, state, null);
-      return createElement(ShapeContext.Provider, { value: value(state, STUDY, { m }) }, createElement(IdeaChat));
-    };
-    await act(async () => root.render(createElement(Page)));
-    return { sent, reply: (r: { ok: boolean; error?: string }) => reply(r) };
-  };
-  const why = () => $("[data-study-drop-why] input") as HTMLInputElement | null, go = () => $("[data-study-drop-why] button") as HTMLButtonElement | null;
-  it.each([["refused", "wire-colours is decided already", "wire-colours is decided already"], ["lost by the network", undefined, "The board didn’t take it"]])("Drop asks why first, then sends it; %s, it says so and keeps the reason", async (_, error, said) => {
-    const { sent, reply } = await live();
-    await press($("[data-study-drop]"));
-    expect(sent).toEqual([]);
-    expect(go()!.disabled).toBe(true);
-    await typeIn(why(), "not needed");
-    await press(go());
-    expect(sent).toEqual([{ kind: "study-drop", name: "wire-colours", text: "not needed" }]);
-    expect(why()?.value).toBe("not needed"); // still there while it sends, and not sent twice
-    expect(go()!.disabled).toBe(true);
-    await reply({ ok: false, error });
-    expect($("[data-verdict-refused]")!.textContent).toContain(said);
-    expect(why()!.value).toBe("not needed");
-    expect(go()!.disabled).toBe(false);
-  });
-  it("dropped, its card goes", async () => {
-    const { reply } = await live();
-    await press($("[data-study-drop]"));
-    await typeIn(why(), "not needed");
-    await press(go());
-    await reply({ ok: true });
+  it("has it while Active too, its card open (T1024); not once dropped and reopened by a fix", async () => {
+    await draw(value(withIdea(STUDY, { state: "active", badge: "Building" }), STUDY));
+    expect($("[data-prototype-card] a")!.getAttribute("href")).toBe(proto.url);
+    expect($$("[data-prototype-card] button").map(b => b.textContent)).toEqual(["Drop"]);
+    await draw(value(withIdea(STUDY, { state: "active", badge: "Fix open", dropped: true }), STUDY));
     expect($("[data-prototype-card]")).toBeNull();
+  });
+  it("Drop asks first, in the card (T1028)", async () => {
+    await draw(value(chat, STUDY));
+    await press($("[data-study-drop]"));
+    expect(did("askDrop")).toEqual([["askDrop", STUDY, "wire-colours"]]);
+    expect($("[data-prototype-card] [data-drop-ask]")).not.toBeNull();
+    expect($("[data-study-drop]")).toBeNull();
   });
 });
 
@@ -223,11 +200,11 @@ describe("no verdict buttons outside the card", () => {
       expect($$("button").map(b => b.textContent).filter(t => /^(Proceed|Refine|Park|Drop|Go ahead|Needs work)$/.test(t ?? ""))).toEqual([]);
     }
   });
-  it("a study's … menu: New task and New brainstorm, the study named and linked", async () => {
+  it("a study's … menu: New task and New brainstorm, the study named and linked, then its moves (T1027)", async () => {
     await draw(value(open, STUDY));
     for (const [row, call] of [["New task", "newTask"], ["New brainstorm", "newIdea"]]) {
       await press($("[data-chat-more]"));
-      expect($$("[role=menuitem]").map(b => b.textContent)).toEqual(["New task", "New brainstorm"]);
+      expect($$("[role=menuitem]").map(b => b.textContent)).toEqual(["New task", "New brainstorm", "Done"]);
       await press($$("[role=menuitem]").find(b => b.textContent === row)!);
       expect(calls.at(-1)).toEqual([call, expect.stringContaining("From the study “Wire colours: three palettes”")]);
     }
@@ -258,13 +235,6 @@ describe("no verdict buttons outside the card", () => {
     const paired = (s: Any) => ({ ...s, queue: { ...s.queue, decide: [{ id: "D7", at: "", q: "Which palette?" }], look: [{ id: "S31", at: "", what: "Three palettes", for: "D7" }] } });
     expect(await slotsOf(paired(chat))).toEqual([["pair", "S31", undefined]]);
     expect(await slotsOf(paired(open))).toEqual([["look", "S31", STUDY], ["decide", "D7", undefined]]);
-  });
-  it("its card in For you opens the idea; any other card opens as it did", async () => {
-    let go: (k: string) => void = () => {};
-    const Probe = () => { go = useOpener(k => calls.push(["opened", k])); return null; };
-    await act(async () => root.render(createElement(ShapeContext.Provider, { value: value(open, "Q925") }, createElement(Probe))));
-    await act(async () => { go("S31"); go("D7"); });
-    expect(calls).toEqual([["pickIdea", STUDY], ["opened", "D7"]]);
   });
 });
 
@@ -418,19 +388,15 @@ describe("shown at once, as the board will have it (apply.mjs)", () => {
   const NOW = "2026-12-07T15:00:00.000Z";
   const ideaIn = (s: Any, id: string) => s.ideas.find((i: Any) => i.id === id);
   const looks = withIdea(STUDY, { prototype: proto }); looks.queue = { ...looks.queue, look: [{ id: "S31", at: "", what: "Three palettes", link: proto.url, study: true }] };
-  it.each([["proceed", "active"], ["refine", "parked"], ["park", "parked"], ["drop", "done"]])("%s: its verdict, its look gone, the idea %s", (verdict, state) => {
+  it.each([["proceed", "active"], ["refine", "active"], ["park", "parked"]])("%s: its verdict, its look gone, the idea %s", (verdict, state) => {
     const r = (apply as Any)(looks, { kind: "idea-verdict", id: STUDY, look: "S31", verdict, ...(verdict === "refine" ? { text: "C too" } : {}) }, NOW);
     expect(r.error).toBeUndefined();
     expect(ideaIn(r.state, STUDY)).toMatchObject({ state, prototype: { verdict: { how: verdict, at: NOW } } });
     expect(ideaIn(r.state, STUDY).prototype.look).toBeUndefined();
-    expect(ideaIn(r.state, STUDY).prototype.verdict.asks).toBe(["park", "drop"].includes(verdict) ? "why" : undefined);
     expect(r.state.queue.look).toEqual([]);
   });
-  it("Drop with a card still being built: Active, as the board has it", () => {
-    const busy = withIdea("Q925", { prototype: proto, state: "active", dropped: undefined, track: { Build: [{ text: "T1", line: "building" }] } });
-    busy.queue = looks.queue;
-    const r = (apply as Any)(busy, { kind: "idea-verdict", id: "Q925", look: "S31", verdict: "drop" }, NOW);
-    expect(ideaIn(r.state, "Q925")).toMatchObject({ state: "active", dropped: true, badge: "Fix open" });
+  it("a Drop as a verdict is refused: it asks first now (T1028)", () => {
+    expect((apply as Any)(looks, { kind: "idea-verdict", id: STUDY, look: "S31", verdict: "drop" }, NOW).error).toMatch(/deletes for good, so it asks first/);
   });
   it("Refine with no words is refused in the board's words", () => {
     expect((apply as Any)(looks, { kind: "idea-verdict", id: STUDY, look: "S31", verdict: "refine" }, NOW).error).toBe("Say what to change");

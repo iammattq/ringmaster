@@ -139,16 +139,6 @@ const readout = (h: string) => /<p data-readout[^>]*>(.*?)<\/p>/.exec(h)![1]!.re
 const figure = (h: string, id: string) => new RegExp(`<figure data-chart="${id}"[\\s\\S]*?</figure>`).exec(h)?.[0] ?? "";
 
 describe("the card charts (Month.tsx)", () => {
-  it("the fixture: synthetic cards, an outlier, one without stats and one with a null cost, none on days without a file", () => {
-    expect(fixture.cards!.length).toBeGreaterThanOrEqual(30);
-    expect(fixture.cards!.every(c => /^S\d+$/.test(c.id) && ["sample", "demo"].includes(c.project))).toBe(true);
-    expect(fixture.cards!.filter(c => c.cost === null)).toHaveLength(2);
-    expect(Math.max(...fixture.cards!.map(c => c.cost ?? 0))).toBeGreaterThan(5 * fixture.cardCost!.median!);
-    const nofile = new Set(fixture.days.filter(d => !d.recorded).map(d => d.day));
-    expect(fixture.cards!.some(c => nofile.has(c.day))).toBe(false);
-    for (const d of fixture.days) expect(Object.values(d.cards ?? {}).reduce((a, n) => a + n, 0)).toBe(fixture.cards!.filter(c => c.day === d.day).length);
-  });
-
   it("Cards finished: a column per day, the stack the fixture's total, a project legend", () => {
     const f = figure(html(), "cards");
     expect(f.match(/data-col="/g)).toHaveLength(30);

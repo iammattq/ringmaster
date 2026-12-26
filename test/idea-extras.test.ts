@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KEPT_MOST, KEPT_NOTE_MAX, KEPT_TEXT_MAX, keepLine, keptOf, unkeepLine } from "../core/board/idea-extras.mjs";
 import { ideasOf } from "../core/board/ideas.mjs";
+let olderDrop: typeof import("./older-drop").olderDrop;
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const AT = "2026-12-21T10:00:00.000Z";
@@ -72,7 +73,8 @@ describe("on the board", () => {
     fs.writeFileSync(path.join(dir, "machine.json"), JSON.stringify({ projects: [] }));
     vi.stubEnv("RINGMASTER_CONFIG", path.join(dir, "machine.json"));
     vi.stubEnv("RINGMASTER_STATE_ROOT", path.join(dir, "states"));
-    mod = await import("../core/board/actions.mjs"); qmod = await import("../core/board/questions.mjs"); paths = await import("../core/paths.mjs");
+    mod = await import("../core/board/actions.mjs");
+    ({ olderDrop } = await import("./older-drop")); qmod = await import("../core/board/questions.mjs"); paths = await import("../core/paths.mjs");
   });
   afterAll(() => { vi.unstubAllEnvs(); fs.rmSync(dir, { recursive: true, force: true }); });
   beforeEach(() => {
@@ -99,10 +101,12 @@ describe("on the board", () => {
   });
   it("stays with the idea parked, picked up and dropped", () => {
     act({ kind: "idea-keep", id: "Q1", on: "Q1", text: "grey dots" });
-    for (const a of [{ kind: "idea-park", id: "Q1", how: "later", reason: "not yet" }, { kind: "idea-pickup", id: "Q1" }, { kind: "idea-park", id: "Q1", how: "no", reason: "no need" }]) {
+    for (const a of [{ kind: "idea-park", id: "Q1", how: "later", reason: "not yet" }, { kind: "idea-pickup", id: "Q1" }]) {
       expect(act(a)).toBe("");
       expect(idea().kept, a.kind).toHaveLength(1);
     }
+    olderDrop(root, "Q1");
+    expect(idea().kept).toHaveLength(1);
   });
   it("refused with the reason, nothing written: no such idea, words not said, a line not kept", () => {
     expect(act({ kind: "idea-keep", id: "Q7", on: "Q7", text: "x" })).toBe("no idea Q7 on this board");

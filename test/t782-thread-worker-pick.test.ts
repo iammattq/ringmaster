@@ -237,8 +237,8 @@ describe("a thread option naming its worker (the make path)", () => {
     cards("Study: map the flows");
     // the state the page shows carries each decide's revision, with a card's digest only when it names one (T885)
     const revs = readState(root).cardRevs!;
-    expect(revs["D-T780worker"]).toMatch(/^[0-9a-f]{16}\.[0-9a-f]{16}\.[0-9a-f]{64}$/);
-    expect(revs.D42).toMatch(/^\.[0-9a-f]{16}\.[0-9a-f]{64}$/);
+    expect(revs["D-T780worker"]).toMatch(/^[0-9a-f]{16}\.[0-9a-f]{16}\.[0-9a-f]{64}\.[0-9a-f]{16}$/);
+    expect(revs.D42).toMatch(/^\.[0-9a-f]{16}\.[0-9a-f]{64}\.[0-9a-f]{16}$/);
     const press = (rev?: string) => expect(mod.apply(root, { kind: "answer", id: "D-T780worker", text: OPT, ...(rev ? { rev } : {}) }, { designer: true })).toBe("");
     press(revs["D-T780worker"]);
     expect(pick().error).toBeUndefined();
@@ -352,6 +352,7 @@ describe("ringmaster next pick --decide, then ringmaster team (T782)", () => {
     write(data("next.json"), [{ id: "T236", text: "y", at: "2026-12-01T10:00:00Z", category: "research" }]);
     expect(next("pick", "T236", "--agent", "codex", "--decide", "D-T236worker").status).toBe(0);
     expect(read(data("next.json"))[0]).toMatchObject({ agent: "codex", agentBy: "designer", pickDecide: "D-T236worker" });
+    brief();
     const took = next("take", "T236");
     expect(took.status, took.stderr).toBe(0);
     expect(read(data("taken.json")).at(-1)).toMatchObject({ id: "T236", agent: "codex", agentBy: "designer", pickDecide: "D-T236worker" });
@@ -415,6 +416,7 @@ describe("ringmaster next pick --decide, then ringmaster team (T782)", () => {
     decided();
     write(data("next.json"), [{ id: "T236", text: "y", at: "2026-12-01T10:00:00Z", category: "research" }]);
     expect(next("pick", "T236", "--agent", "codex", "--decide", "D-T236worker").status).toBe(0);
+    brief();
     const took = next("take", "T236", "--as", "T240");
     expect(took.status, took.stderr).toBe(0);
     const t = read(data("taken.json")).at(-1);

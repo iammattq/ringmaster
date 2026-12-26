@@ -427,17 +427,6 @@ export type Choice = { label: string; answer: string | null; letter?: string; re
  *  card while it waited. `key` is the stack's key (an item's id, or answer-<id>). */
 export type Failed = { key: string; label: string; why: string; withdrawn?: boolean };
 export const failedText = (f: Failed) => f.withdrawn ? `“${f.label}” wasn’t sent. Answer it here.` : `“${f.label}” didn’t go: ${f.why} Answer again here.`;
-/** Opens a stack's card (T872): a prototype's look opens its idea at the prototype's card (`leave` first), any other as `onOpen` does. */
-export function useOpener(onOpen?: (key: string) => void, leave?: () => void) {
-  const shape = useContext(ShapeContext);
-  return (key: string) => {
-    const idea = shape?.state.ideas?.find(i => i.prototype?.look === key);
-    if (!shape || !idea) return onOpen?.(key);
-    leave?.();
-    shape.pickIdea(idea.id);
-    toPrototype(idea.id);
-  };
-}
 const NEEDS_WORK = 'Needs work';
 export function choicesOf(it: Item): Choice[] {
   const lettered = (options: string[], rec: string | undefined, sends: (o: string) => string | null) => {
@@ -653,7 +642,8 @@ export function ItemBody({ item, answer, project, gone, failed }: {
   }
   if (item.kind === 'look' && item.prototype && shape) {
     const idea = item.prototype;
-    const toCard = (carried?: Carried) => { shape.m.setOpen(null); shape.pickIdea(idea); toPrototype(idea, carried); };
+    const lead = shape.state.ideas?.find(i => i.id === idea)?.prototype?.look === item.id;
+    const toCard = (carried?: Carried) => { shape.m.setOpen(null); shape.pickIdea(idea, true); toPrototype(idea, carried, lead ? undefined : item.id); };
     return (
       <>
         {/* its answer is its verdict, which its card gives: an option takes its words there (T933). Answered here, the look

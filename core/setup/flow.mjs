@@ -4,11 +4,15 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { undoCommands as undoAgents } from '../launchd.mjs';
 import { checks as machineChecks, run as runQuietly } from './checks.mjs';
+import { chosen, commitCommand, nameProblem, networkNames, runsOn, suggestion, usedNames } from './computer.mjs';
+import { byWhen, PROJECTS_FOLDER, repoCommands } from './projects.mjs';
+import { shPath, shq } from './quote.mjs';
 import { clock, diff, later, SLOW } from './term.mjs';
 import { clockText, moving, render, rowRoom, scrolled, wrap } from './ui.mjs';
+export { shPath };
 
 /** The least time a check shows as running, so the eye can follow the list even when every check is instant. */
 const MIN_RUN = 80;
@@ -300,10 +304,6 @@ export const undoInstall = ({ units = true, platform = process.env.RINGMASTER_OS
 ].join('; ');
 const MACHINE_LEFT = 'this machine\'s settings in ~/.config/ringmaster/config.json';
 const tilde = (p, home) => (p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p);
-/** A path for a command: ~ for home, kept outside the quotes so it still expands; each name quoted only if it needs it. */
-export const shPath = (p, home) => (p === home ? '~' : p.startsWith(`${home}/`) ? `~/${shNames(p.slice(home.length + 1))}` : shNames(p));
-const shNames = p => p.split('/').map(n => (n ? shWord(n) : n)).join('/');
-const shWord = s => (/^[\w./@%+=:,-]+$/.test(s) ? s : shq(s));
 
 /**
  * Runs `ringmaster install` from the checkout at `root`, its steps as rows (from the step file its sync writes), its
@@ -426,7 +426,7 @@ export async function firstProject(ui, { env, root, home = homedir(), cwd = proc
   const exec = io.exec ?? ((c, a) => runQuiet(c, a, env));
   const fs = io.fs ?? { existsSync, statSync, readdirSync };
   const here = await exec('git', ['-C', cwd, 'rev-parse', '--show-toplevel']);
-  const start = here.code === 0 && here.out !== root ? tilde(here.out, home) : '~/Projects/';
+  const start = here.code === 0 && here.out !== root ? tilde(here.out, home) : PROJECTS_FOLDER;
   let value = start;
   const changes = [];
   for (;;) {
@@ -480,21 +480,51 @@ export async function firstProject(ui, { env, root, home = homedir(), cwd = proc
       }
       changes.push({ what: `Made ${tilde(dir, home)} a git repo, with a first save on main`, undo: st.kind === 'new' ? `rm -r ${shPath(dir, home)}` : `rm -r ${shPath(join(dir, '.git'), home)}` });
     }
+    // init sets up the repo's top folder (a subfolder of a repo too), so the undo and the registration are about it.
+    // Another computer's project (T961) is set up only after a yes; for a new one, this computer is named, once,
+    // and again only when its name can't be saved in a repo any more (a computer on the network has it now, say)
+    const proj = st.kind === 'repo' && st.top ? st.top : dir, machine = machineSettings(env, home, io.read);
+    const away = runsOn(proj, machine);
+    let flags = '';
+    if (away) {
+      if (!(await setUpAnyway(ui, page, away, tilde(proj, home)))) continue;
+      flags = ' --anyway';
+    } else if (!fs.existsSync(join(proj, '.ringmaster', 'config.json'))) {
+      const names = await (io.network ?? networkNames)(machine), kept = chosen(machine), wrong = kept ? nameProblem(kept, machine, names) : '';
+      if (!kept || wrong) {
+        const name = await computerName(ui, page, machine, home, names, wrong);
+        if (!name) continue;
+        flags = ` --computer ${shq(name)}`;
+      }
+    }
+    const theirs = repoCommands(proj, machine.projects ?? [], undefined, machine.agreed);
+    if (theirs.odd) {
+      Object.assign(page, { lines: [{ text: tilde(proj, home), cream: true, bold: true }, { text: '' }, { state: 'fail', mark: '✗', text: 'One of its settings is blank or isn\'t plain text' }],
+        body: [{ text: `What "${theirs.odd}" in its .ringmaster/config.json would run can't be shown. Nothing was changed.` }], keys: 'enter pick another folder · q quit' });
+      ui.update();
+      await ui.key(['enter']);
+      continue;
+    }
+    if (theirs.commands.length) {
+      if (!(await runTheirs(ui, page, theirs.commands, tilde(proj, home)))) continue;
+      flags += ` --agree ${theirs.agree}`;
+    }
     // ringmaster init, in the folder; its added files listed as they come
     const added = [];
+    let own = false;
     Object.assign(page, { body: [], log: [], logRows: 6, keys: '' });
     page.lines = [{ text: tilde(dir, home), cream: true, bold: true }, { text: '' }];
     ui.update();
     const { RINGMASTER_PROJECT, ...clean } = env;
-    // init sets up the repo's top folder (a subfolder of a repo too), so the undo and the registration are about it
-    const proj = st.kind === 'repo' && st.top ? st.top : dir;
+    if (env.RINGMASTER_CONFIG) clean.RINGMASTER_CONFIG = resolve(env.RINGMASTER_CONFIG); // the same file from the project's folder (T975)
     // what was there before, so the undo removes only what init adds: a new top folder whole, else its new files
     const before = new Set(fs.existsSync(proj) ? fs.readdirSync(proj) : []);
     const registered = machineProjects(env, home, io.read).includes(proj);
-    const code = await runCommand(`cd ${shq(dir)} && ${shq(`${root}/bin/ringmaster`)} init`, l => {
+    const code = await runCommand(`cd ${shq(dir)} && ${shq(`${root}/bin/ringmaster`)} init${flags}`, l => {
       const m = l.match(/^\s*added (.+)$/);
       if (m) { added.push(m[1]); page.lines.push({ state: 'ok', mark: '✓', text: `added ${m[1]}` }); }
-      else if (l.trim()) page.log.push(l);
+      else if (l.startsWith('  runs on ')) own = true; // its last lines, how to commit: the page says that itself
+      else if (l.trim() && !own) page.log.push(l);
       ui.update();
     }, { env: clean, spawnFn: io.spawn });
     if (code !== 0) {
@@ -505,19 +535,19 @@ export async function firstProject(ui, { env, root, home = homedir(), cwd = proc
     }
     if (!added.length) page.lines.push({ state: 'ok', mark: '✓', text: 'set up already: nothing to add' });
     page.lines.push({ state: 'ok', mark: '✓', text: 'registered with this machine, so the watchdog looks at it' });
-    Object.assign(page, { log: undefined, keys: 'enter go on · q quit' });
+    const commit = added.includes('.ringmaster/config.json') ? commitCommand(proj, home) : '';
+    Object.assign(page, { log: undefined, body: commit ? [{ text: COMMIT }, { kind: 'cmd', text: commit }] : [], keys: 'enter go on · q quit' });
     ui.update();
     await ui.key(['enter']);
     if (added.length || !registered) {
       const tops = [...new Set(added.map(f => f.split('/')[0]))];
       const undo = tops.flatMap(t => (before.has(t) ? added.filter(f => f.split('/')[0] === t).map(f => `rm ${shPath(join(proj, f), home)}`) : [`rm -r ${shPath(join(proj, t), home)}`])).join('; ');
-      changes.push({ what: `Set up ${tilde(proj, home)}`, ...(undo && { undo }), ...(!registered && { left: `its line in projects, in ~/.config/ringmaster/config.json` }) });
+      changes.push({ what: `Set up ${tilde(proj, home)}`, ...(undo && { undo }), ...(!registered && { left: `its line in projects, in ~/.config/ringmaster/config.json` }), ...(commit && { commit }) });
     }
     return { ok: true, dir, changes };
   }
 }
 
-const shq = s => `'${s.replace(/'/g, `'\\''`)}'`;
 /**
  * The name and email git saves under (T282). Set already: `{}`, nothing asked. Missing: asked for here, with the other
  * questions, and returned to set in the new project's own git settings (its undo removes them with .git); null on esc.
@@ -546,10 +576,62 @@ async function gitIdentity(ui, page, exec) {
   page.lines = lines;
   return who;
 }
-/** The projects registered with this machine (~/.config/ringmaster/config.json, or RINGMASTER_CONFIG). */
-const machineProjects = (env, home, read = p => readFileSync(p, 'utf8')) => {
-  try { return JSON.parse(read(env.RINGMASTER_CONFIG || join(home, '.config', 'ringmaster', 'config.json'))).projects ?? []; } catch { return []; }
+/** The page for a project that runs on another computer (T961): whether to set it up here too. */
+async function setUpAnyway(ui, page, away, folder) {
+  page.lines = [{ text: folder, cream: true, bold: true }, { text: '' }, { state: 'warn', mark: '!', text: `Already runs on ${away}` }];
+  Object.assign(page, {
+    body: [
+      { text: `It's set up there, with its own board and PM. To carry on where you left off, connect to ${away} instead. To find its board's address, run this on ${away}:` },
+      { kind: 'cmd', text: 'ringmaster phone' }, { kind: 'gap' },
+      { text: 'Setting it up here too makes a second board and a second PM. Neither would know what the other is doing.' }, { kind: 'gap' },
+      { text: 'Set it up here anyway?  y yes · n no, pick another folder', kind: 'ask' },
+    ], keys: 'y yes · n no · q quit',
+  });
+  ui.update();
+  return (await ui.key(['y', 'n'])) === 'y';
+}
+/** The page for a repo that brings commands of its own (T975): whether Ringmaster may run them. Every one is whole, in rows
+ *  that scroll. A letter past the Latin ones goes by its code: a wide one takes two columns, and would push a row's end
+ *  off the screen. */
+async function runTheirs(ui, page, commands, folder) {
+  const rows = byWhen(commands).flatMap(([when, runs]) => [{ head: when }, ...runs.flatMap(run => run.replace(/[^\x20-\x7e\xa1-\u024f]/gu, c => `\\u{${c.codePointAt(0).toString(16)}}`).match(/.{1,64}/gu).map((text, i) => ({ text: `${i ? '  ' : ''}${text}` })))]);
+  Object.assign(page, {
+    rows: [{ text: folder }, ...rows], scroll: undefined, lines: undefined,
+    body: [
+      { text: `This repo brings ${commands.length === 1 ? 'a command of its own, and Ringmaster would run it' : `${commands.length} commands of its own, and Ringmaster would run them`}. Go on only if you trust where the repo came from.` }, { kind: 'gap' },
+      { text: `Set it up with ${commands.length === 1 ? 'this command' : 'these commands'}?  y yes · n no, pick another folder`, kind: 'ask' },
+    ], keys: 'y yes · n no · q quit',
+  });
+  ui.update();
+  const yes = (await ui.key(['y', 'n'])) === 'y';
+  Object.assign(page, { rows: undefined, scroll: undefined, lines: [] });
+  return yes;
+}
+/** This computer's name (T961), asked before its first new project: the name, or null on esc. `names`: networkNames';
+ *  `wrong`: why the name it had can't be saved, when that's why it's asked. */
+async function computerName(ui, page, machine, home, names, wrong) {
+  let value = suggestion(machine, names, { used: usedNames(machine, expand(PROJECTS_FOLDER, home)) });
+  for (;;) {
+    const ask = v => [
+      { text: 'Name this computer. Setting the project up on another one then says where it' }, { text: 'already runs, so give each of your computers its own name.' }, { text: '' },
+      { text: "It's saved in the project's settings: anyone with the repo can read it." }, { text: '' },
+      { field: v }, ...(wrong ? [{ text: '' }, { state: 'fail', mark: '✗', text: wrong }] : []),
+    ];
+    Object.assign(page, { lines: ask(value), body: [], keys: 'enter go on · esc pick another folder' });
+    ui.update();
+    const r = await ui.line(value, { change: v => { wrong = ''; page.lines = ask(v); ui.update(); } });
+    if (r.key === 'esc') return null;
+    value = r.value.trim();
+    wrong = nameProblem(value, machine, names);
+    if (!wrong) return value;
+  }
+}
+const COMMIT = 'Commit this, then push, so your other computers know:';
+/** This machine's settings (~/.config/ringmaster/config.json, or RINGMASTER_CONFIG), and the projects registered in them. */
+const machineSettings = (env, home, read = p => readFileSync(p, 'utf8')) => {
+  try { return JSON.parse(read(env.RINGMASTER_CONFIG || join(home, '.config', 'ringmaster', 'config.json'))) ?? {}; } catch { return {}; }
 };
+const machineProjects = (...a) => machineSettings(...a).projects ?? [];
 const fit = (t, n) => (t.length <= n ? t : `${t.slice(0, n - 1)}…`);
 const runQuiet = (c, a, env) => runQuietly(c, a, { env });
 
@@ -572,7 +654,7 @@ export async function handOff(ui, { changes, dir, env, home = homedir(), io = {}
   const board = env.RINGMASTER_NO_TIMER ? null : await open();
   const where = board ? `The board is open at ${url}` : board === false ? `The board is at ${url}: open it in your browser.` : `Start the board with \`ringmaster board\`, then open ${url}.`;
   const next = `cd ${shPath(dir, home)} && ringmaster pm`;
-  const said = ['Ringmaster is set up.', ...changes.flatMap(c => [`  ✓ ${c.what}`, ...(c.undo ? [`      undo: ${c.undo}`] : []), ...(c.left ? [`      leaves ${c.left}`] : [])]), '', where, `Next, in your project:  ${next}`];
+  const said = ['Ringmaster is set up.', ...changes.flatMap(c => [`  ✓ ${c.what}`, ...(c.undo ? [`      undo: ${c.undo}`] : []), ...(c.left ? [`      leaves ${c.left}`] : []), ...(c.commit ? [`      ${COMMIT}`, `        ${c.commit}`] : [])]), '', where, `Next, in your project:  ${next}`];
   const page = ui.show({
     step: '4 of 4 · done', title: 'done', lines, pad: true,
     body: [

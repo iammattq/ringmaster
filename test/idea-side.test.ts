@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { dropVerdict, giveVerdict } from "../core/board/idea-extras.mjs";
+let olderDrop: typeof import("./older-drop").olderDrop;
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const T0 = Date.parse("2026-12-20T10:00:00.000Z"), iso = (min: number) => new Date(T0 + min * 60_000).toISOString();
@@ -44,7 +45,8 @@ beforeAll(async () => {
   vi.stubEnv("RINGMASTER_CONFIG", path.join(dir, "machine.json"));
   vi.stubEnv("RINGMASTER_STATE_ROOT", path.join(dir, "states"));
   vi.stubEnv("RINGMASTER_ASKER", "on"); // vitest.config.mjs turns it off; the starter is stubbed below, so no Claude starts
-  mod = await import("../core/board/actions.mjs"); qmod = await import("../core/board/questions.mjs"); asker = await import("../core/asker.mjs");
+  mod = await import("../core/board/actions.mjs");
+  ({ olderDrop } = await import("./older-drop")); qmod = await import("../core/board/questions.mjs"); asker = await import("../core/asker.mjs");
   sums = await import("../core/idea-summary.mjs"); paths = await import("../core/paths.mjs");
 });
 afterAll(() => { vi.unstubAllEnvs(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -120,7 +122,7 @@ describe("a thread on one line", () => {
   });
   it("a dropped idea takes no message in one; a project without the asker has none", () => {
     const side = opened();
-    expect(act({ kind: "idea-park", id: "Q1", how: "no", reason: "no need" })).toBe("");
+    olderDrop(root, "Q1");
     expect(act({ kind: "idea-side-say", id: "Q1", side, text: "x" })).toBe("Q1 is dropped: it takes no messages");
     put("config.json", { name: "proj", asker: false });
     expect(act({ kind: "idea-side", id: "Q1", on: "Q1", line: "grey", text: "x" })).toContain("needs the asker");

@@ -380,7 +380,8 @@ function AddPanel({ project, addTask, ask, feature, done, menuOpen, preset, pm, 
   };
   // the tab last used opens next time
   const [tabRaw, setTabRaw] = useDraft(project, 'add-tab');
-  const tab: Tab = tabOf(tabRaw);
+  const [asked, setAsked] = useState(false); // opened by the guide's first step: on Feature, and the tab last used stays kept
+  const tab: Tab = asked ? 'feature' : tabOf(tabRaw);
   const [pickRaw, setPickRaw, clearPick] = useDraft(project, 'add-task-pick');
   const defaultPick = defaultTaskPick(pm, pmConfig, workerHarness);
   const draftPick = parsePickDraft(pickRaw);
@@ -390,7 +391,15 @@ function AddPanel({ project, addTask, ask, feature, done, menuOpen, preset, pm, 
     ? workerName(pick.agent) + ' is unavailable. Install ' + (pick.agent === 'claude' ? 'Claude Code' : pick.agent) + ' or choose another worker.'
     : '';
   const [featureRaw, setFeatureRaw, clearFeature] = useDraft(project, 'add-feature-pick');
-  const resolved = useContext(ShapeContext)?.state.featureDefault;
+  const shape = useContext(ShapeContext), resolved = shape?.state.featureDefault;
+  // the first-feature guide's first step (T960): the window opens on Feature, whichever tab was used last; one opened
+  // with a study's line (preset) keeps its Task
+  const brought = useRef(preset);
+  useEffect(() => {
+    if (!menuOpen) return;
+    setAsked(!!shape?.guideAdd && preset === brought.current);
+    brought.current = preset;
+  }, [menuOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   // A pulse can switch the live PM before the next full board snapshot.
   const current = defaultFeaturePick(pm, pmConfig);
   const featureDefault = resolved?.agent === current.agent
@@ -427,7 +436,7 @@ function AddPanel({ project, addTask, ask, feature, done, menuOpen, preset, pm, 
     if (!busy[tab] && carries(from, into)) {
       into.setText(from.text); into.setImages(from.images); from.clear();
     }
-    setTabRaw(to);
+    setAsked(false); setTabRaw(to);
     // a tap on a tab puts the designer back in the box (they typed, then picked where it goes); the arrows keep the tabs
     if (pointer.current) focusBox(to);
     pointer.current = false;
@@ -439,7 +448,7 @@ function AddPanel({ project, addTask, ask, feature, done, menuOpen, preset, pm, 
     if (!preset || given.current === preset.n) return;
     given.current = preset.n;
     const d = drafts.task;
-    setTabRaw('task');
+    setAsked(false); setTabRaw('task');
     if (!d.text.includes(preset.text)) d.setText(d.text.trim() ? `${d.text.trimEnd()}\n\n${preset.text}` : preset.text);
   }, [preset]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -552,6 +561,13 @@ export function AddMenu({ project, addTask, ask, preset, pm, pmConfig, workerHar
     setOpenRaw(true);
     enter();
   }, [preset]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the guide's own button (T960), once a press: not again as this mounts anew, back from Metrics
+  const asked = useRef(shape?.addAsked);
+  useEffect(() => {
+    if (shape?.addAsked === asked.current) return;
+    asked.current = shape?.addAsked;
+    setOpen(true);
+  }, [shape?.addAsked]); // eslint-disable-line react-hooks/exhaustive-deps
   const done = () => setOpen(false);
   const items: FabMenuItem[] = [
     { id: 'add', label: 'Add', icon: TaskIcon, content: <AddPanel key={project} project={project} addTask={addTask} ask={ask} feature={feature} done={done} menuOpen={open} preset={preset} pm={pm} pmConfig={pmConfig} workerHarness={workerHarness} harnesses={harnesses} /> },

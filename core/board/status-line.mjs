@@ -59,7 +59,9 @@ const SAME = new RegExp(`^same (${PATH}(?:${LIST}${PATH})*) as (${CARD}(?:${LIST
  * The team rule that holds a queued card (T914), or null for any other hold: { what, why, text, on? }, `text` the two
  * together, `on` the cards it waits for. Two rules: only so many harness cards are built at once ("Waits for a place: 4
  * Ringmaster cards run at once", which is for no one card), and two cards that change the same files don't run together
- * ("Waits for T907: both change core/tool-guard.mjs"). Read from the hold's own words: the harness's (core/tiers.mjs
+ * ("Waits for T907 to be done: both change core/tool-guard.mjs"; the PM's own such hold: "Waits for T907: …"). Once it can
+ * start on T907's branch it says that instead (T1038, core/tiers.mjs stackOn): "Can start: T907 is done, both change …",
+ * and with two done on branches apart, "Waits for T907 or T908 to land". Read from the hold's own words: the harness's (core/tiers.mjs
  * harnessBlock, refreshHolds) by their `auto`, the PM's by their exact shape (SAME) where every card in `after` is
  * one they name.
  */
@@ -67,11 +69,17 @@ export function ruleHold(hold) {
   const rule = (what, why, on) => ({ what, why, text: `${what}: ${why}`, ...(on ? { on } : {}) });
   const reason = String(hold?.reason ?? "");
   if (hold?.auto) {
-    const { after, why } = hold.auto;
+    const { after, why, cards = [], base, lands } = hold.auto;
     if (why !== "H" && why !== "touches") return null;
     const words = reason.replace(`after ${after}, `, ""), full = /^(\w+) harness cards? being built$/.exec(words);
     if (full) return rule("Waits for a place", `${NUMBERS.includes(full[1]) ? NUMBERS.indexOf(full[1]) : full[1]} Ringmaster cards run at once`);
-    if (words.startsWith("same ")) return rule(`Waits for ${after}`, `both change ${words.slice(5)}`, [after]);
+    if (words.startsWith("same ")) {
+      const both = `both change ${words.slice(5)}`, many = cards.length > 1;
+      // ready (T1038): it waits for nothing, so no line to a card either
+      if (base) return rule("Can start", many ? `${cards.join(" and ")} are done` : `${after} is done, ${both}`);
+      if (lands) return rule(`Waits for ${many ? cards.join(" or ") : after} to land`, many ? "it changes files of each" : both, many ? cards : [after]);
+      return rule(`Waits for ${after} to be done`, both, [after]);
+    }
     if (words.includes("no Touches line")) return rule(`Waits for ${after}`, `${words.startsWith(after) ? after : "this card"} doesn't say which files it changes`, [after]);
     return null;
   }

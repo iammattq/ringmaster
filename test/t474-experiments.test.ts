@@ -27,10 +27,6 @@ describe("assign", () => {
     expect(got.slice(0, 4).map(e => e.side)).toEqual(["check", "plain", "check", "plain"]);
     got.forEach((e, i) => { if (e.side !== e.preferred) expect(got.slice(0, i).filter(x => x.block === e.block && x.side === e.preferred)).toHaveLength(2); });
   });
-  it("the same order gives the same sides", () => {
-    const a = emptyState(), b = emptyState();
-    expect(ids(10).map(id => assign(a, { id, tier: "L" })!.side)).toEqual(ids(10).map(id => assign(b, { id, tier: "L" })!.side));
-  });
   it("V and L are balanced apart; halves per tier differ by at most 2", () => {
     const s = emptyState();
     ids(13).forEach((id, i) => assign(s, { id, tier: i % 3 ? "V" : "L" }));

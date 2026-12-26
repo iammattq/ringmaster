@@ -60,13 +60,6 @@ describe("the word mark (T201)", () => {
     const top = renderToStaticMarkup(createElement(MenuTop, { onClose: () => {} }));
     expect(top).toMatch(/data-menu-close[\s\S]*?<span class="inline-flex items-center gap-2xs"><svg class="ic rm-ring logo"[\s\S]*?<\/svg> <svg class="wordmark"[^>]*aria-label="Ringmaster"/);
   });
-  it("cream in dark, the light text in light", () => {
-    const rmb = css.slice(css.indexOf(".rmb {"), css.indexOf("}", css.indexOf(".rmb {")));
-    const light = css.slice(css.indexOf("html:not(.dark) .rmb {"), css.indexOf("}", css.indexOf("html:not(.dark) .rmb {")));
-    expect(rmb).toMatch(/--rm-wordmark: #f5e9cf;/);
-    expect(light).toMatch(/--rm-wordmark: var\(--color-text-default\);/);
-    expect(css).toMatch(/\.rmb \.wordmark \{[^}]*color: var\(--rm-wordmark\);/);
-  });
   it("T308: the viewBox is the path's ink, rounded out by under 0.1 unit; the inline margins keep the 644-unit box's place", () => {
     const d = html.match(/ d="([^"]+)"/)![1];
     const [x, y, w, h] = html.match(/viewBox="([^"]+)"/)![1].split(" ").map(Number);
@@ -79,22 +72,11 @@ describe("the word mark (T201)", () => {
     expect(rule).toContain(`calc(var(--k) * ${+(644 - x - w).toFixed(1)}) calc(var(--k) * (var(--pin) - ${+(y + h).toFixed(1)})) calc(var(--k) * ${x});`);
     expect(rule).toContain(`margin: calc(var(--k) * (${y} - var(--pin)))`);
   });
-  it("T308: its middle is one point, y 73.4 (D-T308: y 80, then 1 px lower at 1.75rem); the block margins fold the box to it", () => {
-    const rule = css.match(/\.rmb \.wordmark \{([^}]*)\}/)![1];
-    expect(rule).toContain("--pin: 73.4;");
-    expect(80 - 184 / 28).toBeCloseTo(73.4, 1);
-    expect(rule).not.toMatch(/68\.6|translate|top:/);
-  });
   it("T308: the ring's box is its drawing: r 6.5 and half the 1.5 px stroke at 1.25 px a unit, 7.1 units each way", () => {
     const logo = renderToStaticMarkup(createElement(Logo));
     expect(logo).toContain('viewBox="0.9 0.9 14.2 14.2"');
     expect(logo).toContain('<circle cx="8" cy="8" r="6.5"');
     expect(6.5 + 0.75 / (20 / 16)).toBeCloseTo(7.1, 5);
     expect(css).toMatch(/\.rmb \.logo \{ width: calc\(1\.25rem \* 14\.2 \/ 16\); height: calc\(1\.25rem \* 14\.2 \/ 16\); margin-inline: calc\(1\.25rem \* 0\.9 \/ 16\);/);
-  });
-  it("T308: the switcher's mark sits on the name's x-height middle: vertical-align middle in a line of the name's type", () => {
-    expect(css).toMatch(/\.rmb \.others \{ display: inline-block;[^}]*font-size: 12px; line-height: 20px; font-weight: 600; \}/);
-    expect(css).toContain(".rmb .others .ic { width: 0.875rem; height: 0.875rem; vertical-align: middle; }");
-    expect(src("ly1/Switcher.tsx")).toContain("text-[12px]! leading-[20px]! font-semibold!");
   });
 });

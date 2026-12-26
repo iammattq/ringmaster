@@ -21,14 +21,19 @@
 // tick drops the stale ones first (dropStale). Each drop is a `rebase-notice-dropped` line in STATE/agents.jsonl.
 //
 // A notice for a conflict also goes on the metrics events log (T376) as {kind: "back", why: "conflict", notice: "rebase"}.
+//
+// A branch stacked on another hears of that one's moves too (T1037, core/stack.mjs watchBases): an inbox line {at, kind:
+// "answer", notice: "base", move, key, branch, base, text}. It has no `back`, so nothing reads the card as sent back.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BOARD, DATA, INBOX, NAME, PROJECT, STATE, TASKS, TEAM, WATCH, treeAt } from "./paths.mjs";
-import { append } from "./metrics-events.mjs";
+import { BOARD, DATA, INBOX, NAME, PROJECT, STATE, TAKEN, TASKS, TEAM, WATCH, treeAt } from "./paths.mjs";
+import { append, sendBacks } from "./metrics-events.mjs";
 import { branchCodes } from "./board/origins.mjs";
+import { handoffs } from "./board/progress.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
+import { treeGit } from "./tree-git.mjs";
 
 const TOLD = () => `${STATE}/rebase-told.json`;
 const git = (cwd, ...a) => { try { return execFileSync("git", ["-C", cwd, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
@@ -36,43 +41,61 @@ const git = (cwd, ...a) => { try { return execFileSync("git", ["-C", cwd, ...a],
 /** The members with a worktree on a branch of their own: [{ name, tree, branch, head }]. A row with no `tree` (one older
  *  than T165, which writes it only into the rows it adds) has its worktree looked for where `ringmaster team` makes it,
  *  <team>/<name> (T207). */
-export function memberBranches(board = readJson(BOARD, { people: [] }), team = TEAM) {
+export function memberBranches(board = readJson(BOARD, { people: [] }), team = TEAM, root = PROJECT) {
   const out = [];
   for (const p of board.people ?? []) {
     const name = String(p.who).split(" ")[0];
     const tree = treeAt(p.tree) || (team ? `${team}/${name}` : "");
     if (!tree || !fs.existsSync(tree)) continue;
-    const branch = git(tree, "branch", "--show-current");
+    const read = (...a) => { try { return treeGit(tree, a, root).trim(); } catch { return ""; } };
+    const branch = read("branch", "--show-current");
     if (!branch || branch === "main" || branch === "master") continue;
-    out.push({ name, tree, branch, head: git(tree, "rev-parse", "HEAD") });
+    out.push({ name, tree, branch, head: read("rev-parse", "HEAD") });
   }
   return out;
 }
 
 /** The files `branch` conflicts in when merged into `main` (git merge-tree, nothing written to any checkout); [] when it
- *  merges cleanly or is already in main. */
-export function conflictFiles(branch, main = "main", root = PROJECT) {
+ *  merges cleanly or is already in main, or when git can't say (`strict`: that throws). */
+export function conflictFiles(branch, main = "main", root = PROJECT, { strict = false } = {}) {
   if (spawnSync("git", ["-C", root, "merge-base", "--is-ancestor", branch, main]).status === 0) return [];
   const r = spawnSync("git", ["-C", root, "merge-tree", "--write-tree", "--name-only", "--no-messages", main, branch], { encoding: "utf8" });
-  if (r.status === 129) return oldConflictFiles(branch, main, root); // git before 2.38 has no --write-tree
+  if (r.status === 129) return oldConflictFiles(branch, main, root, { strict }); // git before 2.38 has no --write-tree
+  if (strict && r.status !== 0 && r.status !== 1) throw new Error(`git merge-tree failed: ${gitWhy(r)}`);
   if (r.status !== 1) return [];
   return r.stdout.split("\n").slice(1).map(l => l.trim()).filter(Boolean);
 }
 
 /** The same for git before 2.38: the old three-way `git merge-tree <base> <main> <branch>`, whose sections ("changed in
  *  both", then base/our/their lines naming the file, then a diff) carry conflict markers where the two sides clash. */
-export function oldConflictFiles(branch, main = "main", root = PROJECT) {
-  const base = git(root, "merge-base", main, branch);
+export function oldConflictFiles(branch, main = "main", root = PROJECT, { strict = false } = {}) {
+  const run = (...a) => (strict ? gitRead(root, a) : git(root, ...a));
+  const base = run("merge-base", main, branch);
   if (!base) return [];
   const out = new Set();
   let file = "";
-  for (const l of git(root, "merge-tree", base, main, branch).split("\n")) {
+  for (const l of run("merge-tree", base, main, branch).split("\n")) {
     if (/^\S/.test(l) && !/^[@+-]/.test(l)) file = "";
     const m = /^ {2}(?:base|our|their) +\d+ [0-9a-f]+ (.+)$/.exec(l);
     if (m) file = m[1];
     else if (file && l.startsWith("+<<<<<<<")) out.add(file);
   }
   return [...out];
+}
+
+const gitWhy = r => String(r.stderr || r.error?.message || "no reason given").trim().split("\n")[0];
+/** git's output in `root`; a failure throws, so evidence git couldn't read is never taken as none (T892). `no`: an exit
+ *  code that is git's plain "none" (`config --get` and `rev-parse --quiet` say 1), read as "". */
+export function gitRead(root, a, no = 0) {
+  const r = spawnSync("git", ["-C", root, ...a], { encoding: "utf8", maxBuffer: 1 << 26 });
+  if (r.status !== 0 && !(no && r.status === no)) throw new Error(`git ${a[0]} failed: ${gitWhy(r)}`);
+  return r.status === 0 ? r.stdout.trim() : "";
+}
+/** Whether commit `a` is in `b`'s history; throws when git can't say. */
+export function holds(root, b, a) {
+  const r = spawnSync("git", ["-C", root, "merge-base", "--is-ancestor", a, b], { encoding: "utf8" });
+  if (r.status === 0 || r.status === 1) return r.status === 0;
+  throw new Error(`git merge-base failed: ${gitWhy(r)}`);
 }
 
 /** The branch `branch` is stacked on (T125: `ringmaster team … --base` records it in git config), or "". */
@@ -85,6 +108,49 @@ export const inMain = (ref, main = "main", root = PROJECT) => spawnSync("git", [
 export function liveBase(branch, main = "main", root = PROJECT) {
   const base = baseOf(branch, root);
   return base && git(root, "rev-parse", "--verify", "-q", `refs/heads/${base}`) && !inMain(base, main, root) ? base : "";
+}
+
+/** The newest `done` for `branch` in any inbox, as progress.mjs handoffs keeps it ({ done, ready, sentBack }), or null. */
+function lastHandoff(branch, dir = INBOX) {
+  let files = [], last = null;
+  try { files = fs.readdirSync(dir).filter(f => f.endsWith(".jsonl")); } catch {}
+  for (const f of files) {
+    const lines = fs.readFileSync(`${dir}/${f}`, "utf8").split("\n").map(l => { try { return l ? JSON.parse(l) : null; } catch { return null; } });
+    const h = handoffs(lines).branches.get(branch);
+    if (h && (!last || h.done.at > last.done.at)) last = h;
+  }
+  return last;
+}
+
+/** The latest entry on the taken list of each card `branch` names. */
+export const cardsOf = (branch, taken = readJson(TAKEN, [])) => branchCodes(branch).map(c => taken.findLast(t => t.id === c)).filter(Boolean);
+/** Whether every card `branch` names is closed there, and it names one. */
+export const cardsClosed = (branch, taken) => { const last = cardsOf(branch, taken); return last.length > 0 && last.every(t => t.closed); };
+/** Whether every card `branch` names is marked finished there (a merge named it, T114), and it names one. */
+export const cardsFinished = (branch, taken) => { const last = cardsOf(branch, taken); return last.length > 0 && last.every(t => t.finished); };
+
+/**
+ * What `branch`'s member should hear of the branch it is stacked on (T1037), read only: null for nothing, { base, move:
+ * "back", key, why } while the base is sent back (`why` the event's, BACK_WHY), or { base, move: "done", key, head, files }
+ * when it is done at a head `branch` doesn't have (`files`: those a merge of the base would conflict in). `key` names the
+ * one send-back or head, so each is told once. Nothing when the base is in main, gone or its card closed (stack.mjs
+ * goneBase reads those), when `branch`'s own card is closed, or when `branch` itself is done and not sent back: taking the
+ * base in then is new work, which would cost its review and the designer's answer. Throws when git can't say.
+ */
+export function baseMove(branch, { root = PROJECT, data = DATA, inbox = INBOX } = {}) {
+  const own = `refs/heads/${branch}`, tip = ref => gitRead(root, ["rev-parse", "--verify", "--quiet", ref], 1);
+  const base = gitRead(root, ["config", "--get", `branch.${branch}.ringmasterBase`], 1), at = base && tip(`refs/heads/${base}`);
+  if (!at || !tip(own) || holds(root, "refs/heads/main", at) || holds(root, "refs/heads/main", own) || cardsClosed(base) || cardsClosed(branch)) return null;
+  // a send-back can be in another member's inbox than the done (the card moved): its event says it too
+  const mine = lastHandoff(branch, inbox);
+  if (mine && !mine.sentBack && !(sendBacks(data, branch).at(-1)?.at > mine.done.at)) return null;
+  const h = lastHandoff(base, inbox), back = sendBacks(data, base).at(-1);
+  if (back && !(h?.done.at > back.at)) return { base, move: "back", key: `back:${back.at}`, why: back.why };
+  if (!h?.ready) return null; // never done, or a conflict with main still open
+  // the head it reported: commits made since aren't done. A `rebased` line names none, so there it is the tip
+  const said = h.ready === h.done && h.done.hash ? tip(`${h.done.hash}^{commit}`) : "";
+  const head = said && holds(root, at, said) ? said : at;
+  return holds(root, own, head) ? null : { base, move: "done", key: `done:${head}`, head, files: conflictFiles(own, `refs/heads/${base}`, root, { strict: true }) };
 }
 
 /**
@@ -124,17 +190,17 @@ export function mainMergedIn(from, to, main = "main", root = PROJECT) {
 /** A merge `sha` of `p1` and `p2` redone: { clash: the files that conflict, hand: the files the commit changes from the
  *  merge git makes (git show --remerge-diff) }, or null. Git before 2.38 (no merge-tree --write-tree, nor 2.36's
  *  --remerge-diff) redoes it in a throwaway worktree: the auto-merge, conflict markers and all, against the commit. */
-function redoMerge(sha, p1, p2, root) {
-  const r = spawnSync("git", ["-C", root, "merge-tree", "--write-tree", "--name-only", "--no-messages", p1, p2], { encoding: "utf8" });
+export function redoMerge(sha, p1, p2, root) {
+  const r = spawnSync("git", ["-C", root, "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", p1, p2], { encoding: "utf8" });
   if (r.status === 0 || r.status === 1) {
     const clash = r.status === 1 ? r.stdout.split("\n").slice(1).map(l => l.trim()).filter(Boolean) : [];
-    const d = spawnSync("git", ["-C", root, "show", "--remerge-diff", "--format=", "--name-only", sha], { encoding: "utf8" });
+    const d = spawnSync("git", ["-C", root, "-c", "core.quotePath=false", "show", "--remerge-diff", "--format=", "--name-only", sha], { encoding: "utf8" });
     if (d.status !== 0) return null; // unread is refused, never taken as no hand-made change
     return { clash, hand: d.stdout.split("\n").filter(Boolean) };
   }
   if (r.status !== 129) return null;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-remerge-"));
-  const at = (...a) => spawnSync("git", ["-C", tmp, "-c", "rerere.enabled=false", "-c", "core.hooksPath=/dev/null", "-c", "user.name=ringmaster", "-c", "user.email=ringmaster@localhost", ...a], { encoding: "utf8" });
+  const at = (...a) => spawnSync("git", ["-C", tmp, "-c", "core.quotePath=false", "-c", "rerere.enabled=false", "-c", "core.hooksPath=/dev/null", "-c", "user.name=ringmaster", "-c", "user.email=ringmaster@localhost", ...a], { encoding: "utf8" });
   try {
     if (spawnSync("git", ["-C", root, "worktree", "add", "-q", "--detach", tmp, p1]).status !== 0) return null;
     const m = at("merge", "-q", "--no-commit", "--no-ff", p2);
@@ -175,8 +241,23 @@ function deferredWhy(branch, main, root) {
   return "";
 }
 
-/** Why a rebase notice no longer holds (T121), or "" while it does. A notice naming no branch (written before T121) holds. */
+/** Why a base notice (T1037) no longer holds, or "": its branch or the base landed, or the base (or the branch, by its own
+ *  done) moved on from what it says. It holds while git can't say. */
+function baseStaleWhy(line, main, root) {
+  try {
+    for (const b of [line.branch, line.base]) if (b && inMain(`refs/heads/${b}`, main, root)) return `${b} is in ${main}`;
+    if (line.move === "dropped") {
+      if (cardsClosed(line.branch)) return `${line.branch}'s card is closed`;
+      if (cardsFinished(line.base)) return `${line.base} landed`;
+      return gitRead(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${line.base}`], 1) ? `${line.base} is a branch again` : "";
+    }
+    return baseMove(line.branch, { root })?.key === line.key ? "" : `${line.base} or ${line.branch} moved on`;
+  } catch { return ""; }
+}
+
+/** Why a rebase or base notice no longer holds (T121), or "" while it does. A notice naming no branch (written before T121) holds. */
 export function staleWhy(line, main = "main", root = PROJECT) {
+  if (line?.notice === "base") return baseStaleWhy(line, main, root);
   if (line?.notice !== "rebase" || !line.branch) return "";
   if (!git(root, "rev-parse", "--verify", "-q", `refs/heads/${line.branch}`)) return `${line.branch} is gone`;
   if (inMain(line.branch, main, root)) return `${line.branch} is in ${main}`;
@@ -203,10 +284,10 @@ export function voidLine(file, i) {
 
 /** Logs a dropped notice in STATE/agents.jsonl. */
 export function logDrop(name, line, why) {
-  try { fs.mkdirSync(STATE, { recursive: true }); fs.appendFileSync(`${STATE}/agents.jsonl`, JSON.stringify({ at: new Date().toISOString(), event: "rebase-notice-dropped", name, branch: line.branch, why, notice: line.at }) + "\n"); } catch {}
+  try { fs.mkdirSync(STATE, { recursive: true }); fs.appendFileSync(`${STATE}/agents.jsonl`, JSON.stringify({ at: new Date().toISOString(), event: `${line.notice}-notice-dropped`, name, branch: line.branch, why, notice: line.at }) + "\n"); } catch {}
 }
 
-/** Drops (voids and logs) `name`'s unseen rebase notices that no longer hold: those past the member's shown count
+/** Drops (voids and logs) `name`'s unseen rebase and base notices that no longer hold: those past the member's shown count
  *  (STATE/member-notes/<name>.json). Returns [{ name, branch, why }]. */
 export function dropStaleFor(name, main = "main") {
   const file = `${INBOX}/${name}.jsonl`;
@@ -216,7 +297,7 @@ export function dropStaleFor(name, main = "main") {
   for (let i = from; i < lines.length; i++) {
     let l;
     try { l = JSON.parse(lines[i]); } catch { continue; }
-    if (l?.kind !== "answer" || l.notice !== "rebase") continue;
+    if (l?.kind !== "answer" || !["rebase", "base"].includes(l.notice)) continue;
     const why = staleWhy(l, main);
     if (why && voidLine(file, i)) { logDrop(name, l, why); out.push({ name, branch: l.branch, why }); }
   }
@@ -242,14 +323,15 @@ function sameConflict(was, m, files) {
 }
 
 /** Whether the newest rebase notice in `m`'s inbox for its branch was dropped before the member saw it (voided, T121):
- *  the member never heard of the conflict, so it is sent again, but it is still the one round. */
-function lastNoticeVoided(m) {
+ *  the member never heard of the conflict, so it is sent again, but it is still the one round. With `key`, the newest
+ *  base notice of that key (T1037). */
+export function lastNoticeVoided(m, key = "") {
   let lines;
   try { lines = fs.readFileSync(`${INBOX}/${m.name}.jsonl`, "utf8").split("\n"); } catch { return false; }
   for (const raw of lines.reverse()) {
     let l;
     try { l = JSON.parse(raw); } catch { continue; }
-    if (l?.notice === "rebase" && l.branch === m.branch) return l.kind === "voided";
+    if (l?.notice === (key ? "base" : "rebase") && l.branch === m.branch && (!key || l.key === key)) return l.kind === "voided";
   }
   return false;
 }

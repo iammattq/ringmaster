@@ -511,7 +511,7 @@ describe("the release PR's checks in CI (T309, .github/workflows/release-check.y
   const SCAN = fs.readFileSync(ROOT + "/.github/workflows/private-data-scan.yml", "utf8");
   const scan = (cwd: string, base: string, head: string) => spawnSync("node", [ROOT + "/core/release-scan.mjs", base, head], { cwd, encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: dir } });
 
-  it("runs on a pull request to main: the suite (frozen install, pnpm test) and the scan of what the PR brings", () => {
+  it("runs on a pull request to main: the suite (frozen install, pnpm test in parts) and the scan of what the PR brings", () => {
     expect(WF).toMatch(/^on:\n  pull_request:\n    branches: \[main\]\n/m);
     expect(WF).toContain("permissions:\n  contents: read");
     // the scan is its own workflow, run from main's copy (T486, D-T486scan)
@@ -519,7 +519,14 @@ describe("the release PR's checks in CI (T309, .github/workflows/release-check.y
     expect(WF).toContain("name: Test suite");
     expect(WF).toContain("pnpm install --frozen-lockfile");
     expect(WF).toContain("pnpm --dir board install --frozen-lockfile");
-    expect(WF).toMatch(/run: pnpm test$/m);
+    // T1012: parts side by side, each file in one of them; "Test suite" passes only when every part did, and is never skipped
+    expect(WF).toContain("run: pnpm test --shard=${{ matrix.part }}/${{ strategy.job-total }}\n");
+    const parts = /^        part: \[(.*)\]$/m.exec(WF)![1]!.split(", ").map(Number);
+    expect(parts).toEqual(parts.map((_, i) => i + 1));
+    const suite = /\n  suite:\n([\s\S]*)$/.exec(WF)![1]!;
+    expect(suite).toContain("needs: suite-part\n    if: ${{ always() && !github.event.repository.private }}\n");
+    expect(suite).toContain("PARTS: ${{ needs.suite-part.result }}");
+    expect(suite).toContain('[ "$PARTS" = success ]');
     expect(SCAN).toContain('run: node core/release-scan.mjs "$BASE" "$HEAD"');
     expect(SCAN).toContain("BASE: ${{ github.event.pull_request.base.sha }}");
     expect(SCAN).toContain("HEAD: ${{ github.event.pull_request.head.sha }}");

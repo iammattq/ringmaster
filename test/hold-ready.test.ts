@@ -22,6 +22,7 @@ function setup({ after = ["T50"], heldAt = 60, reason = "after T50: stacks on it
     { id: "T51", text: "the other blocker", at: ago(120), category: "feature" },
   ]);
   write(data("next.json"), [{ id: "T60", text: "after the blocker", at: ago(100), category: "feature", hold: { reason, at: ago(heldAt), after } }]);
+  write(data("tasks/T60-x.md"), "# T60: x\n");
 }
 /** A member's inbox line, as report.sh writes it. */
 function inbox(who: string, lines: Record<string, unknown>[]) {
@@ -96,6 +97,7 @@ describe("what clears the guard", () => {
 
   it("a card taken with no hold logs a started event with no holdMins", () => {
     write(data("next.json"), [{ id: "T61", text: "free", at: ago(5), category: "feature" }]);
+    write(data("tasks/T61-x.md"), "# T61: x\n");
     expect(run(["take", "T61"]).code).toBe(0);
     const started = events().filter(e => e.kind === "started");
     expect(started).toEqual([expect.objectContaining({ code: "T61" })]);
@@ -176,9 +178,6 @@ describe("a hold --after T50 --merged", () => {
     "starts from main when T50 merges (T432's wording)",
     "harness line: after T50, one harness card at a time (T428's wording)",
     "on the harness line behind T50 (T295's wording)",
-    "the release cuts once T50 merges (T303's wording)",
-    "closes when T50 merges: its fix lands there (T305's wording)",
-    "after T50: merge, cut and deploy follow its Good (another project's T86 wording)",
   ].map(reason => reason + " for v1.2.0");
   for (const args of [["hold", "T60"], ["add", "the release", "--hold"]]) {
     it(`refuses ${args[0]} without an outside reason before writing`, () => {

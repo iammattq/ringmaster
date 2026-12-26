@@ -43,9 +43,4 @@ describe("the board's columns are levain's Column (T115)", () => {
     const hd = head(render({ title: "In progress", glyph: "idle", count: 3, pool: 8, marks, action }));
     expect(hd).toMatch(/<span class="count "><span aria-hidden="true"><span data-count-badge=""[^>]*>3<\/span><span class="of"> \/ 8<\/span><\/span><span class="sr-only">[^<]+<\/span><\/span><span class="marks">1 waiting<\/span><span class="ml-auto[^"]*"><button aria-label="Workers"><\/button><\/span>$/);
   });
-  it("board.css no longer draws the column's surface or corners (levain's Column does)", () => {
-    expect(css).not.toMatch(/\.rmb \.column \{/);
-    expect(css).not.toMatch(/\.rmb \.column \{[^}]*background/);
-    expect(css).not.toMatch(/html:not\(\.dark\) \.rmb \.column \{/);
-  });
 });

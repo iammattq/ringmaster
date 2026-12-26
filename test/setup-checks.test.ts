@@ -510,9 +510,11 @@ describe('the project page', () => {
     if (args[2] === 'branch') return { code: 0, out: 'main' };
     return { code: 0, out: ' M a.txt\n?? b.txt' };
   };
+  const network = async () => []; // no names on the network
+  /** Types `answers` in turn, then takes what's offered (this computer's name, T961). */
   const typing = (h: ReturnType<typeof harness>, answers: string[]) => {
     h.ui.line = async (value: string, { change }: { change: (v: string) => void }) => {
-      const v = answers.shift()!;
+      const v = answers.shift() ?? value;
       change(v);
       await new Promise(r => setTimeout(r, 5));
       h.pageAt.push(text(h.ui.page));
@@ -545,11 +547,12 @@ describe('the project page', () => {
     const h = harness(['enter']);
     typing(h, ['~/Projects/game-one']);
     const ran: string[] = [];
-    const r = await firstProject(h.ui, { env: { RINGMASTER_PROJECT: '/elsewhere' }, root: '/r', home, cwd: '/', io: { exec: gitExec, spawn: initRun(ran) } });
+    const r = await firstProject(h.ui, { env: { RINGMASTER_PROJECT: '/elsewhere' }, root: '/r', home, cwd: '/', io: { network, exec: gitExec, spawn: initRun(ran) } });
     expect(h.pageAt[0]).toMatch(/✓ a git repo, on main, 2 files changed/);
-    expect(ran).toEqual([`cd '${join(home, 'Projects/game-one')}' && '/r/bin/ringmaster' init`]);
+    expect(ran).toEqual([expect.stringMatching(/ && '\/r\/bin\/ringmaster' init --computer '(mac|laptop|desktop)'$/)]);
+    expect(ran[0]).toContain(`cd '${join(home, 'Projects/game-one')}' && `);
     expect(text(h.ui.page)).toMatch(/✓ added \.ringmaster\/decided\.md/);
-    expect(r).toEqual({ ok: true, dir: join(home, 'Projects/game-one'), changes: [{ what: 'Set up ~/Projects/game-one', undo: 'rm -r ~/Projects/game-one/.ringmaster', left: 'its line in projects, in ~/.config/ringmaster/config.json' }] });
+    expect(r).toEqual({ ok: true, dir: join(home, 'Projects/game-one'), changes: [{ what: 'Set up ~/Projects/game-one', undo: 'rm -r ~/Projects/game-one/.ringmaster', left: 'its line in projects, in ~/.config/ringmaster/config.json', commit: 'cd ~/Projects/game-one && git add .ringmaster/config.json && git commit -m "Set up Ringmaster" .ringmaster/config.json' }] });
   });
 
   it("undoes only what init added: a folder that was there keeps all but init's files, and a project registered before leaves nothing", async () => {
@@ -559,8 +562,8 @@ describe('the project page', () => {
     typing(h, ['~/Projects/kept']);
     const exec = async (_: string, args: string[]) => (args[2] === 'rev-parse' ? { code: 0, out: dir } : args[2] === 'branch' ? { code: 0, out: 'main' } : { code: 0, out: '' });
     const read = () => JSON.stringify({ projects: [dir] });
-    const r = await firstProject(h.ui, { env: {}, root: '/r', home, cwd: '/', io: { exec, read, spawn: initRun([], '  added .ringmaster/config.json\n  added notes/decided.md\n  added notes/tasks/.gitkeep\n') } });
-    expect(r.changes).toEqual([{ what: 'Set up ~/Projects/kept', undo: 'rm -r ~/Projects/kept/.ringmaster; rm ~/Projects/kept/notes/decided.md; rm ~/Projects/kept/notes/tasks/.gitkeep' }]);
+    const r = await firstProject(h.ui, { env: {}, root: '/r', home, cwd: '/', io: { network, exec, read, spawn: initRun([], '  added .ringmaster/config.json\n  added notes/decided.md\n  added notes/tasks/.gitkeep\n') } });
+    expect(r.changes).toEqual([{ what: 'Set up ~/Projects/kept', undo: 'rm -r ~/Projects/kept/.ringmaster; rm ~/Projects/kept/notes/decided.md; rm ~/Projects/kept/notes/tasks/.gitkeep', commit: 'cd ~/Projects/kept && git add .ringmaster/config.json && git commit -m "Set up Ringmaster" .ringmaster/config.json' }]);
   });
 
   it("in a subfolder of a repo, undoes and registers the repo's top folder, where init adds its files", async () => {
@@ -570,8 +573,8 @@ describe('the project page', () => {
     typing(h, ['~/Projects/deep/src']);
     const exec = async (_: string, args: string[]) => (args[2] === 'rev-parse' ? { code: 0, out: top } : args[2] === 'branch' ? { code: 0, out: 'main' } : { code: 0, out: '' });
     const read = () => JSON.stringify({ projects: [join(top, 'src')] });
-    const r = await firstProject(h.ui, { env: {}, root: '/r', home, cwd: '/', io: { exec, read, spawn: initRun([]) } });
-    expect(r.changes).toEqual([{ what: 'Set up ~/Projects/deep', undo: 'rm -r ~/Projects/deep/.ringmaster', left: 'its line in projects, in ~/.config/ringmaster/config.json' }]);
+    const r = await firstProject(h.ui, { env: {}, root: '/r', home, cwd: '/', io: { network, exec, read, spawn: initRun([]) } });
+    expect(r.changes).toEqual([{ what: 'Set up ~/Projects/deep', undo: 'rm -r ~/Projects/deep/.ringmaster', left: 'its line in projects, in ~/.config/ringmaster/config.json', commit: 'cd ~/Projects/deep && git add .ringmaster/config.json && git commit -m "Set up Ringmaster" .ringmaster/config.json' }]);
   });
 
   it("quotes a folder with a space in its undo and its next step, ~ outside the quotes", async () => {
@@ -579,7 +582,7 @@ describe('the project page', () => {
     const h = harness(['y', 'enter']);
     typing(h, ['~/My Projects/a game']);
     const ran: string[] = [];
-    const r = await firstProject(h.ui, { env: {}, root: '/r', home, cwd: '/', io: { exec: gitExec, spawn: initRun(ran) } });
+    const r = await firstProject(h.ui, { env: {}, root: '/r', home, cwd: '/', io: { network, exec: gitExec, spawn: initRun(ran) } });
     const q = `'${join(home, 'My Projects/a game')}'`;
     expect(ran[0]).toBe(`git -C ${q} init -b main && git -C ${q} commit --allow-empty -m 'Start the project'`);
     expect(r.changes.map((c: { undo: string }) => c.undo)).toEqual(["rm -r ~/'My Projects'/'a game'/.git", "rm -r ~/'My Projects'/'a game'/.ringmaster"]);
@@ -593,7 +596,7 @@ describe('the project page', () => {
     const h = harness(['n', 'y', 'enter']);
     typing(h, ['~/Projects/new-game', '~/Projects/gallery']);
     const ran: string[] = [];
-    const r = await firstProject(h.ui, { env: {}, root: '/r', home, cwd: '/', io: { exec: gitExec, spawn: initRun(ran) } });
+    const r = await firstProject(h.ui, { env: {}, root: '/r', home, cwd: '/', io: { network, exec: gitExec, spawn: initRun(ran) } });
     expect(h.pageAt[1]).toContain("~/Projects/new-game doesn't exist yet. Make it, as a git repo:");
     expect(h.pageAt[3]).toContain("~/Projects/gallery isn't a git repo. Make it one:");
     const g = `git -C '${join(home, 'Projects/gallery')}'`;
@@ -607,7 +610,7 @@ describe('the project page', () => {
     typing(h, ['~/Projects/gallery', 'Ada Lovelace', "ada@example.com"]);
     const ran: string[] = [];
     const exec = async (c: string, a: string[]) => (a[2] === 'config' ? { code: 1, out: '' } : gitExec(c, a));
-    const r = await firstProject(h.ui, { env: {}, root: '/r', home, cwd: '/', io: { exec, spawn: initRun(ran) } });
+    const r = await firstProject(h.ui, { env: {}, root: '/r', home, cwd: '/', io: { network, exec, spawn: initRun(ran) } });
     expect(h.pageAt[1]).toContain("Git doesn't know who you are yet");
     expect(h.pageAt[1]).toContain('Your name:');
     expect(h.pageAt[2]).toContain('Your email:');
@@ -627,7 +630,7 @@ describe('the project page', () => {
       const fake = initRun([]);
       const spawnFn = (c: string, a: string[], o: object) => (a[1].includes('ringmaster') ? fake(c, a) : spawn(c, a, o as never));
       const exec = async (c: string, a: string[]) => (a[2] === 'config' ? { code: 0, out: 't' } : a[2] === 'rev-parse' ? { code: 128, out: '' } : gitExec(c, a));
-      await firstProject(h.ui, { env, root: '/r', home, cwd: '/', io: { exec, spawn: spawnFn } });
+      await firstProject(h.ui, { env, root: '/r', home, cwd: '/', io: { network, exec, spawn: spawnFn } });
       const git = (...a: string[]) => execFileSync('git', ['-C', dir, ...a], { env, encoding: 'utf8' }).trim();
       expect(git('branch', '--show-current')).toBe('main');
       expect(git('log', '--format=%s', 'main')).toBe('Start the project');
@@ -642,7 +645,7 @@ describe('the project page', () => {
       let first = '';
       h.ui.line = async (value: string) => { first = value; throw new Error('stop'); };
       const exec = async (c: string, a: string[]) => (a[0] === '-C' && a[1] === '/r' ? { code: 0, out: '/r' } : gitExec(c, a));
-      await expect(firstProject(h.ui, { env: {}, root: '/r', home, cwd, io: { exec } })).rejects.toThrow('stop');
+      await expect(firstProject(h.ui, { env: {}, root: '/r', home, cwd, io: { network, exec } })).rejects.toThrow('stop');
       expect(first).toBe(want);
     }
   });

@@ -58,6 +58,9 @@ def answer(tail, folder, prev=""):
         return None, f"asked for a password: {t.strip()}"
     m = re.match(r"^ {8}\[([^\]]*)\] $", t)
     if m:
+        # a folder is offered as a path; anything else (this computer's name, T961) is taken as offered
+        if m.group(1) and m.group(1)[0] not in "~/":
+            return "", f"enter, taking the offered {m.group(1)}"
         return folder, f"the folder {folder} (offered {m.group(1)})"
     m = re.match(r"^ {8}(.+): $", t)
     if m:

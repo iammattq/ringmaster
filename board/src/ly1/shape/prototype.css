@@ -7,11 +7,36 @@
 .rmb .proto-given { display: flex; flex-wrap: wrap; gap: 0 var(--spacing-2xs); margin: 0; overflow-wrap: anywhere; }
 .rmb .proto-given > span { min-width: 0; white-space: pre-line; }
 .rmb .proto-quiet { margin: 0; color: var(--color-text-muted); }
-.rmb .proto-why { display: flex; align-items: flex-end; gap: var(--spacing-2xs); }
-.rmb .proto-why > :first-child { min-width: 0; flex: 1; }
 .rmb .proto-refine { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2xs); }
 .rmb .proto-refine > :not(button) { width: 100%; }
 @media (pointer: coarse) {
   .rmb .proto-link { position: relative; }
   .rmb .proto-link::after { position: absolute; inset: -12px -8px; content: ''; }
+}
+
+/* Drop asks first (T1028, DropConfirm.tsx): what goes, then Drop or Keep, where it was pressed */
+.rmb .drop-ask { display: flex; flex-direction: column; gap: var(--spacing-xs); margin-top: var(--spacing-xs); padding: var(--spacing-sm); border: 1px solid var(--color-border-default); border-radius: var(--radius-lg, 0.5rem); background: var(--color-surface-elevated); }
+.rmb .drop-ask:not(:last-child) { margin-bottom: var(--spacing-sm); } /* over the reply box */
+.rmb .drop-ask:focus { outline: none; }
+.rmb .drop-ask:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.rmb .drop-words { display: flex; flex-direction: column; gap: var(--spacing-2xs); min-width: 0; }
+.rmb :is(.drop-title, .drop-line, .drop-words .chat-refused) { margin: 0; overflow-wrap: anywhere; }
+.rmb .drop-line { color: var(--color-text-muted); }
+.rmb .drop-acts { display: flex; flex-wrap: wrap; gap: var(--spacing-xs); }
+
+/* an idea's studies with no look open: each has its own New task, New brainstorm and Drop */
+.rmb .study-list { margin-top: var(--spacing-sm); }
+.rmb .study-list-head { margin: 0 0 var(--spacing-2xs); color: var(--color-text-muted); }
+.rmb .study-list ul { margin: 0; padding: 0; list-style: none; }
+.rmb .study-list li { padding-block: var(--spacing-xs); border-top: 1px solid var(--color-border-default); }
+.rmb .study-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--spacing-xs); margin: 0; overflow-wrap: anywhere; }
+.rmb .study-name .proto-link { font-size: inherit; }
+.rmb .study-making { color: var(--color-text-muted); }
+.rmb .study-acts { display: flex; flex-wrap: wrap; gap: var(--spacing-2xs) var(--spacing-md); margin-top: var(--spacing-2xs); }
+.rmb [data-dropped-link] { color: var(--color-text-muted); }
+@media (pointer: coarse) {
+  .rmb :is(.drop-acts button, .study-act) { position: relative; overflow: visible; }
+  .rmb :is(.drop-acts button, .study-act)::after { position: absolute; inset: min(0px, calc(50% - 1.375rem)); content: ''; }
+  .rmb .drop-acts button > span { border-radius: inherit; }
+  .rmb :is(.drop-acts, .study-acts) { row-gap: var(--spacing-md); padding-block: var(--spacing-xs); }
 }

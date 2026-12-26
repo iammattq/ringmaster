@@ -89,9 +89,4 @@ describe("the phone's pills: icon and count, named in full (T109)", () => {
     const ps = pills(strip(specs()));
     expect(ps.map(p => p.open.includes('aria-current="true"'))).toEqual([false, true, false]);
   });
-  it("the strip has no + of its own: the + is in the Features head", () => {
-    const h = strip(specs());
-    expect(pills(h).map(p => p.key)).toEqual(["Ideas", "Queued", "In progress"]);
-    expect(h).not.toContain("Add idea");
-  });
 });

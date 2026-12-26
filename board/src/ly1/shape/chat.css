@@ -15,6 +15,8 @@
 
 .rmb .chat-head { display: flex; flex-shrink: 0; align-items: flex-start; gap: var(--spacing-xs); padding: var(--spacing-3xs) var(--spacing-xs) var(--spacing-xs); }
 .rmb .chat-head-acts { display: flex; flex-shrink: 0; gap: var(--spacing-2xs); }
+/* a phone: the name on its own row, the buttons under it (T1027: Done made them four, and the name broke mid-word) */
+@media (max-width: 767px) { .rmb .chat-head:has(.chat-head-acts) { flex-wrap: wrap; > :first-child { flex-basis: 100%; } } }
 .rmb .chat-title { display: -webkit-box; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
   font-size: var(--rm-xs); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
 
@@ -84,6 +86,12 @@
 .rmb .chat-event[data-you] { border-style: solid; border-color: var(--rm-amber); }
 .rmb .chat-open { position: relative; flex-shrink: 0; }
 
+/* the look or decide the badge counts (T982), over the reply box: the event line's amber edge and glyph */
+.rmb .chat-needs { display: flex; align-items: center; gap: var(--spacing-xs); margin-bottom: var(--spacing-xs); padding: var(--spacing-2xs) var(--spacing-sm);
+  border: 1px solid var(--rm-amber); border-radius: var(--radius-lg, 0.5rem); color: var(--color-text-default); }
+.rmb .chat-needs > :is(svg, button) { flex-shrink: 0; }
+.rmb .chat-needs-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; color: var(--color-text-muted); }
+
 /* ---- the foot: the composer and its tools, or a read-only idea's bar ---- */
 .rmb .chat-foot { flex-shrink: 0; padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-3xs); }
 .rmb .chat-composer { display: flex; flex-direction: column; gap: var(--spacing-2xs); }
@@ -93,9 +101,10 @@
 .rmb .chat-under > :last-child { flex-shrink: 0; margin-left: auto; }
 .rmb [data-model-picker] { position: relative; }
 .rmb [data-model-picker] svg { margin-left: var(--spacing-3xs); }
-/* the send arrow at Add image's height (T900): ChatInput's own is 20px, with no size to ask for (a levain gap) */
-.rmb .chat-composer button[aria-label='Send'] { position: relative; width: 2rem; height: 2rem; }
-.rmb .chat-composer button[aria-label='Send'] svg { width: 1.125rem; height: 1.125rem; }
+/* the send arrow at Add image's height (T900): ChatInput's own is 20px, with no size to ask for (a levain gap). It's
+   found by its place in ChatInput, the button in the row under the words: the boxes' submit labels differ */
+.rmb :where(.chat-composer) textarea + div > span > button { width: 2rem; height: 2rem; }
+.rmb :where(.chat-composer) textarea + div > span > button svg { width: 1.125rem; height: 1.125rem; }
 .rmb .chat-models { width: 17rem; max-width: calc(100vw - 2rem); }
 .rmb .chat-model { display: flex; flex-direction: column; padding-block: var(--spacing-3xs); white-space: normal; }
 .rmb .chat-model > .type-caption { color: var(--color-text-muted); }
@@ -109,6 +118,9 @@
 /* a study's bar (T541): its line, the outcome's box when one is open, then the one row of actions */
 .rmb .chat-study { flex-direction: column; align-items: stretch; gap: var(--spacing-2xs); padding-block: var(--spacing-xs); }
 .rmb .chat-study-box { display: flex; flex-direction: column; gap: var(--spacing-2xs); }
+
+/* what still goes on under a Parked or a Done idea (T1027) */
+.rmb .chat-rest-still { display: block; color: var(--color-text-muted); }
 
 /* the head's … menu (levain's Popover) */
 .rmb .chat-jobs { display: flex; min-width: 13rem; flex-direction: column; padding: var(--spacing-3xs); }
@@ -126,30 +138,67 @@
   border-top: 1px solid var(--color-border-default); background: var(--color-surface-canvas); will-change: transform; }
 /* the thread's last message clears it; the column runs on under the composer to the page's end (the + is hidden while
    Chat is in view, so its room below the column goes: no band of the page above the composer, T558) */
-.rmb .chat-pane[data-phone] { padding-bottom: var(--chat-foot-h, 7.5rem); }
+.rmb .chat-pane[data-phone] { padding-bottom: calc(var(--chat-foot-h, 7.5rem) + var(--rm-stack, 0px)); }
+/* and For you and the approvals over its box (T1045: --rm-stack, board.css) */
+.rmb .chat-pane:not([data-phone]) .chat-scroll { padding-bottom: calc(var(--spacing-sm) + var(--rm-stack, 0px)); }
+/* a prototype's card is last in the thread: its verdict buttons clear the "Top of reply" pill over the foot (T982) */
+.rmb .chat-pane[data-phone] .chat-scroll:has(> [data-prototype-card] [data-verdict]) { padding-bottom: max(0px, 3.5rem - var(--rm-stack, 0px)); }
+.rmb .chat-pane:not([data-phone]) .chat-scroll:has(> [data-prototype-card] [data-verdict]) { padding-bottom: max(3.5rem, var(--spacing-sm) + var(--rm-stack, 0px)); }
 .rmb .fab-room:has(.chat-pane[data-phone]) { padding-bottom: 0; }
 /* the + gives way while Chat is the column in view (the chat's own box takes its place) */
-:root[data-chat-in-view] .rmb [data-fab-menu] { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity var(--rm-quick) var(--rm-ease-out), visibility 0s var(--rm-quick); }
+:root[data-chat-in-view] .rmb [data-fab-menu]:not([data-open="true"]) { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity var(--rm-quick) var(--rm-ease-out), visibility 0s var(--rm-quick); }
 .rmb [data-fab-menu] { transition: opacity var(--rm-quick) var(--rm-ease-out); }
 
 /* touch: 44 px hit areas round the small controls, their look unchanged */
 @media (pointer: coarse) {
   .rmb .chat-tools { margin-block: -6px; padding-block: 6px; }
-  .rmb .chat-tools button, .rmb .chat-head button, .rmb .chat-rest button { position: relative; }
-  .rmb .chat-tools button::after, .rmb .chat-head button::after, .rmb .chat-rest button::after { position: absolute; inset: -6px 0; content: ''; }
+  /* the controls in a chat and beside a message box (T1021): each one's reach is 44 px from its middle, or its own size
+     where that's more */
+  .rmb :is(.chat-head, .chat-tools, .chat-rest, .chat-needs, .chat-fold-foot, .side-acts, [data-rule-box] > :first-child, [data-question-actions],
+    [data-reply-letters], [data-card-chat-member], [data-stop-step], [data-draft-note], .chat-ask, [data-message='concept']) button,
+  .rmb :is([data-fab-content], [data-response-input], .chat-composer, [data-refine]) [data-image-field] > div button,
+  .rmb :is([data-task-pick-trigger], [data-feature-pick-trigger], [data-model-picker], [data-send-chips], [data-study-drop], [data-verdict], [data-verdict-change], [data-refine-send], [data-concept-link]:not([data-concept-dialog] *), .chat-jump, .proto-link),
+  .rmb :is([role='dialog'], aside):has([data-card-chat-foot], [data-card-chat-open], [data-question-foot], .side-foot) :is(button[aria-label='Close'], button.cat) {
+    position: relative; overflow: visible;
+    /* (levain's filled Button clips what's outside it, the reach too: its hover and press layers keep its corners instead) */
+    > span { border-radius: inherit; }
+    &::after { position: absolute; inset: min(0px, calc(50% - 1.375rem)); content: ''; }
+  }
+  /* a picture's × reaches in over its own picture: outward is the next picture, or the Send above */
+  .rmb [data-image-field] li > button:last-child:not(:first-child)::after { position: absolute; top: -1px; right: -1px; width: 2.75rem; height: 2.75rem; content: ''; }
+  /* rows of them stand far enough apart for two reaches */
+  .rmb :is(.side-acts, [data-question-actions], [data-card-chat-member], [data-stop-step] > div, [data-draft-note] div, [data-add-form] > :last-child, [data-refine],
+    [data-message='concept'] > div:has([data-concept-save])) { row-gap: 0.75rem; }
+  .rmb [data-response-input]:has([data-send-chips]) { row-gap: 0.75rem; }
+  /* a member's two idea chips fill their line and the category goes under them: the pills are 15 px tall, so 30 between */
+  .rmb [role='dialog'] ul:has([data-item-idea] button):has([data-dialog-category] button) { row-gap: 1.875rem; }
+  .rmb .proto-link { margin-bottom: 0.75rem; }
+  .rmb [data-refine] { margin-bottom: 0.375rem; }
+  .rmb [data-message='concept'] > div:has([data-concept-save]) { margin-top: 0.5rem; }
+  /* (For you's card cuts off what's outside its actions) */
+  .rmb .fy-answer-acts [data-question-foot] { padding-block: 0.375rem; }
+  /* a one-line field has no reach of its own, so it's drawn at 44, the button beside it level with its middle */
+  .rmb [data-concept-edit] input { min-height: 2.75rem; }
+  /* these touch each other, so they're drawn at 44: the tabs, the rows of a menu, a card's talk */
+  .rmb :is([data-add-tabs], [data-card-chat]) [role='radio'], .rmb [data-reply-letters] [data-letter] { min-width: 2.75rem; min-height: 2.75rem; }
+  .rmb [data-task-pick-popover] { max-height: calc(100dvh - 1rem); overflow-y: auto; }
+  .rmb [data-task-pick-popover] button { min-width: 2.75rem; min-height: 2.75rem; }
+  .rmb [data-model-menu] [role^='menuitem'] { min-height: 2.75rem; }
+  /* drawn at 44 as well: at the end of a dialog's body a reach outside would make the body scroll, whose padding then
+     makes room for it, and DialogBody's check never settles */
+  .rmb :is([data-card-chat-open], [data-talk-fold], [data-question-made] > button, [data-concept-dialog] [data-concept-link]) { min-width: 2.75rem; min-height: 2.75rem; }
+  .rmb [data-event] > details > summary { min-height: 2.75rem; align-items: center; }
   .rmb .chat-open::after { position: absolute; inset: -16px -12px; content: ''; }
   .rmb .chat-job { min-height: 2.75rem; }
-  .rmb [data-model-picker]::after { position: absolute; inset: -6px 0; content: ''; }
-  /* (levain's filled Button clips what's outside it, the reach too: its hover and press layers keep its corners instead) */
-  .rmb .chat-composer button[aria-label='Send'] { overflow: visible; }
-  .rmb .chat-composer button[aria-label='Send'] > span { border-radius: inherit; }
-  .rmb .chat-composer button[aria-label='Send']::after { position: absolute; inset: -6px; content: ''; }
+  /* every message box's send button is thumb-sized to look at too (T1021), over the idea chat's size with a mouse */
+  .rmb textarea + div > span > button { width: 2.75rem; height: 2.75rem; }
+  .rmb textarea + div > span > button svg { width: 1.5rem; height: 1.5rem; }
 }
 
-/* ---- the Park dialog ---- */
+/* ---- the Park dialog, and /keys ---- */
 /* levain's Checkbox draws its tick white on the accent; the board's accent in dark is light, so the tick takes the
    colour made for content on the accent (a levain gap) */
-[data-park-dialog] label:has(input[type='checkbox']) .text-white { color: var(--color-text-on-accent); }
+:is([data-park-dialog], [data-keys-page]) label:has(input[type='checkbox']) .text-white { color: var(--color-text-on-accent); }
 
 /* This idea's kept lines (T870): the words, cut at three lines, take the chat to them; the tint is the chat's own */
 .rmb .kept-cards { display: flex; flex-direction: column; gap: var(--spacing-3xs); }

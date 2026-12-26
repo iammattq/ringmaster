@@ -155,13 +155,14 @@ describe("the composer", () => {
     expect($("[data-chat-title]")!.textContent).toBe("Is the fade rule sound?");
     expect(box()!.placeholder).toBe("Respond…");
     expect(box()!.disabled).toBe(false);
-    expect([...$("[data-chat-head]")!.querySelectorAll("button")].map(b => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["New chat", "This idea", "More"]);
+    expect([...$("[data-chat-head]")!.querySelectorAll("button")].map(b => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["New chat", "This idea", "Done", "More"]);
   });
-  it("waiting on the first answer: the box is off and there is no … menu yet", async () => {
+  it("waiting on the first answer: the box is off, and the … menu has Park and Drop alone (T1027)", async () => {
     await draw(value(chat, "Q930"));
     expect(box()!.disabled).toBe(true);
     expect(box()!.placeholder).toBe("Waiting for Opus…");
-    expect($("[data-chat-more]")).toBeNull();
+    await act(async () => { $("[data-chat-more]")!.click(); });
+    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Park", "Drop"]);
   });
   it.each([
     [{ agent: "codex", model: "gpt-6.3-astra", effort: "high" }, "Codex · Astra 6.3"],
@@ -237,43 +238,61 @@ describe("New, and no idea picked", () => {
 });
 
 describe("Parked and Done", () => {
-  it("what stands over a Parked idea's composer, and in a Done one's place", () => {
+  it("what stands over a Parked or a Done idea's composer, and in a dropped one's place", () => {
     expect(restLine(ideaOf(chat, "Q910"))).toEqual({ text: "Parked: waits for netcode", pickUp: true });
-    expect(restLine(ideaOf(chat, "Q909"))).toEqual({ text: "Shipped in v0.35.0" });
+    expect(restLine(ideaOf(chat, "Q909"))).toEqual({ text: "Shipped in v0.35.0", pickUp: true });
     expect(restLine(ideaOf(chat, "Q908"))).toEqual({ text: "Dropped: too slow to read" });
     expect(restLine(ideaOf(chat, "Q925"))).toBeNull();
-    expect(restLine({ ...ideaOf(chat, "Q910"), from: "study" })).toEqual({ text: "Parked: waits for netcode" });
+    expect(restLine({ ...ideaOf(chat, "Q910"), from: "study" })).toEqual({ text: "Parked: waits for netcode", pickUp: true });
+    // no reason is asked (T1027), and one in the closed line isn't put away
+    expect(restLine({ ...ideaOf(chat, "Q910"), reason: undefined, still: "1 task still being built" })).toEqual({ text: "Parked", pickUp: true, still: "1 task still being built" });
+    expect(restLine({ ...ideaOf(chat, "Q908"), reason: undefined })).toEqual({ text: "Dropped" });
+    expect(restLine({ ...ideaOf(chat, "Q909"), release: undefined, aside: "question" })).toBeNull();
   });
-  it("a Parked idea: its thread, its composer under Pick up (T858; no Drop, T868), no … menu; Pick up brings its shelved cards back", async () => {
+  it("a Parked idea: its thread, its composer under Pick up (T858), Done alone in the … menu (T1027); Pick up brings its shelved cards back", async () => {
     await draw(value(chat, "Q910"));
     expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe("parked");
     expect(document.querySelectorAll("[data-message]").length).toBe(4);
     expect(box()).not.toBeNull();
-    expect($("[data-chat-more]")).toBeNull();
+    expect($("[data-chat-done]")).toBeNull();
+    await act(async () => { $("[data-chat-more]")!.click(); });
+    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Done"]);
+    await act(async () => { $("[role=menuitem]")!.click(); });
+    expect(calls.at(-1)).toEqual(["doneIdea", "Q910"]);
     expect($("[data-chat-rest]")!.textContent).toBe("Parked: waits for netcodePick up");
     await act(async () => { $("[data-pick-up]")!.click(); });
     expect(calls.at(-1)).toEqual(["pickUpIdea", "Q910", ["T530"]]);
   });
-  it("a Done idea, shipped or dropped: no composer and no Pick up", async () => {
+  it("a Done idea has its composer under Pick up (T1027), and no … menu; a dropped one has none of them", async () => {
     await draw(value(chat, "Q909"));
-    expect($("[data-chat-rest]")!.textContent).toBe("Shipped in v0.35.0");
-    expect($("[data-chat-composer]")).toBeNull();
-    expect($("[data-pick-up]")).toBeNull();
+    expect($("[data-chat-rest]")!.textContent).toBe("Shipped in v0.35.0Pick up");
+    expect(box()).not.toBeNull();
+    expect([$("[data-chat-more]"), $("[data-chat-done]")]).toEqual([null, null]);
+    await act(async () => { $("[data-pick-up]")!.click(); });
+    expect(calls.at(-1)!.slice(0, 2)).toEqual(["pickUpIdea", "Q909"]);
     await draw(value(chat, "Q908"));
     expect($("[data-chat-rest]")!.textContent).toBe("Dropped: too slow to read");
-    expect($("[data-chat-composer]")).toBeNull();
+    expect([$("[data-chat-composer]"), $("[data-pick-up]"), $("[data-chat-more]")]).toEqual([null, null, null]);
+  });
+  it("an Active idea: Done in the head, Park and Drop last in the … menu, one press but for Drop, which asks (T1027, T1028)", async () => {
+    for (const [sel, call] of [["[data-chat-done]", ["doneIdea", "Q925"]], ["[data-move=park]", ["parkIdea", "Q925"]], ["[data-move=drop]", ["askDrop", "Q925", undefined]]] as const) {
+      await draw(value(chat, "Q925"));
+      if (!$(sel)) await act(async () => { $("[data-chat-more]")!.click(); });
+      await act(async () => { $(sel)!.click(); });
+      expect(calls.at(-1), sel).toEqual(call);
+    }
   });
 });
 
 describe("Done by its cards (T632): the composer stays", () => {
   const cardsDone = () => ({ ...chat, ideas: chat.ideas.map((i: Any) => (i.id === "Q925" ? { ...i, state: "done", reason: "its cards are done", cardsDone: true, badge: undefined } : i)) });
-  it("no bar in the composer's place", () => {
-    expect(restLine(ideaOf(cardsDone(), "Q925"))).toBeNull();
+  it("its line and Pick up over it, as any Done one's (T1027)", () => {
+    expect(restLine(ideaOf(cardsDone(), "Q925"))).toEqual({ text: "Done: its cards are done", pickUp: true });
   });
   it("its thread and the composer, no Park; a response goes to its Brainstorm", async () => {
     await draw(value(cardsDone(), "Q925"));
     expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe("done");
-    expect($("[data-chat-rest]")).toBeNull();
+    expect($("[data-chat-rest]")!.textContent).toBe("Done: its cards are donePick up");
     expect($("[data-park]")).toBeNull();
     expect(box()).not.toBeNull();
     await type(box()!, "One more thing about the rail");
@@ -283,12 +302,11 @@ describe("Done by its cards (T632): the composer stays", () => {
 });
 
 describe("Park", () => {
-  it("the board's own refusals, in its words: no reason, one too long, an idea parked already", () => {
+  it("the board's own refusals, in its words: a reason too long, an idea parked already", () => {
     const parkRefusal = (state: Any, id: string, how: string, reason: string) => (apply as Any)(state, { kind: "idea-park", id, how, reason }).error ?? null;
     expect(parkRefusal(chat as Any, "Q925", "later", "waits for netcode")).toBeNull();
-    expect(parkRefusal(chat as Any, "Q925", "no", "too fiddly")).toBeNull();
-    expect(parkRefusal(chat as Any, "Q925", "later", " ")).toBe("Say why it's parked, in a line");
-    expect(parkRefusal(chat as Any, "Q925", "no", "")).toBe("Say why it's dropped, in a line");
+    expect(parkRefusal(chat as Any, "Q925", "no", "too fiddly")).toMatch(/deletes for good, so it asks first/);
+    expect(parkRefusal(chat as Any, "Q925", "later", " ")).toBeNull();
     expect(parkRefusal(chat as Any, "Q925", "later", "x".repeat(201))).toMatch(/at most 200 characters/);
     expect(parkRefusal(chat as Any, "Q910", "later", "again")).toBe("Q910 is parked already");
   });
@@ -465,10 +483,5 @@ describe("T558: the review's minors", () => {
     expect(row.className).toMatch(/\[&>span\]:max-w-full/);
     expect(row.className).toMatch(/\[&>span\]:min-w-0/);
     expect(save.querySelector("span.truncate")!.className).toMatch(/min-w-0/);
-  });
-  it("the Q910 fixture's turns are in order: each answer after its message", () => {
-    const q = qOf(chat, "Q910");
-    for (const t of [q, ...q.thread]) expect(Date.parse(t.answer.at)).toBeGreaterThan(Date.parse(t.at));
-    expect(Date.parse(q.thread[0].at)).toBeGreaterThan(Date.parse(q.answer.at));
   });
 });

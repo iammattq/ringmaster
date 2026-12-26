@@ -35,25 +35,13 @@ const state = { project: { name: "p" }, ideas, cardIdea: { T520: "Q712" }, quest
 const picked: string[] = [], opened: unknown[] = [], pickedUp: unknown[] = [];
 const value = (over: Partial<ShapeValue> = {}) => ({ state, m: { pickUpIdea: (...a: unknown[]) => { pickedUp.push(a); return Promise.resolve(true); } }, idea: ideas[0], view: "idea", setView: () => {},
   pickIdea: (id: string) => picked.push(id), open: (t: unknown) => opened.push(t), fresh: false, newIdea: () => {}, ...over }) as unknown as ShapeValue;
-/** T866: type in the list's search box; done and dropped ideas are found there and listed nowhere else */
+/** T866: type in the list's search box; done and dropped ideas, folded without it (T1027), are found there */
 const search = (words: string) => act(async () => {
   const box = host.querySelector("[data-ideas-search] input") as HTMLInputElement;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, words);
   box.dispatchEvent(new Event("input", { bubbles: true }));
 });
 const draw = (el: unknown, v = value()) => act(async () => root.render(createElement(ShapeContext.Provider, { value: v }, el as never)));
-
-// T541: the switch (?shape=2 / ?shape=1, kept in the browser, useShape.ts) is gone: the shape is the board
-describe("no switch", () => {
-  it("the board always draws the shape; nothing reads ?shape or keeps it", () => {
-    const at = (f: string) => path.join(import.meta.dirname, "../board/src/ly1", f);
-    const src = (f: string) => fs.readFileSync(at(f), "utf8");
-    expect(fs.existsSync(at("shape/useShape.ts"))).toBe(false);
-    const board = src("Board.tsx");
-    expect(board).toMatch(/return \(\s*<KanbanPartsContext\.Provider value=\{parts\}>\s*<TrackOpenContext\.Provider value=\{trackOpen\}>\s*<Shape /);
-    for (const f of ["Board.tsx", "shape/Shape.tsx", "pageTitle.ts"]) expect(src(f)).not.toMatch(/(?<![-\w])shape=|useShape\b|shape2|rm-shape/);
-  });
-});
 
 describe("the idea chip", () => {
   it("cuts a title to 24 characters", () => {
@@ -86,7 +74,7 @@ describe("the bare panes' data", () => {
   it("the Ideas list: Active and Parked with their counts, the badge, the quiet lines, Pick up alone (its shelved cards are offered, never sent back with it)", async () => {
     pickedUp.length = 0; picked.length = 0;
     await draw(createElement(IdeasList));
-    expect([...host.querySelectorAll("h3")].map(h => h.textContent)).toEqual(["Active · 2", "Parked · 1"]);
+    expect([...host.querySelectorAll("h3")].map(h => h.textContent)).toEqual(["Active · 2", "Parked · 1", "Done · 2"]);
     expect(host.querySelector('[data-id="Q712"] [data-badge]')?.textContent).toBe("Look needs you");
     expect(host.querySelector('[data-id="Q712"] [data-you]')).not.toBeNull();
     expect(host.querySelector('[data-id="Q712"]')?.getAttribute("aria-current")).toBe("true");
@@ -97,11 +85,11 @@ describe("the bare panes' data", () => {
     expect(picked).toEqual(["Q715"]);
     const up = [...host.querySelectorAll('[data-id="Q701"] button')].find(b => b.textContent === "Pick up") as HTMLButtonElement;
     await act(async () => up.click());
-    expect(pickedUp).toEqual([["Q701"]]);
+    expect(pickedUp).toEqual([["Q701", ["T9"]]]);
     expect(picked).toEqual(["Q715"]); // the card's own open isn't pressed with it
     await search("pools");
     expect(host.querySelector('[data-id="Q640"]')).not.toBeNull();
-    expect([...host.querySelectorAll('[data-id="Q640"] button')].some(b => b.textContent === "Pick up")).toBe(false);
+    expect([...host.querySelectorAll('[data-id="Q640"] button')].some(b => b.textContent === "Pick up")).toBe(true); // a Done one can be picked up (T1027)
   });
   it("T537 the list's rows: the ones that need you first, the current row only in Idea view, a just-started idea's thinking mark, no Pick up on a dropped one", async () => {
     const more = [idea({ id: "Q720", title: "New one", badge: undefined }), ...ideas.slice(1, 2), ideas[0], ...ideas.slice(2)];
@@ -123,9 +111,9 @@ describe("the bare panes' data", () => {
     expect(host.querySelector("h3")).toBeNull();
     const many = [ideas[0], ...Array.from({ length: 45 }, (_, n) => idea({ id: `Q${100 + n}`, title: `Old ${n}`, state: "done", release: "v0.1.0" }))];
     await draw(createElement(IdeasList), value({ state: { ...state, ideas: many } as never }));
-    expect([...host.querySelectorAll("h3")].map(h => h.textContent)).toEqual(["Active \u00b7 1"]);
+    expect([...host.querySelectorAll("h3")].map(h => h.textContent)).toEqual(["Active \u00b7 1", "Done \u00b7 45"]);
     await search("old");
-    expect([...host.querySelectorAll("h3")].map(h => h.textContent)).toEqual(["Done and dropped \u00b7 45"]);
+    expect([...host.querySelectorAll("h3")].map(h => h.textContent)).toEqual(["Done \u00b7 45"]);
     expect(host.querySelectorAll('[data-ideas="done"] [data-id]').length).toBe(DONE_SHOWN);
     const all = [...host.querySelectorAll("button")].find(b => b.textContent === "Show all \u00b7 45") as HTMLButtonElement;
     await act(async () => all.click());

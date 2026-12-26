@@ -65,7 +65,7 @@ export async function callCodex(p, a, { cwd, env, context, instructions, timeout
       if (/\.(txt|md)$/i.test(file)) parts.push("Designer paste:\n" + fs.readFileSync(real, "utf8"));
       else images.push(real);
     }
-    parts.push(a.prompt);
+    parts.push(a.landing, a.prompt); // the live queue (T1008) after the files, so an older note in them never reads as newer
     home = writeHome({ home: path.join(thread, "home"), userCodex: codexHome(machine()), core: "" });
     configure(home, instructions + "\nYou have no tools. Use the supplied project context and attachments. Say what you cannot check.");
     const args = codexArgs(a, images);
