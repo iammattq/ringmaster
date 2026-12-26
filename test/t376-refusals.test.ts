@@ -25,9 +25,9 @@ describe("the rule names", () => {
     for (const r of [...pm, ...tool]) expect(Object.keys(REFUSAL_RULES), r).toContain(r);
     // the laptop check's kinds: `${no.kind}-on-laptop`, and config's own
     const laptop = ["suite", "test", "build", "browser"].map(k => `${k}-on-laptop`);
-    // pr open's and merge's name check (T505, core/pr.mjs namesAt)
+    // pr open's and merge's name check (T505, core/pr.mjs namesAt), and pr open's private-data scan (T980, scanAt)
     const pr = [...fs.readFileSync(path.join(ROOT, "core/pr.mjs"), "utf8").matchAll(/\brefused\(DATA, "pm", "pm", "([a-z-]+)"\)/g)].map(m => m[1]);
-    expect(pr).toEqual(["pr-private-name"]);
+    expect(pr).toEqual(["pr-private-name", "pr-private-data"]);
     // the stop check's rules that refuse every stop, stop_hook_active too (T571): hard.push(["<rule>", …]), refused() by name
     const hard = [...fs.readFileSync(path.join(ROOT, "core/pm-guard.mjs"), "utf8").matchAll(/\bhard\.push\(\["([a-z-]+)"/g)].map(m => m[1]);
     expect(hard).toEqual(["pr-passed-idle", "choice-open"]);

@@ -190,6 +190,22 @@ describe("git's pre-push hook (T306)", () => {
     expect(pp.checkPush(work, "origin", refs, { ...pp.optionsFor(work, undefined, { allow: ["docs/my notes.md"] }, "origin") })).toEqual([]);
   });
 
+  it("this repository's own pushAllow passes the docs' made-up tailnet address and still stops any other (T972)", () => {
+    const EXAMPLE = at("laptop.", "tail1234", ".ts.net"), OTHER = at("other.", "tail9999", ".ts.net");
+    const allow = JSON.parse(fs.readFileSync(path.join(ROOT, ".ringmaster/config.json"), "utf8")).pushAllow;
+    const hosts = (entries: string[], line: string) => {
+      const base = git(work, "rev-parse", "HEAD");
+      commit("docs/remote.md", `${line}\n`, "the board's address");
+      const refs = [{ localRef: "refs/heads/main", localSha: git(work, "rev-parse", "HEAD"), remoteRef: "refs/heads/main", remoteSha: base }];
+      return pp.checkPush(work, "origin", refs, { emails: [MINE], users: ["devname"], allow: entries }).map((h: any) => [h.kind, h.found]);
+    };
+    expect(hosts([], `e.g. \`${EXAMPLE}\``)).toEqual([["host", EXAMPLE]]);
+    expect(hosts(allow, `this machine's name (e.g. \`${EXAMPLE}\`)`)).toEqual([]);
+    // another tailnet, another machine on the made-up one, and a longer name ending in the example's
+    for (const h of [OTHER, at("studio.", "tail1234", ".ts.net"), at("my-", EXAMPLE)]) expect(hosts(allow, `https://${h}/`)).toEqual([["host", h]]);
+    expect(hosts(allow, `${EXAMPLE} and ${OTHER}`)).toEqual([["host", OTHER]]);
+  });
+
   it("a clean push goes", () => {
     commit("src/app.js", `console.log("fine")\n// by ${MINE}, ${MY_NOREPLY}, in ${MADE_UP.join(", ")}\n`, `Feature\n\nCo-Authored-By: Bot <${at("noreply", "@", "anthropic.com")}>`);
     const r = push("origin", "main");

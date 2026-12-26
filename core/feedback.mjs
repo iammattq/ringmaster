@@ -371,9 +371,9 @@ function installedAt(now, harness) {
   return `${day}${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
-/** Adds a report's notice to the inbox file `box`, unless that very one is there already. Never through a link,
- *  the file's or its folder's. */
-function addNotice(box, line) {
+/** Adds a notice to the inbox file `box`, unless that very one is there already (`again`: even then). Never through a
+ *  link, the file's or its folder's. */
+export function addNotice(box, line, { again = false } = {}) {
   const dir = path.dirname(box);
   fs.mkdirSync(dir, { recursive: true });
   if (!fs.lstatSync(dir).isDirectory()) throw new Error("the inbox is a link");
@@ -381,7 +381,7 @@ function addNotice(box, line) {
   try {
     const at = fs.fstatSync(fd);
     if (!at.isFile() || at.nlink !== 1) throw new Error("the inbox file isn't a file of its own");
-    const had = fs.readFileSync(fd, "utf8").split("\n").some(l => { try { const was = JSON.parse(l); return was.kind === line.kind && was.text === line.text; } catch { return false; } });
+    const had = !again && fs.readFileSync(fd, "utf8").split("\n").some(l => { try { const was = JSON.parse(l); return was.kind === line.kind && was.text === line.text; } catch { return false; } });
     if (!had) fs.writeSync(fd, JSON.stringify(line) + "\n");
   } finally { fs.closeSync(fd); }
 }

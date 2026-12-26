@@ -134,6 +134,16 @@ describe("the state's inputs", () => {
   });
 });
 
+describe("a job on a computer that was added (T988)", () => {
+  const since = new Date(0).toISOString(), wait = (w: object) => waitOf({ person: { who: "eng1", now: "T96: a task" }, w: { on: "workshop", ...w }, now: 60_000 });
+  it("names that computer, not the PC", () => {
+    expect(wait({ busy: true, job: "tests running on workshop", pcJob: { kind: "suite", label: "a", state: "running", since, est: 300 } })).toEqual({ kind: "pc", working: true, on: "workshop", text: "Tests: a · about 4 min left" });
+    expect(wait({ busy: true, job: "waiting for workshop", pcJob: { kind: "suite", label: "a", state: "waiting", since } })).toEqual({ kind: "pc", to: "workshop", text: "Tests: a" });
+    expect(wait({ busy: true, job: "waiting for workshop" })).toMatchObject({ to: "workshop" });
+    expect(wait({ lost: true, job: "lost workshop after 4 min" })).toMatchObject({ to: "workshop", text: "Lost workshop after 4 min" });
+  });
+});
+
 describe("a PC job's estimate and line (T329)", () => {
   const r = (label: string, secs: number, extra: Record<string, unknown> = {}) => ({ machine: "pc", kind: "suite", label, secs, code: 0, ...extra });
   it("history: the median of the label's latest 5 good PC runs, else the kind's", () => {
@@ -143,6 +153,8 @@ describe("a PC job's estimate and line (T329)", () => {
     // a new label: the kind's latest five good ones: 120, 180, 240, 300 and b's 1000
     expect(estimateSecs(runs, { kind: "suite", label: "new" })).toBe(240);
     expect(estimateSecs([r("a", 100), r("a", 200)], { kind: "suite", label: "a" })).toBe(150);
+    // on a computer that was added (T988): its own runs, not the PC's
+    expect(estimateSecs([...runs, r("a", 30, { machine: "n1", on: "workshop" })], { kind: "suite", label: "a", machine: "n1" })).toBe(30);
     // the kind's runs when the label has only another kind's
     expect(estimateSecs(runs, { kind: "build", label: "a" })).toBe(50);
   });

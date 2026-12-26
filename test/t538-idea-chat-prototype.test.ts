@@ -172,6 +172,13 @@ describe("an open study with no look up", () => {
     expect($$("[data-prototype-card] button").map(b => b.textContent)).toEqual(["Drop"]);
     expect(parkRefusal({ id: STUDY, parked: true }, "later")).toBe(`${STUDY} is parked already`);
   });
+  it("has it while Active too, its card open (T1024); not once dropped and reopened by a fix", async () => {
+    await draw(value(withIdea(STUDY, { state: "active", badge: "Building" }), STUDY));
+    expect($("[data-prototype-card] a")!.getAttribute("href")).toBe(proto.url);
+    expect($$("[data-prototype-card] button").map(b => b.textContent)).toEqual(["Drop"]);
+    await draw(value(withIdea(STUDY, { state: "active", badge: "Fix open", dropped: true }), STUDY));
+    expect($("[data-prototype-card]")).toBeNull();
+  });
   /** The page's own model over a board that answers when `reply` is called, its state changing as api.ts's does: an
    *  optimistic change shows at once and is taken back by a refusal; a taken action's state shows before its promise ends. */
   const live = async () => {

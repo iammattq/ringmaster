@@ -1,0 +1,43 @@
+/* Add a project (T959): T952's study, `project`. The welcome's column, a step wider, over whatever opened it. Its text is in
+   levain's type classes (AddProject.tsx): only the layout is here. */
+.rmb .add-project { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; outline: none; background: var(--color-surface-canvas); color: var(--color-text-default); }
+.rmb .add-project > header { flex: none; display: flex; align-items: center; gap: var(--spacing-2xs); min-height: calc(3.5rem + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) var(--spacing-md) 0; }
+.rmb .add-project > header > :last-child { margin-left: auto; }
+.rmb .add-project > main { flex: 1 0 auto; width: 100%; max-width: 40rem; margin: 0 auto; padding: var(--spacing-lg) var(--spacing-md) 0; display: flex; flex-direction: column; gap: var(--spacing-md); }
+/* levain's heading classes ask for the theme's heading face, which the board doesn't load: the board's own instead */
+.rmb .add-project h1 { font-family: inherit; }
+.rmb .add-project p { margin: 0; overflow-wrap: anywhere; }
+.rmb .add-project-list { flex: none; margin: 0; padding: 0; list-style: none; border-radius: var(--radius-lg); overflow: hidden; background: var(--rm-card); box-shadow: var(--rm-edge); }
+.rmb .add-project-list li + li { border-top: 1px solid var(--color-border-subtle); }
+.rmb .add-project-list:not(.kept) button { display: flex; align-items: center; gap: var(--spacing-xs); width: 100%; min-height: 3.25rem; padding: 0.625rem var(--spacing-md); text-align: left; }
+@media (hover: hover) { .rmb .add-project-list:not(.kept) button:hover:not(:disabled) { background: var(--rm-hover); } }
+.rmb .add-project-list:not(.kept) button[aria-pressed='true'] { background: color-mix(in srgb, var(--color-text-emphasis) 8%, transparent); }
+.rmb .add-project-list:not(.kept) button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.rmb .add-project-list svg { flex: none; }
+.rmb .add-project-list .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rmb .add-project-list small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rmb .add-project-list .end { flex: none; }
+/* what each computer has (T961): the same rows, not to be pressed */
+.rmb .add-project-list.kept li { display: flex; align-items: center; gap: var(--spacing-md); padding: 0.625rem var(--spacing-md); }
+.rmb .add-project-list.kept small { white-space: normal; }
+/* the commands a repo brings (T975), each whole, which levain's CommandBlock doesn't promise: runs of spaces are kept, and a
+   word wider than its box wraps there, where CommandBlock would leave its end to be scrolled to */
+.rmb .add-project-runs code { white-space: pre-wrap; }
+.rmb .add-project-runs code span { display: inline-block; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rmb .add-project-name, .rmb .add-project-commit { align-self: stretch; display: flex; flex-direction: column; gap: var(--spacing-2xs); margin-bottom: var(--spacing-2xs); text-align: left; }
+.rmb .add-project-else { display: flex; flex-direction: column; gap: var(--spacing-xs); }
+/* the button stays in reach under a long list; over levain's button icons, which are on layer 10 */
+.rmb .add-project footer { position: sticky; bottom: 0; z-index: 11; margin-top: auto; padding: var(--spacing-sm) 0 calc(var(--spacing-md) + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2xs); background: var(--color-surface-canvas); }
+@media (max-width: 767px) {
+  .rmb .add-project > main { padding-top: var(--spacing-xs); }
+  .rmb .add-project > header button { min-height: 2.75rem; }
+  .rmb .add-project footer { align-items: stretch; text-align: center; }
+  .rmb .add-project footer button { width: 100%; max-width: none; min-height: 2.75rem; justify-content: center; }
+  /* 16 px, or iOS zooms the page into the field */
+  .rmb .add-project input { font-size: 1rem; }
+  .rmb .add-project-else li { align-items: center; }
+  .rmb :is(.add-project-else, .add-project-commit, .add-project-runs) button { min-width: 2.75rem; min-height: 2.75rem; }
+  /* taller than a one-line command by this much: over its first line, and the rows no further apart */
+  .rmb .add-project-runs button { margin-block: -0.3125rem; }
+}
+@media (min-width: 768px) { .rmb .add-project > main { padding-top: 12vh; } }

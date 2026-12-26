@@ -106,6 +106,7 @@ beforeEach(() => {
   write(data("todo.json"), [{ id: "T3", text: "three", at }, { id: "T4", text: "four", at }]);
   write(data("taken.json"), [{ id: "T8", text: "eight", at, category: "fix", tier: "L" }, { id: "T9", text: "nine", at, category: "fix", tier: "L" }]);
   write(data("board-ids.json"), { last: { T: 9, Q: 1, F: 0 }, queued: {}, done: {} });
+  for (const id of ["T1", "T2", "T11"]) write(data(`tasks/${id}-x.md`), `# ${id}: x\n`);
 });
 
 describe("a write made between another's read and its write", () => {

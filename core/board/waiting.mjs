@@ -30,7 +30,7 @@ const words = (text) => String(text ?? "").replace(/^[a-z0-9/._-]+:\s*/i, "");
  * @param {{
  *   person: { who: string, now?: string, park?: string, parkOn?: string },
  *   line?: { kind?: string, text?: string, at?: string } | null,
- *   w?: { state?: string, busy?: boolean, job?: string, lost?: boolean, limit?: boolean, parkGone?: string[], pcJob?: { kind?: string | null, label?: string, state: string, since: string, est?: number | null, place?: number } } | null,
+ *   w?: { state?: string, busy?: boolean, job?: string, on?: string, lost?: boolean, limit?: boolean, parkGone?: string[], pcJob?: { kind?: string | null, label?: string, state: string, since: string, est?: number | null, place?: number } } | null,
  *   codes?: string[],
  *   open?: { kind: string, id: string, title?: string, q?: string, what?: string, blocks?: string, branch?: string }[],
  *   stacked?: { base: string, card?: string } | null,
@@ -38,8 +38,9 @@ const words = (text) => String(text ?? "").replace(/^[a-z0-9/._-]+:\s*/i, "");
  *   now?: number,
  * }} m   `open`: the unanswered Your work items (kind "Decide", "Look" or "Run"); `stacked`: its branch's base and the
  *        card on it, while the base isn't merged; `parked`: the answered items the PM parked (T286)
- *        `w.pcJob`: the watchdog's PC job (T329), its line made here, at `now`, so its minutes stay current between ticks
- * @returns {{ kind: string, text: string, working?: true, at?: string, to?: string, id?: string, item?: string, card?: string, branch?: string, project?: string } | null}
+ *        `w.pcJob`: the watchdog's PC job (T329), its line made here, at `now`, so its minutes stay current between ticks; `w.on`:
+ *        the name of the added computer its job is on (T988)
+ * @returns {{ kind: string, text: string, working?: true, on?: string, at?: string, to?: string, id?: string, item?: string, card?: string, branch?: string, project?: string } | null}
  */
 /** A queue place in words: "next in line", "2nd in line" (heavy.mjs says it the same way). */
 export const ordinal = (n) => (n === 1 ? "next in line" : `${n}${["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10 < 4 ? n % 10 : 0]} in line`);
@@ -50,13 +51,13 @@ export const RECENT_RUNS = 5;
 export const LIMIT_RERUN = "Nothing runs it again on its own: if it needs longer, run it again with --limit <min>";
 /**
  * A PC job's usual run, in seconds, from heavy's record of past runs (heavy-times.jsonl, oldest first): the median of
- * the latest RECENT_RUNS that ran on the PC and exited 0 with the same label and kind, else with the same kind; null
+ * the latest RECENT_RUNS that ran on its machine (the PC unless it says) and exited 0 with the same label and kind, else with the same kind; null
  * when there are none.
  * @param {{ machine?: string, kind?: string | null, label?: string, secs?: number, code?: number }[]} runs
- * @param {{ kind?: string | null, label?: string }} job
+ * @param {{ kind?: string | null, label?: string, machine?: string }} job
  */
-export function estimateSecs(runs, { kind = null, label } = {}) {
-  const good = (runs ?? []).filter(r => r?.machine === "pc" && r.code === 0 && Number.isFinite(r.secs));
+export function estimateSecs(runs, { kind = null, label, machine = "pc" } = {}) {
+  const good = (runs ?? []).filter(r => r?.machine === machine && r.code === 0 && Number.isFinite(r.secs));
   const same = good.filter(r => r.label === label && (r.kind ?? null) === (kind ?? null));
   const pool = same.length ? same : kind ? good.filter(r => r.kind === kind) : [];
   if (!pool.length) return null;
@@ -64,7 +65,7 @@ export function estimateSecs(runs, { kind = null, label } = {}) {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-const KIND_WORDS = { suite: "Tests", capture: "Capture", build: "Build", bench: "Benchmark" };
+const KIND_WORDS = { suite: "Tests", capture: "Capture", build: "Build", bench: "Benchmark", ios: "iPhone app" };
 const minsOf = (secs) => Math.max(1, Math.round(secs / 60));
 /**
  * A PC job's line (T329): its kind in plain words and its label, then how it goes. Running: "about 4 min left" from its
@@ -105,9 +106,9 @@ export function waitOf({ person, line = null, w = null, codes = [], open = [], s
   if (onPm) return onPm;
   if (stacked?.base) return { kind: "card", branch: stacked.base, ...(stacked.card ? { card: stacked.card } : {}), text: `Stacked on ${stacked.base}: merges after it` };
   // stopped at its limit (T628): nothing reruns it, so the line says how to give it longer
-  if (w?.lost && w.job) return { kind: "pc", to: "the PC", text: w.job[0].toUpperCase() + w.job.slice(1) + (w.limit ? `. ${LIMIT_RERUN}` : "") };
-  if (w?.busy && w.job && w.pcJob) return w.pcJob.state === "running" ? { kind: "pc", working: true, text: jobLine(w.pcJob, now) } : { kind: "pc", to: "PC", text: jobLine(w.pcJob, now) };
-  if (w?.busy && w.job) return { kind: "pc", to: /laptop/i.test(w.job) ? "the laptop" : "the PC", text: w.job[0].toUpperCase() + w.job.slice(1) };
+  if (w?.lost && w.job) return { kind: "pc", to: w.on ?? "the PC", text: w.job[0].toUpperCase() + w.job.slice(1) + (w.limit ? `. ${LIMIT_RERUN}` : "") };
+  if (w?.busy && w.job && w.pcJob) return w.pcJob.state === "running" ? { kind: "pc", working: true, ...(w.on ? { on: w.on } : {}), text: jobLine(w.pcJob, now) } : { kind: "pc", to: w.on ?? "PC", text: jobLine(w.pcJob, now) };
+  if (w?.busy && w.job) return { kind: "pc", to: w.on ?? (/laptop/i.test(w.job) ? "the laptop" : "the PC"), text: w.job[0].toUpperCase() + w.job.slice(1) };
   // a park on items that have gone (T628, the watchdog's parkGone): it says so, not that it still waits
   const gone = Array.isArray(w?.parkGone) ? w.parkGone : [];
   if (park) return { kind: "parked", text: gone.length ? `${park} (${gone.join(", ")} ${gone.length > 1 ? "are" : "is"} off the board: nothing to wait on)` : park };

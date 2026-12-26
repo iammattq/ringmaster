@@ -50,9 +50,10 @@ describe("the board's text, one step down (T829)", () => {
     const was = [20, 16, 15, 16, 7, 20, 15, 16, 7, 9, 16, 12, 13, 10, 10, 5.5, 6];
     expect(units.map((v, i) => Math.abs(v / was[i]! - 7 / 8) < .012)).toEqual(was.map(() => true));
   });
-  it("steps the offline page too, which the service worker writes with no stylesheet of the board's", () => {
+  it("keeps the offline page, which the service worker writes with no stylesheet of the board's, on the first-run screens' sizes", () => {
     const page = read("public/sw.js").match(/<style>([\s\S]*?)<\/style>/)![1]!;
-    // the body, its title, its line and Retry: 16, 20, 14 and 14 before
-    expect([...page.matchAll(/font(?:-size)?:(\d+px)/g)].map(m => m[1])).toEqual(["14px", "16px", "12px", "12px"]);
+    // T958 (T952's screens, L-T952): the body, the title, a cause's name, the line under the title, a check and its small
+    // line, a command
+    expect([...page.matchAll(/font(?:-size)?:(\d+px)/g)].map(m => m[1])).toEqual(["14px", "24px", "14px", "16px", "15px", "13px", "13px"]);
   });
 });

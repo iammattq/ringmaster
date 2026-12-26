@@ -17,8 +17,18 @@ export const containmentPaths = [
   "playbook/skills/security-auditor.md", "playbook/reviewer.md",
   "core/containment-paths.mjs", "core/merge.mjs", "core/merge-heads.mjs", "core/stack.mjs",
   "core/pr.mjs", "core/version-gate.mjs", "core/rule-guard.mjs",
-  "core/knowledge-docs.mjs", "core/pm-commit.sh",
-  "core/suite.mjs", "core/ledger.mjs", "core/answer.mjs", "core/ask.mjs",
+  "core/knowledge-docs.mjs", "core/okf.mjs", "core/pm-commit.sh",
+  // adding a computer (T986, T987): the script that runs as root there, and who may be let in
+  "core/join/",
+  "board/src/join/",
+  // signed presses (T803): the check, what asks for a touch, the readers that act on an answer or a pick
+  "core/press-sign.mjs", "core/press-check.mjs", "core/board/press-touch.mjs", "core/board/press-open.mjs",
+  "core/pm-config.mjs", "core/next.mjs", "core/looks.mjs", "core/board/questions.mjs", "core/board/options.mjs",
+  "core/pm-interactive.mjs", "core/doorbell-check.mjs", "core/release.mjs", "doorbell/hooks/",
+  // and the page's half: the touch, a new key's code, the confirm list, the revision an answer says was read
+  "board/src/passkey.ts", "board/src/Keys.tsx", "board/src/pairs.ts",
+  "core/suite.mjs", "core/ledger.mjs", "core/answer.mjs", "core/ask.mjs", "core/kept-asks.mjs",
+  "core/back-count.mjs",
 ];
 
 export function needsReview(files) {

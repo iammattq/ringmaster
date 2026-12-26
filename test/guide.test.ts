@@ -98,6 +98,7 @@ describe("guide trigger hints (T416)", () => {
       { id: "T2", text: "Logic fix", category: "feature" },
       { id: "T3", text: "Another visual", category: "feature" },
     ]);
+    for (const id of ["T1", "T2", "T3"]) write(data(`tasks/${id}-x.md`), `# ${id}: x\n`);
 
     const vPm = spawnSync("node", [path.join(CORE, "next.mjs"), "take", "T1", "--tier", "V"], {
       cwd: repo, encoding: "utf8", env: env({ RINGMASTER_PM: "1" }),

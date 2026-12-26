@@ -10,10 +10,12 @@ export function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; }
 }
 
-export function writeJson(file, value) {
+export function writeJson(file, value, mode) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n");
+  if (mode !== undefined) fs.rmSync(tmp, { force: true }); // a file left there would keep its own mode
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", { mode });
+  if (mode !== undefined) fs.chmodSync(tmp, mode); // the umask may have taken some of it
   fs.renameSync(tmp, file);
 }
 
@@ -149,7 +151,7 @@ export function addRun(queueFile, item) {
     if (!q) return false;
     q.run = Array.isArray(q.run) ? q.run : [];
     if (q.run.some(r => r.id === item.id)) return false;
-    q.run.push({ ...item, asked: new Date().toISOString() });
+    q.run.push({ ...item, asked: item.asked ?? new Date().toISOString() });
     writeJson(queueFile, q);
     return true;
   });

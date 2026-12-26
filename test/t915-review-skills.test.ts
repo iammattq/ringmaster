@@ -19,9 +19,10 @@ const git = (...a: string[]) => {
   if (r.status !== 0) throw new Error(r.stderr);
 };
 const data = (rel: string) => path.join(repo, ".ringmaster", rel);
-/** Runs T1's safety read with stand-ins that keep the arguments they were given, one file per argument. */
-function argsOf(author: "claude" | "codex") {
-  fs.writeFileSync(data("taken.json"), JSON.stringify([{ id: "T1", tier: "H", agent: author }]));
+/** Runs T1's safety read under a PM on `pm` (T970: its reviewer reads every card) with stand-ins that keep the arguments they were given, one file per argument. */
+function argsOf(pm: "claude" | "codex") {
+  fs.writeFileSync(data("settings.json"), JSON.stringify({ pm: { harness: pm } }));
+  fs.writeFileSync(data("taken.json"), JSON.stringify([{ id: "T1", tier: "H" }]));
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_")) env[k] = v;
   const r = spawnSync("node", [ROOT + "/core/security-review.mjs", "T1"], { cwd: repo, encoding: "utf8", env: { ...env,
@@ -53,7 +54,7 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("Codex's safety read", () => {
   it("is handed the harness's copy of the steps, with our rules before them", () => {
-    const args = argsOf("claude"), prompt = args.at(-1)!;
+    const args = argsOf("codex"), prompt = args.at(-1)!;
     expect(prompt).toBe(codexPrompt());
     expect(prompt).not.toContain("PLANTED");
     expect(args.join(" ")).toContain("--sandbox read-only");
@@ -77,8 +78,8 @@ describe("Codex's safety read", () => {
     expect(() => codexPrompt(dir + "/bad.md")).toThrow("isn't the shape codexPrompt reads");
   });
 
-  it("leaves Claude's command as it was", () => {
-    expect(argsOf("codex")).toEqual(["-p", "/security-review", "--output-format", "json"]);
+  it("leaves Claude's command as it was, without the branch's own settings, held to reading", () => {
+    expect(argsOf("claude")).toEqual(["-p", "/security-review", "--output-format", "json", "--setting-sources", "user", "--permission-mode", "dontAsk", "--strict-mcp-config"]);
   });
 });
 

@@ -13,7 +13,7 @@ describe("parseArgs", () => {
   it("reads the flags up to the command, and keeps the command's own flags", () => {
     expect(parseArgs(["l", "--kind", "suite", "--out", "o", "pnpm", "vitest", "--on", "x"])).toEqual({ label: "l", kind: "suite", on: null, out: "o", limit: null, cmd: ["pnpm", "vitest", "--on", "x"] });
     expect(() => parseArgs(["l", "--kind", "fast", "x"])).toThrow(/--kind/);
-    expect(() => parseArgs(["l", "--on", "mars", "x"])).toThrow(/--on/);
+    expect(() => parseArgs(["l", "--on", "--kind", "x"])).toThrow(/--on/);
     expect(() => parseArgs(["l", "--kind", "suite"])).toThrow(/no command/);
   });
 });

@@ -7,13 +7,17 @@ import path from "node:path";
 import { HARNESS, MACHINE_FILE, badName, projectPaths, stateFor } from "../paths.mjs";
 import { QueueBusy, appendState, copyState, localIso, readJson, runKey, stateFile, updateJson, withQueueLock, writeJson, writeState } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
-import { actionOf, workerOf } from "./options.mjs";
+import { SORTING, actionOf, pressedOption, sortedText, workerOf } from "./options.mjs";
+import { replacedBy, touchLines } from "./press-touch.mjs";
+import { confirmLines, decideCard } from "./press-open.mjs";
+import { addPress, namesOf, pressKeys, questionHash, taskFrom } from "../press-sign.mjs";
 import { categoryNamed, guessCategory, readCategories } from "../categories.mjs";
 import { addFollowUp, addMake, addQuestion, addSummary, broughtBack, broughtLine, ideasFile, marksOf, removeSide, saveMark, setChatModel, sideAsk, sideTurn, startSide, questionsFor, brainstormClose, closeIdea, markSettled, settleOption, brainstormPick, byId, raiseJobLimit, saveConceptDraft, startReview, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionRead, questionUnarchive, rootId } from "./questions.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { openAsks } from "../open-asks.mjs";
-import { askRestart, forceRestart, forceStopped, pmProcess, readRestart, restartRunning } from "../pm-restart.mjs";
+import { WINDOW_UP, askRestart, forceRestart, forceStopped, pmFile, pmProcess, readRestart, realWorld, restartRunning, startWindow } from "../pm-restart.mjs";
+import { proc } from "../proc.mjs";
 import { augmentedPath, detectHarnesses, featureDefault, pmConfigOf, savePmConfig, saveWorkerHarness, shownRev, workerHarnessOf } from "../pm-config.mjs";
 import { pmSession, pmVitals } from "./pm.mjs";
 import { POOL_MAX, POOL_MIN } from "../pool.mjs";
@@ -34,11 +38,11 @@ import { archiveStudy, noteOf, previewUrl, readArchived, readOutcomes, restoreSt
 import { readState, studiesOf } from "./state.mjs";
 import { cardCode } from "./progress.mjs";
 import { act as feedbackAct, actionIn, cardPress, isHeld, refused, reportOf } from "./feedback.mjs";
-import { cardCode as ledgerCardCode, featureOf, readLedger, record, supersede, writeLedger } from "../ledger.mjs";
+import { featureOf, readLedger, record, supersede, writeLedger } from "../ledger.mjs";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { append, incident } from "../metrics-events.mjs";
-import { fileURLToPath } from "node:url";
+import { stampOf } from "../merge-heads.mjs";
 
 /** The bell lines' format version (core/types.d.ts, Bell). Fields are only ever added; a removal or rename bumps it. */
 export const BELL_VERSION = 1;
@@ -342,7 +346,6 @@ function fromRule(p, a, text) {
 
 /* ---------------- a task made from a rule, sorted (T873) ---------------- */
 
-const SORTING = "Being sorted: does it change the rule, or only its words?";
 /** How a sorted card's question starts: the rule and the task, as the card had them. The question's text is in the digest its
  *  Yes is checked against, so this, and no field beside it, says what it was asked about (askedOf). */
 const saidOf = (card) => `You asked, from the rule ${card.passage.rule}: “${typedOf(card.text)}”`;
@@ -385,10 +388,6 @@ function queuedRing(p, item, extra = {}) {
   bell(p, { kind: "next", text: sortedText(item), ...(item.id ? { id: item.id } : {}), ...extra, ...ring(p, item) });
   if (item.sort === "sorting" && item.passage && /^T\d+$/.test(item.id) && askerOn(p)) starter(p, { id: item.id, thread: item.id, kind: "sort", task: typedOf(item.text), queued: new Date().toISOString() });
 }
-/** A card's text for the PM, with what is known of it: its label, and its hold. */
-const sortedText = (item, why = "") => (item.passage ? `${item.text}\n\n${[
-  item.sort && item.sort !== "sorting" ? `Sorted: ${item.sort}.${why ? ` ${why}` : ""}` : item.hold ? "" : "Not sorted: say whether it changes the rule or only its words, and ask before the rule's words change.",
-  item.hold ? `Held, don't start it: ${item.hold.reason}` : ""].filter(Boolean).join(" ")}` : item.text);
 /** Card `item` with its label, and its hold off when that is the one `reason` gives (back to the one it was queued with,
  *  toSort's `then`): anyone else's stays. A category the PM
  *  gave it while it was held doesn't say it has seen the label: marked as the board's again, its ring isn't folded away
@@ -713,6 +712,64 @@ export function forceRefusal(p) {
   return { go: { state: stateFor(p.name), project: p.project, name: p.name, pid: s.pid, start: String(s.procStart ?? ""), path: augmentedPath(), terminal, ringmaster: `${HARNESS}/current/bin/ringmaster`, fresh: () => { const n = pmSession(p); return !!n && n.pid !== s.pid; } } };
 }
 
+/** Start the PM (T954) pressed by anything but the board's own page: opening an agent's window is the designer's press. */
+export const START_ON_BOARD = "The board couldn't tell that this press came from its page: reload the page, or run ringmaster pm in the project's folder";
+/** Whether a window for `p`'s PM is open with or without a session in it (T954): the process in pm.json, the tmux session
+ *  `ringmaster pm` moves into before its sync and so before that record (bin/ringmaster's names; one started by hand
+ *  shows only there), or a start's or a restart's own. Else false: the last start's is gone; null: it never came up. */
+function pmWindow(state, pmName) {
+  const rec = readJson(pmFile(state), null);
+  if (rec?.pid && rec.start && proc.alive(rec.pid, rec.start)) return true;
+  const own = startWindow(state), tmux = process.env.RINGMASTER_PM_TMUX_BIN || "tmux", name = String(pmName).replace(/[^A-Za-z0-9_-]/g, "_");
+  return own || (tmux !== "none" && spawnSync(tmux, ["-L", `ringmaster-${name}`, "has-session", "-t", `=${name}`], { stdio: "ignore", timeout: 2000 }).status === 0) || own;
+}
+/** Start the PM (T954): why the board can't open a PM window now, or what forceRestart needs. Only with no PM session, no
+ *  start or restart under way, and a terminal in the machine config. An earlier window still open with no session in it (a
+ *  slow sync, a folder to trust, a login) would be a second PM, whoever opened it and however that start ended (or its
+ *  board did, midway). */
+export function startRefusal(p) {
+  const state = stateFor(p.name), r = readRestart(state);
+  if (restartRunning(r)) return { why: r.start ? "The PM is already starting" : "A restart is already running" };
+  if (pmSession(p)) return { why: "The PM is already running" };
+  if (pmWindow(state, p.pmName)) return { why: "The PM's window is already open but the PM hasn't started: look at that window, it may be asking you something" };
+  const terminal = readJson(MACHINE_FILE, {}).terminal;
+  if (!terminal) return { why: "The machine config has no terminal, so the board can't open the PM's window: run ringmaster pm in the project's folder" };
+  // the window opens in the project's folder: a relative project, or a relative folder on the PATH, would be read from there
+  const dirs = augmentedPath().split(path.delimiter).filter(d => path.isAbsolute(d)).join(path.delimiter);
+  return { go: { state, project: path.resolve(p.project), name: p.name, pid: 0, path: dirs, terminal, ringmaster: path.resolve(HARNESS, "current/bin/ringmaster"), extra: { start: true }, window: () => pmWindow(state, p.pmName), fresh: () => !!pmSession(p) } };
+}
+/** The board's own settings a window's PM needs to be the board's: its home (every setting not given is found there), its
+ *  project, config and state, its harness (kept as it is where the board says so) and its Claude and Codex sign-ins. All
+ *  but RINGMASTER_NO_SYNC are paths. */
+const SAME_BOARD = ["HOME", "RINGMASTER_CONFIG", "RINGMASTER_HARNESS", "RINGMASTER_PROJECT_CONFIG", "RINGMASTER_PROJECT_CONFIG_ROOT", "RINGMASTER_STATE_ROOT", "RINGMASTER_NO_SYNC", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "RINGMASTER_USER_CODEX_HOME"];
+/** forceRestart's world for a start (T954): there is no PM to end, so nothing is signalled. The window's PM is this
+ *  project's, whatever the board itself was started with (a window may get the board's environment, or none of it, and
+ *  opens in the project's folder, so a relative path is made whole here). */
+export const startWorld = (o) => ({ ...realWorld, kill: () => {}, alive: () => false,
+  run: (args) => {
+    fs.rmSync(stateFile(o.state, "pm-start.json"), { force: true });
+    const state = path.resolve(o.state);
+    const env = { RINGMASTER_PROJECT: o.project, ...Object.fromEntries(SAME_BOARD.filter(k => process.env[k]).map(k => [k, k === "RINGMASTER_NO_SYNC" ? process.env[k] : path.resolve(process.env[k])])), ...(process.env.RINGMASTER_STATE || process.env.RINGMASTER_STATE_ROOT ? { RINGMASTER_STATE: state } : {}) };
+    return realWorld.run([...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]), ...args]);
+  } });
+/** Why a start stopped (T954), from forceRestart's `why` and whether its window is there (pmWindow). One that ran out of
+ *  time with no window left, or none ever up, says that instead of "look at its window"; one whose window is up though
+ *  its opener failed (it gave no answer in time) says to look at it, never to run a second PM by hand. */
+export function startWhy(why, up) {
+  if (!why?.startsWith("The window opened but")) return up ? WINDOW_UP : why;
+  if (up) return why;
+  return up === false ? "The window opened, then closed before the PM started: run ringmaster pm in the project's folder to see why"
+    : "No window came up, so the PM wasn't started: run ringmaster pm in the project's folder";
+}
+/** Carries a start out (T954). */
+async function startPm(o) {
+  await forceRestart(o, startWorld(o));
+  const r = readRestart(o.state);
+  if (r?.step !== "stopped") return;
+  const why = startWhy(r.why, o.window());
+  if (why !== r.why) writeState(o.state, "pm-restart.json", { ...r, why });
+}
+
 /** What an Assess question (T99) asks of the PM, after "Assess T<n>: <the idea>." */
 export const ASSESS_ASK = "Delegate the research to a read-only sub-agent; answer with a first read on feasibility: how hard, what it touches, risks, the open forks.";
 /** Assess (T99): adds the question asking for a feasibility read on To do idea `id` (its text built from the idea, its
@@ -930,26 +987,28 @@ function verifyDone(p, q, given) {
 
 // Log only item identifiers and fixed reasons. Validation errors can contain
 // arbitrary input (including attachment names), so never copy them to this log.
-function press(root, p, a, designer, live) {
+function press(root, p, a, designer, live, { signed, unsigned, lines } = {}) {
   const raw = a.kind === "answer" ? [a] : Array.isArray(a.answers) ? a.answers : [];
   const ids = raw.map(x => x?.id).filter(id => typeof id === "string" && /^[a-zA-Z0-9_.-]{1,128}$/.test(id));
   const press = randomUUID();
-  const log = (status, reason, stage) => {
-    if (!ids.length) return;
+  const log = (status, reason, stage, more = {}) => {
+    if (!ids.length) return false;
     try {
-      fs.mkdirSync(p.data, { recursive: true });
-      fs.appendFileSync(path.join(p.data, "answer-presses.jsonl"),
-        JSON.stringify({ at: new Date().toISOString(), press, kind: a.kind, ids, status, reason, stage }) + "\n");
-    } catch { console.error("Could not record an answer press"); }
+      addPress(p.data, { at: new Date().toISOString(), press, kind: a.kind, ids, status, reason, stage, ...more });
+      return true;
+    } catch { console.error("Could not record an answer press"); return false; }
   };
-  log("received");
+  // T803: the signature goes on the first row, so a press cut off half way still shows who made it. One that can't be
+  // kept does nothing: its one-time number would still be good, and the same press could come again
+  const kept = log("received", undefined, undefined, { ...(signed ? { signed } : {}), ...(unsigned ? { unsigned, lines } : {}) });
+  if (signed && !kept) return "The board couldn't record this approval, so nothing was done: press it again";
   let result, stage, failure = "could not prepare the board";
   try {
     numberAll(p);
     failure = "could not lock the answer files";
     result = withAnswerLock(p.queue, () => {
       failure = "could not save the answer";
-      return saveAnswers(root, p, a, designer, live, reached => { stage = reached; });
+      return saveAnswers(root, p, a, designer, live, reached => { stage = reached; }, signed);
     });
     if (result.error) {
       log("refused", result.reason);
@@ -979,12 +1038,10 @@ function press(root, p, a, designer, live) {
  *  the page showed the whole question as it is now, the rule it names with it. */
 export function pressed(q, id, text, p, rev) {
   const d = (q.decide ?? []).find(x => x.id === id);
-  const t = String(text ?? "").trim();
-  const o = (Array.isArray(d?.options) ? d.options : []).filter(x => typeof x === "string" && x.trim()).map(x => x.trim())
-    .filter(x => t === x || t.startsWith(x + ": ")).sort((a, b) => b.length - a.length)[0];
+  const o = pressedOption(d?.options, text);
   if (!o) return {};
   const card = p ? decideCard(id, { next: list(p.next), taken: list(p.taken), todo: list(p.todo) }) : null;
-  const [, seen, asked, question] = /^([0-9a-f]{16})?\.([0-9a-f]{16})(?:\.([0-9a-f]{64}))?$/.exec(typeof rev === "string" ? rev : "") ?? [];
+  const [, seen, asked, question] = /^([0-9a-f]{16})?\.([0-9a-f]{16})(?:\.([0-9a-f]{64}))?(?:\.[0-9a-f]{16})?$/.exec(typeof rev === "string" ? rev : "") ?? [];
   const ruleDigest = p && question === questionDigest(d) ? pressDigest(p, d, o) : "";
   return {
     option: o, ...(p ? { project: path.resolve(p.project) } : {}),
@@ -994,13 +1051,56 @@ export function pressed(q, id, text, p, rev) {
   };
 }
 
-/** The card a decide's id names ("D-T780worker"), on the queue, open in progress or in To do; an id that is its own code
- *  ("D42") names none. */
-const decideCard = (id, { next, taken, todo }) => {
-  const code = ledgerCardCode(id);
-  const open = (Array.isArray(taken) ? taken : []).filter(c => !c?.closed && !c?.finished);
-  return code && code !== String(id).toUpperCase() ? [...next, ...open, ...todo].find(c => c?.id === code) ?? null : null;
-};
+/** The worker picked with a Make press (task or study), or { error }. */
+function makePick(a, make, designer) {
+  // Make a task normally inherits. Carry only a validated request pick
+  // across the async answer. Fable remains exclusive to New task.
+  let pick = make === "task" ? parsePick(a) : {};
+  if (pick.error) return pick;
+  if (pick.model && !designer) return { error: MODEL_ON_BOARD };
+  if (designer && pick.agent) pick.agentBy = "designer";
+  // (T782) a task or study option naming its worker ("Study: … [worker: codex gpt-6.3-astra]") is the designer's
+  // pick when the designer presses it; a pick sent with the press wins. Fable stays New task's (parsePick refuses it)
+  if (make !== "idea" && !pick.agent && !pick.model && typeof a.option === "string") {
+    const w = workerOf(actionOf(a.option).words);
+    if (w.error) return { error: w.error };
+    if (w.agent && !designer) return { error: OPTION_WORKER_ON_BOARD };
+    if (w.agent) {
+      const named = parsePick({ agent: w.agent, model: w.model, effort: pick.effort });
+      if (named.error) return named;
+      pick = { ...named, agentBy: "designer", ...(named.model ? { modelBy: "designer" } : {}) };
+    }
+  }
+  return pick;
+}
+
+/** What the action `a` approves (T803), as the board has its questions and cards now: { lines, changed } for touch()
+ *  (press-touch.mjs). A refusal of the action itself is left to applying it. */
+export function touchOf(root, a, keys = pressKeys()) {
+  const p = projectPaths(root), none = { lines: [] };
+  if (a?.kind === "confirm") return confirmLines(root, keys, a.items);
+  if (a?.kind === "task") {
+    const pick = parsePick({ agent: a.agent, model: a.model, effort: a.effort }, { designer: true });
+    if (pick.error || !(pick.agent || pick.model)) return none;
+    const from = fromRule(p, a, String(a.text ?? "").trim());
+    return from.error ? none : { lines: [{ task: true, words: from.text, pick }] };
+  }
+  if (a?.kind === "question" && (a.makeTask !== undefined || a.makeStudy !== undefined)) {
+    const { error, agent, model, effort, agentBy, modelBy } = makePick(a, a.makeTask !== undefined ? "task" : "study", true);
+    const on = list(p.questions).find(x => x.id === String(a.makeTask ?? a.makeStudy));
+    if (error || !on || !(agentBy || modelBy)) return none;
+    return { lines: [{ task: true, words: taskFrom(rootId(on)), pick: { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) } }] };
+  }
+  const raw = a?.kind === "answer" ? [a] : a?.kind === "answers" && Array.isArray(a.answers) ? a.answers : [];
+  if (!raw.length) return none;
+  const q = readJson(p.queue, {});
+  const answers = raw.map(x => ({ id: String(x?.id ?? ""), words: noImagesLine(String(x?.text ?? "").trim()), rev: x?.rev })).filter(x => !isHeld(root, q, x.id));
+  const cards = { next: list(p.next), taken: list(p.taken), todo: list(p.todo) };
+  const lines = touchLines(root, q, answers, id => decideCard(id, cards)), revs = shownRevs(q, cards, p.ledger);
+  // no revision: nobody can say what was read. The tray's (T1011): all it sends, one that now approves nothing among them
+  return { lines, changed: answers.some(x => x.rev !== revs[x.id] && (a.tray || lines.some(l => l.id === x.id))) };
+}
+
 /** Each decide's shown revision by its id (T782 round 6), for the board's state: the page sends it back with the answer.
  *  "<card digest>.<decide digest>.<question digest>" (T885), the first empty when its id names no open card. */
 export const cardRevs = (decides, cards) => Object.fromEntries((Array.isArray(decides) ? decides : []).flatMap(d => {
@@ -1009,7 +1109,20 @@ export const cardRevs = (decides, cards) => Object.fromEntries((Array.isArray(de
   return [[d.id, `${card ? rev : rev.slice(rev.indexOf("."))}.${questionDigest(d)}`]];
 }));
 
-function saveAnswers(root, p, a, designer, live, reached) {
+const SHOWS = ["screenshot", "target", "recording", "phone", "still", "link", "links", "noBefore", "reference", "relook", "concepts"];
+/** cardRevs for all that can approve something (T803), for the board's state and touchOf: a decide's with all that is signed
+ *  of it after it, the commit it would merge and the questions it replaces among them, and each look's and permission
+ *  prompt's own. `ledger`: the project's decided.md. */
+export function shownRevs(q, cards, ledger) {
+  const items = (k) => (Array.isArray(q?.[k]) ? q[k] : []).filter(x => x?.id), revs = cardRevs(q?.decide, cards);
+  const shown = (v) => crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
+  for (const d of items("decide")) { const at = stampOf(d, q); revs[d.id] += `.${shown([questionHash(d), at?.branch, at?.head, replacedBy(q, d, ledger)])}`; }
+  // with what a look shows: its pictures, recording and links aren't signed, as a retake after main is merged in changes them
+  for (const x of [...items("look"), ...items("run").filter(r => r.auto === "permission")]) { const at = stampOf(x, q); revs[x.id] = shown([questionHash(x), at?.branch, at?.head, ...SHOWS.map(k => x[k] ?? null)]); }
+  return revs;
+}
+
+function saveAnswers(root, p, a, designer, live, reached, signed) {
   const refuse = (error, reason) => ({ error, reason });
   const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
   // a held report's item (T819) takes no answer: apply() turns its button into the action, one at a time
@@ -1041,7 +1154,7 @@ function saveAnswers(root, p, a, designer, live, reached) {
       writeAnswerImages(p, answers, [[a.id, im.images]]);
       reached("images saved");
       // a member's permission prompt is answered by its own hook (core/permission.mjs), not the PM: no ring
-      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true, ...pressed(q, a.id, text, p, a.rev) } : {}) });
+      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true, ...pressed(q, a.id, text, p, a.rev) } : {}), ...(signed ? { signed } : {}) });
       return { q, given: [[a.id, text]] };
     }
     case "answers": {
@@ -1081,7 +1194,9 @@ function saveAnswers(root, p, a, designer, live, reached) {
       reached("answer saved");
       writeAnswerImages(p, answers, given.map(x => [x.id, x.images]));
       reached("images saved");
-      bell(p, ...given.map(({ id, text, images, rev }) => ({ kind: "answer", id, text, ...(images.length ? { images } : {}), ...(end?.look === id ? { withdrew: end.id } : {}), ...(designer ? { designer: true, ...pressed(q, id, text, p, rev) } : {}) })));
+      // no ring for a permission prompt (T1011: one approved from the tray), as for one answered alone
+      const rings = given.filter(({ id }) => !(q.run ?? []).some(r => r.id === id && r.auto === "permission"));
+      if (rings.length) bell(p, ...rings.map(({ id, text, images, rev }) => ({ kind: "answer", id, text, ...(images.length ? { images } : {}), ...(end?.look === id ? { withdrew: end.id } : {}), ...(designer ? { designer: true, ...pressed(q, id, text, p, rev) } : {}), ...(signed ? { signed } : {}) })));
       return { q, given: given.map(x => [x.id, x.text]) };
     }
   }
@@ -1400,7 +1515,7 @@ export function applyOnce(root, a, how, id) {
  *  from the board page in the designer's browser (T566: the server saw its live socket's key); only then does a task
  *  carry a model, and an answer's bell line say `designer: true` (T763: the security check's named reviewer needs it). `live`: that
  *  page is open now; an answer from one just closed is stamped, but acts on no feedback report (T885). */
-function applyOne(root, a, { designer = false, live = designer } = {}) {
+function applyOne(root, a, { designer = false, live = designer, signed, unsigned, lines } = {}) {
   const p = projectPaths(root);
   if (a?.kind === "answer" || a?.kind === "answers") {
     // a held report's item (T819): its button is the action itself, never an answer left for the PM
@@ -1412,7 +1527,7 @@ function applyOne(root, a, { designer = false, live = designer } = {}) {
       if (!id) return "This item isn't its report's any more: look again";
       return does ? onReport(root, p, { id, ...does }, live) : "Press one of the item's buttons; only In my words takes a note";
     }
-    return press(root, p, a, designer, live);
+    return press(root, p, a, designer, live, { signed, unsigned, lines });
   }
   // an idea's older actions end a verdict on it, so then they need the page's key as it does (T867)
   if (!designer && ["idea-park", "idea-option", "idea-pickup", "brainstorm-close"].includes(a?.kind) && marksOf(p)[String(a.id ?? "")]?.verdict) return VERDICT_ON_BOARD;
@@ -1444,6 +1559,7 @@ function applyOne(root, a, { designer = false, live = designer } = {}) {
       const im = imagesFrom(root, a.images), from = fromRule(p, a, text);
       if (im.error || from.error) return im.error || from.error;
       const at = new Date().toISOString();
+      if (signed || unsigned) addPress(p.data, { at, press: randomUUID(), kind: "task", ids: [], status: "received", ...(signed ? { signed } : { unsigned, lines }) });
       writeJson(p.next, [...list(p.next), withImages({ at, text: from.text, ...from.passage, ...toSort(p, from.passage, at), ...boardCategory(p, a, text), ...pick, ...(designer && pick.agent ? { agentBy: "designer" } : {}), ...(pick.model ? { modelBy: "designer" } : {}) }, im.images)]);
       const item = numberAll(p).next.findLast(x => x.at === at && x.text === from.text);
       queuedRing(p, item ?? { text: from.text, images: im.images }, pick);
@@ -1669,6 +1785,15 @@ function applyOne(root, a, { designer = false, live = designer } = {}) {
     }
     // a feedback report's actions (T819, feedback.mjs): the designer's alone; no bell but a new idea's
     case "feedback": return onReport(root, p, a, designer);
+    // approvals given without a touch, confirmed with one (T803): the signature becomes the newest press on each. The server
+    // checked it against the list as it is now; without one there is nothing to confirm with
+    case "confirm": {
+      if (!signed) return "Confirming needs a touch of your key. Nothing was confirmed: look at the list again";
+      const items = JSON.parse(signed.payload).items, press = randomUUID();
+      addPress(p.data, { at: new Date().toISOString(), press, kind: "confirm", ids: items.flatMap(i => i.id ?? []), status: "received", signed });
+      bell(p, { kind: "confirm", text: namesOf(items), press });
+      return "";
+    }
     // a Your work card was face up a second, or opened (T252): no bell, the PM isn't told
     case "viewed": return markViewed(p, a.ids);
     case "desktop-notify": {
@@ -1701,24 +1826,10 @@ function applyOne(root, a, { designer = false, live = designer } = {}) {
       if (a.makeIdea !== undefined || a.makeTask !== undefined || a.makeStudy !== undefined) {
         const make = a.makeIdea !== undefined ? "idea" : a.makeTask !== undefined ? "task" : "study";
         // (T646) an answer's option picked to make it: the card is written from its words
-        // Make a task normally inherits. Carry only a validated request pick
-        // across the async answer. Fable remains exclusive to New task.
-        let pick = make === "task" ? parsePick(a) : {};
-        if (pick.error) return pick.error;
-        if (pick.model && !designer) return MODEL_ON_BOARD;
-        if (designer && pick.agent) pick.agentBy = "designer";
-        // (T782) a task or study option naming its worker ("Study: … [worker: codex gpt-6.3-astra]") is the designer's
-        // pick when the designer presses it; a pick sent with the press wins. Fable stays New task's (parsePick refuses it)
-        if (make !== "idea" && !pick.agent && !pick.model && typeof a.option === "string") {
-          const w = workerOf(actionOf(a.option).words);
-          if (w.error) return w.error;
-          if (w.agent && !designer) return OPTION_WORKER_ON_BOARD;
-          if (w.agent) {
-            const named = parsePick({ agent: w.agent, model: w.model, effort: pick.effort });
-            if (named.error) return named.error;
-            pick = { ...named, agentBy: "designer", ...(named.model ? { modelBy: "designer" } : {}) };
-          }
-        }
+        const { error, ...pick } = makePick(a, make, designer);
+        if (error) return error;
+        // before the make, as for an answer: one that can't be recorded throws, with nothing made
+        if (signed || unsigned) addPress(p.data, { at: new Date().toISOString(), press: randomUUID(), kind: "task", ids: [], status: "received", ...(signed ? { signed } : { unsigned, lines }) });
         const r = addMake(p, ids, String(a.makeIdea ?? a.makeTask ?? a.makeStudy), make, undefined, typeof a.option === "string" ? a.option : "", pick);
         if (r.error) return r.error;
         const on = make === "idea" ? { makeIdea: r.q.makeIdea } : make === "task" ? { makeTask: r.q.makeTask } : { makeStudy: r.q.makeStudy };
@@ -1984,6 +2095,15 @@ function applyOne(root, a, { designer = false, live = designer } = {}) {
       if (r.why) return r.why;
       // it ends its record itself; should even that throw, the board still shows why
       void forceRestart(r.go).catch(e => { try { forceStopped(r.go.state, e); } catch { /* nothing more to write to */ } });
+      return "";
+    }
+    case "pm-start": {
+      // Start the PM (T954): a `ringmaster pm` window as Restart anyway opens it, with nothing to end first. Its first
+      // step is on disk before this returns, so a second press is refused. No bell: there's no PM to ring
+      if (!designer) return START_ON_BOARD;
+      const r = startRefusal(p);
+      if (r.why) return r.why;
+      void startPm(r.go).catch(e => { try { forceStopped(r.go.state, e); } catch { /* nothing more to write to */ } });
       return "";
     }
     case "pm-harness": {

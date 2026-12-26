@@ -142,7 +142,8 @@ describe("T813 styles", () => {
   });
 
   it("fades in place under reduced motion", () => {
-    const reduce = css.slice(css.lastIndexOf("@media (prefers-reduced-motion: reduce)"));
+    // the block that holds the bar's own rule: the file has others, before it and after
+    const reduce = (css.match(/@media \(prefers-reduced-motion: reduce\) \{\n[\s\S]*?\n\}/g) ?? []).find(b => b.includes(".fy-floating[data-gone] .fy-bar")) ?? "";
     expect(reduce).toContain(".fy-floating[data-gone] .fy-bar { translate: none; opacity: 0; transition: opacity var(--fy-out-t) var(--fy-ease-in), visibility 0s var(--fy-out-t) !important; }");
     expect(reduce).toContain(".fy-floating .fy-bar { transition: opacity var(--fy-in-t) var(--ease-out), visibility 0s !important; }");
   });

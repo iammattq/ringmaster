@@ -156,7 +156,7 @@ describe("idea-verdict", () => {
     expect(act({ kind: "idea-change", id: "study:alone" })).toBe("");
     expect(have("studies-archived.json", {})).not.toHaveProperty("alone");
     expect(have("studies-outcomes.json", {}).alone?.decided).toBeUndefined();
-    expect(idea("study:alone")).toMatchObject({ state: "parked", prototype: { look: "L-alone" } });
+    expect(idea("study:alone")).toMatchObject({ state: "active", badge: "Look needs you", prototype: { look: "L-alone" } }); // its look waits again (T1024)
     expect(verdict("proceed")).toBe("");
     expect(decides()).toEqual([]);
     expect(bells().at(-1).text).toContain("D-T5n");
@@ -238,6 +238,7 @@ describe("idea-change", () => {
     expect(next("add", "Build it", "--category", "feature", "--idea", "study:alone").status).toBe(0);
     const card = have("next.json", []).at(-1).id;
     expect(idea("study:alone")).toMatchObject({ state: "active", badge: "Building · 0 of 1 landed", cards: [card] });
+    put(file(`tasks/${card}-x.md`), `# ${card}: x\n`);
     expect(next("take", card).status).toBe(0);
     expect(idea("study:alone").cards).toEqual([card]);
     const no = next("add", "Build it", "--idea", "Q9");

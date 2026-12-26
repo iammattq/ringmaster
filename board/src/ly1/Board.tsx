@@ -12,10 +12,13 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { Clock, Moon, Sun } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { BoardAction, BoardQuestion, BoardState, IdeaOpen, Live, Todo, WorkerHarness } from '../../../core/types';
-import { DEMO, project, told, type Board as BoardApi } from '../api';
+import { openAddProject } from '../add-project/AddProject';
+import { boardName, DEMO, needsTouch, project, told, type Board as BoardApi } from '../api';
 import { hasDraft, reloadIfReady } from '../update';
 import { useHold } from '../stack/hold';
 import { droppedLine, stillWaiting, waitingCheck } from '../stack/waiting';
+import { placesIn, tray, TRAY_MAX } from '../stack/tray';
+import { Tray } from './Tray';
 import { StackPressContext, type StackPress } from './stackPress';
 import { useOpenRequests } from '../notifications';
 import { DoneLineDialog, lineKey } from '../DoneLine';
@@ -259,6 +262,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const askedFor: AskedFor | undefined = !asked ? undefined
     : agents.some(a => a.who === asked) ? { view: 'project', go: () => openAgentOn(asked) }
     : askedWork ? { ...workTarget(askedWork.it), go: () => openWork(askedWork.key) }
+    : m.trayView.entries.some(e => e.answers.some(x => x.id === asked)) ? { view: 'current', go: () => { tray.point(boardName(), asked); } } // it waits in the tray (T1011)
     : (state.ideas ?? []).some(i => i.id === asked) ? { idea: asked, go: () => {} } : undefined;
   // every stack card is one compact size (D241), so the piles read evenly; a tap opens the rest in its dialog
   const workCard = (w: Work) => (w.it ? <SlotFace s={w.it} /> : w.answer ? <AnswerFace q={w.answer} /> : <AlarmCard r={w.alarm!} context={contextOf(w.alarm!)} />);
@@ -272,8 +276,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const offline = useOffline(board.connected);
   const notices: NoticeCard[] = noticesFor({
     demo: DEMO, updated, stale: stale && { at: state.work.updated, ago: formatSpan(secondsSince(state.work.updated)) }, sync: state.sync,
-    connected: !offline, error: board.error, doorbell: state.doorbell,
-  }).map(n => (n.key !== 'updated' ? n : { ...n, action: (
+    connected: !offline, error: board.error, doorbell: state.doorbell, unsigned: state.unsignedOpen,
+  }).map(n => (n.key === 'unsigned' ? { ...n, action: <> <a href={`/keys?project=${encodeURIComponent(state.project.name)}`} className="underline underline-offset-2">Look at them</a></> } : n.key !== 'updated' ? n : { ...n, action: (
     <> <button type="button" onClick={() => void reloadIfReady().then(ok => setNotYet(!ok))} className="underline underline-offset-2">Reload</button> (what you've typed is kept){notYet && <span data-not-yet> The new page isn't ready yet; try again in a moment.</span>}</>
   ) }));
   // the theme readout is a debugging aid: ?debug only, at the foot of the bell's popover
@@ -329,7 +333,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     const t = setTimeout(() => setDropped(null), 8000);
     return () => clearTimeout(t);
   }, [dropped]);
-  const holdPress = (key: string, label: string, run: () => unknown, at = project()) => {
+  const holdPress = (key: string, label: string, run: () => unknown, approves?: { id: string; text: string }, at = project()) => {
     heldOn.current = state.project.name;
     // one that didn't go opens its full card, on its own board only; after a switch the bar says it, naming that board
     const failed = (error?: string) => {
@@ -343,7 +347,15 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     // the server takes the later one: the board is asked again just before the press goes. The preview has no server
     const check = DEMO ? undefined : waitingCheck(key, () => board.fresh(at),
       () => setDropped(droppedLine(key, label) + (project() !== at && at ? ` in ${at}` : '')), () => failed());
-    hold.hold(key, label, away => told(run, away, at).then(r => { if (!r.ok) failed(r.error); return r.ok; }), undefined, check);
+    hold.hold(key, label, away => told(run, away, at).then(r => {
+      // T1011: it waits in the tray, or the tray says why not; the bar says so too, as the open deck lies over the tray
+      const v = tray.view(boardName(at));
+      if (r.held) setDropped(v.notes.length ? 'Not added' : `Tray: ${placesIn(v)} of ${TRAY_MAX}`);
+      else if (!r.ok) failed(r.error);
+      return r.ok;
+    }), undefined, check);
+    // T1011: one that needs the key goes into the tray at once: its Take out is the second thought Undo gives
+    if (approves) void needsTouch({ kind: 'answer', ...approves }, at).then(yes => { if (yes) hold.sendNow(key); });
   };
   // an answer's Park:, Drop: and Decided: options (T858), on the last answer of a thread that is an idea's
   const settles = (q: BoardQuestion) => (state.ideas ?? []).some(i => i.id === q.id);
@@ -369,7 +381,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
           press: (key, it, c, alone) => {
             if (c.answer === null || !alone || hasDraft(state.project.name, it.id) || (it.kind === 'look' && !lookedAt.has(key))) return open(key);
             const sends = c.answer;
-            holdPress(key, c.letter ? `${c.letter}. ${c.label}` : c.label, () => m.answer(it.id, sends));
+            holdPress(key, c.letter ? `${c.letter}. ${c.label}` : c.label, () => m.answer(it.id, sends), { id: it.id, text: sends });
           },
         };
         return (
@@ -424,9 +436,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       </motion.span>
     </button>
   );
-  // more than one registered project: the name is the switcher's button (LY4); else plain text
-  const picker = state.projects.length > 1
-    ? <Switcher current={heading} projects={state.projects} />
+  // the name is the switcher's button (LY4), with one project too, for its Add a project (T959); plain text in a sample of one
+  const picker = state.projects.length > 1 || !DEMO
+    ? <Switcher current={heading} projects={state.projects} onAdd={DEMO ? undefined : openAddProject} />
     : <span className="truncate text-[12px]! leading-[20px]! font-semibold!">{heading}</span>;
   // the desktop's brand; the phone's is PhoneBrand (T112: the logo slides away for the menu icon), Shape.tsx's
   const brand = (
@@ -683,14 +695,14 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // the PM's strip (T137): In progress's, and the PM panel's from the Flow map's stop (T808): the same props, the same controls
   // (the panel's shows the log's newest 20, In progress's its newest 5, and the worker settings' row, T856: In progress has its button)
   const pmStripOf = (all: boolean) => (
-    <PmStrip all={all} log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses}
-      onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onSwitchHarness={board.switchPmHarness}
+    <PmStrip all={all} log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses} project={state.project.name}
+      onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onStart={board.startPm} onSwitchHarness={board.switchPmHarness}
       onWatch={state.hidden?.includes(PM_WATCH) ? () => setWatching(PM_WATCH) : undefined}
       workers={all ? <PoolRow {...poolProps} narrow={narrow} /> : undefined} />
   );
   const pmStrip = pmStripOf(false);
   const pmStop: FlowPm = { vitals: pm, open: pmOpen, onToggle: () => setPmOpen(o => !o), onClose: () => setPmOpen(false), stop: pmStopRef };
-  const overlays = <>{g('dialog', m.dialog, true)}{g('Review or concept', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Feature', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Card', aloneDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('PM', <PmPanel open={pmOpen} onClose={() => setPmOpen(false)} narrow={narrow} opener={pmStopRef}>{pmStripOf(true)}</PmPanel>, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
+  const overlays = <>{g('dialog', m.dialog, true)}{g('Review or concept', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Tray view={m.trayView} onTake={k => tray.take(boardName(), k)} onSend={m.sendTray} onHush={() => tray.hush(boardName())} onPointed={() => tray.pointed(boardName())} /><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Feature', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Card', aloneDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('PM', <PmPanel open={pmOpen} onClose={() => setPmOpen(false)} narrow={narrow} opener={pmStopRef}>{pmStripOf(true)}</PmPanel>, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
   // In progress's head carries the exceptions' marks, so they're seen from any column
   const marks = (waitingCount || blockedCount) ? <span className="marks" role="img" aria-label={`${waitingCount} waiting on you, ${blockedCount} blocked`}>{waitingCount > 0 && <StatusIcon status="you" decorative />}{blockedCount > 0 && <StatusIcon status="blocked" decorative />}</span> : null;
 

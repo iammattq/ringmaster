@@ -28,12 +28,12 @@ export function ConceptIntent({ concepts }: { concepts?: LookConcept[] }) {
  *  only `was` removed ones. */
 export type Change = { was?: string; now?: string };
 
-const HEADER = /^(diff --git |index |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index|rename (from|to) |\\ No newline)/;
 /**
  * A concept file's diff as its changes, one for each hunk: the hunk's removed lines joined are Was, its added lines Now.
  * Left out: the file headers and the `@@` lines; the lines of the `## Changes` section (the PM writes those at merge:
  * from that heading, in the hunk or named on its `@@` line, to the next `## ` heading); the frontmatter at the file's
- * top (between its two `---` lines: not the concept's words). A hunk with nothing left gives no change.
+ * top (between its two `---` lines: not the concept's words), unless the diff is `whole`: core/concepts.mjs has seen
+ * to the header, so a `---` line there is the concept's own. A hunk with nothing left gives no change.
  */
 /** A side's lines as words: a file's hard-wrapped paragraph is one run (a line that carries a paragraph on joins with
  *  a space); a blank line, a list item, a heading or a table row starts its own line. */
@@ -47,9 +47,10 @@ function flow(lines: string[]): string {
   }
   return out.trim();
 }
-export function wasNow(diff: string): Change[] {
+const CHANGES = /^##\s+Changes\s*$/;
+export function wasNow(diff: string, whole = false): Change[] {
   const out: Change[] = [];
-  let was: string[] = [], now: string[] = [], inHunk = false, changes = false, front = false, first = false;
+  let was: string[] = [], now: string[] = [], inHunk = false, wasChanges = false, nowChanges = false, front = false, first = false;
   const close = () => {
     const w = flow(was), n = flow(now);
     if (w || n) out.push({ ...(w ? { was: w } : {}), ...(n ? { now: n } : {}) });
@@ -60,22 +61,28 @@ export function wasNow(diff: string): Change[] {
     if (at) {
       close();
       inHunk = true; front = false;
-      changes = /^##\s+Changes\s*$/.test(at[3]!);
+      wasChanges = nowChanges = CHANGES.test(at[3]!);
       // a hunk at the file's first line may open on the frontmatter
-      first = Number(at[1]) <= 1 && Number(at[2]) <= 1;
+      first = !whole && Number(at[1]) <= 1 && Number(at[2]) <= 1;
       continue;
     }
-    if (!inHunk || HEADER.test(raw)) continue;
+    // in a hunk each of the file's lines opens with a space, + or -, so "--- x" there is words taken out, not a file's name
+    if (/^diff --git /.test(raw)) inHunk = false;
+    if (!inHunk || raw.startsWith('\\')) continue;
     const sign = raw[0], text = raw.slice(1);
     if (first && text.trim() !== '') {
       first = false;
       if (text.trim() === '---') { front = true; continue; }
     }
     if (front) { if (text.trim() === '---' && sign !== '-') front = false; continue; }
-    if (/^##\s/.test(text) && sign !== '-') { changes = /^##\s+Changes\s*$/.test(text); if (changes) continue; }
-    else if (sign === '-' && /^##\s+Changes\s*$/.test(text)) continue;
-    if (changes) continue;
-    if (sign === '-') was.push(text); else if (sign === '+') now.push(text);
+    // each side has its own sections: a heading taken out ends Changes in what was, one added in what is
+    if (/^##\s/.test(text)) {
+      const its = CHANGES.test(text);
+      if (sign !== '+') wasChanges = its;
+      if (sign !== '-') nowChanges = its;
+      if (its) continue;
+    }
+    if (sign === '-' && !wasChanges) was.push(text); else if (sign === '+' && !nowChanges) now.push(text);
   }
   close();
   return out;
@@ -111,7 +118,7 @@ export function LookConcepts({ concepts }: { concepts?: LookConcept[] }) {
     <section aria-label="Concepts" data-concepts="" className="space-y-xs">
       <h4 className="type-label m-0">Concepts</h4>
       {concepts.map(c => {
-        const changes = c.diff ? wasNow(c.diff) : [];
+        const changes = c.diff ? wasNow(c.diff, c.whole) : [], cut = /\n… \(cut: /.test(c.diff ?? '');
         return (
           <div key={c.file} data-concept={c.status} className="space-y-2xs">
             <p className="type-body-sm m-0 flex flex-wrap items-baseline gap-2xs">
@@ -125,7 +132,8 @@ export function LookConcepts({ concepts }: { concepts?: LookConcept[] }) {
                 {x.now && <Words caption={x.was ? 'Now' : 'New'} text={x.now} />}
               </div>
             ))}
-            {c.diff && !changes.length && !c.changesEdited && <p className="type-caption m-0 text-[var(--color-text-muted)]" data-concept-header>Only its header lines changed.</p>}
+            {cut && <p className="type-caption m-0 text-[var(--rm-amber)]" data-concept-cut>This change is too long to show in full: the rest is on the branch.</p>}
+            {c.diff && !changes.length && !c.changesEdited && !cut && <p className="type-caption m-0 text-[var(--color-text-muted)]" data-concept-header>Only its header lines changed.</p>}
           </div>
         );
       })}

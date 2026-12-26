@@ -6,12 +6,15 @@
 //                                     pulse every few seconds
 //   POST /api/action?project=<name>   a BoardAction; replies ActionReply. A task with a model needs x-board-key: a live key.
 //                                     x-board-press: <id> (T908) is applied once, however often it is sent
+//                                     428 { sign } (T803): the press approves something and needs a passkey's touch: nothing
+//                                     was done; it comes again with `signed`, or `unsigned` and why
 //   GET  /api/card-chat?project=&id=  a card's chat (T451): CardChatReply; while a reply streams, the live socket gets
 //                                     { type: "card-chat-delta", id, text } with its text so far
 //   GET  /api/knowledge?project=&slug=   a saved concept (T508), <knowledge dir>/<slug>.md as plain text; or a release's
 //                                        notes (T536): slug releases/<version> or releases/index, nothing else under it
 //   GET  /api/knowledge-docs?project=    the Knowledge documents (T859, core/knowledge-docs.mjs readDocs), by subject, each with
-//                                        its rules, sources and open questions: { ok, documents }; a badly formed one has `error`
+//                                        its rules, sources, open questions and domain: { ok, documents, domains? }, `domains`
+//                                        the project's own, when it has a list; a badly formed document has `error`
 //   GET  /api/file?project=&path=     an image or video a queue item names (a look's screenshot or target, an item's
 //                                     link): only those paths, only those types (checked by their bytes), with range
 //                                     requests so a video can seek
@@ -31,6 +34,41 @@
 //                                     own collector's cache (T188, core/board/usage-collect.mjs; the fixture folder when
 //                                     RINGMASTER_USAGE_DIR is set): { claude, codex }, each trimmed, or null while it has
 //                                     none (core/board/usage.mjs)
+//   GET  /api/repos                   the git repos this computer could add as a project (T959, core/setup/projects.mjs): { ok,
+//                                     computer, where: "~/Projects", ask?: a name to offer while this computer has none (T961),
+//                                     repos: [{ folder, project: its name here or null, settings?, runsOn?: another computer }] }
+//   POST /api/add-project             { folder, computer?: this computer's name, anyway?: though it runs on another one,
+//                                     agree?: the code of the repo's own commands, which come back first (T975) } from
+//                                     that list: `ringmaster init` in it; { ok, project, warning?, commit? }. Needs
+//                                     x-board-key once a project is served
+//   POST /api/pair                    { code, subscription?, touch? } (T957): approves this browser with `ringmaster phone`'s code,
+//                                     once; its cookie comes with the reply. `subscription`: the notifications it has on
+//                                     already; `touch`: its screen takes several fingers (an iPad says it's a Mac). The
+//                                     one route a device that isn't approved may call. The iPhone app (T1000) sends
+//                                     { code, app: true } and nothing a browser adds, and gets { ok, token }, no cookie
+//   GET  /api/devices                 the approved phones (T957): DevicesReply, { ok, host, devices: [{ id, name, added, seen, here }] }
+//   POST /api/devices/remove          { id }: that phone is refused from its next request, its open pages are cut off, and its
+//                                     notifications stop; replies DevicesReply
+//   GET  /api/computers               the PC and the Mac, and what adding another computer needs first (T991,
+//                                     core/board/computers.mjs): ComputersReply. With `line=linux` or `line=mac`, the line to
+//                                     paste on that kind of computer instead: JoinLineReply. Making it runs `ringmaster
+//                                     join-line`, so only the board's own page may ask, and a read-only board makes none
+//   GET  /api/computers/asking        the computers that ask to join now (T987): AskingReply, never with a code
+//   POST /api/computers/approve       { id, code, projects, signed? }: 403 { left } for a wrong code, 410 { gone } once the
+//                                     request is over, 428 { sign } for the designer's key; approved only with its signature
+//   POST /api/computers/refuse        { id }: "Not mine"; that computer can't ask again for a day
+//   POST /api/computers/check         { id }: checks an added computer and tries it out again (T988, core/join/trial.mjs), as
+//                                     an approval does by itself; GET /api/computers says "trying" meanwhile
+//   POST /api/computers/settings      { id, kinds: { suite, build, capture } }: how many of each it runs at once, 0 for none
+//   GET  /join                        the page with the line to paste on a new computer (T987, core/join/page.mjs); HEAD: whether
+//                                     this board takes join requests. With the next, all a computer that isn't an approved
+//                                     device can open, and neither makes it one
+//   POST /api/join                    { v: 1, key }, from core/join/join.sh over tailscale serve only: asks to join with its
+//                                     SSH server's key. One reply that stays open, as text: `code <code>`, then
+//                                     `no <why>` (core/join/ask.mjs) or, approved, a login for each project
+//                                     (approvedReply, core/join/computer.mjs)
+//   GET  /api/hello                   what this Ringmaster is (T955), with or without a project: Hello, { version, release,
+//                                     computer, projects: [{ name, pmRunning }] }; the page asks it when it has no board to show
 //   GET  /api/feedback?project=       the feedback intake (T819, core/board/feedback.mjs), on Ringmaster's own project only (404
 //                                     elsewhere): { ok, reports }, each report's checked fields and evidence, none of its words; why one is held
 //                                     (`held`, `failed`) only with x-board-key
@@ -64,21 +102,44 @@
 // curl can send any. The phone (RM3): `tailscale serve` on
 // this machine proxies https://<its tailnet name> to the board, still bound to 127.0.0.1; the machine config's
 // `remoteHost` names that tailnet name, and only then is it accepted too, as Host and as an https Origin.
+// Each phone is approved once (T957): what tailscale serve passes on needs the cookie of an approved device (devices.mjs),
+// or it gets the page that says how to approve it (pair-page.mjs), and 403 { unpaired: true } from every /api route.
+// Whatever comes from this computer itself is let in as before.
+// The iPhone app (T1000) is approved with the same code and sends its token in `x-board-app`, at `remoteHost` alone. That way in
+// stands beside the browser's: a request with anything a browser adds (Origin, a cookie, sec-fetch-*) can't use it, it
+// reaches APP_ROUTES only, and an approval that needs a key is always refused there (428, no `sign`): Safari has the key.
+// Its notifications (T1006) go straight to Apple (apns.mjs), to the address it gives at POST /api/app-push.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { FEEDBACK, HARNESS, MACHINE, PROJECT, lookAt, projectPaths, stateFor } from "../paths.mjs";
+import { FEEDBACK, HARNESS, MACHINE, MACHINE_FILE, PROJECT, lookAt, projectPaths, stateFor } from "../paths.mjs";
 import { recentSteps } from "./worker.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
-import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, WENT_WRONG, applyOnce, imageFile, imageKind, isPlainText, isText, pageWords, pressedBefore, saveImage, saveText, tooBig, videoKind } from "./actions.mjs";
+import { chosen, networkNames, suggestion, usedNames } from "../setup/computer.mjs";
+import { PROJECTS_FOLDER, UNREADABLE, addProject, listed, repos } from "../setup/projects.mjs";
+import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, WENT_WRONG, applyOnce, imageFile, imageKind, isPlainText, isText, pageWords, pressedBefore, saveImage, saveText, tooBig, touchOf, videoKind } from "./actions.mjs";
+import { keysShown, newKey, touch } from "./press-touch.mjs";
+import { openShown } from "./press-open.mjs";
+import { enforced, pressKeys, pressRows } from "../press-sign.mjs";
 import { pulse } from "./pulse.mjs";
 import { check as notifyCheck, checkRepeats, silence, silenceUntil, workItems } from "./notify.mjs";
 import { desktopOn, desktopSender } from "./desktop.mjs";
-import { pushChannel, pushDir, subjectFor, subscribe, unsubscribe } from "./push.mjs";
+import { giveTo, pushChannel, pushDir, subjectFor, subscribe, subscriptions, unsubscribe, unsubscribeDevice } from "./push.mjs";
+import { appChannel, apps, buttons, dropApp, giveApp, hasAppleKey, pauseApp, registerApp } from "./apns.mjs";
+import { APP_NAME, deviceOf, devices, devicesDir, deviceName, redeem, removeDevice, sawDevice } from "./devices.mjs";
+import { NOT_APPROVED, pairHeaders, pairPage } from "./pair-page.mjs";
+import { added, checks, computers, connects, joinLines, knocker, trials } from "./computers.mjs";
+import { askedFrom, asking, JOINS, keyIn, MOST_BYTES as ASK_BYTES, spaced, whois } from "../join/ask.mjs";
+import { approve, approved as approvedComputers } from "../join/approved.mjs";
+import { approvedReply, loginFor } from "../join/computer.mjs";
+import { PORT as JOBS_PORT, saveKinds } from "../join/jobs.mjs";
+import { joinPage, systemFor } from "../join/page.mjs";
 import { askerOn, sweepAskers } from "../asker.mjs";
-import { projects, readState, warmUp } from "./state.mjs";
+import { pmSession } from "./pm.mjs";
+import { machine, projects, readState, releaseOf, warmUp } from "./state.mjs";
 import { countFeedback, hasFeedback, listFeedback, quoteOf, syncHeld } from "./feedback.mjs";
 import { openProjectStudy, previewsDir, previewUrl, published } from "../previews.mjs";
 import { accept, message } from "./ws.mjs";
@@ -92,7 +153,7 @@ import { readFlow } from "./flow.mjs";
 import { rowsScanner } from "./usage-days.mjs";
 import { currentVersion, ownVersion } from "../version.mjs";
 import { spawn } from "node:child_process";
-import { capture, fromLaptop, openTerminal, PM_WATCH, sshCache } from "./screen.mjs";
+import { capture, forwarded, fromLaptop, openTerminal, PM_WATCH, sshCache } from "./screen.mjs";
 import { CARD_ID, cardHistory, chatsDir, parsedLines, streamDir, threadOf } from "../card-chat.mjs";
 import { cardStory, verdictOf } from "./holder.mjs";
 import { leadingCodes } from "./progress.mjs";
@@ -107,6 +168,10 @@ const IMAGES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg
 const VIDEOS = { ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm" };
 /** Whether the laptop takes SSH, for the PM's Watch (T618): cached, at most one read per 30 s. */
 const ssh = sshCache();
+/** Whether the PC and the Mac answer (T991), each asked once a minute at most; and the line for a new computer. */
+const reach = knocker(), joinLine = joinLines();
+/** The same for the computers that were added (T988), at the SSH server they have for jobs. */
+const reachAdded = knocker({ ask: (address) => connects(address, JOBS_PORT) });
 
 /** The file at `asked` when a current queue item names it (a look's screenshot, target or recording, any item's link or links,
  *  as a path or file:// URL, absolute or from the project) and it is an image or a video; else null. */
@@ -234,6 +299,28 @@ const WARM_MS = 4000;
 /** A reply of this many characters or more is gzipped (T912). */
 const ZIP_FROM = 1024;
 
+/** T957: an approved device's cookie. The browser keeps a `__Host-` one to this very name, over https. It is set again at
+ *  each load of the page, as browsers keep one 400 days at most. */
+const COOKIE = "__Host-ringmaster";
+const cookie = (token) => `${COOKIE}=${token}; Path=/; Max-Age=${400 * 86400}; Secure; HttpOnly; SameSite=Lax`;
+const cookieOf = (req) => new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]{1,100})(?:;|$)`).exec(String(req.headers.cookie ?? ""))?.[1] ?? "";
+/** T1000: the header the iPhone app's token comes in. A page of another site can't send it: the browser would ask this server
+ *  first (a preflight), and it never says yes. */
+const APP = "x-board-app";
+/** Whether a request has what a browser adds and the app never does. */
+const browserLike = (req) => ["origin", "cookie", "referer"].some(k => req.headers[k] !== undefined) || Object.keys(req.headers).some(k => k.startsWith("sec-fetch-"));
+/** All the app may ask for, beside its socket: what its screens read, answering, and its notifications with their Silence. */
+const APP_ROUTES = new Set([...["hello", "state", "usage", "flow", "knowledge", "knowledge-docs", "month", "landed", "devices", "computers", "press-keys", "file", "attachment", "feedback", "feedback-quote"].map(r => `GET /api/${r}`),
+  "POST /api/action", "POST /api/touch", "POST /api/upload", "POST /api/app-push", "POST /api/silence"]);
+/** `line` (/api/computers) starts a program here and `save` (/api/press-keys) writes a root command: for the page alone. */
+const appMay = (req, url) => APP_ROUTES.has(`${req.method} ${url.pathname}`) && !["line", "save"].some(k => url.searchParams.has(k));
+/** The files a browser asks for with no cookie (a Home Screen app's name and icons): they say nothing of any project. */
+const OPEN_FILES = ["/manifest.webmanifest", "/favicon.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"];
+/** Pairing codes tried, from every device together: far too few to find one of 31^8 in its ten minutes. */
+const PAIR_RATE = { most: 30, perMs: 60_000, all: 300 };
+/** How often a waiting join request's reply says something, so nothing in between takes it for dead (T987). */
+const JOIN_BEAT_MS = 15_000;
+
 /** How long a page's key still counts for an action once its socket has gone (T885). */
 const KEY_GRACE_MS = Number(process.env.RINGMASTER_BOARD_KEY_GRACE_MS || 15_000);
 
@@ -241,7 +328,7 @@ const KEY_GRACE_MS = Number(process.env.RINGMASTER_BOARD_KEY_GRACE_MS || 15_000)
  * Starts the server. Returns { port, close() } once it listens.
  * @param {{ port?: number, dist?: string, pulseMs?: number, shareMs?: number }} [o]
  */
-export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 3000), senders = null, desktopSend = null, pushLib = null, readOnly = false, project = "", plusRegistered = false, onUpdate = null, remoteHost = MACHINE.remoteHost ?? "", port = Number(process.env.RINGMASTER_BOARD_PORT || MACHINE.port || 4777), dist = process.env.RINGMASTER_BOARD_DIST || `${HARNESS}/current/board/dist`, pulseMs = Number(process.env.RINGMASTER_BOARD_PULSE_MS || 3000), usage = null, shareMs = Number(process.env.RINGMASTER_BOARD_SHARE_MS || 3000) } = {}) {
+export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 3000), senders = null, desktopSend = null, pushLib = null, appleHosts = undefined, readOnly = false, project = "", plusRegistered = false, onUpdate = null, remoteHost = MACHINE.remoteHost ?? "", port = Number(process.env.RINGMASTER_BOARD_PORT || MACHINE.port || 4777), dist = process.env.RINGMASTER_BOARD_DIST || `${HARNESS}/current/board/dist`, pulseMs = Number(process.env.RINGMASTER_BOARD_PULSE_MS || 3000), usage = null, shareMs = Number(process.env.RINGMASTER_BOARD_SHARE_MS || 3000), readKeys = pressKeys, tryOut = trials() } = {}) {
   /** The projects served: the registered ones, else the one this was started in. */
   const one = (root) => [{ name: projectPaths(root).name, root: path.resolve(root) }];
   // --project serves that one alone; with --plus-registered, beside the registered ones (a switch-over: a project served
@@ -297,9 +384,21 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     return w.done ? null : w.ready;
   };
   /** Builds a project's state, always from its files as they are now. */
+  /** What /keys shows for a project: the keys, and what was approved there without one (T803). `save`: the ticked codes. */
+  const keysNow = (root, save = []) => {
+    const keys = readKeys(), shown = { ...keysShown(keys, save), open: [] };
+    try { return keys.state === "ok" ? { ...shown, open: openShown(root, keys) } : shown; } catch (e) { return { ...shown, openError: pageWords(e, "the board can't read its files") }; }
+  };
+  /** How many open approvals wait for a confirming touch, once the project's cut-over refuses them; 0 before it. A record
+   *  that can't be read never stops the board: /keys says why. */
+  const unsignedOpen = (root) => {
+    const keys = readKeys();
+    try { return keys.state === "ok" && enforced(keys, root) ? openShown(root, keys).length : 0; } catch (e) { console.error(`board: the open approvals can't be read: ${e.code ?? e.message}`); return 0; }
+  };
   const build = (root) => {
     const from = performance.now(), w = warm.get(root);
-    const { at, ...rest } = read(root), body = JSON.stringify(rest), last = kept.get(root);
+    const { at, ...plain } = read(root), left = unsignedOpen(root), rest = left ? { ...plain, unsignedOpen: left } : plain;
+    const body = JSON.stringify(rest), last = kept.get(root);
     const text = `${body.slice(0, -1)},"at":${JSON.stringify(at)}}`;
     let msg;
     const k = { n: last?.body === body ? last.n : (last?.n ?? 0) + 1, body, text, msg: () => msg ??= message(`{"type":"state","state":${text}}`), time: performance.now(), watched: watchers.has(root), stale: false };
@@ -316,6 +415,13 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   /** Something was written: no kept state is served again. A press on one project shows in every other's switcher, so all. */
   const outdate = (root) => { for (const [r, k] of kept) if (root === undefined || r === root) k.stale = true; };
   let updating = false, inFlight = 0, taken = 0; // taken: every write this server took, for the hand-over
+  /** What this computer is called: the name chosen at setup (T961), else its host name's first part. */
+  const computer = () => chosen(machine()) ?? os.hostname().split(".")[0];
+  /** What this Ringmaster is, with no project needed (T955). @returns {import("../types").Hello} */
+  const hello = () => ({
+    version: VERSION, release: releaseOf(readJson(path.join(HARNESS, "sync.json"), null)?.commit), computer: computer(), boardTheme: machine().boardTheme ?? null,
+    projects: all().map(p => ({ name: p.name, pmRunning: !!pmSession(projectPaths(p.root)) })),
+  });
   const pick = (url) => { const name = url.searchParams.get("project"), list = all(); return name ? list.find(p => p.name === name) : list[0]; };
   const clients = new Map(); // root -> Set<socket>
   const has = new WeakMap(); // socket -> the `n` of the state it was sent last
@@ -398,14 +504,32 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
 
   // the tailnet name, when configured: as tailscale serve passes it on (with or without :443), and from https only
   const remote = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(remoteHost) ? remoteHost.toLowerCase() : "";
+  const atRemote = (req) => { const h = String(req.headers.host ?? "").toLowerCase(); return !!remote && (h === remote || h === `${remote}:443`); };
   const hostOk = (req) => {
     const h = String(req.headers.host ?? "").toLowerCase();
-    return h === `localhost:${actual}` || h === `127.0.0.1:${actual}` || (!!remote && (h === remote || h === `${remote}:443`));
+    return h === `localhost:${actual}` || h === `127.0.0.1:${actual}` || atRemote(req);
   };
   const originOk = (req) => {
     const o = req.headers.origin;
     return !o || o === `http://localhost:${actual}` || o === `http://127.0.0.1:${actual}` || (!!remote && String(o).toLowerCase() === `https://${remote}`);
   };
+  /** T957: the approved device a request comes from: { ok, device?, token? }. This computer's own needs none: it names localhost and
+   *  nothing forwarded it (a phone can name localhost too, through tailscale serve). The app's header is never passed over:
+   *  a request that has it comes in by it or not at all (T1000). */
+  const approved = (req) => {
+    const h = String(req.headers.host ?? "").toLowerCase(), app = req.headers[APP] !== undefined;
+    if (app && (!atRemote(req) || browserLike(req))) return { ok: false, token: "" };
+    if (!app && (h === `localhost:${actual}` || h === `127.0.0.1:${actual}`) && !forwarded(req)) return { ok: true };
+    const token = app ? String(req.headers[APP]) : cookieOf(req), device = deviceOf(devicesDir(), token, app);
+    if (!device) return { ok: false, token };
+    if (!readOnly) try { sawDevice(devicesDir(), device); } catch (e) { console.error(`board: a phone's last visit wasn't kept: ${e.message}`); }
+    return { ok: true, device, token };
+  };
+  const onDevice = new Map(); // an approved device's open sockets: socket -> its id
+  const cutOff = (id) => { for (const [c, d] of onDevice) if (d === id) c.close(); };
+  const triesOk = rateLimitBy(PAIR_RATE);
+  // T987: a limit of its own, so a computer that asks to join too often keeps no phone from pairing
+  const joinsOk = rateLimitBy(PAIR_RATE), joins = asking(), pageLines = new Map();
   const reportsOk = rateLimitBy();
   /** T62: an open page's error, written to the journal (core/board/client-error.mjs). JSON only, so another site's
    *  plain form can't post one; small; RATE a minute per page (its `client` id), so one page in a loop neither floods
@@ -457,12 +581,147 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   };
   /** The served project a request names, for the journal: its registered name, "" when it names none. */
   const asked = (req) => { try { const n = new URL(req.url ?? "/", "http://localhost").searchParams.get("project"); return n && all().some(p => p.name === n) ? n : ""; } catch { return ""; } };
+  /** Settings' Computers (T991): the list and the checks, or the line for a new one. */
+  const checked = (m) => checks({ machine: m, host: remote, port: actual, phones: devices(devicesDir()).length, keys: readKeys() });
+  function computersApi(req, res, url) {
+    const failed = (e) => { if (!res.headersSent) json(res, 500, { ok: false, error: pageWords(e, "The computers can’t be listed") }); };
+    const system = url.searchParams.get("line");
+    if (system === null) {
+      const m = machine();
+      Promise.all([computers({ machine: m, projects: all(), reach }), checked(m), added(approvedComputers(readKeys()), { reach: reachAdded, trying: tryOut.trying })])
+        .then(([list, checked, more]) => json(res, 200, { ok: true, computer: computer(), host: remote, checks: checked, computers: [...list, ...more] })).catch(failed);
+      return;
+    }
+    // a GET another site's page can send too: it would start a program here, and may make the jobs' key
+    if (!["", "same-origin"].includes(String(req.headers["sec-fetch-site"] ?? ""))) return json(res, 403, { ok: false, error: "not from the board" });
+    if (readOnly) return json(res, 403, { ok: false, error: "the board is read-only" });
+    if (system !== "linux" && system !== "mac") return json(res, 400, { ok: false, error: "line must be linux or mac" });
+    joinLine(system).then((r) => json(res, 200, r.line ? { ok: true, line: r.line } : { ok: false, ...r })).catch(failed);
+  }
+  /** T987: a new computer's request, on the board's own pages: what asks now, the typed code with the designer's signature,
+   *  and "Not mine". Unlike the two addresses the computer has, these are for an approved device. */
+  function askingApi(req, res, url) {
+    if (url.pathname === "/api/computers/asking") {
+      if (req.method !== "GET") return json(res, 405, { ok: false, error: "GET only" });
+      const { asking, ended } = joins.list(), had = asking.length || ended.length ? approvedComputers(readKeys()) : [];
+      const names = (node) => had.find((c) => c.ok && c.id === node)?.projects.map((p) => p.name) ?? [];
+      return json(res, 200, { ok: true, ended: ended.map(({ node, ...e }) => ({ ...e, had: names(node) })), projects: all().map((p) => p.name), asking: asking.map(({ node, ...r }) => {
+        const was = had.find((c) => c.ok && c.id === node);
+        return { ...r, had: names(node), ...(was && was.key !== r.key ? { changed: true } : {}) };
+      }) });
+    }
+    if (url.pathname === "/api/computers/refuse") return small(req, res, ({ id }) => {
+      const r = joins.refuse(String(id));
+      if (r.error) { console.error("board: joins:", r.error); return json(res, 500, { ok: false, gone: r.gone, error: "The board couldn’t save that: its log says why" }); }
+      return r.ok ? json(res, 200, { ok: true }) : json(res, 410, { ok: false, gone: r.gone, error: "The request is gone" });
+    });
+    // T988: tries an added computer out again, and how many jobs it takes. Neither says which projects: only a signature does
+    if (url.pathname === "/api/computers/check" || url.pathname === "/api/computers/settings") return small(req, res, ({ id, kinds }) => {
+      if (!approvedComputers(readKeys()).some((c) => c.ok && c.id === id)) return json(res, 404, { ok: false, error: "That computer isn’t approved any more" });
+      if (url.pathname.endsWith("/check")) { tryOut.start(id); return json(res, 200, { ok: true }); }
+      const error = saveKinds(id, kinds);
+      json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true });
+    });
+    if (url.pathname !== "/api/computers/approve") return json(res, 404, { ok: false, error: "no such endpoint" });
+    small(req, res, ({ id, code, projects, signed }) => {
+      const picked = Array.isArray(projects) ? all().filter((p) => projects.includes(p.name)) : [];
+      if (!picked.length) return json(res, 400, { ok: false, error: "Pick at least one project" });
+      if (projects.some((n) => !picked.some((p) => p.name === n))) return json(res, 400, { ok: false, error: "A project you picked isn’t on this board any more. Look again" });
+      const twice = picked.find((p, i) => picked.some((q, j) => j < i && q.name === p.name)); // the pick and what the key signs go by name
+      if (twice) return json(res, 400, { ok: false, error: `Two projects on this board are called ${twice.name}, so the board can’t tell which one you mean. Give one another name in its .ringmaster/config.json` });
+      const t = joins.typed(String(id), code);
+      if (t.gone) return json(res, 410, { ok: false, gone: t.gone, error: "The request is gone" });
+      if (!t.request) return json(res, 403, { ok: false, left: t.left, error: "That isn’t the code" });
+      const r = approve({ request: t.request, projects: picked, signed, keys: readKeys(), origin: atRemote(req) ? `https://${remote}` : `http://${String(req.headers.host).toLowerCase()}` });
+      if (r.sign) return json(res, 428, { ok: false, sign: r.sign });
+      if (!r.ok) return json(res, 403, { ok: false, ...r });
+      console.error(`board: ${t.request.who.name} was approved for ${picked.map((p) => p.name).join(", ")}`);
+      joins.end(t.request.id, "approved", { names: picked.map((p) => p.name.replace(/[\x00-\x1f\x7f]/g, "")).join(", "), logins: picked.map(loginFor) });
+      if (t.request.who.system === "Linux") tryOut.start(t.request.who.node, { fresh: true });
+      json(res, 200, { ok: true });
+    });
+  }
+  /** The page's line for a system, or null: making one goes online, so it's kept ten minutes, and "there is none" one. */
+  function pageLine(system) {
+    const had = pageLines.get(system);
+    if (had && had.until > Date.now()) return had.line;
+    const kept = { until: Date.now() + 60_000 };
+    kept.line = joinLine(system).then((r) => { if (r.line) kept.until = Date.now() + 10 * 60_000; return r.line ?? null; }, () => null);
+    pageLines.set(system, kept);
+    return kept.line;
+  }
+  /** T987: GET /join, the page with the line to paste, for a computer that isn't an approved device. HEAD says only whether
+   *  this board takes join requests now, which the script asks before it changes anything. */
+  function joinPageApi(req, res, url) {
+    req.resume();
+    if (req.headers["tailscale-funnel-request"] !== undefined) return refuse(req, res, url);
+    // opened as a page only: as another site's picture it would start a program here, as /api/computers?line= would
+    // The board's own service worker (sw.js) passes a page load on with an empty destination, still marked as a page load
+    // or as the board's own: another site's picture or script can say neither.
+    const [dest = "", mode, site] = ["dest", "mode", "site"].map((k) => req.headers[`sec-fetch-${k}`]);
+    if (!["", "document"].includes(dest) && !(dest === "empty" && (mode === "navigate" || ["none", "same-origin"].includes(site)))) return json(res, 403, { ok: false, error: "open it as a page" });
+    if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { ok: false, error: "GET only" });
+    if (!joinsOk(String(req.headers["x-forwarded-for"] ?? ""))) { res.writeHead(429, { "content-type": "text/plain" }); return res.end("Too many tries. Wait a minute, then try again\n"); }
+    const nonce = crypto.randomBytes(16).toString("base64"), system = systemFor(url.searchParams.get("for"), req.headers["user-agent"]);
+    void (async () => {
+      const open = !readOnly && await checked(machine()).then((list) => list.every((c) => c.ok), () => false);
+      const line = open && req.method === "GET" ? await pageLine(system) : null;
+      res.writeHead(200, { ...pairHeaders(nonce), "x-ringmaster-join": open ? JOINS : "closed" });
+      res.end(req.method === "HEAD" ? undefined : joinPage({ nonce, studio: computer(), system, line }));
+    })();
+  }
+  /** T987: POST /api/join, a new computer's one request: its SSH server's key, and nothing about who it is. The reply stays
+   *  open: `code K7Q-4MX`, an empty line now and then, and how it ended (approvedReply, or `no <why>`). It gives no cookie
+   *  and no device, so the board stays shut to that computer. */
+  function joinApi(req, res) {
+    const no = (code, why) => { req.resume(); if (res.headersSent) return; res.writeHead(code, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }); res.end(`no ${why}\n`); };
+    const from = askedFrom(req.headers["x-forwarded-for"]);
+    if (req.method !== "POST") return no(405, "post");
+    // as `tailscale serve` sends it, from a program: not a browser's page, nor Funnel. A program on this computer can write
+    // these headers itself, and so end or crowd out a request; it can't approve one, which takes the code and the key
+    if (!atRemote(req) || !from || browserLike(req) || req.headers[APP] !== undefined || req.headers["tailscale-funnel-request"] !== undefined) return no(403, "tailscale");
+    if (!joinsOk(from)) return no(429, "often");
+    if (readOnly) return no(403, "ready");
+    if (String(req.headers["content-type"] ?? "") !== "application/json") return no(400, "request");
+    let body = "", gone = false;
+    res.on("close", () => { gone = true; });
+    req.on("data", (d) => { body += d; if (body.length > ASK_BYTES) { no(413, "request"); req.destroy(); } });
+    req.on("end", () => void (async () => {
+      const key = keyIn(body);
+      if (!key) return no(400, "request");
+      const m = machine();
+      // asked again for each request: Funnel may have been turned on since the line was made
+      if (!(await checked(m)).every((c) => c.ok)) return no(503, "ready");
+      const who = await whois(from, { cfg: m.tailscale });
+      if (!who) return no(403, "tailscale");
+      if (who.host === remote) return no(403, "itself");
+      if (gone || res.headersSent) return;
+      let beat;
+      const asked = joins.ask(who, key, (why, extra) => { clearInterval(beat); res.end(why === "approved" ? approvedReply({ approval: asked.id, ...extra }) : `no ${why}\n`); });
+      if (asked.no) return no(asked.no === "full" ? 429 : 403, asked.no);
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" });
+      res.write(`code ${spaced(asked.code)}\n`);
+      beat = setInterval(() => res.write("\n"), JOIN_BEAT_MS);
+      res.on("close", () => { clearInterval(beat); joins.end(asked.id, "left"); });
+      console.error(`board: ${who.name} (${who.address}) asks to join`);
+    })().catch((e) => { console.error("board: join:", e); no(500, "ready"); }));
+  }
   function handle(req, res) {
     if (!hostOk(req)) { res.writeHead(421); res.end("wrong host"); return; }
-    const url = new URL(req.url ?? "/", `http://localhost:${actual}`);
+    const url = new URL(req.url ?? "/", `http://localhost:${actual}`), from = approved(req);
+    if (url.pathname === "/api/pair") return pairApi(req, res, from);
+    // the two a new computer may open (T987), and it stays unapproved: everything below is shut to it
+    if (url.pathname === "/join") return joinPageApi(req, res, url);
+    if (url.pathname === "/api/join") return joinApi(req, res);
+    if (!from.ok && !OPEN_FILES.includes(url.pathname)) return refuse(req, res, url);
+    if (from.device?.app && !appMay(req, url)) { req.resume(); return json(res, 403, { ok: false, error: "The app can’t do that. Open the board’s page instead" }); }
+    if (url.pathname === "/pair" && from.device) return sendPairPage(req, res); // an approved one scanning again
+    if (from.device && url.pathname === "/") res.setHeader("set-cookie", cookie(from.token));
     if (url.pathname.startsWith("/api/")) {
       if (!originOk(req)) return json(res, 403, { ok: false, error: "not from the board" });
-      if (url.pathname.startsWith("/api/push")) return pushApi(req, res, url);
+      if (url.pathname === "/api/devices" || url.pathname === "/api/devices/remove") return devicesApi(req, res, url, from);
+      if (url.pathname.startsWith("/api/push")) return pushApi(req, res, url, from);
+      if (url.pathname === "/api/app-push") return appPushApi(req, res, from);
       if (url.pathname === "/api/client-error" && req.method === "POST") return clientError(req, res);
       if (url.pathname === "/api/silence" && req.method === "POST") return silenceApi(req, res, url);
       if (url.pathname === "/api/usage" && req.method === "GET") return json(res, 200, usageDir() ? readUsage() : servedUsage(usage?.records()));
@@ -475,6 +734,19 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         if (month !== null && !monthParam(month)) return json(res, 400, { ok: false, error: "month must be YYYY-MM" });
         return json(res, 200, readMonth({ dir: usageDaysDir(), projects: all(), ...(month ? { month } : end ? { end } : {}) }));
       }
+      if (url.pathname === "/api/hello" && req.method === "GET") return json(res, 200, hello());
+      if (url.pathname === "/api/computers" && req.method === "GET") return computersApi(req, res, url);
+      if (url.pathname.startsWith("/api/computers/")) return askingApi(req, res, url);
+      if (url.pathname === "/api/repos" && req.method === "GET") {
+        const not = addsNone(all());
+        if (not) return json(res, not[0], { ok: false, error: not[1] });
+        const m = machine();
+        void (chosen(m) ? Promise.resolve({}) : networkNames(m).then((names) => ({ ask: suggestion(m, names, { used: usedNames(m, path.join(os.homedir(), PROJECTS_FOLDER.slice(2))) }) })))
+          .then((ask) => json(res, 200, { ok: true, computer: computer(), where: PROJECTS_FOLDER.slice(0, -1), ...ask, repos: repos(all(), undefined, m) }))
+          .catch((e) => { if (!res.headersSent) json(res, 500, { ok: false, error: pageWords(e, `The folders in ${PROJECTS_FOLDER.slice(0, -1)} can’t be read`) }); });
+        return;
+      }
+      if (url.pathname === "/api/add-project" && req.method === "POST") return addApi(req, res);
       const proj = pick(url);
       if (!proj) return json(res, 404, { ok: false, error: "no such project" });
       // done to main for the project (T525): Metrics' Releases tile and Month chart; Month's window (`end`, `month`)
@@ -619,7 +891,9 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         return;
       }
       if (url.pathname === "/api/version" && req.method === "GET") return json(res, 200, { version: VERSION, current: currentVersion(), pages: [...pages.values()] });
-      if (url.pathname === "/api/action" && req.method === "POST") {
+      if (url.pathname === "/api/press-keys" && req.method === "GET") return json(res, 200, keysNow(proj.root, url.searchParams.getAll("save")));
+      // /api/press-keys (T803) takes a new key to show on /keys; /api/touch takes an action and only says whether it needs one
+      if (["/api/action", "/api/touch", "/api/press-keys"].includes(url.pathname) && req.method === "POST") {
         if (!originOk(req) || !String(req.headers["content-type"] ?? "").startsWith("application/json")) return json(res, 403, { ok: false, error: "not from the board" });
         if (readOnly) return json(res, 403, { ok: false, error: "the board is read-only", state: read(proj.root) });
         inFlight++; taken++;
@@ -631,6 +905,8 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         const take = () => {
           let a, error;
           try { a = JSON.parse(body); } catch (e) { error = `bad action: ${e.message}`; }
+          if (url.pathname === "/api/press-keys") { error ??= newKey(a, String(req.headers.origin ?? "")); return json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true, ...keysNow(proj.root) }); }
+          if (url.pathname === "/api/touch") return json(res, 200, { ok: true, touch: !error && readKeys().state !== "none" && touchOf(proj.root, a, readKeys()).lines.length > 0 });
           // its kind, never its words, for the journal (T908)
           const named = typeof a?.kind === "string" && /^[a-z-]{1,30}$/.test(a.kind) ? `action ${a.kind}` : "action";
           job(named, proj.name, () => {
@@ -640,7 +916,18 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
             // T908: a press sent again (its ID was seen) was already taken, so it is answered as it was then, whatever its key
             const id = String(req.headers["x-board-press"] ?? ""), before = error ? null : pressedBefore(proj.root, id, a);
             if (before === null && !live && req.headers["x-board-key-wait"]) return json(res, 409, { ok: false, error: "the page's key is out of date" });
-            if (!error) try { error = before ?? applyOnce(proj.root, a, { designer, live }, id); } finally { outdate(); }
+            // T803: an approval waits for a touch of the designer's key. Nothing is done or kept yet, so the same press comes again
+            let touched = {};
+            if (!error && before === null) {
+              const keys = readKeys(), of = keys.state === "none" ? { lines: [] } : touchOf(proj.root, a, keys), { data } = projectPaths(proj.root);
+              // T1000: the app has no key and no page to ask for one, so it never gets past this, in the trial neither
+              if (from.device?.app && of.lines.length && keys.state === "ok") return json(res, 428, { ok: false, error: "This approval needs your key. Nothing was done: finish it on the board’s page in Safari" });
+              touched = touch({ keys, project: proj.root, a, ...of, origin: req.headers.origin, rows: of.lines.length && a.signed ? pressRows(data) : [] });
+              if (touched.sign) return json(res, 428, { ok: false, error: "This approval needs a touch of your key", sign: touched.sign });
+              error = touched.error;
+            }
+            // what an unsigned one approved is kept only from the designer's page: the confirm list ticks by it (press-open.mjs)
+            if (!error) try { error = before ?? applyOnce(proj.root, a, { designer, live, signed: touched.signed, unsigned: touched.unsigned, lines: designer ? touched.lines : undefined }, id); } finally { outdate(); }
             // the page reads nothing from this reply (T912): each item seen cost a whole build
             if (a?.kind === "viewed") return json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true });
             const answer = () => {
@@ -675,8 +962,94 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     fs.createReadStream(file).pipe(res);
   }
 
+  /** T957: what a device that isn't approved gets: at a page's address the page that says how to approve it, else a 403.
+   *  That page goes with a 200: with an error, a service worker already on the phone shows its own page instead, which
+   *  says something else answered (board/public/sw.js, `wrong`). */
+  function refuse(req, res, url) {
+    req.resume();
+    if (url.pathname.startsWith("/api/")) return json(res, 403, { ok: false, unpaired: true, error: NOT_APPROVED });
+    if ((req.method === "GET" || req.method === "HEAD") && !path.extname(url.pathname)) return sendPairPage(req, res);
+    res.writeHead(403, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+    res.end(NOT_APPROVED);
+  }
+  function sendPairPage(req, res) {
+    const nonce = crypto.randomBytes(16).toString("base64");
+    res.writeHead(200, pairHeaders(nonce));
+    res.end(pairPage(nonce, req.headers["user-agent"]));
+  }
+  /** T957: a small JSON body from the board's own page, given to `take`; anything else is refused. */
+  function small(req, res, take) {
+    const no = (code, error) => { req.resume(); json(res, code, { ok: false, error }); };
+    if (req.method !== "POST") return no(404, "no such endpoint");
+    if (!originOk(req) || !String(req.headers["content-type"] ?? "").startsWith("application/json")) return no(403, "not from the board");
+    if (readOnly) return no(403, "the board is read-only");
+    let body = "";
+    req.on("data", (d) => { body += d; if (body.length > 1e4) req.destroy(); });
+    req.on("end", () => {
+      let v;
+      try { v = JSON.parse(body); } catch { return json(res, 400, { ok: false, error: "bad request" }); }
+      try { take(v ?? {}); } catch (e) { console.error("board: phones:", e); if (!res.headersSent) json(res, 500, { ok: false, error: "The board couldn’t save that: its log says why" }); }
+    });
+  }
+  /** T957: POST /api/pair, the one route open to a device that isn't approved. */
+  function pairApi(req, res, from) {
+    small(req, res, ({ code, subscription, touch, app }) => {
+      const isApp = app === true;
+      // T1000: the app is given its token to keep, so nothing a page could have sent is answered with one
+      if (isApp ? !atRemote(req) || browserLike(req) : req.headers[APP] !== undefined) return json(res, 403, { ok: false, error: "not from the app" });
+      if (from.ok && !from.device) return json(res, 400, { ok: false, error: "This is the board’s own computer: it needs no approval" });
+      // by the address tailscale serve says it came from, so one device's tries don't keep another out
+      if (!triesOk(String(req.headers["x-forwarded-for"] ?? ""))) return json(res, 429, { ok: false, error: "Too many codes were tried. Wait a minute, then try again" });
+      const r = redeem(devicesDir(), typeof code === "string" ? code : "", { name: isApp ? APP_NAME : deviceName(req.headers["user-agent"], touch === true), was: from.token, app: isApp });
+      if (!r && from.device) return json(res, 200, { ok: true }); // an old code, opened again on an approved phone
+      if (!r) return json(res, 403, { ok: false, unpaired: true, error: "That code is wrong, too old or already used. Run ringmaster phone on the computer for a new one." });
+      if (r.replaced) { giveTo(pushDir(), r.device.id, r.replaced); giveApp(pushDir(), r.device.id, r.replaced); cutOff(r.replaced); }
+      if (subscription && !isApp) subscribe(pushDir(), subscription, r.device.id);
+      console.error(`board: a phone was approved: ${r.device.name}`);
+      if (isApp) return json(res, 200, { ok: true, token: r.token });
+      res.setHeader("set-cookie", cookie(r.token));
+      json(res, 200, { ok: true });
+    });
+  }
+  /** T957: the approved phones, for Settings: GET /api/devices, and POST /api/devices/remove { id }. */
+  function devicesApi(req, res, url, from) {
+    const list = () => {
+      const key = hasAppleKey(pushDir()), l = devices(devicesDir()), ours = apps(pushDir()).filter(a => l.some(d => d.app && d.id === a.device)), web = new Set(subscriptions(pushDir()).map(s => s.device));
+      json(res, 200, { ok: true, host: remote, ...(key ? { appleKey: true } : {}), devices: l.map(({ id, name, added, seen, app }) => ({
+        id, name, added, seen, here: id === from.device?.id, ...(app ? { app: true } : {}),
+        ...((app ? ours.some(a => a.device === id) : web.has(id)) ? { notify: true } : {}), ...(key && ours.some(a => a.replaces.includes(id)) ? { inApp: true } : {}),
+        ...(app && id === from.device?.id ? { replaces: ours.find(a => a.device === id)?.replaces ?? [] } : {}),
+      })) });
+    };
+    if (url.pathname === "/api/devices" && req.method === "GET") return list();
+    if (url.pathname === "/api/devices") { req.resume(); return json(res, 404, { ok: false, error: "no such endpoint" }); }
+    small(req, res, ({ id }) => {
+      if (typeof id !== "string" || !id) return json(res, 400, { ok: false, error: "no such phone" });
+      removeDevice(devicesDir(), id);
+      cutOff(id);
+      dropApp(pushDir(), id);
+      const error = unsubscribeDevice(pushDir(), id);
+      if (error) return json(res, 500, { ok: false, error: `The phone is removed, but its notifications may go on: ${error}` });
+      list();
+    });
+  }
+
+  /** T1006: the iPhone app's own notifications: POST /api/app-push { token, sandbox, replaces? } says where Apple finds it and
+   *  which approved browsers are on the same phone, { off: true } that it wants none. Replies { ok, key }: whether this
+   *  computer has an Apple key to send with. */
+  function appPushApi(req, res, from) {
+    if (!from.device?.app) { req.resume(); return json(res, 403, { ok: false, error: "not from the app" }); }
+    small(req, res, ({ token, sandbox, replaces, off: none }) => {
+      const now = approved(req);
+      if (!now.ok || !now.device?.app) return json(res, 403, { ok: false, error: NOT_APPROVED, unpaired: true }); // removed while it sent this
+      const browsers = new Set(devices(devicesDir()).filter(d => !d.app).map(d => d.id));
+      const error = none === true ? (pauseApp(pushDir(), now.device.id), "") : registerApp(pushDir(), { device: now.device.id, token, sandbox, replaces: Array.isArray(replaces) ? replaces.filter(id => browsers.has(id)) : undefined });
+      json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true, key: hasAppleKey(pushDir()) });
+    });
+  }
+
   /** Silence (T187): POST /api/silence { project?, key, for: "1h" | "4h" | "tomorrow" | "off" } (or `until`, ms), JSON
-   *  from the board's page or its service worker (an alert's action): `key`'s repeat alerts stop until then; the item
+   *  from the board's page, its service worker or the iPhone app (an alert's action): `key`'s repeat alerts stop until then; the item
    *  stays. Open pages get the new state. */
   function silenceApi(req, res, url) {
     if (!originOk(req) || !String(req.headers["content-type"] ?? "").startsWith("application/json")) { req.resume(); return json(res, 403, { ok: false, error: "not from the board" }); }
@@ -686,6 +1059,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     req.on("end", () => {
       let v;
       try { v = JSON.parse(body); } catch { return json(res, 400, { ok: false, error: "bad request" }); }
+      if (!approved(req).ok) return json(res, 403, { ok: false, error: NOT_APPROVED, unpaired: true }); // removed while it sent this
       const proj = typeof v?.project === "string" && v.project ? all().find(p => p.name === v.project) : pick(url);
       if (!proj) return json(res, 404, { ok: false, error: "no such project" });
       const until = v?.for === "off" ? 0 : typeof v?.for === "string" ? silenceUntil(v.for) : Number(v?.until);
@@ -698,10 +1072,51 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     });
   }
 
+  let adding = false;
+  /** Why this board, serving `served`, adds no projects, and so lists no repos either (T959): [status, words], or null when it does. */
+  const addsNone = (served) => {
+    if (readOnly) return [403, "the board is read-only"];
+    if (project && !plusRegistered) return [409, "This board shows one project only"];
+    if (served.length) return null;
+    // none served, so no page has a key: only a computer that lists no project yet goes without one
+    const known = listed(MACHINE_FILE);
+    return !known ? [403, UNREADABLE] : known.length ? [403, "This computer’s projects can’t be opened, so none can be added from the board. Run ringmaster init in the repo’s folder"] : null;
+  };
+  /** Add a project (T959): POST /api/add-project { folder, computer?, anyway?, agree? }, a name from GET /api/repos, JSON from the board's
+   *  page. Replies { ok, project, warning?, commit? }, its name on the board, which serves it at once: the machine's config is read anew each time;
+   *  or { ok: false, error }, with { commands, agree } for a repo that brings commands of its own (T975), until `agree` is sent back. With a
+   *  project served the page has a live key, and must send it; with none (the welcome) there is no socket to have sent one,
+   *  and addsNone lets only a computer that lists no project past. */
+  function addApi(req, res) {
+    const no = (code, error) => { req.resume(); return json(res, code, { ok: false, error }); };
+    if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) return no(415, "JSON only");
+    let body = "";
+    req.on("data", (d) => { body += d; if (body.length > 1e4) req.destroy(); });
+    req.on("end", () => {
+      let v;
+      try { v = JSON.parse(body); } catch { return json(res, 400, { ok: false, error: "bad request" }); }
+      const served = all(), not = addsNone(served);
+      if (not) return json(res, not[0], { ok: false, error: not[1] });
+      if (served.length && !keys.has(String(req.headers["x-board-key"] ?? ""))) return json(res, 403, { ok: false, error: "Projects are added on the board. Reload it and try again" });
+      if (adding) return json(res, 409, { ok: false, error: "Another project is being added. Try again in a moment" });
+      adding = true;
+      inFlight++; taken++; // a hand-over waits for it, whether or not the page does
+      addProject(v?.folder, served, { computer: v?.computer, anyway: v?.anyway === true, agree: v?.agree }).then((r) => {
+        if (!r.ok) return json(res, 400, r);
+        const now = all().find((p) => fs.realpathSync(p.root) === r.root);
+        if (!now) return json(res, 500, { ok: false, error: "It was set up, but the board can’t open it: its log says why" });
+        outdate();
+        for (const root of clients.keys()) push(root); // every open board's project menu
+        json(res, 200, { ok: true, project: now.name, ...(r.warning ? { warning: r.warning } : {}), ...(r.commit ? { commit: r.commit } : {}) });
+      }).catch((e) => { if (!res.headersSent) json(res, 500, { ok: false, error: pageWords(e, WENT_WRONG) }); })
+        .finally(() => { adding = false; inFlight--; });
+    });
+  }
+
   /** The phone's subscriptions (T59): GET /api/push?project= { on, key, desktop: whether the laptop shows them itself,
    *  desktopOn: whether it does for that project (T108) }; POST /api/push/subscribe { subscription } and
    *  /api/push/unsubscribe { endpoint }, JSON from the board's own page. */
-  function pushApi(req, res, url) {
+  function pushApi(req, res, url, from) {
     if (url.pathname === "/api/push" && req.method === "GET") {
       const proj = desktop ? pick(url) : null;
       const desktopNow = !!proj && desktopOn(projectPaths(proj.root).data);
@@ -717,7 +1132,8 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     req.on("end", () => {
       let v;
       try { v = JSON.parse(body); } catch { return json(res, 400, { ok: false, error: "bad request" }); }
-      const error = kind === "unsubscribe" ? unsubscribe(pushDir(), String(v?.endpoint ?? "")) : subscribe(pushDir(), v?.subscription);
+      if (!approved(req).ok) return json(res, 403, { ok: false, error: NOT_APPROVED, unpaired: true }); // removed while it sent this
+      const error = kind === "unsubscribe" ? unsubscribe(pushDir(), String(v?.endpoint ?? "")) : subscribe(pushDir(), v?.subscription, from.device?.id);
       json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true });
     });
   }
@@ -727,16 +1143,19 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   });
   function upgrade(req, socket) {
     const url = new URL(req.url ?? "/", `http://localhost:${actual}`);
-    const proj = url.pathname === "/api/live" && hostOk(req) && originOk(req) ? pick(url) : null;
+    const from = hostOk(req) && originOk(req) ? approved(req) : null;
+    if (from && !from.ok) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
+    const proj = from && url.pathname === "/api/live" ? pick(url) : null;
     const c = proj ? accept(req, socket) : null;
     if (!c) { socket.end("HTTP/1.1 400 Bad Request\r\n\r\n"); return; }
     if (!clients.has(proj.root)) clients.set(proj.root, new Set());
     clients.get(proj.root).add(c);
+    if (from.device) onDevice.set(c, from.device.id);
     pages.set(c, { project: proj.name, v: url.searchParams.get("v") });
     const key = crypto.randomBytes(24).toString("base64url");
     keys.set(key, proj.root);
     c.onClose(({ why, age, unsent, states, wrote, full }) => {
-      clients.get(proj.root)?.delete(c); pages.delete(c); keys.delete(key); gone.set(key, proj.root); setTimeout(() => gone.delete(key), KEY_GRACE_MS).unref();
+      clients.get(proj.root)?.delete(c); pages.delete(c); onDevice.delete(c); keys.delete(key); gone.set(key, proj.root); setTimeout(() => gone.delete(key), KEY_GRACE_MS).unref();
       say("socket", `socket closed: ${why}, project ${proj.name}, open ${age < 10_000 ? (age / 1000).toFixed(1) : Math.round(age / 1000)} s, ${unsent} bytes unsent, sent ${states} state${states === 1 ? "" : "s"}, ${kb(wrote)} KB for ${kb(full)} KB`);
     });
     watch(proj.root);
@@ -758,7 +1177,19 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   const silenceFrom = (n, choice) => { const u = silenceUntil(choice); const e = u === null ? "no such choice" : silence(n.project, n.key, u); if (e) console.error(`board: silence failed: ${e}`); else { const x = all().find(p => p.name === n.project); outdate(); if (x) push(x.root); } };
   const desktop = off ? null : desktopSend ?? (senders ? null : desktopSender({ silence: silenceFrom }));
   const desktopIfOn = (n) => { const x = all().find(p => p.name === n.project); if (!x || desktopOn(projectPaths(x.root).data)) desktop(n); };
-  const channels = off ? [] : [desktop && desktopIfOn, ...(senders ?? [(n) => void pushing.then(c => c?.send(n))])].filter(Boolean);
+  // the phone's: the app's straight from Apple (T1006), the browsers' beside it. A browser on a phone the app is on waits to
+  // hear whether Apple took the app's, and gets its own when it didn't. A hand-over waits for that too: the next version
+  // announces nothing twice, so a fallback lost to a restart would never come
+  const apple = appChannel({ hosts: appleHosts });
+  const phones = (n) => {
+    const later = apple.replaced(), web = (wants) => pushing.then(c => c?.send(n, wants));
+    void web(d => !later.has(d));
+    inFlight++;
+    void apple.send(n, () => { const x = all().find(p => p.name === n.project); return x ? buttons(x.root, n, readKeys()) : null; })
+      .then(took => later.size && web(d => later.has(d) && !took.has(d)))
+      .finally(() => inFlight--);
+  };
+  const channels = off ? [] : [desktop && desktopIfOn, ...(senders ?? [phones])].filter(Boolean);
   const announce = () => {
     const list = all().map(x => ({ ...x, p: projectPaths(x.root) }));
     const out = (n) => {
@@ -784,6 +1215,8 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     usage?.stop();
     for (const set of clients.values()) for (const c of set) c.close();
     for (const w of watchers.values()) w.close();
+    joins.close();
+    tryOut.close();
     clearInterval(versionCheck);
     try { versionWatch?.close(); } catch {}
     server.close(() => r());

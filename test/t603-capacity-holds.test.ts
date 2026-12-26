@@ -3,10 +3,11 @@
 // next` and the PM's stop check, and the run after a member frees lifts it. hold-ready and queued-no-reason stay quiet
 // while no member can start the card; idle-beside-held is unchanged. Each change of a card's state goes on the metrics
 // log. Run as the CLI and the hook run them, against a scratch project.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CORE, PM, data, dir, env, guard, read, repo, write } from "./helpers/harness";
+import { memberTree } from "./helpers/member-tree";
 import { freeMinutes } from "../core/metrics-events.mjs";
 import { freeMembers, isCapacityHold, queueState, refreshHolds } from "../core/tiers.mjs";
 
@@ -139,9 +140,7 @@ describe("the capacity hold (T603)", () => {
     board([{ who: "PM" }, { who: "eng1", now: "T50: one" }, { who: "eng2" }]);
     write(data("inbox/eng2.jsonl"), JSON.stringify({ at: ago(5), kind: "done", text: "T51 landed", hash: "abc12345", branch: "t51-x" }) + "\n");
     // its worktree (the project's team folder, ../proj-team/eng2) has a file it never committed
-    const tree = `${dir}/proj-team/eng2`;
-    fs.mkdirSync(tree, { recursive: true });
-    execFileSync("git", ["init", "-q", tree]);
+    const tree = memberTree(repo, `${dir}/proj-team/eng2`);
     fs.writeFileSync(`${tree}/left.txt`, "x");
     const words = "no free member to start it (pool of 2): eng1: busy; eng2: 1 uncommitted file";
     queue(card("T60", { hold: { reason: words, at: ago(10), pool: true } }));
@@ -162,6 +161,7 @@ describe("the capacity hold (T603)", () => {
     queue(card("T60"));
     next();
     expect(states("T60")).toEqual(["free"]);
+    write(data("tasks/T60-x.md"), "# T60: x\n");
     expect(next(["take", "T60", "--as", "T61"]).code).toBe(0);
     expect(states("T60")).toEqual(["free", "gone"]);
     next();

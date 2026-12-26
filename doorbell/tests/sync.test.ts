@@ -79,6 +79,7 @@ describe('the doorbell through a harness sync', () => {
     await w.tick(3)
     expect(w.prompts.length).toBe(1)
     expect(w.after.paths.length).toBeGreaterThan(0)
-    expect(w.after.paths.filter(p => !p.startsWith(PROJECT + '/') && !p.startsWith('/state/'))).toEqual([])
+    // and root's list of the designer's keys (T803), which no sync moves
+    expect(w.after.paths.filter(p => !p.startsWith(PROJECT + '/') && !p.startsWith('/state/') && p !== '/etc/ringmaster/press-keys.json')).toEqual([])
   })
 })

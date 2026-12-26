@@ -3,13 +3,14 @@
 // with `ringmaster ask` and `ringmaster looks add` (T373), which refuse to put a merge on the board that the guard would
 // stop at (L-T370b's Good stopped there, and a run item was needed to clear it).
 import { spawnSync } from "node:child_process";
-import { ANSWERS, DATA, PROJECT, QUEUE } from "./paths.mjs";
+import { ANSWERS, DATA, PROJECT, QUEUE, STATE, projectPaths, stateFor } from "./paths.mjs";
 import { readJson } from "./queue-lib.mjs";
 import { stampOf } from "./merge-heads.mjs";
 import { recOption } from "./ledger.mjs";
 import { baseOf, inMain } from "./notices.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { readEvents, sendBacks } from "./metrics-events.mjs";
+import { checkPress } from "./press-sign.mjs";
 
 const words = s => String(s ?? "").toLowerCase().replace(/’/g, "'").replace(/[^a-z0-9']+/g, " ").trim();
 const SAYS_MERGE = /^(merge|yes)(?= |$)/;
@@ -62,20 +63,27 @@ export function lookApproves(answer) {
   return /^good$/i.test(String(answer ?? "").trim());
 }
 
+/** The folders checkPress (press-sign.mjs, T803) reads and logs in for the project at `root`. */
+export const pressHome = (root = PROJECT) => {
+  if (root === PROJECT) return { project: PROJECT, data: DATA, state: STATE };
+  const p = projectPaths(root);
+  return { project: p.project, data: p.data, state: stateFor(p.name) };
+};
+
 /** The decides and looks alone on the queue that merge `base` (its own branch, or a paired look's), a decide first. */
 const mergesOf = (base, q) => [...(q.decide ?? []), ...(q.look ?? []).filter(l => !l.for)].filter(item => stampOf(item, q)?.branch === base);
 
 /**
  * The approved decide or look that merges `base` (T245): an item on the queue whose branch is `base` (its own, or a
- * paired look's), answered with an approval (approves for a decide; a look alone's bare Good), as
- * { id, answer }; null for none. A decide comes before a look.
+ * paired look's), answered with an approval (approves for a decide; a look alone's bare Good) the designer signed (T803;
+ * its head is checked when the base itself merges), as { id, answer }; null for none. A decide comes before a look.
  */
 export function baseApproval(base, q = readJson(QUEUE, {}), given = readJson(ANSWERS, {}), root = PROJECT) {
   for (const item of mergesOf(base, q)) {
     const answer = String(given[item.id] ?? "").trim();
     if (!answer) continue;
     const isLook = (q.look ?? []).includes(item);
-    if (isLook ? lookApproves(answer) : approves(answer, item, root)) return { id: item.id, answer };
+    if ((isLook ? lookApproves(answer) : approves(answer, item, root)) && checkPress("stack", pressHome(root), { id: item.id, words: answer, item, branch: base }).ok) return { id: item.id, answer };
   }
   return null;
 }
@@ -144,7 +152,7 @@ export function baseLanded(branch, base, { root = PROJECT, data = DATA, main = "
  * why, fix } when nothing shows it did (baseLanded); { base, approval } when the base's
  * approved decide or look is on the queue (`merge` takes the base in first, on it); else the guard refuses it, as
  * { base, state, why }, `state` being "unmerged" (its merge is on the queue, unanswered), "sent back" (its merge was
- * answered without approving it, or none is on the queue and a send-back is logged for it) or "no merge on the queue".
+ * answered without approving it, `answered` its id, or none is on the queue and a send-back is logged for it) or "no merge on the queue".
  */
 export function stackOf(branch, { q = readJson(QUEUE, {}), given = readJson(ANSWERS, {}), root = PROJECT, data = DATA } = {}) {
   const base = baseOf(branch, root);
@@ -165,7 +173,7 @@ export function stackOf(branch, { q = readJson(QUEUE, {}), given = readJson(ANSW
   const stacked = `${branch} is stacked on ${base}, which isn't in main`;
   const items = mergesOf(base, q);
   const turned = items.find(i => String(given[i.id] ?? "").trim());
-  if (turned) return { base, state: "sent back", why: `${stacked}: sent back, its merge ${turned.id} answered "${String(given[turned.id]).trim().slice(0, 60)}", which doesn't approve it` };
+  if (turned) return { base, state: "sent back", answered: turned.id, why: `${stacked}: sent back, its merge ${turned.id} answered "${String(given[turned.id]).trim().slice(0, 60)}", which doesn't approve it` };
   if (items.length) return { base, state: "unmerged", why: `${stacked}: unmerged, its merge ${items.map(i => i.id).join(", ")} on the queue unanswered` };
   const back = sendBacks(data, base).at(-1);
   if (back) return { base, state: "sent back", why: `${stacked}: sent back${back.at ? ` at ${back.at.slice(0, 16).replace("T", " ")}` : ""}, and no merge for it on the queue` };

@@ -41,6 +41,7 @@ it.each([["AGENT", ""], ["--agent", "claude"], ["--model", "opus"], ["--effort",
   const add = next("add", "Test task", "--category", "feature", ...(value ? [flag, value] : []));
   expect(add.status, add.stderr).toBe(0);
   const id = read(data("next.json"))[0].id;
+  write(data(`tasks/${id}-y.md`), `# ${id}: y\n`);
   const take = next("take", id);
   expect(take.status, take.stderr).toBe(0);
   expect(read(data("taken.json"))[0].agentBy).toBeUndefined();
@@ -70,7 +71,9 @@ it("keeps shared effort on the default worker", () => {
   settings("agy");
   const add = next("add", "Test task", "--category", "feature", "--effort", "high");
   expect(add.status, add.stderr).toBe(0);
-  const take = next("take", read(data("next.json"))[0].id);
+  const id = read(data("next.json"))[0].id;
+  write(data(`tasks/${id}-y.md`), `# ${id}: y\n`);
+  const take = next("take", id);
   expect(take.status, take.stderr).toBe(0);
   const r = launch();
   expect(r.status, r.stderr).toBe(0);

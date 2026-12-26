@@ -235,8 +235,10 @@ export function unrungItem(left, now = Date.now()) {
 // - a PM that can ring (its process alive, its doorbell loaded and beating) is slow, never restarted: W-unrung as before;
 // - a PM that can't (its process gone, or its doorbell not loaded, behind, or silent) is restarted: the restart goes
 //   through pm-restart.json (core/pm-restart.mjs, healRestart), so the board's Restart PM is refused while it runs, and
-//   the watchdog starts none while any restart runs. One restart per answer id, two an hour across all answers, both
-//   kept in <state>/unrung-heal.json (the watchdog's and the heal's own file, never the board's).
+//   the watchdog starts none while any restart runs. Nor does it while a PM window opened before is open with no PM in it
+//   (T978): it waits WINDOW_WAIT_MIN for that one, then W-unrung-heal says to look at it or close it. One restart per
+//   answer id, two an hour across all answers, both kept in <state>/unrung-heal.json (the watchdog's and the heal's own
+//   file, never the board's).
 // When healing fails (the restart stopped or went silent, the fresh PM never came up or is logged out, the answer still
 // unrung HEAL_WAIT_MIN after a done restart, or a cap or the machine stops a restart), one alarm, W-unrung-heal, says
 // what was tried and why it failed; it goes once each of its answers rings or is answered.
@@ -247,6 +249,9 @@ export const BEAT_MS = 30_000;
 export const BEAT_STALE_MS = 2 * 60_000;
 /** How long an answer may stay unrung after a done restart before W-unrung-heal goes up. */
 export const HEAL_WAIT_MIN = 5;
+/** T978: how long, from when it opened, a PM window with no PM in it yet is waited for before W-unrung-heal goes up. No
+ *  second window is opened beside it even then: that would be a second PM once the first got going. */
+export const WINDOW_WAIT_MIN = 5;
 /** The most watchdog restarts in any rolling hour, across all answers. */
 export const HOUR_CAP = 2;
 export const healFile = (state) => `${state}/unrung-heal.json`;
@@ -294,13 +299,15 @@ export function pmRings(state, p, now = Date.now(), harness = HARNESS) {
   return { can: true };
 }
 
-/** The heal's own record: { tried: { id: ms }, restarts: [ms], last: { at, ids, why } | null }. */
+/** The heal's own record: { tried: { id: ms }, restarts: [ms], last: { at, ids, why } | null, waited?: the PM window the
+ *  log has said it waits for, "<pid> <start>" (T978) }. */
 export function readHeal(state) {
   const h = readJson(healFile(state), {}) ?? {};
   return {
     tried: h.tried && typeof h.tried === "object" ? h.tried : {},
     restarts: Array.isArray(h.restarts) ? h.restarts.filter(Number.isFinite) : [],
     last: h.last && Array.isArray(h.last.ids) ? h.last : null,
+    ...(typeof h.waited === "string" ? { waited: h.waited } : {}),
   };
 }
 
@@ -309,21 +316,27 @@ const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 /**
  * The watchdog's heal decision (T614, above), pure. `left`: unrungAnswers' list; `onQueue`: queueIds; `heal`: readHeal;
  * `restart`: the newest pm-restart.json (readRestart); `rings`: pmRings; `login`: the PM-logged-out run (pm-login.json's
- * `run`) or null; `terminal`: the machine's. Returns { left (the answers still marked, for W-unrung), alarm (W-unrung-heal
- * or null), launch ({ ids, why, gone } or null), heal (the record to keep) }.
+ * `run`) or null; `terminal`: the machine's; `window`: the PM window opened last while it is still open ({ pid, start,
+ * ageS }, core/pm-restart.mjs windowRecord) or null. Returns { left (the answers still marked, for W-unrung), alarm
+ * (W-unrung-heal or null), launch ({ ids, why, gone } or null), heal (the record to keep), log (a line for the watchdog's
+ * log, or "") }.
  */
-export function healPlan({ left, onQueue, heal, restart, rings, login = null, terminal = "", now = Date.now() }) {
+export function healPlan({ left, onQueue, heal, restart, rings, login = null, terminal = "", window = null, now = Date.now() }) {
   const marked = left.filter(a => onQueue.has(a.id));
   const kept = {
     // an answer's one restart is kept a day (an id asked again later is a new question)
     tried: Object.fromEntries(Object.entries(heal.tried).filter(([, t]) => now - t < 24 * HOUR)),
     restarts: heal.restarts.filter(t => now - t < HOUR),
     last: heal.last,
+    // kept while that window is open, so its wait is logged once
+    ...(window && heal.waited === `${window.pid} ${window.start}` ? { waited: heal.waited } : {}),
   };
-  const out = (alarm = null, launch = null, h = kept) => ({ left: marked, alarm, launch, heal: h });
+  const out = (alarm = null, launch = null, h = kept, log = "") => ({ left: marked, alarm, launch, heal: h, log });
   if (!marked.length || restartRunning(restart, now)) return out();
   const ids = marked.map(a => a.id);
-  const alarm = (tried, why) => healItem(ids, tried, why);
+  // a PM window open with no PM in it (T978): it may still come up, so nothing here says to start another
+  const coming = rings.gone && window;
+  const alarm = (tried, why, next = coming ? LOOK_OR_CLOSE : undefined) => healItem(ids, tried, why, next);
   const last = kept.last, covered = last ? ids.filter(id => last.ids.includes(id)) : [];
   // how the last restart went, while any answer it was for is still unrung
   const rec = covered.length && restart?.by === "watchdog" && Date.parse(restart.at) >= last.at ? restart : null;
@@ -340,9 +353,16 @@ export function healPlan({ left, onQueue, heal, restart, rings, login = null, te
   }
   if (rings.can) return out();
   const fresh = ids.filter(id => !(id in kept.tried));
-  if (!fresh.length) return out(alarm("no restart", `each of these answers has had its one restart, and the PM still can't ring: ${rings.why}`));
-  if (kept.restarts.length >= HOUR_CAP) return out(alarm("no restart", `the watchdog has restarted the PM ${kept.restarts.length} times in the last hour, its most; the PM can't ring: ${rings.why}`));
-  if (!terminal) return out(alarm("no restart", `the machine config has no terminal to open a fresh PM in; the PM can't ring: ${rings.why}`));
+  const refused = !fresh.length ? `each of these answers has had its one restart, and the PM still can't ring: ${rings.why}`
+    : kept.restarts.length >= HOUR_CAP ? `the watchdog has restarted the PM ${kept.restarts.length} times in the last hour, its most; the PM can't ring: ${rings.why}`
+    : !terminal ? `the machine config has no terminal to open a fresh PM in; the PM can't ring: ${rings.why}` : "";
+  if (coming) {
+    const mins = Math.floor(window.ageS / 60);
+    if (mins >= WINDOW_WAIT_MIN) return out(alarm("no restart", `a PM window has been open ${mins} min with no PM in it, and a second one could start a second PM`, refused ? undefined : LOOK_OR_CLOSE_REOPENS));
+    const waited = `${window.pid} ${window.start}`;
+    return kept.waited ? out() : out(null, null, { ...kept, waited }, `${ids.join(", ")} unrung and the PM is gone, but a PM window is still coming up (pid ${window.pid}): waiting for it, up to ${WINDOW_WAIT_MIN} min from when it opened`);
+  }
+  if (refused) return out(alarm("no restart", refused));
   return out(null, { ids, why: rings.why, gone: rings.gone }, {
     tried: { ...kept.tried, ...Object.fromEntries(ids.map(id => [id, now])) },
     restarts: [...kept.restarts, now],
@@ -350,13 +370,17 @@ export function healPlan({ left, onQueue, heal, restart, rings, login = null, te
   });
 }
 
-/** W-unrung-heal: the self-heal failed for answers `ids`; `tried` what the watchdog did, `why` why it didn't ring them. */
-export function healItem(ids, tried, why) {
+/** What to do about a PM window that is open with no PM in it (T978), and when the watchdog opens the next one itself. */
+const LOOK_OR_CLOSE = "Look at the PM's window, it may be asking you something, or close it and press Start the PM on the board";
+const LOOK_OR_CLOSE_REOPENS = "Look at that window, it may be asking you something, or close it: the watchdog opens a fresh one at its next check";
+/** W-unrung-heal: the self-heal failed for answers `ids`; `tried` what the watchdog did, `why` why it didn't ring them,
+ *  `next` what the designer can do. */
+export function healItem(ids, tried, why, next = "Look at the PM's window, or start it with ringmaster pm --continue") {
   const list = ids.join(", ");
   return {
     id: "W-unrung-heal",
     title: `The PM couldn't be restarted to ring ${list}`,
-    what: `${ids.length === 1 ? "An answer" : "Answers"} (${list}) stayed unrung and the watchdog tried to heal it. Tried: ${tried}. Failed: ${why}. Look at the PM's window, or start it with ringmaster pm --continue. This clears once ${ids.length === 1 ? "the answer rings or is answered" : "each answer rings or is answered"}.`,
+    what: `${ids.length === 1 ? "An answer" : "Answers"} (${list}) stayed unrung and the watchdog tried to heal it. Tried: ${tried}. Failed: ${why}. ${next}. This clears once ${ids.length === 1 ? "the answer rings or is answered" : "each answer rings or is answered"}.`,
     commands: [],
     snooze: "unrung heal",
     auto: "watchdog",

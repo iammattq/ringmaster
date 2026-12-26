@@ -37,6 +37,18 @@ describe("(b) a study's line", () => {
     expect($$("[data-chat-foot] button")).toEqual([]);
     expect($("[data-chat-composer]")).toBeNull();
   });
+  it("an Active one, its card open: the same line (T1024); its build's, or a fix on a dropped one, has none", async () => {
+    const as = (over: Any) => ({ ...chat, ideas: chat.ideas.map((i: Any) => (i.id === "study:wire-colours" ? { ...i, state: "active", badge: "Building", ...over } : i)) });
+    await draw(value(as({}), "study:wire-colours"));
+    expect($("[data-chat-rest]")!.textContent).toBe("Study: B reads best at night · Round 2");
+    expect($$("[data-chat-foot] button")).toEqual([]);
+    await draw(value(as({ reason: undefined }), "study:wire-colours"));
+    expect($("[data-chat-rest]")!.textContent).toBe("An open study · Round 2");
+    for (const over of [{ dropped: true, reason: "not needed" }, { build: { cards: ["T9"], landed: 0 } }]) {
+      await draw(value(as(over), "study:wire-colours"));
+      expect($("[data-chat-rest]")!.textContent).toBe("This feature has no chat to respond to.");
+    }
+  });
   it("a decided study: what was decided", async () => {
     await draw(value(chat, "study:pool-shapes"));
     expect($("[data-study-line]")!.textContent).toBe("Went ahead: round pools");

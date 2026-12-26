@@ -34,10 +34,18 @@ export function studyOf(state: BoardState, idea: Idea): { study: Study; open: bo
   return shut ? { study: shut, open: false } : null;
 }
 
-/** A study's line: its note while open (its reason once parked by a verdict), went ahead or dropped once decided, and its round. */
+/** The open study an idea is, Parked or Active (its card open, or a look or decide of it waiting: T1024). Not one its build
+ *  keeps Active (T909), nor a dropped or decided one a fix reopened. */
+export function openStudy(state: BoardState, idea: Idea): Study | null {
+  const found = idea.from === 'study' && (idea.state === 'parked' || (idea.state === 'active' && !idea.dropped && !idea.build)) ? studyOf(state, idea) : null;
+  return found?.open ? found.study : null;
+}
+
+/** A study's line: its note while open, Parked or Active (its reason once parked by a verdict), went ahead or dropped once decided, and its round. */
 export function studyLine(idea: Idea, study?: Study): string {
   const why = idea.reason && idea.reason !== 'study' ? idea.reason : '';
-  const base = idea.state === 'parked' ? (idea.prototype?.verdict?.how === 'park' ? `Parked${why ? `: ${why}` : ''}` : why ? `Study: ${why}` : 'An open study')
+  const base = idea.state === 'parked' && idea.prototype?.verdict?.how === 'park' ? `Parked${why ? `: ${why}` : ''}`
+    : idea.state === 'parked' || (idea.state === 'active' && !idea.dropped) ? (why ? `Study: ${why}` : 'An open study')
     : idea.dropped ? `Dropped: ${idea.reason ?? 'no reason given'}` : study?.decided?.how === 'go' ? studyState({ decided: study.decided }) : idea.reason ? `Done: ${idea.reason}` : 'Done';
   return study?.round ? `${base} · Round ${study.round}` : base;
 }
@@ -46,13 +54,11 @@ const HOWS: Verdict[] = ['proceed', 'refine', 'park', 'drop'];
 const refusal = (error?: string) => (error?.trim() ? `${error.trim().replace(/[.\s]+$/, '')}. Nothing changed.` : 'The board didn’t take it. Nothing changed: try again.');
 
 /** The study an idea is while there is nothing to give a verdict on: open, with no look up and no verdict given. */
-export function lookless(state: BoardState, idea: Idea): Study | null {
-  const found = idea.from === 'study' && idea.state === 'parked' && !idea.prototype ? studyOf(state, idea) : null;
-  return found?.open ? found.study : null;
-}
+export const lookless = (state: BoardState, idea: Idea): Study | null => (idea.prototype ? null : openStudy(state, idea));
 
-/** That study's card (T872): its page and Drop. Proceed and Refine wait for a look, and there is no Park, since an open
- *  study is Parked already (core/board/park-rule.mjs). The board takes this Drop only with a reason, so it's asked first. */
+/** That study's card (T872): its page and Drop. Proceed and Refine wait for a look, and there is no Park: until a
+ *  look is up the board takes an open study as Parked already, one that reads Active too (core/board/actions.mjs). It
+ *  takes this Drop only with a reason, so it's asked first. */
 export function OpenStudyCard({ idea, study }: { idea: Idea; study: Study }) {
   const { m } = useShapeContext();
   const [asking, setAsking] = useState(false), [why, setWhy] = useState('');

@@ -1,0 +1,22 @@
+/* A computer that asks to join (T987), in Settings' look (settings.css). */
+.rmb .settings .join { display: flex; flex-direction: column; gap: var(--spacing-md); }
+.rmb .settings .join-card { padding: var(--spacing-md); border-radius: var(--radius-lg); background: var(--rm-card); box-shadow: var(--rm-edge); font-size: 0.875rem; line-height: 1.5; }
+.rmb .settings .join-card h2 { margin-bottom: var(--spacing-3xs); }
+.rmb .settings :is(.join-card p, .join-note) { color: var(--color-text-muted); text-wrap: pretty; }
+.rmb .settings .join-note { margin: calc(var(--spacing-xs) * -1) 0 0; font-size: 0.875rem; line-height: 1.5; }
+.rmb .settings.settings .join-rows.kept > li { padding-right: var(--spacing-md); }
+.rmb .settings .join-rows .end small { white-space: nowrap; }
+.rmb .settings .join-rows .type-code { overflow-wrap: anywhere; }
+/* 16px at least, so an iPhone doesn't zoom in on it */
+.rmb .settings .join-code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 1.25rem; letter-spacing: 0.08em; }
+/* the whole row ticks the box */
+.rmb .settings .join-pick > li { padding-block: 0; }
+.rmb .settings .join-pick > li > * { flex: 1; min-height: 3.25rem; align-items: center; }
+/* levain's Checkbox draws its tick white; on the dark board's light accent it can't be seen (as chat.css does it) */
+.rmb .settings .join-pick .text-white { color: var(--color-text-on-accent); }
+.rmb .settings .join-foot { display: flex; flex-wrap: wrap; gap: var(--spacing-xs); }
+@media (max-width: 767px) {
+  .rmb .settings button[data-asking] > svg:first-child { display: none; } /* as the computers' rows */
+  .rmb .settings .join-foot { flex-direction: column; }
+  .rmb .settings .join-foot button { width: 100%; max-width: none; min-height: 2.75rem; justify-content: center; }
+}

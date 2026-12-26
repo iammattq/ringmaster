@@ -99,7 +99,7 @@ export function flowWatch({ now, jobs = [], jobsAt = now, runs = [], events = []
     // wavering round DIRTY_MIN is the same pile
     const shrunk = was && (t.head !== was.head || t.dirty < was.files / 2);
     const rang = shrunk ? Math.min(was.files, t.dirty) : was?.files;
-    const ran = runs.some(r => r?.machine === "pc" && (r.branch ?? "") === t.branch && now - Date.parse(r.at) < RUN_GAP_MIN * 60_000)
+    const ran = runs.some(r => (r?.machine === "pc" || r?.on) && (r.branch ?? "") === t.branch && now - Date.parse(r.at) < RUN_GAP_MIN * 60_000)
       || (jobs ?? []).some(j => (j.branch ?? "") === t.branch);
     // with no sample (jobs null) a run may be going: hold the ring
     if (jobs && t.dirty >= DIRTY_MIN && !t.merging && !t.quiet && !ran && !(t.dirty < 2 * rang)) {
