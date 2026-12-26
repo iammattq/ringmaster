@@ -44,6 +44,7 @@ const tracked = (cwd: string) => execFileSync("git", ["-C", cwd, "ls-files", "-z
 
 describe("names that differ only in capitals (T511)", () => {
   it("the tree has none", () => {
+    // reads: .
     const clashes = caseClashes(tracked(ROOT));
     expect(clashes, `a Mac reads each pair as one name; rename one:\n${clashes.join("\n")}`).toEqual([]);
   });

@@ -17,7 +17,8 @@
 import { motion as motionFor, tiltSpring } from '@levain/tokens';
 import { afterGone, heldOrder, unreadFirst, useUnread } from './unread';
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, type MotionValue, type PanInfo } from 'framer-motion';
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { closes } from '../windows';
 
 export interface CardStackProps<T> {
   items: T[];
@@ -386,6 +387,98 @@ function Pile<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutI
   );
 }
 
+/** How many cards a fan shows behind its front one: For you's. */
+const BEHIND = 4;
+/**
+ * A vertical fan's gestures, For you's and the Flow map's Queued (T1051): the front card, `keys[index]`, falls away as the
+ * next comes (a swipe down, a wheel down, ↓) or the last rises over it, round and round. `show` brings a card to the front;
+ * a wheel anywhere on `layer` turns the fan. `hand` goes on the box around the cards, `card(i, press)` on each card: a
+ * press on one behind brings it to the front, on the front one is `press`. A drag is never a press.
+ */
+function useFan(keys: string[], index: number, active: boolean, reduce: boolean | null, show: (key: string) => void, layer: RefObject<HTMLElement | null>, behind = BEHIND) {
+  const n = keys.length;
+  const [move, setMove] = useState({ away: '', rising: '' });
+  const step = (delta: number) => {
+    if (!active || n < 2) return;
+    const next = keys[(index + delta + n) % n]!;
+    if (!reduce) setMove({ away: delta > 0 ? keys[index]! : '', rising: delta < 0 ? next : '' });
+    show(next);
+  };
+
+  // One wheel gesture per notch or trackpad burst. For you's sheet absorbs the wheel over its scrim too.
+  const wheel = useRef({ at: -Infinity, sum: 0 });
+  useEffect(() => {
+    if (!active) return;
+    const el = layer.current!;
+    const turn = (e: WheelEvent) => {
+      if (e.ctrlKey) return;
+      e.preventDefault();
+      const w = wheel.current;
+      if (e.timeStamp - w.at > 150) w.sum = 0;
+      w.at = e.timeStamp;
+      if (Number.isNaN(w.sum)) return;
+      w.sum += e.deltaY * (e.deltaMode ? 40 : 1);
+      if (Math.abs(w.sum) >= 40) { step(Math.sign(w.sum)); w.sum = NaN; }
+    };
+    el.addEventListener('wheel', turn, { passive: false });
+    return () => el.removeEventListener('wheel', turn);
+  }, [active, index, keys.join('\n')]);
+
+  const drag = useRef<{ id: number; y: number; start: number; at: number; card: HTMLElement } | null>(null);
+  const moved = useRef(false);
+  const release = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d || e.pointerId !== d.id) return;
+    drag.current = null;
+    d.card.style.transform = '';
+    d.card.style.opacity = '';
+    d.card.removeAttribute('data-drag');
+    const dy = d.y - d.start;
+    if (moved.current && e.type === 'pointerup' && (Math.abs(dy) > Math.min(64, d.card.offsetHeight * .22)
+      || Math.abs(dy) > (e.timeStamp - d.at) * .5)) step(Math.sign(dy));
+  };
+  const hand = {
+    onPointerMove: (e: React.PointerEvent) => {
+      const d = drag.current;
+      if (!d || e.pointerId !== d.id) return;
+      const dy = e.clientY - d.start;
+      if (!moved.current && Math.abs(dy) < TAP_SLOP) return;
+      moved.current = true;
+      d.y = e.clientY;
+      d.card.setPointerCapture(e.pointerId);
+      d.card.setAttribute('data-drag', '');
+      d.card.style.transform = `translateY(${dy > 0 ? dy : dy * .3}px)`;
+      d.card.style.opacity = String(1 - Math.min(1, Math.max(0, dy / d.card.offsetHeight)) * .5);
+    },
+    onPointerUp: release, onPointerCancel: release,
+  };
+  const card = (i: number, press: (key: string) => void) => {
+    const key = keys[i]!, depth = (i - index + n) % n;
+    return {
+      'data-depth': depth, hidden: depth > behind && key !== move.away,
+      className: 'fy-deck-card' + (key === move.away ? ' fy-away' : key === move.rising ? ' fy-rise' : ''),
+      onAnimationEnd: (e: React.AnimationEvent) => { if (e.target === e.currentTarget) setMove({ away: '', rising: '' }); },
+      style: { '--d': Math.min(depth, behind), zIndex: n - depth, opacity: depth > behind ? 0 : 1 } as React.CSSProperties,
+      onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+        moved.current = false;
+        if (!depth && n > 1 && e.isPrimary && e.button === 0) {
+          drag.current = { id: e.pointerId, start: e.clientY, y: e.clientY, at: e.timeStamp, card: e.currentTarget };
+        }
+      },
+      onClickCapture: (e: React.MouseEvent) => {
+        // a swipe or drag through the stack never presses a card's button (T804)
+        if (moved.current && e.detail) { e.stopPropagation(); e.preventDefault(); }
+      },
+      onClick: (e: React.MouseEvent) => {
+        if (moved.current && e.detail) return;
+        if (depth) step(depth);
+        else press(key);
+      },
+    };
+  };
+  return { step, hand, card };
+}
+
 // The board's floating stack (T792). A count increase pulses once, never on mount or removal. The bar's badge counts the
 // unread items and goes once all are read (T837); its accessible name says both counts. While an item in it is
 // unread (T798: not yet opened, nor the open stack's front card) the closed bar nudges every few seconds (board.css).
@@ -477,47 +570,8 @@ function FloatingStack<T>(p: CardStackProps<T>) {
     bar.current?.focus({ preventScroll: true });
   };
   const openCard = (key: string) => p.onOpen?.(key);
-  const [move, setMove] = useState({ away: '', rising: '' });
-  const step = (delta: number) => {
-    if (!active || n < 2) return;
-    const next = keys[(index + delta + n) % n]!;
-    if (!reduce) setMove({ away: delta > 0 ? top! : '', rising: delta < 0 ? next : '' });
-    setCurrent(next);
-  };
-
-  // One wheel gesture per notch or trackpad burst. The sheet absorbs the wheel over the scrim too.
   const layer = useRef<HTMLElement>(null);
-  const wheel = useRef({ at: -Infinity, sum: 0 });
-  useEffect(() => {
-    if (!active) return;
-    const el = layer.current!;
-    const turn = (e: WheelEvent) => {
-      if (e.ctrlKey) return;
-      e.preventDefault();
-      const w = wheel.current;
-      if (e.timeStamp - w.at > 150) w.sum = 0;
-      w.at = e.timeStamp;
-      if (Number.isNaN(w.sum)) return;
-      w.sum += e.deltaY * (e.deltaMode ? 40 : 1);
-      if (Math.abs(w.sum) >= 40) { step(Math.sign(w.sum)); w.sum = NaN; }
-    };
-    el.addEventListener('wheel', turn, { passive: false });
-    return () => el.removeEventListener('wheel', turn);
-  }, [active, index, keys.join('\n')]);
-
-  const drag = useRef<{ id: number; y: number; start: number; at: number; card: HTMLElement } | null>(null);
-  const moved = useRef(false);
-  const release = (e: React.PointerEvent) => {
-    const d = drag.current;
-    if (!d || e.pointerId !== d.id) return;
-    drag.current = null;
-    d.card.style.transform = '';
-    d.card.style.opacity = '';
-    d.card.removeAttribute('data-drag');
-    const dy = d.y - d.start;
-    if (moved.current && e.type === 'pointerup' && (Math.abs(dy) > Math.min(64, d.card.offsetHeight * .22)
-      || Math.abs(dy) > (e.timeStamp - d.at) * .5)) step(Math.sign(dy));
-  };
+  const { step, hand, card } = useFan(keys, index, active, reduce, setCurrent, layer);
   const lead = n ? p.titleOf?.(items[0]!) : 'Nothing waiting';
   const name = `${p.label}, ${n ? `${n} item${n > 1 ? 's' : ''}` : 'nothing waiting'}${unread.size ? `, ${unread.size} unread` : ''}`;
   return (
@@ -536,7 +590,7 @@ function FloatingStack<T>(p: CardStackProps<T>) {
         } else return;
         e.preventDefault();
       }}>
-      <div className="fy-scrim" onClick={close} aria-hidden />
+      <div className="fy-scrim" onClick={closes('for-you', close)} aria-hidden />
       <button type="button" ref={bar} className="fy-bar" aria-label={name} aria-expanded={open} disabled={!n} data-empty={!n} data-unread={unread.size > 0}
         onAnimationEnd={e => { if (e.animationName === 'fy-pulse') e.currentTarget.classList.remove('fy-pulse'); }}
         onClick={() => {
@@ -558,42 +612,12 @@ function FloatingStack<T>(p: CardStackProps<T>) {
       </button>
       <div ref={deck} className="fy-deck" inert={!open} tabIndex={0} role="group"
         aria-label="Up and down arrows change cards. Enter opens the front card."
-        onPointerMove={e => {
-          const d = drag.current;
-          if (!d || e.pointerId !== d.id) return;
-          const dy = e.clientY - d.start;
-          if (!moved.current && Math.abs(dy) < TAP_SLOP) return;
-          moved.current = true;
-          d.y = e.clientY;
-          d.card.setPointerCapture(e.pointerId);
-          d.card.setAttribute('data-drag', '');
-          d.card.style.transform = `translateY(${dy > 0 ? dy : dy * .3}px)`;
-          d.card.style.opacity = String(1 - Math.min(1, Math.max(0, dy / d.card.offsetHeight)) * .5);
-        }}
-        onPointerUp={release} onPointerCancel={release}>
+        {...hand}>
         <span className="sr-only" aria-live="polite">{active && `${index + 1} of ${n}. ${p.titleOf?.(items[index]!)}`}</span>
         {items.map((item, i) => {
           const key = keys[i]!, depth = (i - index + n) % n;
           return (
-            <div key={key} data-depth={depth} data-unread={marked.has(key) || (unread.has(key) && !held.includes(key)) || undefined} aria-hidden={depth !== 0} hidden={depth > 4 && key !== move.away}
-              className={'fy-deck-card' + (key === move.away ? ' fy-away' : key === move.rising ? ' fy-rise' : '')}
-              onAnimationEnd={e => { if (e.target === e.currentTarget) setMove({ away: '', rising: '' }); }}
-              style={{ '--d': Math.min(depth, 4), zIndex: n - depth, opacity: depth > 4 ? 0 : 1 } as React.CSSProperties}
-              onPointerDown={e => {
-                moved.current = false;
-                if (!depth && n > 1 && e.isPrimary && e.button === 0) {
-                  drag.current = { id: e.pointerId, start: e.clientY, y: e.clientY, at: e.timeStamp, card: e.currentTarget };
-                }
-              }}
-              onClickCapture={e => {
-                // a swipe or drag through the stack never presses a card's button (T804)
-                if (moved.current && e.detail) { e.stopPropagation(); e.preventDefault(); }
-              }}
-              onClick={e => {
-                if (moved.current && e.detail) return;
-                if (depth) step(depth);
-                else openCard(key);
-              }}>
+            <div key={key} {...card(i, openCard)} data-unread={marked.has(key) || (unread.has(key) && !held.includes(key)) || undefined} aria-hidden={depth !== 0}>
               {p.openKey !== key && <motion.div data-stack-card={key} inert={depth !== 0}
                 layoutId={open && !depth ? p.layoutId?.(key) : undefined} transition={motionFor('collapse', reduce)}
                 onClickCapture={e => {
@@ -607,4 +631,56 @@ function FloatingStack<T>(p: CardStackProps<T>) {
       </div>
     </section>
   );
+}
+
+/** The window's height, as it changes. */
+const windowHeight = (update: () => void) => { window.addEventListener('resize', update); return () => window.removeEventListener('resize', update); };
+/**
+ * A fan of low cards in a panel (T1051: the Flow map's Queued), each one a button named `nameOf`: For you's gestures, with
+ * nothing over the page and nothing unread. It opens on `start`, takes the focus so ↑ and ↓ work at once, and keeps its
+ * place while a card's window is open over it. As many cards show behind the front one as the window has room for, up to
+ * five and none on a phone on its side; the rest are in the fan for a screen reader too, unseen.
+ */
+export function FanStack<T>({ items, getKey, nameOf, renderItem, label, start, onOpen, onClose }: {
+  items: T[]; getKey: (item: T) => string; nameOf: (item: T) => string; renderItem: (item: T, front: boolean) => ReactNode;
+  label: string; start?: string; onOpen: (key: string) => void; onClose?: () => void;
+}) {
+  const reduce = useReducedMotion(), box = useRef<HTMLElement>(null);
+  const keys = items.map(getKey), n = keys.length;
+  const [current, setCurrent] = useState(start ?? keys[0] ?? '');
+  // the front card gone from the queue: the one after it comes to the front, as in For you
+  const was = useRef<string[]>([]);
+  const index = keys.includes(current) ? keys.indexOf(current) : Math.max(0, keys.indexOf(afterGone(was.current, current, keys) ?? ''));
+  const top = keys[index];
+  useEffect(() => { was.current = keys; if (top && top !== current) setCurrent(top); });
+  const behind = Math.min(5, Math.max(0, Math.floor((useSyncExternalStore(windowHeight, () => window.innerHeight, () => 900) - 400) / 54)));
+  const { step, hand, card } = useFan(keys, index, n > 1, reduce, setCurrent, box, behind);
+  const front = () => box.current?.querySelector<HTMLElement>('[data-depth="0"]')?.focus({ preventScroll: true });
+  // never from where the designer types: only from the map (its panel is in it), or from nowhere
+  useLayoutEffect(() => { const now = document.activeElement; if (!now || now === document.body || now.closest('.flow-map')) front(); }, []);
+  // the focus goes with the front card, only while it is in the fan, or was on one that has just left it
+  const held = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const now = document.activeElement;
+    if (box.current?.contains(now) || now === document.body && held.current && !held.current.isConnected) front();
+  }, [top]);
+  return <section ref={box} className="low-fan" data-stack="fan" aria-label={label} style={{ '--behind': Math.min(n - 1, behind) } as React.CSSProperties} {...hand}
+    onFocus={e => { held.current = e.target; }}
+    onKeyDown={e => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'ArrowDown') step(1);
+      else if (e.key === 'ArrowUp') step(-1);
+      else if (e.key === 'Escape' && onClose) onClose();
+      else return;
+      e.preventDefault();
+    }}>
+    {items.map((item, i) => {
+      const { hidden: _, onClick, ...props } = card(i, onOpen), key = keys[i]!, depth = props['data-depth'];
+      return <button key={key} type="button" {...props} data-row={key} aria-label={nameOf(item)} tabIndex={depth ? -1 : 0}
+        // pressed with no pointer (a screen reader's press), one behind opens too
+        onClick={e => { if (depth && !e.detail) { setCurrent(key); onOpen(key); } else onClick(e); }}>
+        {renderItem(item, !depth)}
+      </button>;
+    })}
+  </section>;
 }

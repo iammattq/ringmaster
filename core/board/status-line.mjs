@@ -71,7 +71,7 @@ export function ruleHold(hold) {
   if (hold?.auto) {
     const { after, why, cards = [], base, lands } = hold.auto;
     if (why !== "H" && why !== "touches") return null;
-    const words = reason.replace(`after ${after}, `, ""), full = /^(\w+) harness cards? being built$/.exec(words);
+    const words = reason.replace(`after ${after}, `, ""), full = /^(\w+) harness cards? being built(?: or ahead of it in the queue)?$/.exec(words);
     if (full) return rule("Waits for a place", `${NUMBERS.includes(full[1]) ? NUMBERS.indexOf(full[1]) : full[1]} Ringmaster cards run at once`);
     if (words.startsWith("same ")) {
       const both = `both change ${words.slice(5)}`, many = cards.length > 1;

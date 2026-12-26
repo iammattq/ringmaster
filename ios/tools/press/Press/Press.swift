@@ -53,6 +53,14 @@ final class Press: XCTestCase {
                 Thread.sleep(forTimeInterval: 1.5)
             }
             return "\(words) never came\(trouble)"
+        case "swipe": // "left 170 Kites": the row that says it, by so many points, slowly: far enough to the right and the row's first action is done
+            let parts = words.split(separator: " ", maxSplits: 2).map(String.init), far = (parts.count == 3 ? Double(parts[1]) ?? 0 : 0) * (parts[0] == "left" ? -1 : 1)
+            let until = Date.now + 30
+            var row: CGRect?
+            while far != 0, row == nil, .now < until { row = spot(parts[2], there); if row == nil { Thread.sleep(forTimeInterval: 0.3) } }
+            guard let at = row else { return "nothing says \(words)\(trouble)" }
+            let from = there.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: far < 0 ? there.frame.width - 50 : 50, dy: at.midY))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: far, dy: 0)), withVelocity: 500, thenHoldForDuration: 0.1); Thread.sleep(forTimeInterval: 0.6)
         case "lock": XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
         case "open": // "D-12, Answer 1": opens the notification that says the first to its buttons, by swiping it left and pressing iOS's View. Holding it does the same on a phone, but a made press only slides it on a simulator
             let (item, button) = { ($0[0], $0[1]) }(words.components(separatedBy: ", "))

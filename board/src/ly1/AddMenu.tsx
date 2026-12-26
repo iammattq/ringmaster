@@ -18,6 +18,7 @@ import { VIEW_NAMES } from './pageTitle';
 import { madeBy } from './shape/IdeaChat';
 import { StatusIcon } from './status';
 import { capCount, capError, fits, ImageField, type Noun } from './TodoDialog';
+import { closes } from '../windows';
 
 export const FILL: FabMenuColor = { dark: '#f5e9cf', light: '#dce5f6' };
 export const FILL_TEXT: FabMenuColor = { dark: '#2b2418', light: '#000000' };
@@ -190,7 +191,7 @@ function ModelEffortPicker({
       <Popover
         label="Model and effort"
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={closes('model-effort', setOpen)}
         placement="top"
         align="end"
         sideOffset={6}
@@ -572,7 +573,7 @@ export function AddMenu({ project, addTask, ask, preset, pm, pmConfig, workerHar
   const items: FabMenuItem[] = [
     { id: 'add', label: 'Add', icon: TaskIcon, content: <AddPanel key={project} project={project} addTask={addTask} ask={ask} feature={feature} done={done} menuOpen={open} preset={preset} pm={pm} pmConfig={pmConfig} workerHarness={workerHarness} harnesses={harnesses} /> },
   ];
-  return <FabMenu items={items} label="Add" glyph="plus" width="28rem" fill={FILL} fillText={FILL_TEXT} openFill openScheme="light" open={open} onOpenChange={setOpen} />;
+  return <FabMenu items={items} label="Add" glyph="plus" width="28rem" fill={FILL} fillText={FILL_TEXT} openFill openScheme="light" open={open} onOpenChange={closes('add', setOpen)} />;
 }
 
 /** A study's line in a new task or brainstorm (T400): named and linked (its address in full, so the PM and members

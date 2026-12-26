@@ -35,7 +35,7 @@ export type Run = { id: string; title?: string; what: string; commands: string[]
   /** The member a permission prompt is from. */ member?: string
   /** The held report it is for (auto "feedback", T819): its options are the report's actions, done by the board, never an answer for the PM. */ feedback?: string
   /** Nothing follows the designer's Done (D-T85run): the doorbell clears it with `ringmaster answer` and the PM hears in its digest; unmarked, Done wakes the PM. */ routine?: true
-  /** One shell command line run in the project folder when the designer answers Done (T434): exit 0 says the step happened; a failure or 30 s timeout rings the PM (a `run-verify-failed` bell line) and logs an incident. */ verify?: string
+  /** One shell command line run in the project folder when the designer answers Done (T434): exit 0 says the step happened; a second failure or 30 s timeout, a minute after the first, rings the PM (a `run-verify-failed` bell line) and logs an incident. */ verify?: string
   /** Why the item's commands may name a session's scratch folder (T434): without it `ringmaster ask` refuses them. */ notCheckable?: string }
 export type Queue = { updated?: string; decide: Decision[]; look: Look[]; run?: Run[]; error?: string; /** Looks the gate hid, with why. */ hidden?: Record<string, string> }
 export type Kind = 'decide' | 'run' | 'look'
@@ -573,6 +573,9 @@ export type Progress = {
   /** The started cards no member's card carries (T127, core/board/onecard.mjs): each is In progress's own card. */
   alone?: { id: string; text: string; at: string; tier?: string }[]
 }
+/** A queued card in short (T1051): its brief's title, none without a brief, and what it waits for, in one word: `next` is
+ *  the first that can start, `place` the limit on harness cards, `other` a hold that names nothing. */
+export type QueueCard = { title?: string; wait: { on: 'next' | 'ready' | 'you' | 'cards' | 'version' | 'place' | 'other'; cards?: string[]; version?: string } }
 /** One version in the PM's release plan, releases.json (core/release.mjs). Items are task IDs, done-line card numbers
  * (F12) or commit hashes. A planned version's number is a forecast, renumbered from its items (D278); ready freezes it
  * and its Done box reads ready (T636: no "Cut <version>" in Your work); tagged once the designer's go has tagged it. */
@@ -799,6 +802,8 @@ export type BoardState = {
   }[] } | null
   /** Queued holds grouped for the free slots in In progress (T729). */
   poolWhy?: string
+  /** What the Flow map's Queued shows of each queued card, by its id (T1051, core/board/pool-why.mjs queueCards). */
+  queueCards?: Record<string, QueueCard>
   /** The default worker harness (<data>/settings.json `workerHarness`, else 'pm' to match the PM; T414). */
   workerHarness?: WorkerHarness
   queue: Queue

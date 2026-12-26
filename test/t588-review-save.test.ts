@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { agentTranscript, appendReview, cardOf, saveReview, transcriptEnd } from "../core/review-save.mjs";
+import { agentTranscript, appendReview, cardOf, reviewOf, saveReview, transcriptEnd } from "../core/review-save.mjs";
 import { CORE, PM, data, dir, env, state } from "./helpers/harness";
 
 const tmps: string[] = [];
@@ -41,6 +41,26 @@ describe("review-save", () => {
     expect(cardOf("Review the release notes")).toBeNull();
   });
 
+  it("is saved under what the description names, a card before a version, else under a brief or report path in the prompt (T1054)", () => {
+    const brief = "Brief: private/tasks/T42-review-autosave.md";
+    expect(reviewOf("Recheck T1029 send-back fixes", brief)).toBe("T1029");
+    expect(reviewOf("Read T1044's question for v0.79.0", brief)).toBe("T1044");
+    // v0.79.0's review, saved as T1036's: a card its prompt named
+    expect(reviewOf("PM review of v0.79.0", brief + " and T1036")).toBe("v0.79.0");
+    expect(reviewOf("Review the branch", brief)).toBe("T42");
+    expect(reviewOf(undefined, "Read private/tasks/reports/T592.md")).toBe("T592");
+    // D-rev079's, saved as T1049's
+    expect(reviewOf("Read question D-rev079", "The cards T1049 and T1050 came first.")).toBeNull();
+    expect(reviewOf()).toBeNull();
+  });
+
+  it("is saved as a version's PM review only when the description says it is one (T1054 review 1; the PM's real descriptions)", () => {
+    for (const d of ["PM review of v0.79.0", "PM review for v0.79.0", "v0.79.0 release review", "v0.79.0 PM transcript review", "PM transcript review v0.79.0", "Review PM transcript for v0.79.0"]) expect(reviewOf(d), d).toBe("v0.79.0");
+    const not = ["Review v0.75.0 rerun decide", "Triage CodeRabbit v0.48.0 findings", "Read v0.72.0 review question", "Check the v0.78.0 release question", "Second review of v0.63.0 findings", "Read the v0.80.0 PM review question"];
+    for (const d of not) expect(reviewOf(d), d).toBeNull();
+    expect(reviewOf(not[0], "Brief: private/tasks/T42-review-autosave.md")).toBe("T42");
+  });
+
   it("finds the sub-agent's transcript from agent_transcript_path, else beside the session's", () => {
     expect(agentTranscript({ agent_transcript_path: "/a/b.jsonl", transcript_path: "/p/s.jsonl", agent_id: "x" })).toBe("/a/b.jsonl");
     expect(agentTranscript({ agent_transcript_path: "", transcript_path: "/p/s1.jsonl", agent_id: "a9" })).toBe("/p/s1/subagents/agent-a9.jsonl");
@@ -58,15 +78,15 @@ describe("review-save", () => {
 
   it("saves a reviewer's hand-back for the card its brief path names, creating the file", () => {
     const t = scratch();
-    subagent(t + "/s1/subagents/agent-a1.jsonl", "Review T7's sibling. Brief: private/tasks/T42-review-autosave.md");
+    subagent(t + "/s1/subagents/agent-a1.jsonl", "Review T7's sibling. Brief: private/tasks/T42-review-autosave.md", undefined, { agentType: "reviewer", description: "Review the branch", model: "sonnet" });
     const out = appendReview(stop({ transcript_path: t + "/s1.jsonl" }), t + "/tasks", NOW);
     expect(out).toBe(t + "/tasks/reports/T42-review.md");
-    expect(fs.readFileSync(out!, "utf8")).toBe("## 2026-12-11 09:05 · claude-sonnet-5-5 · Review T42 round 1 <!-- review a1 -->\n\nPASS at abc1234.\n\nMinors: none.\n<!-- /review a1 -->\n");
+    expect(fs.readFileSync(out!, "utf8")).toBe("## 2026-12-11 09:05 · claude-sonnet-5-5 · Review the branch <!-- review a1 -->\n\nPASS at abc1234.\n\nMinors: none.\n<!-- /review a1 -->\n");
   });
 
   it("saves under the card a report path names", () => {
     const t = scratch();
-    const f = subagent(t + "/a.jsonl", "Recheck: read private/tasks/reports/T592.md, round 2");
+    const f = subagent(t + "/a.jsonl", "Recheck: read private/tasks/reports/T592.md, round 2", undefined, { agentType: "reviewer", description: "Recheck round 2", model: "sonnet" });
     expect(appendReview(stop({ agent_transcript_path: f }), t + "/tasks", NOW)).toBe(t + "/tasks/reports/T592-review.md");
   });
 
@@ -79,10 +99,27 @@ describe("review-save", () => {
     expect(fs.readFileSync(t + "/tasks/reports/T42-review.md", "utf8")).toBe("## round 1\n\nby hand\n\n## 2026-12-11 09:05 · claude-sonnet-5-5 · Review T42 round 1 <!-- review a1 -->\n\nSEND BACK at 111.\n<!-- /review a1 -->\n");
   });
 
-  it("saves nothing with no card in the prompt, or for another sub-agent type", () => {
+  it("saves a release's review under its version, one section across its two stops (T1054)", () => {
     const t = scratch();
-    const f = subagent(t + "/a.jsonl", "Review the release notes");
+    const f = subagent(t + "/a.jsonl", "Read T1036's send-backs first.", undefined, { agentType: "reviewer", description: "PM review of v0.79.0", model: "sonnet" });
+    const out = t + "/tasks/reports/v0.79.0-pm-review.md";
+    expect(appendReview(stop({ agent_transcript_path: f }), t + "/tasks", NOW)).toBe(out);
     expect(appendReview(stop({ agent_transcript_path: f }), t + "/tasks", NOW)).toBeNull();
+    expect(fs.readFileSync(out, "utf8").match(/^## /gm)).toHaveLength(1);
+    expect(fs.readdirSync(t + "/tasks/reports")).toEqual(["v0.79.0-pm-review.md"]);
+  });
+
+  it("saves nothing, with one log line, when only card numbers in the prompt's text say what it is about (T1054)", () => {
+    const t = scratch();
+    const f = subagent(t + "/a.jsonl", "Is this clear? It came after T1049.", undefined, { agentType: "reviewer", description: "Read question D-rev079", model: "sonnet" });
+    const logged: string[] = [];
+    expect(saveReview(stop({ agent_transcript_path: f }), t + "/tasks", (l: string) => logged.push(l), NOW)).toBeNull();
+    expect(logged).toEqual(['review-save: not saved, no card or version\'s PM review named by "Read question D-rev079" and no brief or report path in the prompt (agent a1)']);
+    expect(fs.existsSync(t + "/tasks/reports")).toBe(false);
+  });
+
+  it("saves nothing for another sub-agent type", () => {
+    const t = scratch();
     const g = subagent(t + "/b.jsonl", "Look at private/tasks/T42-x.md");
     expect(appendReview(stop({ agent_transcript_path: g, agent_type: "Explore" }), t + "/tasks", NOW)).toBeNull();
     expect(fs.existsSync(t + "/tasks/reports")).toBe(false);

@@ -183,11 +183,12 @@ export function lineFor(b: Line, items: Record<string, ItemInfo> = {}, agy: Set<
       : `Designer moved ${short(b.text)} ${b.how === 'up' ? 'above' : 'below'} ${short(b.other)} for ${whose(b.whose)}.`
     case 'edit': return `Designer edited their to-do ${b.id}: "${b.text.trim()}".${images(b)}`
     case 'member': {
-      // a member on Antigravity or Codex (T645) has no SendMessage: the reply alone resumes its run (T239)
+      // the reply alone reaches the member (T965 refuses a second copy by SendMessage; T1036), and on Antigravity or Codex
+      // (T645) resumes its run (T239)
       if (agy instanceof Map && agy.get(b.who) === 'codex') {
         return `${b.who} ${b.said === 'blocked' ? 'is blocked' : 'asks'}: "${b.text.trim()}". ringmaster reply ${b.who} "<answer>" resumes Codex. ringmaster reply --ack ${b.who} closes this without a run. If you already took the work, use ringmaster reply --end ${b.who} "<why>".`
       }
-      const send = agy.has(b.who) ? ` (it runs on Antigravity: the reply alone resumes it)` : ' and send it with SendMessage too'
+      const send = agy.has(b.who) ? ` (it runs on Antigravity: the reply alone resumes it)` : ' (it says if anything more is needed)'
       return b.said === 'blocked'
         ? `${b.who} is blocked: "${b.text.trim()}". Unblock them, then answer with ringmaster reply ${b.who} "<answer>"${send}.`
         : `${b.who} asks: "${b.text.trim()}". Answer with ringmaster reply ${b.who} "<answer>"${send}.`

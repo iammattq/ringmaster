@@ -4,7 +4,18 @@ import UIKit
 extension SampleSource: AnswerSource {
     func needsKey(_ press: Press, project: String) -> Bool { Launch.on("touch") }
 
-    func press(_ press: Press, project: String) async -> BoardState {
+    /// The board's words (core/board/drop-words.mjs), and a key that is another once its chat or its studies are.
+    func dropAsk(_ id: String, study: String?, project: String) throws -> DropAsk {
+        guard project == board.project.name, let idea = board.ideas?.first(where: { $0.id == id }) else { throw BoardError.refused("no idea \(id) on this board") }
+        if let tasks = idea.tasks, !tasks.isEmpty { throw BoardError.refused("\(id) has \(tasks.count == 1 ? "a task" : "tasks") in the works (\(tasks.joined(separator: ", "))), so it can't be dropped: park it, or mark it Done") }
+        let studies = (idea.studies ?? []).filter { study == nil || $0.name == study }, chat = board.questions?.first { $0.id == id }, one = studies.count == 1
+        let names = studies.map { "“\($0.title)”\($0.card.map { " (\($0))" } ?? "")" }.joined(separator: " and ")
+        let parts = study == nil ? [chat == nil ? nil : "its chat", studies.isEmpty ? nil : "\(one ? "its study" : "its studies") \(names)", studies.isEmpty ? nil : one ? "its page" : "their pages"].compactMap(\.self) : ["the study \(names)", "its page"]
+        let goes = parts.isEmpty ? "the note \(id)" : parts.count == 1 ? parts[0] : parts.dropLast().joined(separator: ", ") + " and " + parts[parts.count - 1]
+        return DropAsk(key: "\(id) \(study ?? "") \(chat?.thread?.count ?? 0) \(studies.map(\.name))", title: study == nil ? "Drop this idea?" : "Drop this study?",
+                       lines: ["This deletes \(goes).", "Decisions you answered stay on record, and so do the team’s notes on the work: briefs, reports and what members wrote. This can’t be undone."])
+    }
+    func press(_ press: Press, project: String) async throws -> BoardState {
         guard project == board.project.name else {
             var other = state(project: project)
             if case let .answer(a) = press { other.answers[a.id] = a.text }
@@ -27,6 +38,7 @@ extension SampleSource: AnswerSource {
         case let .reply(to, text, images):
             let turn = next()
             question(to) { $0.thread = ($0.thread ?? []) + [.init(id: turn, text: text, answer: nil, at: now, images: images)]; $0.read = nil }
+            if let its = board.ideas?.first(where: { $0.id == to }), its.state != "active" { put(to, "active") } // writing in one brings it back
         case let .make(made, from, option):
             question(from) { q in
                 switch made { case .idea: q.writing = now; case .task: q.writingTask = now; case .study: q.writingStudy = now }
@@ -43,7 +55,23 @@ extension SampleSource: AnswerSource {
             case .start: let text = board.todo.first { $0.id == id }?.text ?? id; board.next.append(Todo(at: now, text: text, id: id)); board.ideas?.removeAll { $0.id == id }
             case .drop: idea(id) { $0.state = "done"; $0.dropped = true }
             }
-        case let .pickUp(id, _): idea(id) { $0.state = "active"; $0.reason = nil }
+        case let .pickUp(id, _): put(id, "active")
+        case let .done(id): put(id, "done")
+        case let .park(id): put(id, "parked")
+        case let .drop(id, study, confirm):
+            let ask = try dropAsk(id, study: study, project: project)
+            guard ask.key == confirm else { throw BoardError.refused("Something on it changed since you were asked, so nothing was dropped: look at what goes now") }
+            let gone = (board.ideas?.first { $0.id == id }?.studies ?? []).filter { study == nil || $0.name == study }
+            board.studies?.removeAll { s in gone.contains { $0.name == s.name } }
+            board.drops?[id] = nil
+            if let study {
+                idea(id) { $0.studies?.removeAll { $0.name == study } }
+                board.dropped?.append(contentsOf: gone.compactMap(\.card)); board.droppedAlone?.append(contentsOf: gone.compactMap(\.card))
+            } else {
+                board.ideas?.removeAll { $0.id == id }; board.questions?.removeAll { $0.id == id }
+                board.dropped?.append(contentsOf: [id] + gone.compactMap(\.card))
+            }
+        case let .keep(id): board.drops?[id] = nil
         case let .talk(note, text, images):
             let id = next()
             board.questions?.append(Question(id: id, at: now, text: text, brainstorm: true, images: images))
@@ -51,13 +79,19 @@ extension SampleSource: AnswerSource {
         case let .settle(id, on, option):
             question(on) { $0.picks = ($0.picks ?? []) + [.init(on: on, option: option, make: "settle")] }
             let words = Options.does(option)
-            if case let .settle(how) = words.does { idea(id) { $0.state = how == "park" ? "parked" : "done"; $0.dropped = how == "drop"; $0.reason = words.words } }
-        case let .reviewed(id, _, _, _): idea(id) { $0.state = "done" }
+            if case let .settle(how) = words.does { put(id, how == "park" ? "parked" : "done", words.words); idea(id) { $0.dropped = how == "drop" ? true : nil } }
         case let .report(id, act, text): board.feedback = await SampleReports.shared.did(id, act, text)
         case .release: board.releases?.cut = nil
         case .keepAdding: board.releases?.cut = nil
         }
         return board
+    }
+    /// An idea in another group, first there as the newest.
+    private func put(_ id: String, _ state: String, _ reason: String? = nil) {
+        guard let i = board.ideas?.firstIndex(where: { $0.id == id }), var its = board.ideas?.remove(at: i) else { return }
+        its.state = state; its.reason = reason; its.aside = nil; its.dropped = nil; its.still = nil
+        if its.badge == nil { its.badge = "Talking" }
+        board.ideas?.insert(its, at: 0)
     }
     private func next() -> String { "Q\(20 + (board.questions ?? []).count + (board.questions ?? []).reduce(0) { $0 + ($1.thread?.count ?? 0) })" }
     private func idea(_ id: String, _ change: (inout Idea) -> Void) { if let i = board.ideas?.firstIndex(where: { $0.id == id }) { change(&board.ideas![i]) } }

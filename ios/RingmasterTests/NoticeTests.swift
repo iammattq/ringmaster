@@ -38,6 +38,7 @@ private actor Stand: NotifySource {
     func flow(project: String, ids: [String]) throws -> FlowFeed { throw BoardError.noAnswer }
     func notes(_ slug: String, project: String) -> String? { nil }
     func send(_ action: BoardAction, project: String) -> BoardState { now }
+    func dropAsk(_ id: String, study: String?, project: String) throws -> DropAsk { throw BoardError.noAnswer }
     func upload(_ data: Data, type: String, project: String) -> String { "" }
     func file(_ file: BoardFile, project: String) -> Data { Data() }
     func reports(project: String) -> [FeedbackReport] { [] }

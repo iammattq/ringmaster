@@ -10,6 +10,7 @@ import { faint, muted } from './items';
 import { StatusLabel } from './ly1/status';
 import { duration, modelName, money, tokenSum, tokensLong } from './statsText';
 import { day } from './time';
+import { closes } from './windows';
 
 /** A done line's key: its dialog's id, and the morph its card shares with it. */
 export const lineKey = (l: DoneLine) => 'done-' + (l.id ?? l.text);
@@ -73,7 +74,7 @@ export function DoneLineDialog({ line, open, onClose, chat, id: key, markers, pl
   const id = line.stats?.id ?? line.id;
   const body = line.stats ? <StatsBody s={line.stats} /> : <p data-no-stats="" className={'type-body-sm ' + muted}>No time or cost was kept for this card.</p>;
   return (
-    <StatusCardDialog id={(key ?? lineKey(line)) + (plain ? '-plain' : '')} open={open} onClose={onClose} number={[line.id, line.stats?.id].filter(Boolean).join(' · ')}
+    <StatusCardDialog id={(key ?? lineKey(line)) + (plain ? '-plain' : '')} open={open} onClose={closes('done', onClose)} number={[line.id, line.stats?.id].filter(Boolean).join(' · ')}
       kind={{ label: <StatusLabel status="done" /> }} title={line.text} markers={markers}>
       {chat && id
         ? <CardChat key={'chat-' + id} ids={[id]} chats={chat.chats} act={chat.act} narrow={chat.narrow}>{body}</CardChat>

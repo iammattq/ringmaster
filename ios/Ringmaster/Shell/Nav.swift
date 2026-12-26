@@ -75,14 +75,18 @@ final class Nav {
     /// What is being written and sent, what a chat's page leaves behind, and the card For you opens on.
     let desk = Desk()
     let talk = IdeaChat.Talk()
+    /// The Drop that is being asked about, from the list or a chat: the confirm is on whichever is on screen.
+    let drop = DropAsking()
+    /// Why the list is on screen and not what was asked for. Said until something else is opened.
+    private(set) var said: String?
     /// The window New opens, except where New is the ideas' own.
     let adding = Adding()
     var item: String? = Launch.text("item").isEmpty ? nil : Launch.text("item")
 
     /// Tapping the switch is the only way between Ideas, Build and In-market: a swipe on the map belongs to the map.
-    func turn(to page: Page) { withAnimation(.snappy(duration: 0.25)) { self.page = page } }
-    func new() { menu = false; stack = false; adding.open = false; tab = .product; turn(to: .ideas); idea = nil; chat = true; asked = true }
-    func open(idea: String) { menu = false; sheet = nil; stack = false; adding.open = false; tab = .product; self.idea = idea; chat = true; asked = false; turn(to: .ideas) }
+    func turn(to page: Page) { if self.page == .ideas { said = nil }; withAnimation(.snappy(duration: 0.25)) { self.page = page } }
+    func new() { said = nil; menu = false; stack = false; adding.open = false; tab = .product; turn(to: .ideas); idea = nil; chat = true; asked = true }
+    func open(idea: String) { said = nil; menu = false; sheet = nil; stack = false; adding.open = false; tab = .product; self.idea = idea; chat = true; asked = false; turn(to: .ideas) }
     func show(item: String) { self.item = item; sheet = .foryou }
     /// A tapped notification's item, by the board's number for it: what waits in For you, or the card it is about, or the
     /// one that the member it names has. An answer goes by the number of the message it is to, so its thread is looked for:
@@ -94,6 +98,7 @@ final class Nav {
             if let item = s.forYou.first(where: { $0.code == thread.id }) { return show(item: item.id) }
             return open(idea: thread.id)
         }
+        if s.wasDropped(id) { return gone(s.droppedSaid(id)) }
         let card = s.progress?.members?[id]?.first ?? id
         if CardInfo(card, in: s, now: now) != nil { openCard(card) } else { sheet = .foryou }
     }
@@ -102,14 +107,33 @@ final class Nav {
     func openStation(_ name: String) { sheet = .station(name) }
     func home() { menu = false; sheet = nil; stack = false; adding.leave(); report = nil; tab = .product; page = .ideas; toList() }
     /// Another project is open: a chat is one project's.
-    func toList() { chat = false; idea = nil }
+    func toList() { chat = false; idea = nil; said = nil }
+    /// What was asked for was dropped: the list, and that in words.
+    func gone(_ words: String) { home(); said = words; AccessibilityNotification.Announcement(words).post() }
+    /// The open chat's idea was dropped elsewhere: the chat closes to the list and that in words, and what is over it stays.
+    func left(_ words: String) { toList(); said = words; if !covered, page == .ideas { AccessibilityNotification.Announcement(words).post() } }
     /// Where someone is. A feature opens its chat only if it is as it was when they sent it: by then they may be doing something else.
     struct Spot: Equatable { let tab: AppTab, page: Page, menu: Bool, chat: Bool, idea: String?, report: String?, keyboard: Bool, over: Bool }
     var spot: Spot { Spot(tab: tab, page: page, menu: menu, chat: chat, idea: idea, report: report, keyboard: keyboard, over: sheet != nil || stack) }
     /// Something is over the page, or another tab is open: a box keeps its words, not the keyboard.
     var covered: Bool { tab != .product || menu || sheet != nil || adding.open }
+    /// A picture, or what picks one, is open over the page (`covers`).
+    var picture = false
+    /// Ideas, its list or a chat, is what is on screen, with nothing over it. Its page stays mounted under all the others, and a
+    /// system confirm from there would come up over them.
+    var onIdeas: Bool { !covered && !stack && !picture && page == .ideas }
     private func cover() { if covered { asked = false } }
 }
+
+/// Says that a page's own picture or picker is over it.
+private struct Covers: ViewModifier {
+    @Environment(Session.self) private var session: Session?
+    let on: Bool
+    func body(content: Content) -> some View {
+        content.onChange(of: on) { session?.nav.picture = on }.onDisappear { if on { session?.nav.picture = false } }
+    }
+}
+extension View { func covers(_ on: Bool) -> some View { modifier(Covers(on: on)) } }
 
 /// Shows one of several screens and keeps the ones already seen, so each is as it was left (a scroll, a half-typed word).
 struct Kept<Value: Hashable, Content: View>: View {

@@ -85,7 +85,7 @@ struct OptionButtons: View {
     let options: [String]
     /// Task, Study and Idea options make a card here. Elsewhere they are replies.
     var canMake: Bool
-    /// The idea that Park, Drop and Decided settle.
+    /// The idea that Park and Drop settle.
     var idea: Idea?
     let off: Bool
     let press: (Press, String) -> Void
@@ -94,7 +94,7 @@ struct OptionButtons: View {
         let does = Options.does(option).does, last = q.last.on
         switch does {
         case let .make(made) where canMake: return .make(made, from: q.brainstorm == true ? last : q.id, option: option)
-        case let .settle(how): if let idea, !(how == "park" && idea.state == "parked") { return .settle(idea: idea.id, on: last, option: option) }
+        case let .settle(how): if let idea, idea.place != .done, !(how == "park" && idea.state == "parked") { return .settle(idea: idea.id, on: last, option: option) }
         default: break
         }
         return .reply(to: q.id, text: "\(Options.letter(i)). \(option)", images: [])

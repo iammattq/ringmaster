@@ -15,6 +15,7 @@ import { parseDoc, passageText } from "../core/knowledge-docs.mjs";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const FIXTURE = path.join(import.meta.dirname, "../board/e2e/fixture");
+// reads: board/e2e/fixture
 const fixture = JSON.parse(fs.readFileSync(path.join(FIXTURE, "ideas.json"), "utf8"));
 const fresh = (): Any[] => fs.readdirSync(path.join(FIXTURE, "knowledge")).sort().map(f => parseDoc(fs.readFileSync(path.join(FIXTURE, "knowledge", f), "utf8"), f.slice(0, -3)));
 const market = { ...fixture, feedback: { held: 0, new: 0 } };

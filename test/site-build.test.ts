@@ -10,6 +10,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const ROOT = path.resolve(__dirname, "..");
+// reads: site vercel.json .vercelignore install.sh
 const SITE = `${ROOT}/site`;
 const LEVAIN = `${SITE}/node_modules/@levain/tokens`;
 const json = (f: string) => JSON.parse(fs.readFileSync(f, "utf8"));

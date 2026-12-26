@@ -45,6 +45,7 @@ describe("a card's time is levain's RelativeTime (T88)", () => {
     expect(html).toMatch(new RegExp(`<time datetime="${at}"[^>]*>12m</time>`, "i"));
   });
   it("the board's own ago() is gone: no board source calls it", () => {
+    // reads: board/src
     const src = path.join(import.meta.dirname, "..", "board", "src");
     const files = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e =>
       e.isDirectory() ? files(path.join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [path.join(dir, e.name)] : []);

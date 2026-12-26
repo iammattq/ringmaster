@@ -1,5 +1,5 @@
 // A board for the simulator to sign in to: the real server with a made-up project and a registered key, behind https at
-// studio.localhost, as Tailscale puts a real one. node ios/tools/stand-in-board.mjs <folder> [push] (its cert.pem and key.pem
+// studio.localhost, as Tailscale puts a real one. node ios/tools/stand-in-board.mjs <folder> [push|drop] (its cert.pem and key.pem
 // are there; push: with one item for each kind of button a notification has, for push.sh): writes <folder>/port, and <folder>/requests.log, which says how each request was let in, never with what.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -43,6 +43,14 @@ if (push.runs.length) {
   // a question that was asked on: its second answer goes by Q9, which only its thread has
   put(p.questions, [{ id: "Q8", at: at(50), text: "Which trails are open in winter?" }, { id: "Q9", at: at(20), text: "And with children?", followUp: "Q8" }]);
   put(p.questionAnswers, { Q8: { at: at(48), text: "Four of them: the lake loop, both forest trails and the ferry path." }, Q9: { at: at(18), text: "The lake loop. It is flat, two miles long, and has a warm hut half way." } });
+}
+// drop: an idea with a chat, one with a task on it, and one that is dropped from under its open chat (drop.sh)
+if (process.argv[3] === "drop") {
+  const at = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString(), p = projectPaths(repo);
+  execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  put(p.questions, [{ id: "Q1", brainstorm: true, at: at(90), text: "Kites that fold flat" }, { id: "Q2", followUp: "Q1", at: at(80), text: "And the string?" }, { id: "Q5", brainstorm: true, at: at(70), text: "Paper boats" }, { id: "Q7", brainstorm: true, at: at(60), text: "A lantern for the porch" }]);
+  put(p.questionAnswers, { Q1: { at: at(88), text: "Use thin rods." }, Q2: { at: at(78), text: "Cotton holds best." }, Q5: { at: at(68), text: "Wax them." }, Q7: { at: at(58), text: "Tin, with a lid." } });
+  put(p.next, [{ id: "T20", text: "Fold the boats from wax paper", at: at(50), question: "Q5" }]);
 }
 put(keys, { keys: [passkey("ES256", `https://${NAME}`).entry], cutover: {} });
 put(`${root}/machine.json`, { designer: "Sam", computer: "studio", projects: [repo], remoteHost: NAME });

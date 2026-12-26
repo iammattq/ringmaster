@@ -18,6 +18,7 @@ import { useShapeContext } from './context';
 import { dropFailed, dropGoing, DropWords, useDropAsk } from './DropConfirm';
 import { OLD_ONES, placeOf, useMoves, type Move, type Place } from './ideaMoves';
 import { ideaNumber, studyName } from './PrototypeCard';
+import { closes } from '../../windows';
 
 /** The most rows Done and the closed line show at first; the rest are behind Show all. */
 export const DONE_SHOWN = 20;
@@ -66,7 +67,7 @@ function Group({ id, name, n, fold, dot, moved, children }: { id: Place; name: s
 function RowMenu({ name, moves }: { name: string; moves: { how: string; label: string; go: () => void; danger?: boolean }[] }) {
   const [open, setOpen] = useState(false);
   return (
-    <Popover label="More" open={open} onOpenChange={setOpen} role="menu" placement="bottom" align="end" sideOffset={6} className="chat-jobs"
+    <Popover label="More" open={open} onOpenChange={closes('ideas', setOpen)} role="menu" placement="bottom" align="end" sideOffset={6} className="chat-jobs"
       trigger={p => <Button {...p} size="sm" variant="ghost" aria-label={`More for ${name}`} data-row-more><Ellipsis size={16} aria-hidden /></Button>}>
       {moves.map(x => <button key={x.how} type="button" role="menuitem" className={'chat-job' + (x.danger ? ' rm-idea-danger' : '')} data-move={x.how} onClick={() => { setOpen(false); x.go(); }}>{x.label}</button>)}
     </Popover>

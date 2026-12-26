@@ -49,6 +49,8 @@ settings-app -board sample -tab settings -at this-app
 settings-computer -board sample -tab settings -computer pc
 ideas -board sample
 ideas-end -board sample -scroll end -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
+ideas-done -board sample -open done -scroll done
+ideas-line -board sample -open line -scroll end
 ideas-search -board sample -search trail
 ideas-none -board sample -only none
 ideas-empty -board sample -idea new
@@ -58,6 +60,12 @@ ideas-chat -board sample -idea Q14
 ideas-chat-top -board sample -idea Q14 -scroll top
 ideas-chat-typing -board sample -idea Q14 -ask yes
 ideas-summary -board sample -idea Q11
+ideas-chat-shipped -board sample -idea Q8
+ideas-chat-parked -board sample -idea Q7
+ideas-chat-dropped -board sample -idea Q3
+ideas-drop -board sample -drop Q9
+ideas-chat-drop -board sample -idea Q9 -drop Q9
+ideas-drop-tasks -board sample -drop Q11
 stack-one -board sample -page build -stack yes -only D-14
 stack-two -board sample -page build -stack yes -only D-14,L-T39 -front L-T39
 stack-six -board sample -page build -stack yes

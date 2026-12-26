@@ -469,9 +469,10 @@ const stem = (f) => path.basename(f).replace(/\.(?:test|spec)\.[cm]?[jt]sx?$/, "
  * The test files a branch touches (T515): of `changed` (paths changed since the merge base with main), each test file
  * still at the head, then each test file in `all` (the head's files) named for a changed source file: its stem, alone or
  * as a whole dash-separated part ("pr" names pr.test.ts, pr-merge.test.ts and t486-pr-gaps.test.ts; "pm-guard" names
- * harness-core-pm-guard.test.ts). Sorted, each once.
+ * harness-core-pm-guard.test.ts); and, told from `text` ({ test file: its text at the head }), each test that reads a
+ * changed file as text (T1036, readsChanged). Sorted, each once.
  */
-export function touchedTests(changed, all) {
+export function touchedTests(changed, all, text = {}) {
   const tests = all.filter(f => TEST_FILE.test(f));
   const out = new Set(changed.filter(f => TEST_FILE.test(f) && tests.includes(f)));
   const stems = [...new Set(changed.filter(f => !TEST_FILE.test(f)).map(stem).filter(x => x.length > 1))];
@@ -479,7 +480,59 @@ export function touchedTests(changed, all) {
     const ts = stem(t);
     if (stems.some(x => ts === x || ts.startsWith(`${x}-`) || ts.endsWith(`-${x}`) || ts.includes(`-${x}-`))) out.add(t);
   }
+  const reads = readsChanged(changed);
+  for (const t of tests) if (!out.has(t) && text[t] && reads(text[t])) out.add(t);
   return [...out].sort();
+}
+
+/**
+ * Whether a test's text says it reads a changed file (T1036): it names one by its whole path in quotes ("core/team.sh",
+ * ROOT + "/core/team.sh", or in pieces, path.join(ROOT, "core", "team.sh"); not where it imports it, and not a root
+ * file, whose name any made-up project has), or it goes through a folder that holds one: a listing call with the folder,
+ * or a glob under it, in quotes on the same line; the folder with a name put after it (`../board/src/${f}`,
+ * "../board/src/" + f); or, where the line can't tell, a comment of its own, `// reads: board/src core/settings`, naming
+ * folders or files (`.` is the whole repo). A path put on a folder constant (CORE + "/settings/x.json") is one of those:
+ * resolving the constant would pick every test that runs a script that way.
+ */
+function readsChanged(changed) {
+  const files = changed.filter(f => !TEST_FILE.test(f) && f.includes("/"))
+    .map(f => [f, new RegExp(`["'\`/}]${f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'\`]`)]);
+  const above = (f) => f.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+  const folders = new Set(changed.flatMap(above));
+  const quoted = (line) => [...line.matchAll(/["'`]([^"'`]*)["'`]/g)]
+    .map(m => m[1].replace(/^\$\{[^}]*\}/, "").replace(/^(?:\.{0,2}\/)+/, "").replace(/\/[^/]*\*.*$/, "").replace(/\/$/, ""));
+  return (text) => {
+    const body = text.replace(/\b(?:from|import)\s*\(?\s*(["'`])[^"'`\n]*\1/g, "")
+      .replace(/\b(?:join|resolve)\(([^()\n]*)\)/g, (call, args) => {
+        const parts = [...args.matchAll(/["'`]([^"'`]*)["'`]/g)].map(m => m[1].replace(/^(?:\.{1,2}(?:\/|$))+/, "")).filter(Boolean);
+        return parts.length ? `${call} "/${parts.join("/")}${/,\s*\w+\s*$/.test(args) ? "/${" : ""}"` : call; // a variable last: a name put after the folder
+      });
+    if (files.some(([f, re]) => body.includes(f) && re.test(body))) return true;
+    for (const m of body.matchAll(/["'`](?:\$\{\w+\}\/|(?:\.{1,2}\/)+|\/)?(\w[\w./-]*)\/(?:\$\{|["'`]\s*\+)/g)) if (folders.has(m[1])) return true;
+    return body.split("\n").some(line => {
+      const said = /^\s*\/\/ reads: (.+)$/.exec(line)?.[1].trim().split(/\s+/);
+      if (said) return said.some(d => (d === "." ? changed.length > 0 : folders.has(d.replace(/\/$/, "")) || changed.includes(d)));
+      return /\b(?:readdir|readdirSync|opendirSync|glob|globSync)\s*\(/.test(line) && quoted(line).some(d => folders.has(d));
+    });
+  };
+}
+
+/** The text of `files` at `sha`, { file: text }, read in one git call; {} when git can't. */
+function textAt(sha, files) {
+  const out = {};
+  if (!files.length) return out;
+  try {
+    const raw = execFileSync("git", ["-C", PROJECT, "cat-file", "--batch"], { input: files.map(f => `${sha}:${f}\n`).join(""), maxBuffer: 1 << 29, stdio: ["pipe", "pipe", "ignore"] });
+    let i = 0;
+    for (const f of files) {
+      const end = raw.indexOf(10, i), size = Number(/ blob (\d+)$/.exec(raw.toString("utf8", i, end))?.[1] ?? NaN);
+      i = end + 1;
+      if (Number.isNaN(size)) continue; // "<name> missing": a line with no body
+      out[f] = raw.toString("utf8", i, i + size);
+      i += size + 1;
+    }
+  } catch {}
+  return out;
 }
 
 /**
@@ -534,7 +587,9 @@ function checkAt(sha) {
   const all = tryGit("ls-tree", "-r", "--name-only", sha).split("\n").filter(Boolean);
   let scripts = {};
   try { scripts = JSON.parse(tryGit("show", `${sha}:package.json`) || "{}")?.scripts ?? {}; } catch {}
-  return prCheck(touchedTests(changed, all), { scripts, base: base || "main" });
+  // the tests' text is read only where its answer is used: not when the project picks its own tests, or none can be run
+  const text = !CONFIG?.prTestsCmd && filesRunner(CONFIG, scripts) ? textAt(sha, all.filter(f => TEST_FILE.test(f))) : {};
+  return prCheck(touchedTests(changed, all, text), { scripts, base: base || "main" });
 }
 
 /** D-T508save, D-T536pub: a concept-only or release-notes-only head's "Test suite", passed with no run, and the record

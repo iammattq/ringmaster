@@ -196,6 +196,90 @@ describe("the PR's check: touched tests, not the whole suite (T515)", () => {
     expect(touchedTests(["README.md"], all)).toEqual([]);
   });
 
+  it("touchedTests: a test that names a changed file by its path and reads it (T1036)", () => {
+    const text = {
+      "test/a.test.ts": 'const sh = fs.readFileSync(ROOT + "/core/team.sh", "utf8");',
+      "test/b.test.ts": 'const css = readFileSync("board/src/board.css", "utf8");',
+      "test/c.test.ts": "run(`${ROOT}/core/team.sh`);",
+      "test/d.test.ts": 'const LIST = ["bin/x", "core/team.sh"];',
+    };
+    const all = [...Object.keys(text), "core/team.sh", "core/other.sh", "board/src/board.css"];
+    expect(touchedTests(["core/team.sh"], all, text)).toEqual(["test/a.test.ts", "test/c.test.ts", "test/d.test.ts"]);
+    expect(touchedTests(["board/src/board.css"], all, text)).toEqual(["test/b.test.ts"]);
+    expect(touchedTests(["core/other.sh"], all, text)).toEqual([]);
+    expect(touchedTests(["core/team.sh"], all)).toEqual([]); // no text given: names alone, as before
+  });
+
+  it("touchedTests: an import, part of a longer path, and a root file's name are not a read (T1036)", () => {
+    const text = {
+      "test/a.test.ts": 'import {\n  x,\n} from "../core/x-lib.mjs";\nimport "../core/x-lib.mjs";\nconst y = await import("../core/x-lib.mjs");\nvi.fn();',
+      "test/b.test.ts": 'read("core/x-lib.mjs.bak"); read("score/x-lib.mjs");',
+      "test/c.test.ts": 'put("package.json", {});',
+    };
+    expect(touchedTests(["core/x-lib.mjs", "package.json"], Object.keys(text), text)).toEqual([]);
+  });
+
+  it("touchedTests: a test that goes through a folder holding a changed file, told by its line or its comment (T1036)", () => {
+    const text = {
+      "test/a.test.ts": "const files = fs.readdirSync(`${ROOT}/core`, { recursive: true });",
+      "test/b.test.ts": 'for (const f of globSync("../board/src/**/*.css")) read(f);',
+      "test/c.test.ts": '  // reads: board/src core/\n  for (const f of walk(src)) read(f);',
+      "test/d.test.ts": '// reads: .\nconst files = git("ls-files");',
+      "test/e.test.ts": 'fs.readdirSync(dir); // the made-up project\nconst core = "core";',
+    };
+    const all = Object.keys(text), pick = (f: string) => touchedTests([f], all, text).map((t: string) => t[5]).join("");
+    expect(pick("core/board/new.mjs")).toBe("acd");
+    expect(pick("board/src/ly1/a.css")).toBe("bcd");
+    expect(pick("board/dist.txt")).toBe("d");
+    expect(pick("docs/score/a.md")).toBe("d");
+  });
+
+  it("touchedTests: a path given in pieces, and a folder with a name put after it (T1036's review)", () => {
+    const text = {
+      "test/a.test.ts": 'read(path.join(__dirname, "..", "doorbell", "hooks", "bell.ts"));',
+      "test/b.test.ts": "const src = (f: string) => read(new URL(`../board/src/ly1/${f}`, import.meta.url));",
+      "test/c.test.ts": 'const src = (p: string) => read(new URL("../board/src/" + p, import.meta.url));',
+      "test/d.test.ts": 'read(path.join(ROOT, "playbook", "pm", `${topic}.md`));',
+      "test/e.test.ts": 'read(path.join(dir, "bell.ts")); put(`${dir}/src/${f}`, "");',
+      "test/f.test.ts": 'for (const f of NAMES) read(path.join(ROOT, "ios", "App", f));',
+    };
+    const all = Object.keys(text), pick = (f: string) => touchedTests([f], all, text).map((t: string) => t[5]).join("");
+    expect(pick("doorbell/hooks/bell.ts")).toBe("a");
+    expect(pick("board/src/ly1/Board.tsx")).toBe("bc");
+    expect(pick("board/src/main.tsx")).toBe("c");
+    expect(pick("playbook/pm/looks.md")).toBe("d");
+    expect(pick("ios/App/Main.swift")).toBe("f");
+    expect(pick("doorbell/hooks/ask.ts")).toBe("");
+  });
+
+  it("touchedTests: a path put on a folder constant is told by the comment, which may name a file; the constant alone picks nothing (T1036's review)", () => {
+    const text = {
+      "test/a.test.ts": '// reads: core/settings\nconst l = read(CORE + "/settings/limits.json");',
+      "test/b.test.ts": 'const l = read(CORE + "/settings/limits.json"); node(CORE + "/ask.mjs");',
+      "test/c.test.ts": '// reads: board/index.html board/public\nconst html = read(B + "/index.html");',
+      "test/d.test.ts": "// reads: site vercel.json\nfor (const f of sources()) read(f);",
+    };
+    const all = Object.keys(text), pick = (f: string) => touchedTests([f], all, text).map((t: string) => t[5]).join("");
+    expect(pick("core/settings/limits.json")).toBe("a");
+    expect(pick("core/ask.mjs")).toBe("");
+    expect(pick("board/index.html")).toBe("c");
+    expect(pick("board/public/icon.png")).toBe("c");
+    expect(pick("board/src/main.tsx")).toBe("");
+    expect(pick("vercel.json")).toBe("d");
+    expect(pick("site/app/globals.css")).toBe("d");
+  });
+
+  it("touchedTests: this repo's own tests that read the source are picked for the files they read, not for others (T1036)", () => {
+    const names = ["board-screen", "pm-settings", "t813-foryou-bar-hides", "portable"].map(n => `test/${n}.test.ts`);
+    const text = Object.fromEntries(names.map(f => [f, fs.readFileSync(`${ROOT}/${f}`, "utf8")]));
+    expect(touchedTests(["core/team.sh"], names, text)).toEqual(["test/pm-settings.test.ts", "test/portable.test.ts"]);
+    // board-screen by its name (T515), t813 by its text
+    expect(touchedTests(["board/src/ly1/board.css"], names, text)).toEqual(["test/board-screen.test.ts", "test/t813-foryou-bar-hides.test.ts"]);
+    expect(touchedTests(["core/new-part.mjs"], names, text)).toEqual(["test/portable.test.ts"]);
+    expect(touchedTests(["core/board/server.mjs"], names, text)).toEqual(["test/board-screen.test.ts", "test/portable.test.ts"]);
+    expect(touchedTests(["docs/unrelated.md", "ios/App.swift"], names, text)).toEqual([]);
+  });
+
   it("prCheck: the suite's own runner with the files, fast checks first; a compound suite needs touchedTests", () => {
     expect(prCheck(["test/a.test.ts", "test/b c.test.ts"], { config: { suite: "pnpm test" }, scripts: { test: "vitest run" } }))
       .toEqual({ cmd: "pnpm exec vitest run test/a.test.ts 'test/b c.test.ts'", words: "2 touched test files" });
@@ -236,6 +320,24 @@ describe("the PR's check: touched tests, not the whole suite (T515)", () => {
     expect(s.state).toBe("green");
     expect(fs.readFileSync(s.log, "utf8")).toContain("ran dock.test.mjs");
     expect(statuses(sha)[0]).toMatchObject({ state: "success", description: expect.stringContaining("1 touched test file: passed") });
+  });
+
+  it("pr open also runs a test that reads a file the branch changed, told from the test's text at the head (T1036)", async () => {
+    put(repo + "/.ringmaster/config.json", { name: "proj", dataDir: ".ringmaster", suite: "pnpm test", touchedTests: "sh run.sh", devRemote: DEV });
+    put(repo + "/run.sh", 'echo "ran $*"\n');
+    put(repo + "/wording.test.mjs", 'read("src/panel.txt");\n');
+    put(repo + "/other.test.mjs", 'read("src/other.txt");\n');
+    at(repo, "add", "run.sh", "wording.test.mjs", "other.test.mjs");
+    commit("src/panel.txt", "one\n", "the panel and its tests");
+    at(repo, "checkout", "-q", "feature/t50-dock");
+    at(repo, "merge", "-q", "--no-edit", "main");
+    commit("src/panel.txt", "two\n", "T50 step 2: the panel");
+    at(repo, "checkout", "-q", "main");
+    put(repo + "/wording.test.mjs", "// changed in the folder, not at the head\n");
+    expect(pr("open", "feature/t50-dock").code).toBe(0);
+    const log = fs.readFileSync((await suiteEnds("feature/t50-dock")).log, "utf8");
+    expect(log).toContain("ran wording.test.mjs\n");
+    expect(log).not.toContain("other.test.mjs");
   });
 });
 
@@ -334,6 +436,7 @@ describe("CodeRabbit once per release (T515)", () => {
   };
 
   it(".coderabbit.yaml has per-PR auto review off", () => {
+    // reads: .coderabbit.yaml
     expect(fs.readFileSync(ROOT + "/.coderabbit.yaml", "utf8")).toMatch(/auto_review:(\n\s+#[^\n]*)*\n\s+enabled: false/);
   });
 

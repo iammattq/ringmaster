@@ -21,6 +21,7 @@ import { day } from '../time';
 import { releaseWords, waitingWords } from './landed-data';
 import { Month } from './Month';
 import { areasOf, askLine, changeWords, followUpLine, KEY, ledgerOf, NOT_RECORDED, replayLine, SMALL, sparkline, tilesOf, waitsLine, withLanded, type Area, type LedgerBar, type Mark, type Point, type Tile } from './model';
+import { closes } from '../windows';
 
 /** The sparkline's box, in px: fixed, so its dots stay round (a stretched viewBox would draw ovals). */
 const W = 120, H = 28;
@@ -293,7 +294,7 @@ function ReleaseMetrics({ list, lines, evals }: { list: MetricsSnapshot[]; lines
         <p data-waits className={'type-body-sm m-0 tabular-nums ' + muted}>{waitsLine(latest)}</p>
       </section>
       {line && (
-        <StatusCardDialog id={'metrics-' + shown} open={open === shown} onClose={() => setOpen(null)} number={[...new Set([line.id, line.stats?.id].filter(Boolean))].join(' · ')}
+        <StatusCardDialog id={'metrics-' + shown} open={open === shown} onClose={closes('metric', () => setOpen(null))} number={[...new Set([line.id, line.stats?.id].filter(Boolean))].join(' · ')}
           kind={{ label: <StatusLabel status="done" /> }} title={line.text}>
           <DialogBody>
             {/* the card's time, active time, cost and release: no tokens on this screen (the plan keeps raw tokens off it) */}

@@ -84,7 +84,7 @@
 #   ringmaster concept save <project> <slug>   a concept the designer saved from a Brainstorm, into the project's
 #                                 knowledge/ (T508, core/knowledge.mjs)
 #   ringmaster reply [--back [--branch <b>]] <member> "<answer>"   answer a member's question or blocker (--back: send work back): recorded in its inbox
-#                                                         (send it with SendMessage too; core/reply.mjs)
+#                                                         (it says if anything more is needed; core/reply.mjs)
 #   ringmaster review-ask <card> <review file> [--look '<look json>' --capture <p>] | --dry-run   the designer approves a review
 #                                                         send-back first, where the project's reviewApproval is on: prints, then posts
 #                                                         "<card>: send back?" (--why review and pictures wait on its "Send it back";

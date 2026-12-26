@@ -48,12 +48,31 @@ struct BoardState: Decodable, Equatable, Sendable {
     // T1005, Metrics
     var metrics: ReleaseMetricsList?
     var evals: Evals?
+    // T1029, the ideas' three groups
+    var studies: [Study]?
+    var studiesDecided: [Study]?
+    var studiesArchived: [Study]?
+    /// Which idea each look and decide is about. Only a board that takes Done sends it (T1027), so it says which board this is.
+    var ideaItems: [String: String]?
+    /// The ids a Drop deleted. Only a board whose Drop deletes sends it (T1028).
+    var dropped: [String]?
+    /// Those that went with one study's own Drop.
+    var droppedAlone: [String]?
+    /// The Drops going on, by idea.
+    var drops: [String: Dropping]?
+    struct Dropping: Decodable, Equatable, Sendable {
+        /// The one study it is of; none: the whole idea.
+        var study: String?
+        /// Why it failed: nothing was deleted.
+        var why: String?
+    }
 
     /// Every field above, or it stays empty without a word (DataTests counts them).
     enum CodingKeys: String, CodingKey, CaseIterable {
         case project, projects, queue, answers, work, todo, next, at, designer, version, release, questions, watch, progress
         case releases, ideas, inReview, doneGroups, holders, pm, feedback, cardRevs, itemIdea, cardIdea, completed, inbox, workers
         case landing, landingProgress, estimates, pmLog, metrics, evals
+        case studies, studiesDecided, studiesArchived, ideaItems, dropped, droppedAlone, drops
         case waits = "waiting"
     }
 }
@@ -327,7 +346,20 @@ struct Idea: Decodable, Equatable, Sendable, Identifiable {
     var needs: Needs?
     var summary: Summary?
     var build: Build?
+    /// What still goes on under a parked or a done one, in the board's words.
+    var still: String?
+    /// question or study: it is in the closed line at the list's foot, not in a group.
+    var aside: String?
+    var cards: [String]?
+    /// Those of its cards that are work in the app: with any, it has no Drop.
+    var tasks: [String]?
+    var studies: [Study]?
+    /// The cards its Park took out of Queued, offered back at Pick up.
+    var shelved: [Shelved]?
+    struct Shelved: Decodable, Equatable, Sendable { var id: String }
 }
+/// A study's page, as far as the ideas need it: a search finds an idea by its studies.
+struct Study: Decodable, Equatable, Sendable { var name: String; var title: String; var note: String?; var card: String? }
 
 struct InReviewCard: Decodable, Equatable, Sendable, Identifiable { var id: String; var text: String; var line: String?; var who: String?; var you: Bool? }
 

@@ -92,6 +92,7 @@ describe("Linux backend: /proc", () => {
 
 describe("macOS backend: ps and lsof (fixtures written from the documented formats)", () => {
   const FIX = path.join(__dirname, "fixtures/proc-darwin");
+  // reads: test/fixtures/proc-darwin
   const read = (f: string) => fs.readFileSync(`${FIX}/${f}`, "utf8");
   /** The recorded output for a command: a whole listing, or one pid's lines (-p). */
   const run = (cmd: string, args: string[]) => {

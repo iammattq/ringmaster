@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cut, outFor, parseArgs } from "../core/frames.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
+// reads: test/fixtures/t229
 const CLIP = path.join(__dirname, "fixtures", "t229", "clip.mp4"), HEVC = path.join(__dirname, "fixtures", "t229", "hevc.mov");
 let tmp: string, proj: string;
 

@@ -117,7 +117,7 @@ describe("the phone's menu (T149, D-T112)", () => {
     const shape = menuSrc.slice(menuSrc.indexOf("export function PhoneMenu("), menuSrc.indexOf("export function followEdge("));
     expect(shape).toMatch(/createPortal\([\s\S]*document\.body/);
     // the dialog is the overlay: it holds the X (above the panel, T240) and the panel
-    expect(shape).toMatch(/<div key="menu" ref=\{overlay\} role="dialog" aria-label="Menu" data-menu-overlay className="fixed inset-0 z-40 overflow-hidden" onClick=\{onClose\}>/);
+    expect(shape).toMatch(/<div key="menu" ref=\{overlay\} role="dialog" aria-label="Menu" data-menu-overlay className="fixed inset-0 z-40 overflow-hidden" onClick=\{closes\('phone-menu', onClose\)\}>/);
     expect(shape).toContain("bg-[var(--rm-menu-bg)]");
     expect(shape).toMatch(/<MenuRows \{\.\.\.rows\} variants=/);
   });

@@ -456,6 +456,7 @@ describe("ringmaster init", () => {
 describe("main guards", () => {
   // The harness runs scripts as HARNESS/current/core/<x>.mjs, a link: process.argv[1] is the link path and
   // import.meta.url the real one, so a guard comparing them raw never runs its main block.
+  // reads: core
   const scripts = fs.readdirSync(CORE).filter(f => f.endsWith(".mjs")).map(f => [f, fs.readFileSync(path.join(CORE, f), "utf8")] as const);
 
   it("every script's main guard compares real paths through isMain", () => {

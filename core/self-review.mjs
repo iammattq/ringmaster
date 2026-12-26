@@ -25,10 +25,12 @@ export const STEP = "playbook/MEMBER.md, Reporting, step 2 (Self-review)";
  *  words carry what to do. */
 export const HOW = "Before done, with the work committed and the report written: start one fresh-context, read-only " +
   "reviewer subagent (Sonnet) with the brief's path, `git diff <base>...HEAD`, the report and the capture folder; on " +
-  "agy (no subagents), answer the questions yourself and say so. Three questions: (1) is every brief item and its " +
+  "agy (no subagents), answer the questions yourself and say so. Four questions: (1) is every brief item and its " +
   "Done = met, with file:line; (2) is every claim in the report true in the code; (3) does every capture show what its " +
-  "name and the report say (no pictures: say \"no pictures\"). Fix what comes back, then add \"## Self-review\" to the " +
-  `report: the three answers, what you fixed, what stays unchecked (${STEP})`;
+  "name and the report say (no pictures: say \"no pictures\"); (4) is every other place that decides the same thing " +
+  "named, and what happens when each step that finishes later ends after the user left or acted again. Fix what comes " +
+  "back, then add \"## Self-review\" to the " +
+  `report: the four answers, what you fixed, what stays unchecked (${STEP})`;
 
 /** The done's card: the done line's leading code, else the branch's, else the first code in the line. */
 export const doneCard = (branch, text) => leadingId(text) ?? branchCodes(branch)[0] ?? taskIds(text)[0] ?? null;

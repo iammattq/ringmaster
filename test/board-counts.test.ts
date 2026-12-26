@@ -9,6 +9,7 @@ import { CountBadge } from "../board/node_modules/@levain/ui-react";
 import { describe, expect, it } from "vitest";
 import { progressCount } from "../board/src/counts";
 
+// reads: board/src
 const src = path.join(import.meta.dirname, "..", "board", "src");
 // the board and its columns (T109 moved the column heads' and the phone pills' counts to columns.tsx)
 const board = ["Board.tsx", "columns.tsx"].map(f => fs.readFileSync(path.join(src, "ly1", f), "utf8")).join("\n");

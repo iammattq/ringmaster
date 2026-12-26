@@ -4,7 +4,8 @@ import type { BoardState } from '../../../core/types';
 import { cardAt, chipOf, Fold, LaneChip, named, Train, Transfers, WaitLines } from './Trains';
 import { Arranged, Grid, NoRoom, reason, useArrange } from './Arrange';
 import { DEMO } from '../api';
-import { SignalLine, historySignals } from './Signal';
+import { SignalLine } from './Signal';
+import { HistoryFold, Queued } from './Queued';
 import { useCamera } from './camera';
 import { carry, chipsOf, codeOf, elapsed, landingCaption, seated, stations, versionsOf, type Card, type Feed, type Tag } from './model';
 import { DeployActions, GREEN } from '../Release';
@@ -135,6 +136,11 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
     const id = cardAt(svg.current!, e.clientX, e.clientY);
     if (id && cards.show(id, e.nativeEvent)) e.stopPropagation();
   }
+  /** T1051: a press on the map where there is nothing to press closes a station's details. The click that ends a drag or a
+   *  pinch, or that held a card open, never gets here (`tap`). */
+  function away(e: MouseEvent) {
+    if (panel && !(e.target as Element).closest('.stop, .pm-stop, .line-reach, .lane-chip, [data-chip], .member, .fold')) close();
+  }
   const listed = returnsPlace(map), { m, open } = useShapeContext();
   const v = versionsOf(state);
   // T835: Prod's node is a check; the version it holds is in its label, its age in one unit ("3d") so the longest fits the map
@@ -145,10 +151,7 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
     {c.reason && <small className="flow-reason" data-rule={c.rule}>{c.reason}</small>}
     {(!c.reason || c.waitsOn && !c.rule) && c.wait && <small>{c.wait}</small>}
     {c.context && <SignalLine {...c.context} />}
-    {c.history && !!(c.history.queue.length || c.history.backs.length || c.history.rounds.length) && <details>
-      <summary>History · {c.history.backs.length} {c.history.backs.length === 1 ? 'return' : 'returns'}</summary>
-      {historySignals(c.history).map((signal,j) => <SignalLine key={j} {...signal} />)}
-    </details>}
+    <HistoryFold history={c.history} />
   </article></Peek>;
   const rowsOf = (version: string | null) => selected.rows.filter(c => (c.version ?? null) === version).map((c,j) => row(c, c.id + ' ' + j));
   // T800: a tag's head, its summary line as its heading (never a card), its count without that line, its deploy
@@ -171,7 +174,7 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
   };
   return <CardsContext.Provider value={cards}><Arranged.Provider value={arranging.map}><main data-phone={phone || undefined} className="rm-flow" hidden={!visible} aria-label="Flow">
     <div ref={box} className="flow-map" data-dense={dense || undefined} data-level={level} data-arranging={arranging.on || undefined}>
-      <svg ref={svg} tabIndex={0} onClickCapture={tap} onKeyDown={e => {
+      <svg ref={svg} tabIndex={0} onClickCapture={tap} onClick={away} onKeyDown={e => {
         if (e.altKey || e.ctrlKey || e.metaKey) return; // the browser's own: back, its zoom
         if (e.key === '+' || e.key === '=') zoom(1);
         else if (e.key === '-') zoom(-1);
@@ -298,7 +301,7 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
           </section>}
         </> : <>
           {!selected.cards.length && <p>No cards here.</p>}
-          {selected.cards.map(c => row(c))}
+          {panel.station ? selected.cards.map(c => row(c)) : !!selected.cards.length && <Queued state={state} cards={selected.cards} onClose={close} />}
         </>}
         </div>
       </aside>}

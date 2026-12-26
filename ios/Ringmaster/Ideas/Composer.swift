@@ -50,6 +50,7 @@ struct Composer: View {
         .photosPicker(isPresented: showing(.photos), selection: $photos, maxSelectionCount: max(1, Draft.most - draft.attached.count), matching: .images)
         .onChange(of: photos) { let picked = photos; photos = []; take(picked) }
         .fullScreenCover(isPresented: showing(.camera)) { Camera { shot in if let shot { take(shot) } }.ignoresSafeArea() }
+        .covers(picking != nil)
         .fileImporter(isPresented: showing(.files), allowedContentTypes: Self.types, allowsMultipleSelection: true) { if case let .success(urls) = $0 { open(urls) } }
     }
 

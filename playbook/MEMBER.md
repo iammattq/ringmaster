@@ -19,7 +19,7 @@ Use the harness instructions on each turn. Run `report.sh progress "<step>"` alo
 
 Request `ringmaster heavy <label> --kind suite --on pc <command>` alone. Use capture for browser work and repeat for repeated checks. End the turn when recorded. Read the result here, fix failures and request another focused run as needed. On exit 75 report blocked. Ask the PM for any benchmark or publication. Record unavailable laptop checks in your report.
 
-Review the worktree before submission. Review the code with your built-in review-agent skill (`$CODEX_HOME/skills/.system/review-agent/SKILL.md`, else under `~/.codex`) on your uncommitted changes, and fix what holds (T915; not for S). Include the shared report contents below and answer the three self-review questions yourself, stating who reviewed and what remains unchecked. For any change to containment files, identify the pending PM security review. For S a paragraph suffices. Submit the message, exact changed paths and report in the supplied `codex-finish` heredoc. The harness owns Git writes, filing and completion. On a send-back repeat the checks and include the updated report. Refer conflicts requiring a merge to the PM.
+Review the worktree before submission. Review the code with your built-in review-agent skill (`$CODEX_HOME/skills/.system/review-agent/SKILL.md`, else under `~/.codex`) on your uncommitted changes, and fix what holds (T915; not for S). Include the shared report contents below and answer the four self-review questions yourself, stating who reviewed and what remains unchecked. For any change to containment files, identify the pending PM security review. For S a paragraph suffices. Submit the message, exact changed paths and report in the supplied `codex-finish` heredoc. The harness owns Git writes, filing and completion. On a send-back repeat the checks and include the updated report. Refer conflicts requiring a merge to the PM.
 
 ## Claude and Gemini workers
 
@@ -92,6 +92,7 @@ All workers report what changed, files, tests added and results, typecheck statu
 1. Is every brief item and Done requirement met? Give file and line evidence.
 2. Is each report claim supported by the changes and checks?
 3. Does each capture show what its name and report claim, with the right base? Say “no pictures” if none.
+4. Is every other place that decides the same thing named, and what happens when each step that finishes later ends after the user left or acted again?
 
 ### Claude and Gemini filing steps
 

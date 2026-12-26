@@ -452,8 +452,8 @@ describe('doorbell', () => {
     w.append({ at: 't', kind: 'member', said: 'question', text: 'no who' })
     await w.tick(2)
     expect(w.out.prompts).toEqual([
-      'eng10 asks: "Which port does the preview use?". Answer with ringmaster reply eng10 "<answer>" and send it with SendMessage too.',
-      'New for you:\n- eng3 is blocked: "the PC is down". Unblock them, then answer with ringmaster reply eng3 "<answer>" and send it with SendMessage too.\n- The designer answered D4 on the board: "yes". Act on it, then clear it with ringmaster answer D4.',
+      'eng10 asks: "Which port does the preview use?". Answer with ringmaster reply eng10 "<answer>" (it says if anything more is needed).',
+      'New for you:\n- eng3 is blocked: "the PC is down". Unblock them, then answer with ringmaster reply eng3 "<answer>" (it says if anything more is needed).\n- The designer answered D4 on the board: "yes". Act on it, then clear it with ringmaster answer D4.',
     ])
   })
 
@@ -485,7 +485,7 @@ describe('doorbell', () => {
     await w.tick(2)
     expect(w.out.prompts).toEqual([
       'eng1 is blocked: "the guard refuses invoke_subagent". Unblock them, then answer with ringmaster reply eng1 "<answer>" (it runs on Antigravity: the reply alone resumes it).',
-      'eng2 asks: "which port?". Answer with ringmaster reply eng2 "<answer>" and send it with SendMessage too.',
+      'eng2 asks: "which port?". Answer with ringmaster reply eng2 "<answer>" (it says if anything more is needed).',
     ])
   })
 

@@ -10,6 +10,7 @@ import type { BoardQuestion, Idea, KeptLine } from '../../../../core/types';
 import type { Message } from '../QuestionThread';
 import { useShapeContext } from './context';
 import { openSideThread, takesTalk } from './SideThread';
+import { closes } from '../../windows';
 
 /** Room over a place the chat is taken to, so it doesn't sit against the pane's edge. */
 const OVER = 16;
@@ -315,7 +316,7 @@ export function useKeeping(idea: Idea, can: boolean) {
           items={was.current ? [{ value: 'remove', label: row(BookmarkX, 'Remove') }]
             : [{ value: 'keep', label: row(Bookmark, 'Keep this line') }, { value: 'note', label: row(MessageSquareText, 'Keep with a note') },
               ...(talks ? [{ value: 'side', label: row(MessageSquareQuote, 'Start a side thread') }] : [])]} />
-        <Popover label="Keep with a note" anchor={pick?.at ?? null} open={!!pick && noting} onOpenChange={on => { if (!on) drop(); }} returnFocus={back} className="w-80">
+        <Popover label="Keep with a note" anchor={pick?.at ?? null} open={!!pick && noting} onOpenChange={closes('highlight', on => { if (!on) drop(); })} returnFocus={back} className="w-80">
           <NoteForm start={again} keep={keep} />
         </Popover>
       </>

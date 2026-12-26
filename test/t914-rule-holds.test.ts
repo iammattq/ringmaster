@@ -114,7 +114,9 @@ describe('on the board', () => {
     for (const [id, [what, why]] of Object.entries(HOLDS)) {
       expect(line(id)!.textContent, id).toContain(`${what}: ${why}`);
       expect(flags(line(id)), id).toEqual([['flag waiting', what]]);
-      expect(await dialog(id), id).toEqual({ hold: `${what}: ${why}`, flags: [['flag waiting', what]], waits: undefined });
+      // the limit's window says why in full (T1051)
+      const [flag, words] = id === 'T841' ? ['Waits its turn', 'up to 4 cards that change Ringmaster itself are built at once'] : [what, why];
+      expect(await dialog(id), id).toEqual({ hold: `${flag}: ${words}`, flags: [['flag waiting', flag]], waits: undefined });
     }
     expect(line('T844')!.textContent).toContain('Waiting: needs the intake from T831');
     expect(await dialog('T844')).toEqual({ hold: 'Waiting: needs the intake from T831', flags: [['flag waiting', 'Waiting']], waits: 'Waits for T831' });
@@ -129,10 +131,10 @@ describe('on the board', () => {
     // the limit waits for a place, not for one card: no line
     expect([...document.querySelectorAll<SVGPathElement>('.flow-waits [data-waits]')].map(p => [p.dataset.waits, p.dataset.tone]).sort())
       .toEqual([['T842 T817', 'rule'], ['T843 T817', 'rule'], ['T844 T831', undefined]]);
-    // Queued's details: a rule once, in its tone, without the hold's own words under it
+    // Queued's details (T1051): a card says neither its rule nor the hold's own words; its window does, as above
     await act(async () => document.querySelector('.flow-map [data-station="0"] .ring')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    const row = (id: string) => [...document.querySelectorAll<HTMLElement>(`.flow-panel [data-row="${id}"] > small`)].slice(1).map(e => [e.dataset.rule, e.textContent]);
-    for (const [id, [what, why]] of Object.entries(HOLDS)) expect(row(id), id).toEqual([['true', `${what}: ${why}`]]);
-    expect(row('T844')).toEqual([[undefined, 'Waits for T831'], [undefined, 'needs the intake from T831']]);
+    const closed = (id: string) => document.querySelector(`.flow-panel [data-row="${id}"]`)!.textContent;
+    for (const [id, [, why]] of Object.entries(HOLDS)) expect(closed(id), id).not.toContain(why);
+    expect(closed('T844')).not.toContain('needs the intake');
   });
 });

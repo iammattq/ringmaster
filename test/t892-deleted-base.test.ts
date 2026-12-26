@@ -165,6 +165,7 @@ describe("merge: a stacked branch whose base was deleted (T892)", () => {
   });
 
   it("takes a Codex worker's commits as the branch's own work", () => {
+    // reads: core/codex-commit.mjs
     const message = /"update-ref", "-m", "([^"]+)"/.exec(fs.readFileSync(`${CORE}/codex-commit.mjs`, "utf8"))![1];
     stack(); landBase();
     const at = git("rev-parse", TOP);

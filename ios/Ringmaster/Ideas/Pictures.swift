@@ -62,6 +62,7 @@ struct Shots: View {
         }
         .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .fullScreenCover(item: $open) { PictureViewer(shots: shots.filter { $0.isDrawn || $0.plays }, at: $0.id) }
+        .covers(open != nil)
     }
 }
 

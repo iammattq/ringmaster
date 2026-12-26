@@ -50,7 +50,8 @@ struct IdeaChat: View {
             VStack(spacing: 10) {
                 if let note = talk.notes[key] { Text(note).font(.inter(13)).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading) }
                 if let idea = open?.idea { bar(idea) }
-                if open.map({ $0.chat != nil || canTalk($0.idea) }) ?? true {
+                if let idea = open?.idea, let dropping = nav.drop.stands(idea.id, in: board.state) { DropLine(id: idea.id, says: dropping, on: board, drop: nav.drop) { act($0, "Keep", idea) }.disabled(sending) }
+                if open.map({ ($0.chat != nil && !isGone($0.idea)) || canTalk($0.idea) }) ?? true {
                     let waits = open?.chat.flatMap { $0.isWaiting ? $0.answerer : nil }
                     Composer(draft: draft, prompt: open == nil ? "What’s on your mind?" : waits.map { "Waiting for \($0)…" } ?? "Respond…", most: open == nil ? 2000 : 4000, busy: sending || waits != nil, alone: open != nil, send: { send(open?.idea, open?.chat, draft) }, typing: $typing)
                 }
@@ -64,6 +65,7 @@ struct IdeaChat: View {
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) { Text(title).font(.inter(16, .medium)).foregroundStyle(Color.ink).lineLimit(1).accessibilityAddTraits(.isHeader) }
+            if let open { ToolbarItemGroup(placement: .topBarTrailing) { acts(open.idea) } }
             if open != nil { ToolbarItem(placement: .topBarTrailing) { Button { nav.new() } label: { Text("New").font(.inter(15, .medium)) }.accessibilityLabel("New idea") } }
         }
         .toolbarBackground(Color.canvas, for: .navigationBar).toolbarBackgroundVisibility(.visible, for: .navigationBar)
@@ -71,6 +73,7 @@ struct IdeaChat: View {
         .background { Arrived { here = $0 } }
         .onChange(of: takes, initial: true) { if takes { nav.asked = false; Task { typing = !nav.covered } } } // once the box is on screen
         .onChange(of: nav.covered) { if nav.covered { typing = false } }
+        .confirmsDrop(nav.drop, on: board, here: nav.onIdeas && nav.chat && nav.chatPage == me && nav.drop.target?.id == open?.idea.id) // never over another idea's chat: it waits for the list
         .onChange(of: key) { was, _ in talk.left(was, nav.desk) }
         .onAppear { nav.chatPage = me }
         .onDisappear { if nav.chatPage == me { nav.chatPage = nil }; talk.left(key, nav.desk) } // or another chat came while this one slid out
@@ -98,7 +101,9 @@ struct IdeaChat: View {
     // MARK: the chat
 
     private func chat(_ idea: Idea, _ q: Question?) -> some View {
-        let thread = q.map { IdeaThread($0, events: idea.events ?? []) } ?? IdeaThread(idea)
+        var told = idea // what its line at the foot says isn't said again as its last event
+        if let line = Self.resting(idea), let same = idea.events?.lastIndex(where: { $0.text == line }) { told.events?.remove(at: same) }
+        let thread = q.map { IdeaThread($0, events: told.events ?? []) } ?? IdeaThread(told)
         let hidden = talk.whole.contains(key(idea)) ? 0 : thread.folded(by: idea.summary, unread: fresh || idea.unread == true)
         return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
@@ -112,7 +117,10 @@ struct IdeaChat: View {
                 if let who = thread.waitingFor { HStack(spacing: 9) { StatusRing(state: .working, size: 16); Text("Waiting for \(who)…").font(.inter(14)).foregroundStyle(Color.muted) }.accessibilityElement(children: .combine) }
                 if let q, let text = q.last.answer?.text {
                     let shut = q.archived != nil || q.closed != nil || q.made != nil
-                    OptionButtons(question: q, options: Options.read(text).options, canMake: idea.state != "parked" && !shut, idea: idea, off: talk.sending.contains(key(idea))) { press, label in act(press, label, idea) }
+                    OptionButtons(question: q, options: Options.read(text).options, canMake: (idea.state == "active" || idea.aside != nil) && !shut, idea: idea, off: talk.sending.contains(key(idea))) { press, label in
+                        // a board whose Drop deletes asks first, here too
+                        if Options.isDrop(press), board.state?.dropped != nil { go(.drop, idea) } else { act(press, label, idea) }
+                    }
                 }
                 rest(idea)
             }
@@ -149,24 +157,36 @@ struct IdeaChat: View {
         }
     }
 
-    /// Where a parked or a done idea came to rest.
+    /// Where a parked or a done idea came to rest. One in the closed line isn't put away: it takes words like any other.
     static func resting(_ i: Idea) -> String? {
-        switch i.state {
-        case "parked": i.of.map { "Parked: \(i.reason ?? "no reason given") · a card of \($0)" } ?? "Parked" + (i.reason.map { ": \($0)" } ?? "")
-        case "done" where i.cardsDone != true: i.dropped == true ? "Dropped" + (i.reason.map { ": \($0)" } ?? "") : i.release.map { "Shipped in \($0)" } ?? "Done" + (i.reason.map { ": \($0)" } ?? "")
-        default: nil
+        let why = i.reason.map { ": \($0)" } ?? ""
+        return switch i.place {
+        case .parked: i.of.map { "Parked\(why) · a card of \($0)" } ?? "Parked\(why)"
+        case .done: i.dropped == true ? "Dropped\(why)" : i.release.map { "Shipped in \($0)" } ?? "Done\(why)"
+        case .active, .line: nil
         }
     }
     @ViewBuilder private func rest(_ idea: Idea) -> some View {
         if let line = Self.resting(idea) {
             HStack(spacing: 12) {
-                Text(line).font(.inter(14)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) { ForEach([line, idea.still ?? ""].filter { !$0.isEmpty }, id: \.self) { Text($0).font(.inter(14)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true) } }
                 Spacer(minLength: 0)
-                if idea.state == "parked", idea.from != "study", idea.of == nil { Button("Pick up") { act(.pickUp(idea.id, cards: []), "Pick up", idea) }.buttonStyle(BrandButton(kind: .outline)).disabled(talk.sending.contains(key(idea))) }
+                if moves(idea).row.contains(.pickUp) { Button("Pick up") { go(.pickUp, idea) }.buttonStyle(BrandButton(kind: .outline)).disabled(talk.sending.contains(key(idea))) }
             }
         }
     }
-    /// What the idea needs from you, and what lets you say it is done.
+    private func moves(_ idea: Idea) -> IdeaMoves { nav.drop.stands(idea.id, in: board.state) != nil ? IdeaMoves() : board.state.map(idea.moves) ?? IdeaMoves() }
+    private func go(_ move: IdeaMove, _ idea: Idea) { if move == .drop { Task { await nav.drop.ask(idea.id, on: board) } } else if let press = idea.press(move) { act(press, move.name, idea) } }
+    /// Its own moves: Done on an Active one, and the others behind "…".
+    @ViewBuilder private func acts(_ idea: Idea) -> some View {
+        let more = moves(idea).more, done = idea.state == "active" && more.contains(.done), rest = more.filter { !(done && $0 == .done) }
+        Group {
+            if done { Button { go(.done, idea) } label: { Text("Done").font(.inter(15, .medium)) } }
+            if !rest.isEmpty { Menu { ForEach(rest, id: \.self) { move in Button(move.name, role: move.ends ? .destructive : nil) { go(move, idea) } } } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More") }
+        }
+        .disabled(talk.sending.contains(key(idea)))
+    }
+    /// What the idea needs from you.
     @ViewBuilder private func bar(_ idea: Idea) -> some View {
         if idea.you == true, let needs = idea.needs, board.waiting.contains(where: { $0.id == needs.id }) || board.state?.queue.decide.contains(where: { $0.id == needs.id }) == true {
             let what = needs.kind == "look" ? "look" : "decide"
@@ -181,11 +201,12 @@ struct IdeaChat: View {
             }
             .buttonStyle(.plain).accessibilityLabel("Open the \(what): \(needs.title)")
         }
-        if idea.state == "active", IdeaList.canReview(idea) { Button("Reviewed") { act(IdeaList.reviewed(idea), "Reviewed", idea) }.buttonStyle(BrandButton(kind: .outline, wide: true)).disabled(talk.sending.contains(key(idea))) }
     }
 
     // MARK: sending
 
+    /// Dropped before a Drop deleted: it is only read.
+    private func isGone(_ idea: Idea) -> Bool { idea.place == .done && idea.dropped == true && board.state?.dropped != nil }
     /// A To do note with no chat yet: the first words pick it up.
     private func canTalk(_ idea: Idea) -> Bool { idea.from == "todo" && idea.state == "parked" && idea.of == nil }
     static func says(_ idea: Idea?, _ chat: Question?, _ text: String, _ images: [String]) -> Press {
@@ -193,13 +214,13 @@ struct IdeaChat: View {
         return chat.map { .reply(to: $0.id, text: text, images: images) } ?? .talk(note: idea.id, text: text, images: images)
     }
     private func send(_ idea: Idea?, _ chat: Question?, _ draft: Draft) {
-        let words = draft.words, images = draft.images, project = board.project, key = key(idea), talk = talk, open = nav.idea
+        let words = draft.words, images = draft.images, project = board.project, key = key(idea), talk = talk
         talk.sending.insert(key); talk.notes[key] = nil
         Task {
             do {
                 try await board.press(Self.says(idea, chat, words, images), project: project)
                 draft.sent(words, images)
-                if draft.isEmpty, nav.idea == open { typing = false } // not another chat's
+                if draft.isEmpty, self.key(Self.find(nav.idea, in: board.state)?.idea) == key { typing = false } // not another chat's
                 // its chat opens on what was just sent, unless more is being written here or no new chat is on screen
                 if idea == nil, nav.chat, nav.idea == nil, project == board.project {
                     let made = draft.isEmpty ? board.state?.questions?.last { $0.brainstorm == true && $0.text == words }?.id : nil

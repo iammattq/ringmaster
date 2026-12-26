@@ -123,6 +123,7 @@ describe("drive.py tui", () => {
 
 describe("check.sh", () => {
   it("knows the board's page by the title board/index.html has (T398: T301 renamed it, and the check failed a working board)", () => {
+    // reads: test/mac-ci/check.sh
     const mark = /^board_mark='([^']+)'$/m.exec(fs.readFileSync(path.resolve(__dirname, "mac-ci/check.sh"), "utf8"))?.[1];
     expect(mark).toBeTruthy();
     expect(fs.readFileSync(path.resolve(__dirname, "../board/index.html"), "utf8")).toContain(mark);

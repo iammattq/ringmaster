@@ -13,6 +13,7 @@ import { useEffect, useId, useRef, useState, type ComponentPropsWithRef } from '
 import type { Harnesses, PmHarness, WorkerHarness } from '../../../core/types';
 import { defaultTaskPick } from './AddMenu';
 import { HeadPopover } from './HeadPopover';
+import { closes } from '../windows';
 
 const HARNESS_OPTIONS: readonly { id: WorkerHarness; label: string }[] = [
   { id: 'pm', label: 'Match PM' },
@@ -153,7 +154,7 @@ export function PoolRow({ pool, onSave, narrow, ...harnessProps }: { pool: numbe
   }
   return (
     <div className="pm-workers-wrap">
-      <Popover label="Workers" align="end" alignOffset={-8} className="flex w-60 flex-col gap-2 p-3" onOpenChange={o => { if (!o) flush(); }} data-pool-fields="" trigger={row}>
+      <Popover label="Workers" align="end" alignOffset={-8} className="flex w-60 flex-col gap-2 p-3" onOpenChange={closes('workers', o => { if (!o) flush(); })} data-pool-fields="" trigger={row}>
         {fields}
       </Popover>
     </div>

@@ -377,7 +377,7 @@ describe('the Flow map', () => {
       expect(title()).toBe('Review');
       await click(station(0));
       expect(title()).toBe('Queued');
-      expect(host.querySelectorAll('.flow-panel article').length).toBe(3);
+      expect(host.querySelectorAll('.flow-panel [data-row]').length).toBe(3);
       await click(button('Close details'));
       expect(host.querySelector('.flow-panel')).toBeNull();
       expect(document.activeElement).toBe(station(0));

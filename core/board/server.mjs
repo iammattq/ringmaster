@@ -318,7 +318,7 @@ const APP = "x-board-app";
 /** Whether a request has what a browser adds and the app never does. */
 const browserLike = (req) => ["origin", "cookie", "referer"].some(k => req.headers[k] !== undefined) || Object.keys(req.headers).some(k => k.startsWith("sec-fetch-"));
 /** All the app may ask for, beside its socket: what its screens read, answering, and its notifications with their Silence. */
-const APP_ROUTES = new Set([...["hello", "state", "usage", "flow", "knowledge", "knowledge-docs", "month", "landed", "devices", "computers", "press-keys", "file", "attachment", "feedback", "feedback-quote"].map(r => `GET /api/${r}`),
+const APP_ROUTES = new Set([...["hello", "state", "usage", "flow", "knowledge", "knowledge-docs", "month", "landed", "devices", "computers", "press-keys", "file", "attachment", "feedback", "feedback-quote", "idea-drop"].map(r => `GET /api/${r}`),
   "POST /api/action", "POST /api/touch", "POST /api/upload", "POST /api/app-push", "POST /api/silence"]);
 /** `line` (/api/computers) starts a program here and `save` (/api/press-keys) writes a root command: for the page alone. */
 const appMay = (req, url) => APP_ROUTES.has(`${req.method} ${url.pathname}`) && !["line", "save"].some(k => url.searchParams.has(k));

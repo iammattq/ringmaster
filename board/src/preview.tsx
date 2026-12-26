@@ -21,6 +21,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { STANDALONE } from './ImageViewer';
 import { isIOS } from './notifyRow';
 import { muted } from './items';
+import { closes } from './windows';
 
 /** The manifest's scope (board/public/manifest.webmanifest). */
 export const SCOPE = '/';
@@ -89,7 +90,7 @@ export function PreviewSheet() {
   useEffect(() => { if (open) board.current?.focus({ preventScroll: true }); }, [open]);
   const ios = iosNow();
   return (
-    <BottomSheet open={!!open} onClose={close} label={shown ? `Preview: ${shown.name}` : 'Preview'}
+    <BottomSheet open={!!open} onClose={closes('preview', close)} label={shown ? `Preview: ${shown.name}` : 'Preview'}
       head={shown && (
         <div className="flex items-center gap-xs" data-preview-head>
           <Button ref={board} size="sm" variant="ghost" Icon={ArrowLeft} onClick={close} className="-ml-xs shrink-0">Board</Button>

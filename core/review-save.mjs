@@ -1,6 +1,6 @@
 // T588: a PM reviewer sub-agent's hand-back, saved by itself. tool-guard's SubagentStop branch (PM only) calls
-// saveReview with the hook input; the reviewer's final message is appended to <tasks>/reports/<ID>-review.md, the card
-// taken from the reviewer's own first prompt. The PM commits it.
+// saveReview with the hook input; the reviewer's final message is appended to <tasks>/reports/<ID>-review.md, <ID>
+// the card the review is about (reviewOf, T1054), or <version>-pm-review.md. The PM commits it.
 //
 // The SubagentStop input (Claude Code 2.1.330) carries session_id, transcript_path (the PM's), cwd, permission_mode,
 // hook_event_name, stop_hook_active, agent_id, agent_type, agent_transcript_path (may be ""), last_assistant_message
@@ -32,13 +32,25 @@ export function agentTranscript(input = {}) {
 const textOf = content => typeof content === "string" ? content
   : Array.isArray(content) ? content.filter(c => c?.type === "text").map(c => c.text).join("\n") : "";
 
-/** The card a prompt is about: the first ID named by a brief path (tasks/T…-….md) or a report path (reports/T….md),
- *  else the first T<n> in it; null if none. */
-export function cardOf(prompt = "") {
+/** The card of the first brief path (tasks/T…-….md) or report path (reports/T….md) in a prompt; null if none. */
+function pathCard(prompt = "") {
   const named = String(prompt).match(/tasks\/(T\d+)-[^\s/]*\.md|reports\/(T\d+)[^\s/]*\.md/);
-  if (named) return named[1] || named[2];
-  return String(prompt).match(/\bT\d+\b/)?.[0] ?? null;
+  return named ? named[1] || named[2] : null;
 }
+/** The card a prompt is about: its path's (pathCard), else the first T<n> in it; null if none. */
+export const cardOf = (prompt = "") => pathCard(prompt) ?? String(prompt).match(/\bT\d+\b/)?.[0] ?? null;
+
+/** What a review is about, which names its file (T1054: v0.79.0's was saved as T1036's, a card its prompt only
+ *  mentioned): the card the sub-agent's description names, else the version it names when it says it is that version's PM
+ *  review (a read of a question about a version, or a triage of its findings, isn't), else the prompt's pathCard; null
+ *  with none of them. */
+export function reviewOf(description = "", prompt = "") {
+  const says = String(description ?? "");
+  return says.match(/\bT\d+\b/)?.[0] ?? (PM_REVIEW.test(says) ? says.match(/\bv\d+\.\d+\.\d+\b/)?.[0] : null) ?? pathCard(prompt);
+}
+/** A description that says it is a PM review: "PM review of", "release review", "PM transcript review", "Review PM
+ *  transcript"; not "PM review question" or the like. */
+const PM_REVIEW = /\b(?:PM|release)(?: transcripts?)? review\b(?! (?:question|decide|wording))|\breview (?:the )?PM transcripts?\b/i;
 
 const pad = n => String(n).padStart(2, "0");
 const localTime = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -94,26 +106,26 @@ function settled(file, input, { waitMs = WAIT_MS, sleep = nap } = {}) {
 
 const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Saves a reviewer's hand-back in <tasks>/reports/<ID>-review.md, one section per agent_id: a text ending as
- *  provisional, a SubagentHandback as final (replacing the provisional text; a second stop for it adds nothing).
- *  Returns the file written, or null when there is nothing to do (not a reviewer, no card, already saved). Throws
- *  when the wait ends with nothing to save, or on a failed write; saveReview logs both. `opts` ({ waitMs, sleep }) is
- *  for tests. */
+/** Saves a reviewer's hand-back in <tasks>/reports/, <ID>-review.md or <version>-pm-review.md (reviewOf), one
+ *  section per agent_id: a text ending as provisional, a SubagentHandback as final (replacing the provisional text; a
+ *  second stop for it adds nothing). Returns the file written, or null when there is nothing to do (not a reviewer,
+ *  already saved). Throws when the wait ends with nothing to save, when nothing says what the review is about, or on a
+ *  failed write; saveReview logs each. `opts` ({ waitMs, sleep }) is for tests. */
 export function appendReview(input, tasks, now = new Date(), opts = {}) {
   if (input?.agent_type !== "reviewer") return null;
   const file = agentTranscript(input);
   const t = file ? settled(file, input, opts) : { prompt: "", kind: "", text: "", model: "", timedOut: false };
-  const id = cardOf(t.prompt);
-  if (!id) return null;
+  let meta = {};
+  try { meta = JSON.parse(fs.readFileSync(file.replace(/\.jsonl$/, ".meta.json"), "utf8")) ?? {}; } catch {}
+  const about = reviewOf(meta.description, t.prompt);
   const final = t.kind === "handback";
   const text = t.kind === "handback" || t.kind === "text" ? t.text : String(input.last_assistant_message ?? "").trim();
   if (!text) {
-    if (t.timedOut) throw new Error(`no hand-back for ${id} from agent ${input.agent_id ?? "?"} after ${opts.waitMs ?? WAIT_MS} ms`);
+    if (t.timedOut) throw new Error(`no hand-back for ${about ?? "a review"} from agent ${input.agent_id ?? "?"} after ${opts.waitMs ?? WAIT_MS} ms`);
     return null;
   }
-  let meta = {};
-  try { meta = JSON.parse(fs.readFileSync(file.replace(/\.jsonl$/, ".meta.json"), "utf8")); } catch {}
-  const out = path.join(tasks, "reports", `${id}-review.md`);
+  if (!about) throw new Error(`not saved, no card or version's PM review named by "${meta.description ?? ""}" and no brief or report path in the prompt (agent ${input.agent_id ?? "?"})`);
+  const out = path.join(tasks, "reports", `${about}${about.startsWith("v") ? "-pm" : ""}-review.md`);
   const before = fs.existsSync(out) ? fs.readFileSync(out, "utf8") : "";
   const agent = String(input.agent_id ?? "");
   const head = [localTime(now), t.model || meta.model, meta.description].filter(Boolean).join(" · ");

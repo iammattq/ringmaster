@@ -275,12 +275,14 @@ export function checksOf(r) {
  *   ahead?: (branch: string) => {text: string, at: string} | null, branches?: () => string[],
  *   reviewed?: Record<string, {head: string, at: string}>, past?: string[],
  *   reviews?: Record<string, {round: number, at: string}[]> | ((code: string) => {round: number, at: string}[]),
- *   now?: number,
+ *   now?: number, titleOf?: (brief: string) => string,
  * }} f   `briefs`: each brief's text by its code (or a function giving it, null for none); `merges`: main's merge commit
  *        subjects; `prs`: STATE/prs.json by branch; `heads`: a branch's head commit now (null when it's gone); `ahead`:
  *        a branch's newest commit of its own not on main (null for none), `branches`: every branch, `reviewed`:
  *        STATE/reviewed.json by branch, `past`: earlier members' branches (T852); `reviews`: each card's review files (round, written at);
  *        `now`: the time in ms, for the cards nobody is on (T784; without it none is marked).
+ *        `titleOf` reads a brief's title (core/pr.mjs briefTitle, handed in: that file imports this one); given, the
+ *        answer has `titles` by code, from the briefs already read here (T1051).
  *        Returns `facts` too: each card's status facts (factsOf, T510)
  */
 export function progression(f) {
@@ -354,12 +356,13 @@ export function progression(f) {
   const waited = new Set(notDone.filter(t => f.now - Date.parse(t.at) >= NOBODY_MIN * 60_000 && !named.has(t.id) && !asked.some(it => namesCode(it, t.id))).map(t => t.id));
   // work of its own on a branch, an earlier member's too (outsideBranch leaves those out)
   const begun = (code, brief) => { const { told, own } = cardBranches(f, code, brief); return [...told, ...own].some(b => f.ahead?.(b)); };
-  const stages = {}, facts = {};
+  const stages = {}, facts = {}, titles = {};
   for (const code of codes) {
     const led = ledBy(code);
     let stage = "queued";
     const brief = briefOf(code);
     if (brief !== null) stage = "briefed";
+    if (brief && f.titleOf) titles[code] = f.titleOf(brief);
     const by = Object.entries(members).find(([, c]) => c.includes(code))?.[0] ?? Object.entries(owners).find(([, c]) => c.includes(code))?.[0]
       ?? (f.registry ?? []).find(r => r.started && led.some(e => e.who === r.name && e.l.at && Date.parse(e.l.at) >= r.started))?.name;
     if (by && members[by]) stage = "building";
@@ -412,7 +415,7 @@ export function progression(f) {
     if (fact) facts[code] = fact;
   }
   const started = notDone.filter(t => stages[t.id]?.stage !== "merged");
-  return { stages, started, members, facts };
+  return { stages, started, members, facts, ...(f.titleOf ? { titles } : {}) };
 }
 
 /** The latest of some ISO times (undefined for none). */
@@ -531,10 +534,10 @@ const aheadIn = (root) => { let main; return (branch) => aheadOf(`${root} ${bran
 /** Progression for a project: `p` from projectPaths, its board, queue, next and taken as read, and git (gitFor); its
  *  PRs, recorded reviews and earlier members' branches from its state folder's prs.json (core/pr.mjs), reviewed.json
  *  (core/reviewed.mjs) and sessions.json (core/sessions.mjs). */
-export function progressFor(p, { held, landing, work, queue, answers = {}, next, taken, registry, git, prs = recordsOf(p, "prs.json"), reviewed = recordsOf(p, "reviewed.json"), sessions = recordsOf(p, "sessions.json"), now = Date.now() }) {
+export function progressFor(p, { held, landing, work, queue, answers = {}, next, taken, registry, git, prs = recordsOf(p, "prs.json"), reviewed = recordsOf(p, "reviewed.json"), sessions = recordsOf(p, "sessions.json"), now = Date.now(), titleOf, inbox = inboxAll(p.inbox) }) {
   return progression({
-    now, held, landing, next, taken, people: work.people, registry, queue, answers,
-    inbox: inboxAll(p.inbox), briefs: briefsIn(p.tasks), merges: git.merges?.() ?? [],
+    now, titleOf, held, landing, next, taken, people: work.people, registry, queue, answers,
+    inbox, briefs: briefsIn(p.tasks), merges: git.merges?.() ?? [],
     prs, heads: git.head ?? headIn(p.project), reviewed, past: [...Object.values(sessions.history ?? {}).flat(), ...Object.values(sessions.last ?? {})].map(r => r?.branch), ahead: aheadIn(p.project), branches: branchesIn(p.project),
     reviews: reviewsIn(path.join(p.tasks, "reports")),
   });

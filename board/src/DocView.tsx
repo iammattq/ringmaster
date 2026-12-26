@@ -13,6 +13,7 @@ import { useRulePick } from './ly1/shape/Highlights';
 import { Markdown } from './markdown';
 import { sentFrom, type RuleAt, type Sent, type SentKind } from './passage';
 import { addToDraft, useDraft } from './update';
+import { closes } from './windows';
 
 /** A document as the board serves it: the part the reader uses (core/knowledge-docs.mjs has it all). */
 export interface KnowledgeDoc {
@@ -273,7 +274,7 @@ export function DocView({ doc, phone, pressed, at, project, rule, onRule, sendin
           // (choosing closes the menu too, and its rule stays picked)
           onOpenChange={on => { if (!on) setKind(k => { if (!k) drop(); return k; }); }} onSelect={choose}
           items={ORDER.map(k => { const { label, Icon } = KINDS[k]; return { value: k, label: <span className="flex items-center gap-2xs"><Icon size={14} aria-hidden />{label}</span> }; })} />
-        <Popover label="About this rule" anchor={pick?.all ?? null} open={!!box} onOpenChange={on => { if (!on) stop(); }} returnFocus={back} className="w-96">{box}</Popover>
+        <Popover label="About this rule" anchor={pick?.all ?? null} open={!!box} onOpenChange={closes('rule', on => { if (!on) stop(); })} returnFocus={back} className="w-96">{box}</Popover>
       </>}
     </motion.section>
   );

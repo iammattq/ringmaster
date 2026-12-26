@@ -18,6 +18,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import type { PmVitals } from '../../../core/types';
+import { closes } from '../windows';
 
 export const PM_PANEL_ID = 'pm-panel';
 
@@ -36,7 +37,7 @@ export function PmPanel({ open, onClose, narrow, opener, children }: {
 }) {
   if (narrow) {
     return (
-      <BottomSheet open={open} onClose={onClose} title="PM">
+      <BottomSheet open={open} onClose={closes('pm', onClose)} title="PM">
         <div id={PM_PANEL_ID} className="pm-panel-body" data-pm-panel="sheet">{children}</div>
       </BottomSheet>
     );

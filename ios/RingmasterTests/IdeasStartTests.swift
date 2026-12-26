@@ -3,7 +3,7 @@ import Testing
 @testable import Ringmaster
 
 /// Ideas is its list, and a chat is a page over it (T1020).
-@MainActor struct IdeasStartTests {
+extension ScreenTests { @MainActor struct IdeasStartTests {
     @Test func startsOnTheList() {
         let nav = Nav()
         #expect(nav.page == .ideas && !nav.chat && nav.idea == nil)
@@ -107,7 +107,8 @@ import Testing
     }
     /// The real screen, in a window.
     private func shown(_ then: (Board, Nav) async throws -> Void) async throws {
-        let source = SampleSource(), board = Board(source: source, hello: await source.hello(), address: nil), session = Session()
+        let source = SampleSource(), board = Board(source: source, hello: await source.hello(), address: nil), taps = Taps.shared.open, session = Session()
+        Taps.shared.open = taps // a new session hears the notifications: another suite's may be waiting for one
         board.take(await source.state(project: board.project), board.project)
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first), window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView: ProductView().environment(board).environment(session)); window.makeKeyAndVisible()
@@ -115,6 +116,10 @@ import Testing
         try await then(board, session.nav)
     }
     private func until(_ done: () -> Bool) async throws { for _ in 0..<100 where !done() { try await Task.sleep(for: .milliseconds(50)) } }
+    /// Does `then` as a page starts to slide in, and not a moment later: it is in within a quarter of a second, and a busy Mac takes longer to come back to a test.
+    private func asItComes(_ nav: Nav, _ then: @escaping @MainActor @Sendable () -> Void) async {
+        await withCheckedContinuation { c in withObservationTracking { _ = nav.over } onChange: { MainActor.assumeIsolated(then); c.resume() } }
+    }
     /// It is the page that hears of the other project.
     @Test func anotherProjectLandsOnTheList() async throws {
         try await shown { board, nav in
@@ -131,9 +136,10 @@ import Testing
     @Test func newThenAnotherTabKeepsTheKeyboardAway() async throws {
         try await shown { _, nav in
             nav.new()
-            try await until { nav.over }
-            #expect(nav.asked && !nav.typing, "still sliding in")
-            nav.tab = .settings
+            await asItComes(nav) {
+                #expect(nav.asked && !nav.typing, "still sliding in")
+                nav.tab = .settings
+            }
             try await Task.sleep(for: .seconds(2))
             #expect(!nav.typing && !nav.asked)
             nav.tab = .product
@@ -191,4 +197,4 @@ import Testing
         let asked = nav(["ask": "yes"]); #expect(asked.chat && asked.idea == nil && asked.asked)
         let open = nav(["idea": "Q14"]); #expect(open.chat && open.idea == "Q14")
     }
-}
+} }

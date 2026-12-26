@@ -980,9 +980,12 @@ function studyIdea(p, name) {
 
 /** How long a run item's `verify` may take (T434), in seconds. */
 export const VERIFY_SECS = 30;
+/** How long after a failed first try a `verify` runs again (T1036), in ms: what it looks for can land after the press.
+ *  RINGMASTER_VERIFY_AGAIN_MS shortens it in a test. */
+export const VERIFY_AGAIN_MS = 60_000;
 /** The most of a failed check's output line that goes into its bell line and incident (T434 review 1). */
 const LINE_MAX = 200;
-/** The verifies running now (T434), so a test (or a caller) can wait for them. */
+/** The verifies not settled yet (T434), the wait for a second try included, so a test (or a caller) can wait for them. */
 const verifying = new Set();
 export const verifiesSettled = () => Promise.all([...verifying]);
 /** A run answer that says the step was done (T434): Done, bare or with notes ("Done: ran it twice"). */
@@ -990,23 +993,33 @@ const saysDone = (text) => /^done\b/i.test(String(text ?? "").trim());
 /**
  * Runs run item `item`'s `verify` (T434, set by `ringmaster ask`) in the project folder, off the request path: the
  * answer is already recorded and the board's reply doesn't wait. Exit 0 says the step happened, and nothing more is
- * written. A failure or a timeout (VERIFY_SECS; the whole process group is killed) rings the PM at once
- * (`run-verify-failed`, its first line of output) and logs a `run-verify-failed` incident, so a change watching it counts
- * it. Resolves to { ok, line }; never rejects.
+ * written. After a failure or a timeout (VERIFY_SECS; the whole process group is killed) it runs once more, `again` ms
+ * later (T1036): only when that fails too does the PM hear (`run-verify-failed`, the second try's first line of output)
+ * and is a `run-verify-failed` incident logged, so a change watching it counts it. The wait is a timer in this process:
+ * a board restart inside it, or during a try, loses the check. Resolves to the last try's { ok, line }; never rejects.
  */
-export function verifyRun(p, item, secs = VERIFY_SECS) {
-  const run = new Promise(resolve => {
-    let out = "", timedOut = false, settled = false, child;
-    // a missing folder raises "error" and then "close": the PM hears once
-    const fail = (raw) => {
-      if (settled) return;
-      settled = true;
-      const line = raw.length > LINE_MAX ? `${raw.slice(0, LINE_MAX - 1)}…` : raw;
-      const text = `${item.id} answered Done, but its check failed: ${line}`;
-      try { bell(p, { kind: "run-verify-failed", id: item.id, text, verify: item.verify }); } catch {}
-      incident(p.data, "harness", text, "run-verify-failed");
-      resolve({ ok: false, line });
-    };
+export function verifyRun(p, item, secs = VERIFY_SECS, again = Number(process.env.RINGMASTER_VERIFY_AGAIN_MS) || VERIFY_AGAIN_MS) {
+  const run = (async () => {
+    const first = await tryVerify(p, item, secs);
+    if (first.ok) return first;
+    await new Promise(res => setTimeout(res, again));
+    const last = await tryVerify(p, item, secs);
+    if (last.ok) return last;
+    const text = `${item.id} answered Done, but its check failed: ${last.line}`;
+    try { bell(p, { kind: "run-verify-failed", id: item.id, text, verify: item.verify }); } catch {}
+    incident(p.data, "harness", text, "run-verify-failed");
+    return last;
+  })();
+  verifying.add(run);
+  run.finally(() => verifying.delete(run));
+  return run;
+}
+/** One try of `item`'s `verify` (T434): { ok, line }, `line` its first line of output when it failed; never rejects. */
+function tryVerify(p, item, secs) {
+  return new Promise(resolve => {
+    let out = "", timedOut = false, child;
+    // a missing folder raises "error" and then "close": the first one settles it
+    const fail = (raw) => resolve({ ok: false, line: raw.length > LINE_MAX ? `${raw.slice(0, LINE_MAX - 1)}…` : raw });
     try { child = spawn("sh", ["-c", `exec 2>&1\n${item.verify}`], { cwd: p.project, stdio: ["ignore", "pipe", "ignore"], detached: true }); }
     catch (e) { fail(`couldn't start it (${e instanceof Error ? e.message : e})`); return; }
     const take = (b) => { if (out.length < 4096) out += b; };
@@ -1015,15 +1028,11 @@ export function verifyRun(p, item, secs = VERIFY_SECS) {
     child.on("error", (e) => { clearTimeout(timer); fail(`couldn't start it (${e.message})`); });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      if (settled) return;
-      if (code === 0 && !timedOut) { settled = true; resolve({ ok: true, line: "" }); return; }
+      if (code === 0 && !timedOut) { resolve({ ok: true, line: "" }); return; }
       const first = out.split("\n").map(l => l.trim()).find(Boolean) ?? "";
       fail(timedOut ? `timed out after ${secs} s${first ? ` (${first})` : ""}` : first || (signal ? `killed by ${signal}` : `exit ${code}`));
     });
   });
-  verifying.add(run);
-  run.finally(() => verifying.delete(run));
-  return run;
 }
 /** Starts the verify of each run item answered Done among `given` ([id, text]) that has one (T434). */
 function verifyDone(p, q, given) {
