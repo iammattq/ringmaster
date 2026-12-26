@@ -17,6 +17,13 @@ enum Demo {
         case "map-move", "map-pinch": await wait(9) // Product/Map/MapDemo.swift plays them
         case "ideas": await wait(1); session.nav.new(); await wait(2); session.nav.chat = false; await wait(1.2); session.nav.open(idea: "Q14"); await wait(1.6); session.nav.chat = false; await wait(1.4)
         case "answer": await wait(15) // Ideas/Played.swift does the pressing
+        case "approve": // two pressed on their cards, one taken out, the other sent
+            guard let board = session.board else { return }
+            let desk = session.nav.desk
+            await wait(0.6); await Approvals.press("D-14", desk, board); await wait(1.6); await Approvals.press("L-T39", desk, board); await wait(1.8)
+            session.nav.sheet = .approvals; await wait(2)
+            if let look = desk.approvals.entries(in: board.project).last { desk.approvals.take(look, in: board.project) }
+            await wait(1.6); await desk.approve(board); await wait(2)
         case "sign-in": // with `-scan <what the code says>`: tools/sign-in.sh
             for _ in 0..<80 where session.connect.phase != .connected { await wait(0.25) }
             await wait(1.4); session.connect.open(); await wait(2.4)

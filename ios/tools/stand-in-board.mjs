@@ -1,5 +1,5 @@
 // A board for the simulator to sign in to: the real server with a made-up project and a registered key, behind https at
-// studio.localhost, as Tailscale puts a real one. node ios/tools/stand-in-board.mjs <folder> [push|drop] (its cert.pem and key.pem
+// studio.localhost, as Tailscale puts a real one. node ios/tools/stand-in-board.mjs <folder> [push|drop|sign] (its cert.pem and key.pem
 // are there; push: with one item for each kind of button a notification has, for push.sh): writes <folder>/port, and <folder>/requests.log, which says how each request was let in, never with what.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -16,6 +16,11 @@ const push = process.argv[3] === "push" ? {
   run: [{ id: "R-3", title: "Plug in the walking watch", what: "It needs its cable once.", commands: [] }],
   runs: [{ id: "W-1", title: "eng4 has said nothing for an hour", what: "It may be stuck.", commands: [] }],
 } : { decide: [], look: [], run: [], runs: [] };
+// sign: a look and its merge, which one signature answers (sign.sh)
+if (process.argv[3] === "sign") {
+  push.look.push({ id: "L-T42", title: "New trail signs", what: "Three signs, drawn again.", for: "D-T42", branch: "feature/t42-trail-signs" });
+  push.decide.push({ id: "D-T42", title: "Merge the new trail signs?", q: "Their review passed.", rec: "Merge", options: ["Merge", "Hold"], branch: "feature/t42-trail-signs" });
+}
 const put = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o755 }); fs.writeFileSync(f, JSON.stringify(v), { mode: 0o644 }); };
 // a look is shown only when its branch is there and its picture is newer than that (core/looks.mjs)
 if (push.look.length) {
@@ -23,7 +28,8 @@ if (push.look.length) {
   const git = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=Sam", "-c", "user.email=sam@example.com", ...a], { encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "The map");
   for (const l of push.look) {
-    Object.assign(l, { branch: `feature/${l.id.toLowerCase()}`, verifiedAt: git("rev-parse", "HEAD"), screenshot: `${root}/${l.id}.png`, target: "http://localhost/" });
+    Object.assign(l, { branch: l.branch ?? `feature/${l.id.toLowerCase()}`, verifiedAt: git("rev-parse", "HEAD"), screenshot: `${root}/${l.id}.png`, target: "http://localhost/" });
+    const merge = push.decide.find((d) => d.id === l.for); if (merge) merge.head = l.verifiedAt;
     git("branch", l.branch); fs.writeFileSync(l.screenshot, l.id);
   }
 }

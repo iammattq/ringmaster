@@ -99,7 +99,7 @@ describe("no switch on Knowledge or Metrics", () => {
     expect(knowledge).toContain("<main ");
     for (const branch of [metrics, knowledge]) expect(branch).not.toContain("viewSwitch");
     // on them it stays where it was: under the header on the desktop, above the pills on the phone
-    expect(shape).toMatch(/\{hidden\}\s*\{!narrow && viewSwitch\}/);
+    expect(shape).toMatch(/<div ref=\{hiding\}>\{hidden\}<\/div>\s*\{!narrow && viewSwitch\}/);
     expect(shape).toMatch(/\{narrow \? \(\s*<>\s*\{viewSwitch\}/);
     expect(shape.match(/\{viewSwitch\}|\{!narrow && viewSwitch\}/g)).toHaveLength(2);
   });

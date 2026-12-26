@@ -10,7 +10,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { firstProject } from "../core/setup/flow.mjs";
 import { configHooks } from "../core/pre-push.mjs";
-import { PROJECTS_FOLDER, addProject, listed, repos } from "../core/setup/projects.mjs";
+import { addProject, listed, repos } from "../core/setup/projects.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
 const put = (f: string, v: unknown) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === "string" ? v : JSON.stringify(v, null, 2)); };
@@ -75,8 +75,7 @@ describe("the repos listed", () => {
     let asked = "";
     const ui: any = { show: (p: any) => p, update() {}, line: async (v: string) => { asked = v; throw new Error("stop"); } };
     await expect(firstProject(ui, { env: {}, root: "/r", home, cwd: "/", io: { exec: async () => ({ code: 1, out: "" }) } } as any)).rejects.toThrow("stop");
-    expect(asked).toBe(PROJECTS_FOLDER);
-    expect(PROJECTS_FOLDER).toBe("~/Projects/");
+    expect(asked).toBe("~/Projects/");
   });
 });
 
@@ -219,7 +218,7 @@ describe("on the board server", () => {
   it("lists and adds the first project with none served, and serves it with no restart", async () => {
     repo("tally");
     await serve();
-    expect((await send("GET", "/api/repos")).json).toEqual({ ok: true, computer: os.hostname().split(".")[0], where: "~/Projects", ask: expect.stringMatching(/^[a-z ]+$/), repos: [{ folder: "tally", project: null }] });
+    expect((await send("GET", "/api/repos")).json).toEqual({ ok: true, computer: os.hostname().split(".")[0], where: "~/Projects", ask: expect.stringMatching(/^[a-z ]+$/), who: ["name", "email"], repos: [{ folder: "tally", project: null }], folders: [] });
     expect(await add("tally")).toEqual({ status: 200, json: { ok: true, project: "tally", ...old("tally") } });
     expect((await send("GET", "/api/state?project=tally")).json.project.name).toBe("tally");
     expect((await send("GET", "/api/repos")).json.repos).toEqual([{ folder: "tally", project: "tally" }]);

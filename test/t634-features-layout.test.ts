@@ -32,7 +32,7 @@ describe("Project on the desktop", () => {
 
 describe("the switch under the header", () => {
   it("the desktop draws the phone's switch in a row after the header; Metrics has none (T653)", () => {
-    expect(shape).toMatch(/\{hidden\}\s*\{!narrow && viewSwitch\}/);
+    expect(shape).toMatch(/<div ref=\{hiding\}>\{hidden\}<\/div>\s*\{!narrow && viewSwitch\}/);
     expect(shape).toMatch(/shown === 'metrics' \? \(\s*<main /);
     // T838: levain's compact Tabs on both; the phone's row is 44 px (52 before), and so is each tab's hit area
     expect(shape.match(/<Tabs label="View" size="compact"/g)).toHaveLength(1);

@@ -15,9 +15,9 @@ enum Page: String, CaseIterable, Identifiable {
 @Observable @MainActor
 final class Nav {
     enum Sheet: Identifiable, Equatable {
-        case projects, usage, foryou, notices, card(String), station(String)
+        case projects, usage, foryou, approvals, notices, card(String), station(String)
         var id: String {
-            switch self { case .projects: "projects"; case .usage: "usage"; case .foryou: "foryou"; case .notices: "notices"; case .card(let id): "card:\(id)"; case .station(let name): "station:\(name)" }
+            switch self { case .projects: "projects"; case .usage: "usage"; case .foryou: "foryou"; case .approvals: "approvals"; case .notices: "notices"; case .card(let id): "card:\(id)"; case .station(let name): "station:\(name)" }
         }
         /// As a launch argument says it: "usage", "card:T42", "station:PR-checks".
         init?(_ text: String) {
@@ -26,6 +26,7 @@ final class Nav {
             case ("projects", nil): self = .projects
             case ("usage", nil): self = .usage
             case ("foryou", nil): self = .foryou
+            case ("approvals", nil): self = .approvals
             case ("notices", nil): self = .notices
             case let ("card", id?): self = .card(id)
             case let ("station", name?): self = .station(name.replacing("-", with: " "))
@@ -36,9 +37,11 @@ final class Nav {
     var tab = AppTab(rawValue: Launch.text("tab").capitalized) ?? .product { didSet { cover() } }
     private(set) var page: Page = ["build": .build, "market": .market][Launch.text("page")] ?? .ideas
     var menu = Launch.on("menu") { didSet { cover() } }
-    var sheet = Sheet(Launch.text("sheet")) { didSet { cover() } }
+    var sheet = Sheet(Launch.text("sheet")) { didSet { cover(); if oldValue == .approvals, sheet != .approvals { desk.approvals.close() } } }
     /// For you is fanned out over the page. A card opened from it is a sheet on top, and closing that shows the cards again.
     var stack = Launch.on("stack")
+    /// Its cards are out: from when they start to come, to when they start back.
+    var fanned = false
     /// Where the For you button is on screen: the cards come out of it.
     var button: CGRect?
     /// A box on the page has the keyboard, or the search over the ideas does: the tab bar makes room for it.
@@ -87,13 +90,17 @@ final class Nav {
     func turn(to page: Page) { if self.page == .ideas { said = nil }; withAnimation(.snappy(duration: 0.25)) { self.page = page } }
     func new() { said = nil; menu = false; stack = false; adding.open = false; tab = .product; turn(to: .ideas); idea = nil; chat = true; asked = true }
     func open(idea: String) { said = nil; menu = false; sheet = nil; stack = false; adding.open = false; tab = .product; self.idea = idea; chat = true; asked = false; turn(to: .ideas) }
-    func show(item: String) { self.item = item; sheet = .foryou }
+    /// An item of For you, in full; or the list it waits in, once it is approved and waits for Face ID.
+    func show(item: String, in s: BoardState? = nil) {
+        if let s, desk.approvals.holds(item, in: s) { sheet = .approvals; return }
+        self.item = item; sheet = .foryou
+    }
     /// A tapped notification's item, by the board's number for it: what waits in For you, or the card it is about, or the
     /// one that the member it names has. An answer goes by the number of the message it is to, so its thread is looked for:
     /// the one in For you, or the idea's own chat. Anything else is answered already, and For you says what is left.
     func show(_ id: String, in s: BoardState, now: Date) {
         menu = false
-        if let item = s.forYou.first(where: { $0.code == id || $0.answers.contains(id) }) { return show(item: item.id) }
+        if let item = s.forYou.first(where: { $0.code == id || $0.answers.contains(id) }) { return show(item: item.id, in: s) }
         if let thread = s.questions?.first(where: { $0.id == id || $0.thread?.contains { $0.id == id } == true }) {
             if let item = s.forYou.first(where: { $0.code == thread.id }) { return show(item: item.id) }
             return open(idea: thread.id)

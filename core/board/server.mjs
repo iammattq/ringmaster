@@ -34,13 +34,15 @@
 //                                     own collector's cache (T188, core/board/usage-collect.mjs; the fixture folder when
 //                                     RINGMASTER_USAGE_DIR is set): { claude, codex }, each trimmed, or null while it has
 //                                     none (core/board/usage.mjs)
-//   GET  /api/repos                   the git repos this computer could add as a project (T959, core/setup/projects.mjs): { ok,
-//                                     computer, where: "~/Projects", ask?: a name to offer while this computer has none (T961),
-//                                     repos: [{ folder, project: its name here or null, settings?, runsOn?: another computer }] }
-//   POST /api/add-project             { folder, computer?: this computer's name, anyway?: though it runs on another one,
-//                                     agree?: the code of the repo's own commands, which come back first (T975) } from
-//                                     that list: `ringmaster init` in it; { ok, project, warning?, commit? }. Needs
-//                                     x-board-key once a project is served
+//   GET  /api/repos                   what this computer could add as a project (T959, T1058, core/setup/projects.mjs), from the
+//                                     folder it keeps projects in: FoldersReply (core/setup/folders.d.ts), its git repos and the
+//                                     folders that aren't in Git yet
+//   GET  /api/folders?at=<path>       the folders in one place, to choose that folder: BrowseReply (T1058)
+//   POST /api/folders                 { at }: keeps it, as `projectsFolder` in this computer's settings; { ok, where }. Needs
+//                                     x-board-key as an add does
+//   POST /api/add-project             AddFolder (core/setup/folders.d.ts), from that list or a new one's name: `ringmaster init`
+//                                     in it, with Git started first where there is none; Added. A repo's own commands come back
+//                                     first (T975). Needs x-board-key once a project is served
 //   POST /api/pair                    { code, subscription?, touch? } (T957): approves this browser with `ringmaster phone`'s code,
 //                                     once; its cookie comes with the reply. `subscription`: the notifications it has on
 //                                     already; `touch`: its screen takes several fingers (an iPad says it's a Mac). The
@@ -120,8 +122,10 @@ import zlib from "node:zlib";
 import { FEEDBACK, HARNESS, MACHINE, MACHINE_FILE, PROJECT, lookAt, projectPaths, stateFor } from "../paths.mjs";
 import { recentSteps } from "./worker.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
+import { set as setMachine } from "../machine.mjs";
 import { chosen, networkNames, suggestion, usedNames } from "../setup/computer.mjs";
-import { PROJECTS_FOLDER, UNREADABLE, addProject, listed, repos } from "../setup/projects.mjs";
+import { browse, place, problem, projectsFolder, unknownWho } from "../setup/folders.mjs";
+import { UNREADABLE, addProject, addable, listed } from "../setup/projects.mjs";
 import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, WENT_WRONG, applyOnce, imageFile, imageKind, isPlainText, isText, pageWords, pressedBefore, saveImage, saveText, tooBig, touchOf, videoKind } from "./actions.mjs";
 import { keysShown, newKey, touch } from "./press-touch.mjs";
 import { openShown } from "./press-open.mjs";
@@ -158,7 +162,7 @@ import { readLanded } from "./landed.mjs";
 import { readFlow } from "./flow.mjs";
 import { rowsScanner } from "./usage-days.mjs";
 import { currentVersion, ownVersion } from "../version.mjs";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { capture, forwarded, fromLaptop, openTerminal, PM_WATCH, sshCache } from "./screen.mjs";
 import { CARD_ID, cardHistory, chatsDir, parsedLines, streamDir, threadOf } from "../card-chat.mjs";
 import { cardStory, verdictOf } from "./holder.mjs";
@@ -319,8 +323,9 @@ const APP = "x-board-app";
 const browserLike = (req) => ["origin", "cookie", "referer"].some(k => req.headers[k] !== undefined) || Object.keys(req.headers).some(k => k.startsWith("sec-fetch-"));
 /** All the app may ask for, beside its socket: what its screens read, answering, and its notifications with their Silence. */
 const APP_ROUTES = new Set([...["hello", "state", "usage", "flow", "knowledge", "knowledge-docs", "month", "landed", "devices", "computers", "press-keys", "file", "attachment", "feedback", "feedback-quote", "idea-drop"].map(r => `GET /api/${r}`),
-  "POST /api/action", "POST /api/touch", "POST /api/upload", "POST /api/app-push", "POST /api/silence"]);
-/** `line` (/api/computers) starts a program here and `save` (/api/press-keys) writes a root command: for the page alone. */
+  "POST /api/action", "POST /api/touch", "POST /api/press-keys", "POST /api/upload", "POST /api/app-push", "POST /api/silence"]);
+/** `line` (/api/computers) starts a program here and `save` (/api/press-keys) writes a root command: for the page alone. A key
+ *  the app sends there is only shown, until the designer saves it on the page and as root (T1013). */
 const appMay = (req, url) => APP_ROUTES.has(`${req.method} ${url.pathname}`) && !["line", "save"].some(k => url.searchParams.has(k));
 /** The files a browser asks for with no cookie (a Home Screen app's name and icons): they say nothing of any project. */
 const OPEN_FILES = ["/manifest.webmanifest", "/favicon.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"];
@@ -790,12 +795,10 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       if (url.pathname === "/api/repos" && req.method === "GET") {
         const not = addsNone(all());
         if (not) return json(res, not[0], { ok: false, error: not[1] });
-        const m = machine();
-        void (chosen(m) ? Promise.resolve({}) : networkNames(m).then((names) => ({ ask: suggestion(m, names, { used: usedNames(m, path.join(os.homedir(), PROJECTS_FOLDER.slice(2))) }) })))
-          .then((ask) => json(res, 200, { ok: true, computer: computer(), where: PROJECTS_FOLDER.slice(0, -1), ...ask, repos: repos(all(), undefined, m) }))
-          .catch((e) => { if (!res.headersSent) json(res, 500, { ok: false, error: pageWords(e, `The folders in ${PROJECTS_FOLDER.slice(0, -1)} can’t be read`) }); });
+        void addList(all()).then((v) => json(res, 200, v)).catch((e) => { if (!res.headersSent) json(res, 500, { ok: false, error: pageWords(e, "The folders on this computer can’t be read") }); });
         return;
       }
+      if (url.pathname === "/api/folders" && (req.method === "GET" || req.method === "POST")) return foldersApi(req, res, url);
       if (url.pathname === "/api/add-project" && req.method === "POST") return addApi(req, res);
       const proj = pick(url);
       if (!proj) return json(res, 404, { ok: false, error: "no such project" });
@@ -950,7 +953,8 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       }
       if (url.pathname === "/api/version" && req.method === "GET") return json(res, 200, { version: VERSION, current: currentVersion(), pages: [...pages.values()] });
       if (url.pathname === "/api/press-keys" && req.method === "GET") return json(res, 200, keysNow(proj.root, url.searchParams.getAll("save")));
-      // /api/press-keys (T803) takes a new key to show on /keys; /api/touch takes an action and only says whether it needs one
+      // /api/press-keys (T803) takes a new key to show on /keys; /api/touch takes an action and only says whether it needs one,
+      // to the app with what its own key is to sign (T1013)
       if (["/api/action", "/api/touch", "/api/press-keys"].includes(url.pathname) && req.method === "POST") {
         if (!originOk(req) || !String(req.headers["content-type"] ?? "").startsWith("application/json")) return json(res, 403, { ok: false, error: "not from the board" });
         if (readOnly) return json(res, 403, { ok: false, error: "the board is read-only", state: read(proj.root) });
@@ -961,10 +965,15 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         // whatever an action holds, taking it never ends the server: what is thrown here nothing else would catch
         req.on("end", () => { try { take(); } catch (e) { if (!res.headersSent) json(res, 400, { ok: false, error: `bad action: ${pageWords(e, WENT_WRONG)}` }); else res.destroy(); } });
         const take = () => {
+          const app = from.device?.app ? `https://${remote}` : "";
           let a, error;
           try { a = JSON.parse(body); } catch (e) { error = `bad action: ${e.message}`; }
-          if (url.pathname === "/api/press-keys") { error ??= newKey(a, String(req.headers.origin ?? "")); return json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true, ...keysNow(proj.root) }); }
-          if (url.pathname === "/api/touch") return json(res, 200, { ok: true, touch: !error && readKeys().state !== "none" && touchOf(proj.root, a, readKeys()).lines.length > 0 });
+          if (url.pathname === "/api/press-keys") { error ??= newKey(a, app ? { app } : { origin: String(req.headers.origin ?? "") }); return json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true, ...keysNow(proj.root) }); }
+          if (url.pathname === "/api/touch") {
+            const keys = readKeys(), of = error || keys.state === "none" ? { lines: [] } : touchOf(proj.root, a, keys);
+            const { sign, error: no, page } = app && of.lines.length ? touch({ keys, project: proj.root, a: { ...a, signed: undefined }, ...of, app, rows: [] }) : {};
+            return json(res, 200, { ok: true, touch: of.lines.length > 0, ...(sign ? { sign } : no && !page ? { refused: no } : {}) });
+          }
           // its kind, never its words, for the journal (T908)
           const named = typeof a?.kind === "string" && /^[a-z-]{1,30}$/.test(a.kind) ? `action ${a.kind}` : "action";
           job(named, proj.name, () => {
@@ -978,9 +987,9 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
             let touched = {};
             if (!error && before === null) {
               const keys = readKeys(), of = keys.state === "none" ? { lines: [] } : touchOf(proj.root, a, keys), { data } = projectPaths(proj.root);
-              // T1000: the app has no key and no page to ask for one, so it never gets past this, in the trial neither
-              if (from.device?.app && of.lines.length && keys.state === "ok") return json(res, 428, { ok: false, error: "This approval needs your key. Nothing was done: finish it on the board’s page in Safari" });
-              touched = touch({ keys, project: proj.root, a, ...of, origin: req.headers.origin, rows: of.lines.length && a.signed ? pressRows(data) : [] });
+              // T1000, T1013: the app's own key signs, once it is saved; with none it never gets past this, in the trial neither
+              touched = touch({ keys, project: proj.root, a, ...of, origin: req.headers.origin, app, rows: of.lines.length && a.signed ? pressRows(data) : [] });
+              if (touched.page) return json(res, 428, { ok: false, error: touched.error });
               if (touched.sign) return json(res, 428, { ok: false, error: "This approval needs a touch of your key", sign: touched.sign });
               error = touched.error;
             }
@@ -1138,14 +1147,19 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     const known = listed(MACHINE_FILE);
     return !known ? [403, UNREADABLE] : known.length ? [403, "This computer’s projects can’t be opened, so none can be added from the board. Run ringmaster init in the repo’s folder"] : null;
   };
-  /** Add a project (T959): POST /api/add-project { folder, computer?, anyway?, agree? }, a name from GET /api/repos, JSON from the board's
-   *  page. Replies { ok, project, warning?, commit? }, its name on the board, which serves it at once: the machine's config is read anew each time;
-   *  or { ok: false, error }, with { commands, agree } for a repo that brings commands of its own (T975), until `agree` is sent back. With a
+  /** GET /api/repos (T959, T1058): what can be added from the folder this computer keeps projects in (core/setup/folders.d.ts). */
+  async function addList(served) {
+    const m = machine(), home = fs.realpathSync.native(os.homedir()), spot = place(undefined, { machine: m, home });
+    const ask = chosen(m) ? {} : await networkNames(m).then((names) => ({ ask: suggestion(m, names, { used: usedNames(m, projectsFolder(m, home)) }) }));
+    const who = await unknownWho((cmd, args) => new Promise((done) => execFile(cmd, args, { encoding: "utf8", timeout: 10_000 }, (e, out) => done({ code: e ? 1 : 0, out: String(out) }))));
+    const stuck = spot.error ? "" : problem(path.join(spot.at, "new"), "new", { machine: m, home });
+    return { ok: true, computer: computer(), where: spot.where, ...(spot.missing && { missing: true }), ...(spot.error && { problem: spot.error }), ...(stuck && { stuck: `Git can’t be started in a folder here: ${stuck}` }), ...ask, ...(who.length && { who }), ...addable(served, home, m, process.env, spot) };
+  }
+  /** The body of a press on the Add a project screen, given to `take` with the served projects: JSON from the board's page. With a
    *  project served the page has a live key, and must send it; with none (the welcome) there is no socket to have sent one,
    *  and addsNone lets only a computer that lists no project past. */
-  function addApi(req, res) {
-    const no = (code, error) => { req.resume(); return json(res, code, { ok: false, error }); };
-    if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) return no(415, "JSON only");
+  function addPress(req, res, take) {
+    if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) { req.resume(); return json(res, 415, { ok: false, error: "JSON only" }); }
     let body = "";
     req.on("data", (d) => { body += d; if (body.length > 1e4) req.destroy(); });
     req.on("end", () => {
@@ -1155,15 +1169,38 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       if (not) return json(res, not[0], { ok: false, error: not[1] });
       if (served.length && !keys.has(String(req.headers["x-board-key"] ?? ""))) return json(res, 403, { ok: false, error: "Projects are added on the board. Reload it and try again" });
       if (adding) return json(res, 409, { ok: false, error: "Another project is being added. Try again in a moment" });
+      take(v, served);
+    });
+  }
+  /** T1058: the folders in one place, GET /api/folders?at=<path> (left out: where projects are kept), and POST { at }, which keeps
+   *  that one as where this computer's projects are: `projectsFolder` in its settings. Refused as the list and an add are. */
+  function foldersApi(req, res, url) {
+    if (req.method === "POST") return addPress(req, res, (v) => {
+      const said = browse(v?.at ?? "", { machine: machine() });
+      if (!said.ok) return json(res, 400, said);
+      // written over settings that can't be read, they would be lost
+      if (!listed(MACHINE_FILE)) return json(res, 403, { ok: false, error: UNREADABLE });
+      try { setMachine("projectsFolder", said.where); } catch (e) { console.error(`board: the projects folder wasn't kept: ${e.message}`); return json(res, 500, { ok: false, error: "The board couldn’t save that: its log says why" }); }
+      json(res, 200, { ok: true, where: said.where });
+    });
+    const not = addsNone(all()), said = not ? { ok: false, error: not[1] } : browse(url.searchParams.get("at") ?? undefined, { machine: machine() });
+    json(res, not ? not[0] : said.ok ? 200 : 400, said);
+  }
+  /** Add a project (T959): POST /api/add-project { folder, in?, start?, make?, who?, computer?, anyway?, agree? } (core/setup/folders.d.ts), a name
+   *  from GET /api/repos or a new one's (T1058). Replies { ok, project, warning?, commit?, files? }, its name on the board, which serves it at once: the
+   *  machine's config is read anew each time; or { ok: false, error }, with { commands, agree } for a repo that brings commands of
+   *  its own (T975), until `agree` is sent back. */
+  function addApi(req, res) {
+    addPress(req, res, (v, served) => {
       adding = true;
       inFlight++; taken++; // a hand-over waits for it, whether or not the page does
-      addProject(v?.folder, served, { computer: v?.computer, anyway: v?.anyway === true, agree: v?.agree }).then((r) => {
+      addProject(v?.folder, served, { in: v?.in, start: v?.start === true, make: v?.make === true, who: v?.who, computer: v?.computer, anyway: v?.anyway === true, agree: v?.agree }).then((r) => {
         if (!r.ok) return json(res, 400, r);
         const now = all().find((p) => fs.realpathSync(p.root) === r.root);
         if (!now) return json(res, 500, { ok: false, error: "It was set up, but the board can’t open it: its log says why" });
         outdate();
         for (const root of clients.keys()) push(root); // every open board's project menu
-        json(res, 200, { ok: true, project: now.name, ...(r.warning ? { warning: r.warning } : {}), ...(r.commit ? { commit: r.commit } : {}) });
+        json(res, 200, { ok: true, project: now.name, ...(r.warning ? { warning: r.warning } : {}), ...(r.commit ? { commit: r.commit } : {}), ...(r.files ? { files: r.files } : {}) });
       }).catch((e) => { if (!res.headersSent) json(res, 500, { ok: false, error: pageWords(e, WENT_WRONG) }); })
         .finally(() => { adding = false; inFlight--; });
     });

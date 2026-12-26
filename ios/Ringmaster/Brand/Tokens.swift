@@ -34,6 +34,9 @@ extension Color {
     /// The same in both: For you's yellow and its words.
     static let sun = pair(0xF2AF48, 0xF2AF48)
     static let onYellow = pair(0x1A1408, 0x1A1408)
+    /// The approvals button and its check: soft green, dark on light in both, as the web's (T1033).
+    static let soft = pair(0xCDF0CD, 0x72B875)
+    static let onSoft = pair(0x004F0D, 0x000A00)
     /// The outlined button's edge, from the left to the right.
     static let cobalt = pair(0x3A4FC8, 0x3A4FC8)
     static let cobaltDeep = pair(0x172075, 0x172075)

@@ -17,7 +17,7 @@
 import { motion as motionFor, tiltSpring } from '@levain/tokens';
 import { afterGone, heldOrder, unreadFirst, useUnread } from './unread';
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, type MotionValue, type PanInfo } from 'framer-motion';
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { closes } from '../windows';
 
 export interface CardStackProps<T> {
@@ -390,12 +390,12 @@ function Pile<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutI
 /** How many cards a fan shows behind its front one: For you's. */
 const BEHIND = 4;
 /**
- * A vertical fan's gestures, For you's and the Flow map's Queued (T1051): the front card, `keys[index]`, falls away as the
+ * A vertical fan's gestures, For you's: the front card, `keys[index]`, falls away as the
  * next comes (a swipe down, a wheel down, ↓) or the last rises over it, round and round. `show` brings a card to the front;
  * a wheel anywhere on `layer` turns the fan. `hand` goes on the box around the cards, `card(i, press)` on each card: a
  * press on one behind brings it to the front, on the front one is `press`. A drag is never a press.
  */
-function useFan(keys: string[], index: number, active: boolean, reduce: boolean | null, show: (key: string) => void, layer: RefObject<HTMLElement | null>, behind = BEHIND) {
+function useFan(keys: string[], index: number, active: boolean, reduce: boolean | null, show: (key: string) => void, layer: RefObject<HTMLElement | null>) {
   const n = keys.length;
   const [move, setMove] = useState({ away: '', rising: '' });
   const step = (delta: number) => {
@@ -455,10 +455,10 @@ function useFan(keys: string[], index: number, active: boolean, reduce: boolean 
   const card = (i: number, press: (key: string) => void) => {
     const key = keys[i]!, depth = (i - index + n) % n;
     return {
-      'data-depth': depth, hidden: depth > behind && key !== move.away,
+      'data-depth': depth, hidden: depth > BEHIND && key !== move.away,
       className: 'fy-deck-card' + (key === move.away ? ' fy-away' : key === move.rising ? ' fy-rise' : ''),
       onAnimationEnd: (e: React.AnimationEvent) => { if (e.target === e.currentTarget) setMove({ away: '', rising: '' }); },
-      style: { '--d': Math.min(depth, behind), zIndex: n - depth, opacity: depth > behind ? 0 : 1 } as React.CSSProperties,
+      style: { '--d': Math.min(depth, BEHIND), zIndex: n - depth, opacity: depth > BEHIND ? 0 : 1 } as React.CSSProperties,
       onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
         moved.current = false;
         if (!depth && n > 1 && e.isPrimary && e.button === 0) {
@@ -486,7 +486,7 @@ function useFan(keys: string[], index: number, active: boolean, reduce: boolean 
 // stack has closed by then), and an arrival slides it back up and nudges at once in place of the pulse. Empty at mount,
 // it's simply not there. The bar stays, or comes back, while it has a `note` to show (T804's dropped press).
 // The board's bottom room for it follows `data-gone` (board.css).
-// Over an idea's chat it's a circle above the message box (T1045): its place and look are all board.css's, by what the
+// Over a phone's idea chat it's a circle above the message box (T1045): its place and look are all board.css's, by what the
 // chat says on the page's root; `data-folding` is the way back from the open stack, while the bar moves to its place.
 export const HIDE_AFTER = 1000;
 /** Counts the presses that go to an idea's chat. One while the stack is open ("Go to its card", a prototype's option, an
@@ -631,56 +631,4 @@ function FloatingStack<T>(p: CardStackProps<T>) {
       </div>
     </section>
   );
-}
-
-/** The window's height, as it changes. */
-const windowHeight = (update: () => void) => { window.addEventListener('resize', update); return () => window.removeEventListener('resize', update); };
-/**
- * A fan of low cards in a panel (T1051: the Flow map's Queued), each one a button named `nameOf`: For you's gestures, with
- * nothing over the page and nothing unread. It opens on `start`, takes the focus so ↑ and ↓ work at once, and keeps its
- * place while a card's window is open over it. As many cards show behind the front one as the window has room for, up to
- * five and none on a phone on its side; the rest are in the fan for a screen reader too, unseen.
- */
-export function FanStack<T>({ items, getKey, nameOf, renderItem, label, start, onOpen, onClose }: {
-  items: T[]; getKey: (item: T) => string; nameOf: (item: T) => string; renderItem: (item: T, front: boolean) => ReactNode;
-  label: string; start?: string; onOpen: (key: string) => void; onClose?: () => void;
-}) {
-  const reduce = useReducedMotion(), box = useRef<HTMLElement>(null);
-  const keys = items.map(getKey), n = keys.length;
-  const [current, setCurrent] = useState(start ?? keys[0] ?? '');
-  // the front card gone from the queue: the one after it comes to the front, as in For you
-  const was = useRef<string[]>([]);
-  const index = keys.includes(current) ? keys.indexOf(current) : Math.max(0, keys.indexOf(afterGone(was.current, current, keys) ?? ''));
-  const top = keys[index];
-  useEffect(() => { was.current = keys; if (top && top !== current) setCurrent(top); });
-  const behind = Math.min(5, Math.max(0, Math.floor((useSyncExternalStore(windowHeight, () => window.innerHeight, () => 900) - 400) / 54)));
-  const { step, hand, card } = useFan(keys, index, n > 1, reduce, setCurrent, box, behind);
-  const front = () => box.current?.querySelector<HTMLElement>('[data-depth="0"]')?.focus({ preventScroll: true });
-  // never from where the designer types: only from the map (its panel is in it), or from nowhere
-  useLayoutEffect(() => { const now = document.activeElement; if (!now || now === document.body || now.closest('.flow-map')) front(); }, []);
-  // the focus goes with the front card, only while it is in the fan, or was on one that has just left it
-  const held = useRef<Element | null>(null);
-  useLayoutEffect(() => {
-    const now = document.activeElement;
-    if (box.current?.contains(now) || now === document.body && held.current && !held.current.isConnected) front();
-  }, [top]);
-  return <section ref={box} className="low-fan" data-stack="fan" aria-label={label} style={{ '--behind': Math.min(n - 1, behind) } as React.CSSProperties} {...hand}
-    onFocus={e => { held.current = e.target; }}
-    onKeyDown={e => {
-      if (e.altKey || e.ctrlKey || e.metaKey) return;
-      if (e.key === 'ArrowDown') step(1);
-      else if (e.key === 'ArrowUp') step(-1);
-      else if (e.key === 'Escape' && onClose) onClose();
-      else return;
-      e.preventDefault();
-    }}>
-    {items.map((item, i) => {
-      const { hidden: _, onClick, ...props } = card(i, onOpen), key = keys[i]!, depth = props['data-depth'];
-      return <button key={key} type="button" {...props} data-row={key} aria-label={nameOf(item)} tabIndex={depth ? -1 : 0}
-        // pressed with no pointer (a screen reader's press), one behind opens too
-        onClick={e => { if (depth && !e.detail) { setCurrent(key); onOpen(key); } else onClick(e); }}>
-        {renderItem(item, !depth)}
-      </button>;
-    })}
-  </section>;
 }

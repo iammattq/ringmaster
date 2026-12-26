@@ -23,6 +23,8 @@ export const containmentPaths = [
   // adding a computer (T986, T987): the script that runs as root there, and who may be let in
   "core/join/",
   "board/src/join/",
+  // and the installer, which runs commands as root on a computer that is being added, as core/join/ does (T1056)
+  "install.sh",
   // signed presses (T803): the check, what asks for a touch, the readers that act on an answer or a pick
   "core/press-sign.mjs", "core/press-check.mjs", "core/board/press-touch.mjs", "core/board/press-open.mjs",
   "core/pm-config.mjs", "core/next.mjs", "core/looks.mjs", "core/board/questions.mjs", "core/board/options.mjs",

@@ -16,8 +16,8 @@ private actor Stand: NotifySource {
     func set(touch: Bool = false, fails: BoardError? = nil, wait: Double = 0) { self.touch = touch; self.fails = fails; self.wait = wait }
     func set(_ phones: [Phones.Phone]) { list.devices = phones }
 
-    func needsKey(_ press: Press, project: String) throws -> Bool { sent.append("key?"); return touch }
-    func press(_ press: Press, project: String) async throws -> BoardState {
+    func touch(_ press: Press, project: String) throws -> Touch { sent.append("key?"); return Touch(touch: touch) }
+    func press(_ press: Press, signed: Signed?, project: String) async throws -> BoardState {
         try await Task.sleep(for: .seconds(wait))
         if let fails { throw fails }
         if case let .answer(a) = press { sent.append("\(project) \(a.id) \(a.text) \(a.rev ?? "-")") }
@@ -131,7 +131,7 @@ struct AnsweringTests {
     }
     @Test func aPressThatNeedsTheKeyIsNeverSent() async throws {
         let stand = Stand(try board(one)); await stand.set(touch: true)
-        #expect(await Answering.send(notice, "1", words: nil, to: stand) == "It needs your key. Open it to finish on the board’s page.")
+        #expect(await Answering.send(notice, "1", words: nil, to: stand) == "It needs your key. Open it to finish.")
         #expect(await stand.sent == ["key?"])
     }
     @Test func saysWhyItDidNotGo() async throws {

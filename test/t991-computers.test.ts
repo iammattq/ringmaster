@@ -141,6 +141,7 @@ describe("the three checks", () => {
     expect(await why({ phones: 0 })).toEqual({ phone: "No phone is approved yet" });
     expect(await why({ keys: { state: "none" } })).toEqual({ passkey: "No passkey is saved yet" });
     expect(await why({ keys: { state: "ok", keys: [key("http://localhost:4777")] } })).toEqual({ passkey: "The saved keys are for another address" });
+    expect(await why({ keys: { state: "ok", keys: [{ id: "a", kind: "app", board: `https://${HOST}` }] } })).toEqual({ passkey: "No passkey is saved yet" }); // the iPhone app's own (T1013)
     expect(await why({ keys: { state: "bad", why: "it isn't owned by root" } })).toEqual({ passkey: "The saved passkeys can’t be used: it isn't owned by root" });
   });
 });

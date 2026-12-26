@@ -25,6 +25,8 @@ final class Desk {
         func said(in here: String) -> String { (here == project ? "" : "In \(project): ") + text + (failed ? here == project ? " Answer again here." : " Answer again there." : "") }
     }
 
+    /// What waits for Face ID instead of going.
+    let approvals = Approvals()
     private(set) var held: Held?
     /// Pressed and on their way: their cards are out of the stack until the board answers. A slow one can still be going when the next goes.
     private(set) var going: [Held] = []
@@ -46,6 +48,14 @@ final class Desk {
 
     func shown(_ ids: [String], _ board: Board) { for id in ids where revs[board.project + "\n" + id] == nil { revs[board.project + "\n" + id] = board.state?.cardRevs?[id] } }
     func closed() { revs = [:] }
+    /// It didn't go: the next try is for the wording there now. When the board said no, a look's answer kept for the two to go
+    /// together isn't sent again either: it was for the look as it was, and would be refused each time.
+    private func reread(_ press: Press, _ item: String, _ project: String, after error: Error) {
+        for key in Set(press.answered + [item]).map({ project + "\n" + $0 }) {
+            revs[key] = nil
+            if case BoardError.refused = error { drafts[key]?.first = nil }
+        }
+    }
     func rev(_ id: String, _ board: Board) -> String? { revs[board.project + "\n" + id] ?? board.state?.cardRevs?[id] }
 
     /// The press an item's answer is. None yet when it is a look whose decide is still to answer: the look's answer is
@@ -90,11 +100,14 @@ final class Desk {
     func cards(_ board: Board) -> [ForYouItem] { waiting(board, but: going) }
     /// The items still to answer: not the one just pressed.
     func left(_ board: Board) -> [ForYouItem] { waiting(board, but: going + [held].compactMap { $0 }) }
+    /// How many For you says wait: an approval that waits for Face ID has left it, until it is taken out or can't go.
+    func count(_ board: Board) -> Int { board.state.map { s in s.waiting.count { !approvals.holds($0.id, in: s) } } ?? 0 }
     /// Nothing waits, nothing is on its way and nothing is left to say here: the stack closes.
-    func isDone(_ board: Board) -> Bool { board.state != nil && cards(board).isEmpty && held == nil && asking == nil && going.isEmpty && word?.project != board.project }
+    func isDone(_ board: Board) -> Bool { board.state != nil && cards(board).isEmpty && held == nil && asking == nil && going.isEmpty && word?.project != board.project && approvals.said(in: board.project) == nil }
     private func waiting(_ board: Board, but away: [Held]) -> [ForYouItem] {
         let away = away.filter { $0.project == board.project }.map(\.item)
-        return (board.state?.forYou ?? []).filter { !away.contains($0.id) && !reading.contains(board.project + "\n" + $0.id) }
+        guard let s = board.state else { return [] }
+        return s.forYou.filter { !away.contains($0.id) && !approvals.holds($0.id, in: s) && !reading.contains(board.project + "\n" + $0.id) }
     }
 
     /// Answers read in the sheet, on their way to being marked so: out of the stack at once, so none is pressed as it goes.
@@ -123,26 +136,33 @@ final class Desk {
     private func needsKey(_ label: String, _ item: String, _ page: URL, _ project: String) -> Word {
         Word(item: item, text: "“\(label)” on \(ForYouItem.code(item)) needs your key. Finish it on the board’s page in Safari.", page: page, project: project, loose: true)
     }
+    private func unsigned(_ label: String, _ item: String, _ project: String) -> Word {
+        Word(item: item, text: "“\(label)” on \(ForYouItem.code(item)) wasn’t signed, so nothing was sent.", project: project)
+    }
     private func didNotGo(_ label: String, _ item: String, _ error: Error, _ project: String) -> Word {
         Word(item: item, text: "“\(label)” on \(ForYouItem.code(item)) didn’t go: \(Self.why(error))", project: project, failed: true, loose: true)
     }
 
-    /// A press on an item. The board is asked first whether it needs the designer's key: if it does, nothing is sent and
-    /// the page that takes it is given back, to be opened in Safari. If it doesn't, it goes in five seconds unless undone.
+    /// A press on an item. The board is asked first whether it needs the designer's key. If it doesn't, it goes in five
+    /// seconds unless undone. If it does, it waits with the other approvals for one Face ID (Product/Approvals.swift); with no
+    /// key of this phone's own that the board has saved, nothing is sent and the page that takes it is given back, to be opened in Safari.
     func press(_ press: Press, item: String, label: String, on board: Board) async -> URL? {
         guard asking == nil else { return nil }
         let project = board.project
         asking = item; word = nil; checking = Checking(item: item, label: label)
         defer { asking = nil; checking = nil }
+        let turn = approvals.turn, runs = commands(press, board) // another project may be open once the board has answered
         do {
-            let page = try await board.keyPage(press, item: item, project: project)
+            let need = try await board.need(press, item: item, project: project)
             if checking?.then == .drop { return nil }
-            if let page {
-                word = needsKey(label, item, page, project)
-                return page
+            switch need {
+            case .none: break
+            case let .page(page): word = needsKey(label, item, page, project); return page
+            case let .sign(signing): wait(.init(item: item, answers: press.answers, lines: signing.lines, folder: signing.project, commands: runs), label, board, project, turn); return nil
             }
         } catch {
             if checking?.then == .drop { return nil }
+            reread(press, item, project, after: error)
             word = didNotGo(label, item, error, project)
             return nil
         }
@@ -161,6 +181,31 @@ final class Desk {
         return nil
     }
 
+    /// An approval goes in with the others that wait for Face ID, or it is said why it can't. Its words stay in its box, for
+    /// when it is taken out; a look's answer kept for its merge doesn't, as the look may be another by then.
+    private func wait(_ e: Approvals.Entry, _ label: String, _ board: Board, _ project: String, _ turn: Int) {
+        guard turn == approvals.turn else { // another board was opened meanwhile: said there too, whatever its projects are called
+            word = unsigned(label, e.item, project); word?.loose = true; word?.waits = false
+            return
+        }
+        guard approvals.add(e, on: board, in: project) else { return }
+        draft(e.item, in: project).first = nil
+        let here = board.project == project
+        AccessibilityNotification.Announcement("“\(label)” waits for Face ID\(here ? ". \(approvals.places(in: board)) of \(Approvals.most)" : " in \(project)").").post()
+    }
+    /// What the permission prompts among them ask to run.
+    private func commands(_ press: Press, _ board: Board) -> [String: [String]] {
+        let asked = (board.state?.queue.run ?? []).filter { r in r.auto == "permission" && !r.commands.isEmpty && press.answers.contains { $0.id == r.id } }
+        return Dictionary(asked.map { ($0.id, $0.commands) }) { $1 }
+    }
+    /// One Face ID for all that waits. What went has no half-written answer left to keep.
+    func approve(_ board: Board) async {
+        let project = board.project
+        let went = await approvals.send(board)
+        for e in went { for id in Set(e.answers.map(\.id) + [e.item]) { drafts[project + "\n" + id] = nil } }
+        if !went.isEmpty { let n = went.flatMap(\.lines).count; AccessibilityNotification.Announcement(n == 1 ? "The approval was sent" : "\(n) approvals were sent").post() }
+    }
+
     /// A press that isn't held: an answer's buttons, a release after its own question, an alarm put away.
     func now(_ press: Press, item: String, label: String, on board: Board) async -> (sent: Bool, page: URL?) {
         guard asking == nil else { return (false, nil) }
@@ -169,9 +214,11 @@ final class Desk {
         let waits = board.state?.forYou.contains { $0.id == item } == true
         defer { asking = nil }
         do {
-            guard case let .key(page) = try await board.press(press, item: item, project: project) else { return (true, nil) }
-            word = needsKey(label, item, page, project); word?.waits = waits; word?.loose = false
-            return (false, page)
+            switch try await board.press(press, item: item, project: project) {
+            case .done: return (true, nil)
+            case .unsigned: word = unsigned(label, item, project); word?.waits = waits; return (false, nil)
+            case let .key(page): word = needsKey(label, item, page, project); word?.waits = waits; word?.loose = false; return (false, page)
+            }
         } catch {
             word = Word(item: item, text: "“\(label)” didn’t go: \(Self.why(error))", project: project, waits: waits)
             return (false, nil)
@@ -205,7 +252,11 @@ final class Desk {
     func sendNow(_ board: Board) async {
         timer?.cancel()
         guard let mine = held else { return }
-        held = nil; going.append(mine)
+        held = nil
+        await send(mine, board)
+    }
+    private func send(_ mine: Held, _ board: Board) async {
+        going.append(mine)
         defer { going.removeAll { $0.id == mine.id } }
         do {
             #if DEBUG
@@ -226,13 +277,15 @@ final class Desk {
                 word = Word(item: mine.item, text: "“\(mine.label)” not sent: \(gone) \(fresh.answers[gone] == nil ? "changed on the board" : "was answered elsewhere"). Look again before you answer \(now.code).", project: mine.project, loose: true)
                 return
             }
-            if case let .key(page) = try await board.press(mine.press, item: now.id, project: mine.project) {
+            // nobody may be looking any more, so one that has come to need the key since is only said, not shown to be signed
+            if case let .key(page) = try await board.send(mine.press, signed: nil, item: now.id, project: mine.project) {
                 word = needsKey(mine.label, mine.item, page, mine.project)
                 return
             }
+            approvals.answered(mine.press.answered, in: mine.project)
             for id in Set(mine.press.answered + [mine.item]) { drafts[mine.project + "\n" + id] = nil }
         } catch {
-            for id in Set(mine.press.answered + [mine.item]) { revs[mine.project + "\n" + id] = nil } // the next try is for the wording there now
+            reread(mine.press, mine.item, mine.project, after: error)
             word = didNotGo(mine.label, mine.item, error, mine.project)
         }
     }

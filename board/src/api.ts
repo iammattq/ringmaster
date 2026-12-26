@@ -2,9 +2,10 @@
 // The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionReply, AddRefusal, AddRequest, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, ComputersReply, DevicesReply, DoneLine, DropAsk, FeedbackQuote, FeedbackReply, FeedbackReport, Hello, JoinLineReply, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, ReposReply, Run, Sign, StoryReply, UploadReply } from '../../core/types';
+import type { ActionReply, AddRefusal, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, ComputersReply, DevicesReply, DoneLine, DropAsk, FeedbackQuote, FeedbackReply, FeedbackReport, Hello, JoinLineReply, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, Sign, StoryReply, UploadReply } from '../../core/types';
 /** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan. */
 type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases };
+import type { Added, AddFolder, BrowseReply, FoldersReply } from '../../core/setup/folders';
 import { apply, pmAnswer } from './apply.mjs';
 import { shiftToNow } from './shift';
 import { localDay, sampleMonth, shiftMonth } from './metrics/month-data';
@@ -288,25 +289,44 @@ async function askHello(): Promise<Hello | null> {
   const h = await (await fetch('/api/hello', { signal: timeout(LOAD_TIMEOUT_MS) })).json() as Hello | null;
   return h && Array.isArray(h.projects) && typeof h.computer === 'string' ? h : null;
 }
-/** The git repos the board's computer could add as a project (T959, GET /api/repos), or why they can't be had. */
-export async function askRepos(): Promise<ReposReply | { ok: false; error: string }> {
+/** The folders the board's computer could add as a project (T959, T1058, GET /api/repos), or why they can't be had. */
+export async function askRepos(): Promise<FoldersReply | { ok: false; error: string }> {
   try {
-    const r = await (await fetch('/api/repos', { signal: timeout(LOAD_TIMEOUT_MS) })).json() as ReposReply | { ok: false; error?: string } | null;
-    if (r?.ok && Array.isArray(r.repos)) return r;
-    return { ok: false, error: (r && !r.ok && r.error) || 'The board server can’t list the repos' };
+    const r = await (await fetch('/api/repos', { signal: timeout(LOAD_TIMEOUT_MS) })).json() as FoldersReply | { ok: false; error?: string } | null;
+    if (r?.ok && Array.isArray(r.repos)) return { ...r, folders: r.folders ?? [] };
+    return { ok: false, error: (r && !r.ok && r.error) || 'The board server can’t list the folders' };
   } catch { return { ok: false, error: 'The board server isn’t answering' }; }
 }
-/** Adds one of those as a project (T959); `project` is its name on the board, and `commit` the command that tells other computers
- *  where it runs (T961). A repo with commands of its own is refused with them first (T975). Sent once: a lost reply may have
- *  been a yes. */
-export async function addProject(ask: AddRequest): Promise<{ ok: true; project: string; warning?: string; commit?: string } | AddRefusal> {
+/** A press on the Add a project screen: only an open board has the live key, and the welcome needs none. */
+const addPress = (at: string, body: object, ms: number) => {
+  const key = liveKeys[shown];
+  return fetch(at, { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { 'x-board-key': key } : {}) }, body: JSON.stringify(body), signal: timeout(ms) });
+};
+/** The folders in `at` (T1058; left out: where projects are kept), or why they can't be shown. */
+export async function askFolders(at?: string): Promise<BrowseReply | { ok: false; error: string }> {
+  try {
+    const r = await (await fetch('/api/folders' + (at === undefined ? '' : `?at=${encodeURIComponent(at)}`), { signal: timeout(LOAD_TIMEOUT_MS) })).json() as BrowseReply | { ok: false; error?: string } | null;
+    if (r?.ok && Array.isArray(r.folders)) return r;
+    return { ok: false, error: (r && !r.ok && r.error) || 'The board server can’t show that folder' };
+  } catch { return { ok: false, error: 'The board server isn’t answering' }; }
+}
+/** Has the board look for projects in `at` from now on (T1058): "" or why it doesn't. */
+export async function lookIn(at: string): Promise<string> {
+  try {
+    const r = await (await addPress('/api/folders', { at }, LOAD_TIMEOUT_MS)).json() as { ok: boolean; error?: string } | null;
+    return r?.ok ? '' : r?.error || 'That didn’t go. Try again';
+  } catch { return 'The board server isn’t answering'; }
+}
+/** Adds one of those, or a new one, as a project (T959); `project` is its name on the board, and `commit` the command that tells
+ *  other computers where it runs (T961). A repo with commands of its own is refused with them first (T975). Sent once: a lost
+ *  reply may have been a yes. */
+export async function addProject(ask: AddFolder): Promise<Added | AddRefusal> {
   const { folder } = ask;
   flying++;
   try {
-    const key = liveKeys[shown];
-    const r = await fetch('/api/add-project', { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { 'x-board-key': key } : {}) }, body: JSON.stringify(ask), signal: timeout(ADD_TIMEOUT_MS) });
-    const v = await r.json() as { ok: boolean; project?: string; warning?: string; commit?: string } & Partial<Omit<AddRefusal, 'ok'>> | null;
-    return v?.ok && typeof v.project === 'string' ? { ok: true, project: v.project, warning: v.warning, commit: v.commit }
+    const r = await addPress('/api/add-project', ask, ADD_TIMEOUT_MS);
+    const v = await r.json() as Partial<Omit<Added, 'ok'> & Omit<AddRefusal, 'ok'>> & { ok: boolean } | null;
+    return v?.ok && typeof v.project === 'string' ? { ok: true, project: v.project, warning: v.warning, commit: v.commit, files: v.files }
       : { ok: false, error: v?.error || `${folder} couldn’t be added`, ...(v?.agree && v.commands?.length && { commands: v.commands, agree: v.agree }) };
   } catch { return { ok: false, error: `No reply from the board server. Check whether ${folder} is set up now, and try again if it isn’t` }; }
   finally { flying--; }
@@ -351,8 +371,8 @@ async function leaveIfRemoved() {
   const r = await fetch('/api/version', { signal: timeout(LOAD_TIMEOUT_MS) }).catch(() => null);
   if (r?.status === 403 && (await r.json().catch(() => null) as { unpaired?: boolean } | null)?.unpaired) location.reload();
 }
-/** Longer than the server gives an add: up to five commands, one after another, 60 s each (core/setup/projects.mjs). */
-const ADD_TIMEOUT_MS = 310_000;
+/** Longer than the server gives an add: up to eleven commands, one after another, 60 s each (core/setup/projects.mjs). */
+const ADD_TIMEOUT_MS = 670_000;
 /** The first load's rejection while there's no board yet but the server answers: asked again, and no error. */
 const NOT_YET = 'no board yet';
 /** The server's refusal of a project it doesn't have (core/board/server.mjs, after its `pick`). */

@@ -198,7 +198,7 @@ actor LiveSource: BoardSource {
             if http.statusCode == 409, request.value(forHTTPHeaderField: "x-board-key-wait") != nil {
                 do { request.setValue(try await newKey(project, not: key, within: keyWait), forHTTPHeaderField: "x-board-key") } catch let e as BoardError {
                     // no new key came: words and marks go without one, as the page sends them
-                    guard case .press(let press) = action, !press.needsSocket else { throw e }
+                    guard case .press(let press, _) = action, !press.needsSocket else { throw e }
                 }
                 request.setValue(nil, forHTTPHeaderField: "x-board-key-wait")
                 start = .now; continue

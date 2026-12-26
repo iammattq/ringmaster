@@ -45,6 +45,9 @@ metrics-hourly -board sample -tab metrics -metrics month -at cost-per-session-ho
 metrics-cards -board sample -tab metrics -metrics month -at done-to-main
 settings-computers -board sample -tab settings -at computers
 settings-keys -board sample -tab settings -at keys
+settings-key-waiting -board sample -tab settings -at keys -key waiting
+settings-key-saved -board sample -tab settings -at keys -key saved
+settings-key-changed -board sample -tab settings -at keys -key changed
 settings-app -board sample -tab settings -at this-app
 settings-computer -board sample -tab settings -computer pc
 ideas -board sample
@@ -83,6 +86,15 @@ foryou-look -board sample -sheet foryou -item L-T39
 foryou-note -board sample -sheet foryou -item L-T39 -fill box
 foryou-undo -board sample -sheet foryou -item D-12 -press 1
 foryou-key -board sample -sheet foryou -item D-12 -touch yes -press 0
+sign-one -board sample -sheet foryou -item D-12 -touch yes -key saved -press 0
+approvals -board sample -page build -touch yes -key saved -approve D-14,L-T39
+approvals-ideas -board sample -touch yes -key saved -approve D-14,L-T39
+approvals-stack -board sample -page build -stack yes -touch yes -key saved -approve D-14,L-T39
+approvals-sheet -board sample -page build -sheet approvals -touch yes -key saved -approve D-14,L-T39
+approvals-goes-with -board sample -page build -sheet approvals -touch yes -key saved -pair L-T39,D-14
+approvals-changed -board sample -page build -sheet approvals -touch yes -key saved -approve D-14,L-T39 -changed D-14
+approvals-not-sent -board sample -page build -touch yes -key saved -approve D-14,L-T39 -changed D-14 -send yes
+approvals-text -board sample -page build -sheet approvals -touch yes -key saved -approve D-14,L-T39 -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
 foryou-run -board sample -sheet foryou -item R-7
 foryou-answer -board sample -sheet foryou -item Q16
 add-feature -board sample -page build -add feature

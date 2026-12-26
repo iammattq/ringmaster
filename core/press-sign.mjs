@@ -10,8 +10,13 @@
 // What is signed: the text of { v, project, at, nonce, items: [{ id, title, words, question, card?, rule?, branch?, head? } or
 // { task, words, pick }] }, its SHA-256 the WebAuthn challenge. `question` and `card` are digests of what the page showed.
 //
+// The iPhone app signs that same text with a key of its own, in the iPhone's secure chip (T1013): over appMessage, with no
+// browser in between. Which of the two a key is, its record in the file says, never the signature; one kind's never passes as
+// the other's. It signs presses alone. Nothing here can tell that the phone asked for Face ID: the key was made so that iOS
+// asks at every use, and only the phone knows that.
+//
 // The public keys and the cut-over are in KEYS_FILE, which only root can write: { keys: [{ id, name, origin, alg,
-// publicKey }], cutover: { "<project folder>": "<ISO time>" } }. Its path is fixed here on purpose, never read from the
+// publicKey }], cutover: { "<project folder>": "<ISO time>" } }; the app's key has { kind: "app", board } in place of `origin`. Its path is fixed here on purpose, never read from the
 // environment; the tests pass theirs in. With no file nothing is asked for or checked. With one, a missing or bad
 // signature is written to <state>/press-misses.jsonl, and refused once the project's cut-over has passed by the clock at
 // the check (a press's own date is never asked: an agent could write it). A file that is there and can't be trusted
@@ -60,16 +65,21 @@ function notRoots(at, owner, folder = false) {
   return s.mode & 0o022 ? `${at} can be written by others than root` : "";
 }
 
-/** One key of the file as { id, name, origin, rpId, alg, key }, or why it can't be used. */
+/** One key of the file as { id, name, origin, rpId, alg, key }, the app's as { id, name, kind: "app", board, alg, key }, or why
+ *  it can't be used. The app's has no `origin`: what looks for a key by its web address never finds it. */
 export function keyOf(k) {
   const der = bytes(k?.publicKey);
   if (!bytes(k?.id) || !der) return "a key has no id or public key";
+  const app = k.kind === "app", at = app ? k.board : k.origin;
+  if (k.kind !== undefined && !app) return `key ${k.id} is of a kind this release doesn't know`;
+  if (app && k.origin !== undefined) return `key ${k.id} is the app's and has a web address`;
   let origin, key;
-  try { origin = new URL(k.origin); } catch { return `key ${k.id} has no web address`; }
-  if (origin.origin !== k.origin || !(origin.protocol === "https:" || k.origin.startsWith("http://localhost:"))) return `key ${k.id}'s address isn't https or this machine's own localhost`;
+  try { origin = new URL(at); } catch { return `key ${k.id} has no ${app ? "board's" : "web"} address`; }
+  if (origin.origin !== at || !(origin.protocol === "https:" || !app && at.startsWith("http://localhost:"))) return `key ${k.id}'s address isn't https${app ? "" : " or this machine's own localhost"}`;
   try { key = crypto.createPublicKey({ key: der, format: "der", type: "spki" }); } catch { return `key ${k.id}'s public key can't be read`; }
+  if (app && k.alg !== ALGS.ES256) return `key ${k.id} is the app's and isn't ES256`;
   const fits = k.alg === ALGS.ES256 ? key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1" : k.alg === ALGS.EdDSA && key.asymmetricKeyType === "ed25519";
-  return fits ? { id: k.id, name: String(k.name ?? ""), origin: k.origin, rpId: origin.hostname, alg: k.alg, key } : `key ${k.id} isn't ES256 or EdDSA`;
+  return fits ? { id: k.id, name: String(k.name ?? ""), ...(app ? { kind: "app", board: at } : { origin: at, rpId: origin.hostname }), alg: k.alg, key } : `key ${k.id} isn't ES256 or EdDSA`;
 }
 
 /** The registered keys: { state: "none" } with no file, { state: "bad", why } for one that can't be trusted, else
@@ -115,10 +125,14 @@ export const pressPayload = ({ project, items, at = new Date().toISOString(), no
   JSON.stringify({ v: 1, project: place(project), at, nonce, items });
 /** The WebAuthn challenge over it. */
 export const challengeOf = (payload) => sha256(payload).toString("base64url");
+/** What the app's key signs for it (ES256, DER), at the board it was made for. A passkey signs its site's hash and then more,
+ *  32 bytes that can't be made to begin like this. ios/Ringmaster/Data/PressKey.swift says the same. */
+export const appMessage = (board, payload) => Buffer.from(`ringmaster.app-press.v1\n${board}\n${payload}`, "utf8");
 
 /**
  * Checks one signed press by its signature alone: { ok: true, payload (parsed), key } or { ok: false, why }. `signed` is
- * { payload, id, authenticatorData, clientDataJSON, signature }, the last four as the browser gives them, base64url.
+ * { payload, id, authenticatorData, clientDataJSON, signature }, the last four as the browser gives them, base64url; from the
+ * app, { payload, id, kind: "app", signature }.
  */
 export function verifySigned(signed, keys) {
   const no = (why) => ({ ok: false, why });
@@ -126,6 +140,8 @@ export function verifySigned(signed, keys) {
   if (!signed || typeof signed.payload !== "string") return no("it isn't signed");
   const key = keys.keys.find(k => k.id === signed.id);
   if (!key) return no("it is signed by a key that isn't registered");
+  if (signed.kind !== key.kind) return no("it isn't signed the way its key signs");
+  if (key.kind === "app") return appSigned(signed, key);
   const auth = bytes(signed.authenticatorData), client = bytes(signed.clientDataJSON), sig = bytes(signed.signature);
   if (!auth || auth.length < 37 || !client || !sig) return no("its signature can't be read");
   let c, payload;
@@ -141,18 +157,32 @@ export function verifySigned(signed, keys) {
   return payload?.v === 1 && Array.isArray(payload.items) ? { ok: true, payload, key } : no("its signature isn't a press's");
 }
 
+/** verifySigned's half for the app's key. A text that names a kind of its own (joinPayload) isn't a press: the app signs none. */
+function appSigned(signed, key) {
+  const no = (why) => ({ ok: false, why }), sig = bytes(signed.signature);
+  let payload, good = false;
+  try { payload = JSON.parse(signed.payload); } catch {}
+  if (!sig || !payload) return no("its signature can't be read");
+  try { good = crypto.verify("sha256", appMessage(key.board, signed.payload), key.key, sig); } catch {}
+  if (!good) return no("its signature is wrong");
+  // a part named twice is read one way by the phone that showed it and another way here
+  if (JSON.stringify(payload) !== signed.payload) return no("its signature isn't a press's");
+  return payload.v === 1 && payload.kind === undefined && Array.isArray(payload.items) ? { ok: true, payload, key } : no("its signature isn't a press's");
+}
+
 // ---- a computer to run jobs (T987) ----
 
 /** The text to sign to let a computer in. It names no project of its own, so no reader of presses takes it for one. */
 export const joinPayload = ({ nonce, item, at }) => JSON.stringify({ v: 1, kind: "computer", at, nonce, items: [item] });
 /**
  * Checks a signed approval of a computer: { ok: true, item, at, nonce } or { ok: false, why }. The trial is no part of it: no
- * signature is a no, with or without a cut-over. `want`, when it is being approved: { nonce, item, now }, the request it
+ * signature is a no, with or without a cut-over; and the app's key is a no, whatever it signed. `want`, when it is being approved: { nonce, item, now }, the request it
  * must be for and exactly what it must say, signed just now.
  */
 export function signedJoin(signed, keys, want = null) {
   const no = (why) => ({ ok: false, why }), v = verifySigned(signed, keys);
   if (!v.ok) return v;
+  if (v.key.kind !== undefined) return no("the app's key can't approve a computer");
   const { kind, project, at, nonce, items } = v.payload;
   if (kind !== "computer" || project !== undefined || items.length !== 1 || items[0]?.kind !== "computer" || !Array.isArray(items[0].projects)) return no("it was signed for something else");
   if (want) {

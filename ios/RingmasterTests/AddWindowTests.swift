@@ -8,13 +8,13 @@ private actor Spy: AnswerSource {
     private(set) var pressed: [Press] = []
     let error: BoardError?
     init(_ error: BoardError? = nil) { self.error = error }
-    func press(_ press: Press, project: String) async throws -> BoardState {
+    func press(_ press: Press, signed: Signed?, project: String) async throws -> BoardState {
         pressed.append(press)
         try await Task.sleep(for: .milliseconds(60))
         if let error { throw error }
-        return try await sample.press(press, project: project)
+        return try await sample.press(press, signed: signed, project: project)
     }
-    func needsKey(_ press: Press, project: String) async throws -> Bool { false }
+    func touch(_ press: Press, project: String) async throws -> Touch { Touch(touch: false) }
     func dropAsk(_ id: String, study: String?, project: String) async throws -> DropAsk { try await sample.dropAsk(id, study: study, project: project) }
     func upload(_ data: Data, type: String, project: String) async throws -> String { "attachments/a.png" }
     func file(_ file: BoardFile, project: String) async throws -> Data { Data() }

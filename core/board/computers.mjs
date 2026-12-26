@@ -177,7 +177,7 @@ export async function checks({ machine, host, port, phones, keys }) {
     }
     return leadsToBoard(host, port, served) ? "" : `https://${host} doesn’t lead to this board`;
   };
-  const saved = keys.keys ?? []; // none with no file
+  const saved = (keys.keys ?? []).filter((k) => k.origin); // none with no file; the iPhone app's own lets no computer in (T1013)
   const passkey = keys.state === "bad" ? `The saved passkeys can’t be used: ${keys.why}`
     : saved.some((k) => host && k.origin === `https://${host}`) ? "" : saved.length ? "The saved keys are for another address" : "No passkey is saved yet";
   const all = { tailscale: await tailscale(), phone: phones ? "" : "No phone is approved yet", passkey };

@@ -169,6 +169,9 @@ e2e_tape() {
   cat <<EOF
 Type "docker exec -it -u me -w /home/me -e TERM=xterm-256color -e COLORTERM=truecolor -e LANG=C.UTF-8 -e RINGMASTER_GLYPHS=$glyphs $envs $box env RINGMASTER_REPO=/home/me/rm.git bash install.sh"
 Enter
+Wait+Screen@60s /1 or 2\?/
+Sleep 2s
+Enter
 Wait+Screen@60s /Run it\?/
 Sleep 3s
 Type "y"

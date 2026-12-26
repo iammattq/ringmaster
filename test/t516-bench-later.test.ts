@@ -363,7 +363,7 @@ describe("--later end to end (T518): the real heavy, its BENCH_BUSY retry, the r
       await until(() => out.includes("this bench lets its slots go and waits again"));
       // The remote message precedes ssh exit. Observe cleanup during heavy's
       // own backoff, while the first waiter attempt still owns the run.
-      await until(() => !fs.existsSync(marker) || out.split("this bench is waiting for the pc to be empty").length > 2);
+      await until(() => !fs.existsSync(marker));
       expect(fs.existsSync(marker)).toBe(false);
       expect(JSON.parse(fs.readFileSync(record, "utf8")).tries).toBe(1);
     } finally { try { process.kill(-other.pid!); } catch {} }

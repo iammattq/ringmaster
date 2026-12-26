@@ -483,35 +483,6 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', asked = 0, to
     return () => { if (column) column.style.minHeight = ''; settled.current(); stop(); ro?.disconnect(); mo?.disconnect(); strip.removeEventListener('scroll', place); window.removeEventListener('resize', place); root.removeAttribute('data-chat-in-view'); root.removeAttribute('data-chat-moving'); root.style.removeProperty('--rm-chat-moving'); root.style.removeProperty('--rm-chat-height'); };
   }, [phone, swap]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // desktop: where the message box starts and the chat ends, and whether there is room over it at all, for For you and the approvals over it (T1045, board.css)
-  useLayoutEffect(() => {
-    const el = pane.current, root = document.documentElement;
-    if (!el || el.closest('[data-strip]')) return;
-    const place = () => {
-      const p = el.getBoundingClientRect(), f = footBox.current?.getBoundingClientRect();
-      root.style.setProperty('--rm-chat-height', `${Math.round(window.innerHeight - (f?.top ?? p.bottom))}px`);
-      root.style.setProperty('--rm-chat-right', `${Math.round(root.clientWidth - p.right)}px`);
-      root.toggleAttribute('data-chat-tight', !!f && f.top < OVER_BOX);
-    };
-    beside = el;
-    root.setAttribute('data-chat-beside', '');
-    place();
-    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
-    // what stands above moves the pane without changing its size (a lost response's line, the guide): all that is beside the
-    // pane on the way up to the page is watched, and a line that comes or goes is a new child
-    const ways: Element[] = [];
-    for (let at = el.parentElement; at; at = at.hasAttribute('data-shape') ? null : at.parentElement) ways.push(at);
-    const watch = () => { ro?.disconnect(); ro?.observe(el); if (footBox.current) ro?.observe(footBox.current); for (const way of ways) for (const box of way.children) ro?.observe(box); };
-    watch();
-    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { watch(); place(); });
-    for (const way of ways) mo?.observe(way, { childList: true });
-    window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, { passive: true });
-    return () => { ro?.disconnect(); mo?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place);
-      if (beside !== el) return; // a wipe takes the old pane away once the new one is there
-      root.removeAttribute('data-chat-beside'); root.removeAttribute('data-chat-tight'); root.style.removeProperty('--rm-chat-height'); root.style.removeProperty('--rm-chat-right'); };
-  }, [phone, swap, !foot]);
-
   // phone: the page follows a new message only from the thread's end, while Chat is the column in view. The end is
   // the pane's (its padding clears the pinned foot), not the page's: a taller column beside it makes the page longer.
   useEffect(() => {
@@ -549,10 +520,6 @@ function Frame({ kind, id, head, foot, messages = NONE, swap = '', asked = 0, to
     </section>
   );
 }
-/** The computer's pane that last said where it is. */
-let beside: HTMLElement | null = null;
-/** The room For you and the approvals take over the message box, one on the other: 44 px and a gap of 12 each, and the window's edge. */
-const OVER_BOX = 2 * (44 + 12) + 4;
 const NONE: Message[] = [];
 /** What a reader's hand does to a page: the landing stops holding the thread's end once one of these happens. */
 const HANDS = ['touchstart', 'wheel', 'keydown', 'pointerdown'] as const;

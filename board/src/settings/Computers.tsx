@@ -1,6 +1,6 @@
 // Settings' Computers (T991), beside Phones: what has to be right before a computer can be added, until all of it is; the
 // computers that run this one's jobs, each with a page of its own, where an added one is removed (T989, Removal.tsx); and the
-// steps to add one, which give way to its request once it asks (T987, ../join/).
+// steps to add one (T1056: Ringmaster's installer first), which give way to its request once it asks (T987, ../join/).
 import { Button, Checkbox, CommandBlock, Notice, SegmentedControl, Tag } from '@levain/ui-react';
 import { ArrowLeft, ChevronRight, CircleCheck, CircleMinus, Minus, Monitor, Plus, Server } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -186,27 +186,34 @@ export function ComputerPage({ computer: c, board, onBack, onChange, onRemove }:
 const Step = ({ n, title, children }: { n: number; title: string; children: ReactNode }) => <li><h2>{n}. {title}</h2>{children}</li>;
 
 type System = 'linux' | 'mac';
-/** The steps to add a computer, with the line `ringmaster join-line` prints for it (T986). */
-export function AddComputer({ computer, asking, onAsk, onBack }: { computer: string; asking: Asking[]; onAsk: (id: string) => void; onBack: () => void }) {
+/** Ringmaster's own installer, told to add the computer it runs on (T1056). From the public repo, where the line made for
+ *  this board downloads its script too. */
+const INSTALL = 'curl -fsSL https://raw.githubusercontent.com/iammattq/ringmaster/main/install.sh | bash -s -- --add';
+
+/** The steps to add a computer. On Linux the installer does the first ones and finds this Ringmaster by `host`, its Tailscale
+ *  name; the line `ringmaster join-line` prints for this board (T986) comes second there, and is the only way on a Mac. */
+export function AddComputer({ computer, host, asking, onAsk, onBack }: { computer: string; host: string; asking: Asking[]; onAsk: (id: string) => void; onBack: () => void }) {
   const [system, setSystem] = useState<System>('linux');
+  const [made, setMade] = useState(false); // the line made for this board, on Linux
   const [lines, setLines] = useState<Partial<Record<System, JoinLineReply>>>({});
-  const here = useRef(true);
+  const here = useRef(true), byLine = made || system === 'mac';
   const load = async (s: System) => {
     setLines(l => ({ ...l, [s]: undefined }));
     const r = await askJoinLine(s);
     if (here.current) setLines(l => ({ ...l, [s]: r }));
   };
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
-  useEffect(() => { if (!lines[system]?.ok) void load(system); }, [system]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (byLine && !lines[system]?.ok) void load(system); }, [system, byLine]); // eslint-disable-line react-hooks/exhaustive-deps
   const got = lines[system];
+  const code = <Step n={3} title="Type its code and approve it on your phone"><p>The new computer shows a code. Open Settings on your phone, type the code there and approve it with your passkey.</p></Step>;
   return <>
     <Back onBack={onBack} />
     <h1 id="settings-title">Add a computer</h1>
     <p className="lead">Do the first two steps on the new computer, and the last one on your phone.</p>
-    <ol className="steps">
+    <SegmentedControl id="join-system" aria-label="The new computer’s system" size="sm" value={system} onChange={v => setSystem(v as System)} options={[{ label: 'Linux', value: 'linux' }, { label: 'Mac', value: 'mac' }]} />
+    {byLine ? <ol className="steps">
       <Step n={1} title="Put it on Tailscale"><p>Install Tailscale from <code className="type-code">tailscale.com/download</code> and sign in with the account {computer} uses.</p></Step>
       <Step n={2} title="Paste this line in a terminal there">
-        <SegmentedControl id="join-system" aria-label="The new computer’s system" size="sm" value={system} onChange={v => setSystem(v as System)} options={[{ label: 'Linux', value: 'linux' }, { label: 'Mac', value: 'mac' }]} />
         {!got ? <p role="status">Making the line. It looks up its script online, so this can take a minute…</p>
           : got.ok ? <>
             <div className="add-project-runs"><CommandBlock commands={[got.line]} /></div>
@@ -214,8 +221,21 @@ export function AddComputer({ computer, asking, onAsk, onBack }: { computer: str
             <p>If the terminal says FAILED, nothing ran: copy the line again. If it fails twice, don’t add this computer yet.</p>
           </> : <Notice tone="error" className="self-stretch [overflow-wrap:anywhere]" action={<Button size="xs" variant="ghost" onClick={() => void load(system)}>Try again</Button>}>There’s no line to paste: {got.error}.{got.fix && ` To put it right: ${got.fix}`}</Notice>}
       </Step>
-      <Step n={3} title="Type its code and approve it on your phone"><p>The new computer shows a code. Open Settings on your phone, type the code there and approve it with your passkey.</p></Step>
-    </ol>
+      {code}
+    </ol> : <ol className="steps">
+      <Step n={1} title="Paste this line in a terminal there">
+        <div className="add-project-runs"><CommandBlock commands={[INSTALL]} /></div>
+        <p>It installs what’s missing. You see each change first, and nothing happens without your yes.</p>
+        <p>If it shows a Tailscale link, open it and sign in with the account {computer} uses.</p>
+      </Step>
+      <Step n={2} title={`Look for ${host.split('.')[0] || computer}`}>
+        <p>That’s this Ringmaster’s name on Tailscale. If the terminal asks which computer your board is on, pick it.</p>
+        {host && <p>Before it adds anything, it shows the whole name. Check that it’s <code className="type-code [overflow-wrap:anywhere]">{host}</code>.</p>}
+      </Step>
+      {code}
+    </ol>}
+    {system === 'linux' && <div className="other"><Button size="sm" variant="ghost" onClick={() => setMade(m => !m)}>{made ? 'Use the install line' : 'Use a line made for this board'}</Button>
+      {!made && <p>It installs nothing, so the computer needs its programs already.</p>}</div>}
     <Notice tone="caution">You don’t need to open a port, change your router or turn on Tailscale Funnel. If anything asks you to, stop: it isn’t part of this.</Notice>
     {asking.length ? <AskingRows asking={asking} onOpen={onAsk} />
       : <Notice tone="info" role="status" data-waiting="">Waiting for a computer to ask. This page then asks for its code.</Notice>}

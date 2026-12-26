@@ -1,5 +1,5 @@
 // T1000: the iPhone app reaches the board as an approved phone, by a token in a header of its own, at the tailnet name alone.
-// It can answer, but never approve what needs a key; and no browser's request gets in that way.
+// It can answer, but never approve what needs a key without its own saved one (T1013); and no browser's request gets in that way.
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -101,7 +101,7 @@ describe("an app that was approved", () => {
     const token = await pairApp(), no = { ok: false, error: "The app can’t do that. Open the board’s page instead" };
     for (const [method, url] of [["GET", "/"], ["GET", "/pair"], ["GET", "/index.html"], ["GET", "/api/version"], ["GET", "/api/push?project=proj"], ["GET", "/api/nothing"], ["GET", "/api/action"], ["GET", "/api/computers?project=proj&line=mac"], ["GET", "/api/press-keys?project=proj&save=0000"]] as const)
       expect([url, (await ask(method, url, app(token))).json]).toEqual([url, no]);
-    for (const url of ["/api/devices/remove", "/api/press-keys?project=proj", "/api/push/subscribe", "/api/state?project=proj"])
+    for (const url of ["/api/devices/remove", "/api/press-keys?project=proj&save=0000", "/api/push/subscribe", "/api/state?project=proj"])
       expect([url, (await ask("POST", url, app(token), { id: devices(dir)[0]!.id })).json]).toEqual([url, no]);
     expect(devices(dir)).toHaveLength(1);
   });

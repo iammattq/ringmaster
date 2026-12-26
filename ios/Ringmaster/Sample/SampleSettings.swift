@@ -11,6 +11,13 @@ extension SamplePages {
             Computer(id: "pc", name: "PC", old: true, state: "busy", jobs: [.init(line: "tests, about 2 min left", project: "Trailhead"), .init(line: "captures, next in line", project: "Ledger")], projects: ["Trailhead", "Ledger"]),
             Computer(id: "mac", name: "Mac", state: "ready", jobs: [], projects: ["Fieldnotes"]),
         ])
+    /// `mine`: how far this phone's own key has come, as `-key` says (SampleKeys).
+    static func keys(_ mine: String) -> Keys {
+        var all = keys
+        let its = Keys.Key(id: SampleKeys.key.id, name: "iPhone app", origin: "https://studio.example.ts.net", code: SampleKeys.key.code, app: true)
+        if mine == "waiting" { all.waiting.append(its) } else if !mine.isEmpty { all.keys.append(its) }
+        return all
+    }
     static let keys = Keys(state: "ok",
         keys: [.init(id: "k1", name: "USB key", origin: "http://localhost:4777", code: "4F7A 20C1 9B3E D586")],
         waiting: [.init(id: "k2", name: "iPhone", origin: "https://studio.example.ts.net", code: "9E0C 63D8 A17F 2B44")],

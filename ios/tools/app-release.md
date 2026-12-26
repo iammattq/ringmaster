@@ -2,7 +2,8 @@
 
 The team builds the app on the Mac and uploads it. For the first install five steps are yours, once, as they need your
 Apple sign-in. After that a new build reaches your phone by itself. Nothing goes to App Review, and only you can install
-it. For the board's notifications there are a few more, in **Notifications, once** below.
+it. For the board's notifications there are a few more, in **Notifications, once** below, and to sign approvals in the app, in **Signing approvals with Face
+ID, once**.
 
 ## Your steps for the first install, once
 
@@ -103,6 +104,51 @@ profile, both are done: `ios/tools/setup-signing.sh check` says READY.
    Then keep the downloaded file somewhere safe, or delete it: a new key can always be made.
 6. **On the phone**, open the app from a build made after this and press **Turn on** when it asks. Settings in the app
    turns them off again, and lists the browsers on the phone that should stay quiet meanwhile.
+
+## Signing approvals with Face ID, once
+
+The app can sign what you approve with a key of its own, so an approval no longer opens Safari. The key is made in the
+iPhone's secure chip and can't leave it. About 5 minutes, in this order.
+
+1. **On the laptop, the Ringmaster release first.** Install the release that has this (T1013) before you save the key. An
+   older release can't read a list with the app's key in it: it then takes no approval at all until you go forward again.
+   The same goes for going back to an older release later: take the app's key out first, as below.
+2. **On the phone**, install the TestFlight build made after it. In the app, go to **Settings**, **Keys**, and press
+   **Add this phone's key to your board**. The app shows the key's code, four groups of four.
+3. **On the laptop**, open the board's `/keys` page. Under **Waiting to be saved** is **iPhone app**. Tick it only if its code
+   is the one on the phone, letter for letter. Then run the command the page shows, in a terminal. It asks for your
+   password: nothing can add a key without that. Do it right after a restart, before any agent runs, as the page says.
+4. **On the phone**, Settings now says **Signs with Face ID**. Approve something that needs your key. The app shows what you
+   sign, in full. Press **Sign with Face ID**, and look at the phone. Safari doesn't open.
+5. **To see that the app's key signed it**, run this in the project's folder on the laptop. For the newest signed approval it
+   prints what it answered, then `"kind":"app"`. Without that last line a passkey signed it. (`private` is Ringmaster's own
+   data folder; most projects have `.ringmaster`.)
+
+   ```
+   grep '"signed":' private/answer-presses.jsonl | tail -1 | grep -oE '"ids":\[[^]]*\]|"kind":"app"'
+   ```
+
+Keep the passkey or USB key you have. It is the way in when the app can't sign.
+
+**After a new face, or Face ID set up again**, the key is dead for good: that is what stops someone who knows your passcode
+from adding a face and approving. The app says so in Settings and approvals finish in Safari. Press **Make a new key**
+there, then do steps 3 and 4 again. A new phone, or the app disconnected from the board, needs a new key too. The old key
+stays in the list on the laptop, and signs nothing.
+
+**To take the app's key out**, before you go back to an older release or when the phone is lost, run this in a terminal on the
+laptop. It takes out every key an iPhone app made and leaves the rest of the file as it is, then shows the file as saved:
+check that no key in it says `"kind": "app"`. It works at once, with nothing to restart, and approvals in the app then finish
+in Safari. When no other key is left it changes nothing and says so: make a passkey first.
+
+```
+new=$(jq '.keys |= map(select(.kind != "app")) | if .keys == [] then error("no other key is left") else . end' /etc/ringmaster/press-keys.json) && printf '%s\n' "$new" | sudo tee /etc/ringmaster/press-keys.json
+```
+
+A lost phone can also open the board itself: end that too, on the board in **Settings**, under **Phones**, with **Remove**.
+
+**What the board can't tell.** It checks that this key signed these very words for this board, once and just now. It can't
+check that Face ID was asked, or that the key is in the chip: it has only the app's word, given when you compared the code.
+So save a key only when you made it yourself, in the app from TestFlight, on your own phone.
 
 ## Uploading a build (the team)
 

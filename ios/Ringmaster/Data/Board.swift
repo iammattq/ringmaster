@@ -19,13 +19,16 @@ final class Board {
     private(set) var project: String
     /// Told when the board no longer lets this phone in.
     @ObservationIgnored var removed: () -> Void = {}
+    /// This phone's keys for approvals, and what shows the designer one to sign.
+    @ObservationIgnored var keys: any PressKeys
+    @ObservationIgnored var asks: @MainActor (Signing, @escaping () async throws -> Signed) async -> Hand = SignSheet.ask
     @ObservationIgnored private var work: [Task<Void, Never>] = []
     @ObservationIgnored private var dropped: Task<Void, Never>?
 
     private static let last = "board.project"
 
     init(source: any BoardSource, hello: Hello, address: BoardAddress?) {
-        self.source = source; self.hello = hello; self.address = address
+        self.source = source; self.hello = hello; self.address = address; keys = address == nil ? SampleKeys() : PhoneKeys.here
         let names = hello.projects.map(\.name), kept = address == nil ? nil : UserDefaults.standard.string(forKey: Self.last)
         project = kept.flatMap { names.contains($0) ? $0 : nil } ?? names.first ?? ""
         projects = names.map { Project(name: $0) }

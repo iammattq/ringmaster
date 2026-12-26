@@ -12,6 +12,8 @@ protocol PagesSource: Sendable {
     func phones() async throws -> Phones
     func computers() async throws -> Computers
     func keys(project: String) async throws -> Keys
+    /// Offers this phone's key to the board. It only waits there: it counts once it is saved on the board's computer, as root.
+    func offer(_ key: PressKey, project: String) async throws -> Keys
 }
 
 extension LiveSource: PagesSource {
@@ -22,6 +24,11 @@ extension LiveSource: PagesSource {
     func phones() async throws -> Phones { try await get("/api/devices") }
     func computers() async throws -> Computers { try await get("/api/computers") }
     func keys(project: String) async throws -> Keys { try await get("/api/press-keys", project: project) }
+    func offer(_ key: PressKey, project: String) async throws -> Keys {
+        struct Offer: Encodable { let id: String, publicKey: String, name = "iPhone app", alg = -7 } // -7: ES256
+        let (data, http) = try await ask("/api/press-keys", [:], project: project, body: JSONEncoder().encode(Offer(id: key.id, publicKey: key.publicKey)))
+        return try Self.read(data, http)
+    }
     /// No `end`: the board then ends on its own day, which a phone in another time zone may not share.
     static func window(_ month: String?) -> [URLQueryItem] { month.map { [.init(name: "month", value: $0)] } ?? [] }
 }
@@ -35,7 +42,8 @@ extension SampleSource: PagesSource {
     func landed(project: String, month: String?) -> Landed { SamplePages.landed(project, month) }
     func phones() -> Phones { SamplePages.phones }
     func computers() -> Computers { SamplePages.computers }
-    func keys(project: String) -> Keys { SamplePages.keys }
+    func keys(project: String) -> Keys { SamplePages.keys(Launch.text("key")) }
+    func offer(_ key: PressKey, project: String) -> Keys { SamplePages.keys("waiting") }
 }
 
 extension Board {

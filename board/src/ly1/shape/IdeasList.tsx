@@ -19,6 +19,7 @@ import { dropFailed, dropGoing, DropWords, useDropAsk } from './DropConfirm';
 import { OLD_ONES, placeOf, useMoves, type Move, type Place } from './ideaMoves';
 import { ideaNumber, studyName } from './PrototypeCard';
 import { closes } from '../../windows';
+import './float.css';
 
 /** The most rows Done and the closed line show at first; the rest are behind Show all. */
 export const DONE_SHOWN = 20;

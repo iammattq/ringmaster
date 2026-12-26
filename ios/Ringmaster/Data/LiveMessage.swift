@@ -41,16 +41,16 @@ enum BoardAction: Encodable, Equatable, Sendable {
     case nudge(id: String)
     /// Park: out of the queue, back among the ideas.
     case unqueue(id: String)
-    /// What Ideas, For you and In-market send (Actions.swift).
-    case press(Press)
+    /// What Ideas, For you and In-market send (Actions.swift), with this phone's signature when it needs one.
+    case press(Press, Signed? = nil)
 
-    private enum Keys: String, CodingKey { case kind, id, text, rev, brainstorm, version, lines, command }
+    private enum Keys: String, CodingKey { case kind, id, text, rev, brainstorm, version, lines, command, signed }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         switch self {
         case let .answer(id, text, rev):
             try c.encode("answer", forKey: .kind); try c.encode(id, forKey: .id); try c.encode(text, forKey: .text); try c.encodeIfPresent(rev, forKey: .rev)
-        case let .press(press): try press.encode(to: encoder)
+        case let .press(press, signed): try press.encode(to: encoder); try c.encodeIfPresent(signed, forKey: .signed)
         case let .idea(text):
             try c.encode("question", forKey: .kind); try c.encode(text, forKey: .text); try c.encode(true, forKey: .brainstorm)
         case let .releaseGo(version, lines):

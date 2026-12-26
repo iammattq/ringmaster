@@ -8,7 +8,8 @@ import { join, resolve } from 'node:path';
 import { undoCommands as undoAgents } from '../launchd.mjs';
 import { checks as machineChecks, run as runQuietly } from './checks.mjs';
 import { chosen, commitCommand, nameProblem, networkNames, runsOn, suggestion, usedNames } from './computer.mjs';
-import { byWhen, PROJECTS_FOLDER, repoCommands } from './projects.mjs';
+import { expand, gitStartLine, projectsFolder, unknownWho } from './folders.mjs';
+import { byWhen, repoCommands } from './projects.mjs';
 import { shPath, shq } from './quote.mjs';
 import { clock, diff, later, SLOW } from './term.mjs';
 import { clockText, moving, render, rowRoom, scrolled, wrap } from './ui.mjs';
@@ -375,9 +376,6 @@ export async function installRingmaster(ui, { env, root, home = homedir(), io = 
   }
 }
 
-/** `~/x` as a path, and a path as `~/x`. */
-const expand = (p, home) => (p === '~' ? home : p.startsWith('~/') ? join(home, p.slice(2)) : p);
-
 /** What's at `dir`: `{ kind: 'new' | 'file' | 'plain' | 'repo', top, branch, dirty, setUp }` (git through `exec`). */
 export async function folderState(dir, exec, fs = { existsSync, statSync }) {
   if (!dir.startsWith('/')) return { kind: 'relative' };
@@ -426,7 +424,7 @@ export async function firstProject(ui, { env, root, home = homedir(), cwd = proc
   const exec = io.exec ?? ((c, a) => runQuiet(c, a, env));
   const fs = io.fs ?? { existsSync, statSync, readdirSync };
   const here = await exec('git', ['-C', cwd, 'rev-parse', '--show-toplevel']);
-  const start = here.code === 0 && here.out !== root ? tilde(here.out, home) : PROJECTS_FOLDER;
+  const start = here.code === 0 && here.out !== root ? tilde(here.out, home) : `${tilde(projectsFolder(machineSettings(env, home, io.read), home), home)}/`;
   let value = start;
   const changes = [];
   for (;;) {
@@ -459,14 +457,7 @@ export async function firstProject(ui, { env, root, home = homedir(), cwd = proc
       // start without a hand-made commit, and no file is added behind the user's back
       const who = await gitIdentity(ui, page, exec);
       if (!who) continue;
-      const g = `git -C ${shq(dir)}`;
-      const cmd = [
-        ...(st.kind === 'new' ? [`mkdir -p ${shq(dir)}`] : []),
-        `${g} init -b main`,
-        ...(who.name ? [`${g} config user.name ${shq(who.name)}`] : []),
-        ...(who.email ? [`${g} config user.email ${shq(who.email)}`] : []),
-        `${g} commit --allow-empty -m 'Start the project'`,
-      ].join(' && ');
+      const cmd = gitStartLine(dir, who, st.kind === 'new');
       Object.assign(page, { body: [{ text: st.kind === 'new' ? `${tilde(dir, home)} doesn't exist yet. Make it, as a git repo:` : `${tilde(dir, home)} isn't a git repo. Make it one:` }, { kind: 'gap' }, { kind: 'cmd', text: cmd }, { kind: 'gap' }, { text: 'It starts on main with an empty first save (no files added), so members can branch from it.' }, { kind: 'gap' }, { text: 'Run it?  y yes · n no, pick another folder', kind: 'ask' }], keys: 'y yes · n no · q quit' });
       ui.update();
       if ((await ui.key(['y', 'n'])) === 'n') continue;
@@ -553,24 +544,20 @@ export async function firstProject(ui, { env, root, home = homedir(), cwd = proc
  * questions, and returned to set in the new project's own git settings (its undo removes them with .git); null on esc.
  */
 async function gitIdentity(ui, page, exec) {
-  // read outside any repo: what a new one sees
-  const has = async k => { const r = await exec('git', ['-C', '/', 'config', '--get', k]); return r.code === 0 && r.out.trim() !== ''; };
-  const want = [['user.name', 'Your name'], ['user.email', 'Your email']];
-  const missing = [];
-  for (const [k, label] of want) if (!(await has(k))) missing.push([k, label]);
+  const missing = await unknownWho(exec), labels = { name: 'Your name', email: 'Your email' };
   if (!missing.length) return {};
   const who = {}, lines = page.lines;
-  for (const [k, label] of missing) {
+  for (const k of missing) {
     for (;;) {
       const ask = v => [
         { text: "Git doesn't know who you are yet. The project's first save needs a name and an email;" },
-        { text: "they go in this project's git settings only." }, { text: '' }, { text: `${label}:` }, { field: v },
+        { text: "they go in this project's git settings only." }, { text: '' }, { text: `${labels[k]}:` }, { field: v },
       ];
       Object.assign(page, { lines: ask(''), body: [], keys: 'enter go on · esc pick another folder' });
       ui.update();
       const r = await ui.line('', { change: v => { page.lines = ask(v); ui.update(); } });
       if (r.key === 'esc') return null;
-      if (r.value.trim()) { who[k === 'user.name' ? 'name' : 'email'] = r.value.trim(); break; }
+      if (r.value.trim()) { who[k] = r.value.trim(); break; }
     }
   }
   page.lines = lines;
@@ -610,7 +597,7 @@ async function runTheirs(ui, page, commands, folder) {
 /** This computer's name (T961), asked before its first new project: the name, or null on esc. `names`: networkNames';
  *  `wrong`: why the name it had can't be saved, when that's why it's asked. */
 async function computerName(ui, page, machine, home, names, wrong) {
-  let value = suggestion(machine, names, { used: usedNames(machine, expand(PROJECTS_FOLDER, home)) });
+  let value = suggestion(machine, names, { used: usedNames(machine, projectsFolder(machine, home)) });
   for (;;) {
     const ask = v => [
       { text: 'Name this computer. Setting the project up on another one then says where it' }, { text: 'already runs, so give each of your computers its own name.' }, { text: '' },

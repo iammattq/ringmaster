@@ -1,8 +1,20 @@
 import UIKit
 
-/// The made-up board's side of answering. Everything stays in memory; `-touch yes` makes every approval want the key.
+/// The made-up board's side of answering. Everything stays in memory; `-touch yes` makes every approval want the key (“Not yet” is none), and with
+/// `-key saved` this phone's own can sign it.
 extension SampleSource: AnswerSource {
-    func needsKey(_ press: Press, project: String) -> Bool { Launch.on("touch") }
+    func touch(_ press: Press, project: String) -> Touch {
+        guard Launch.on("touch") else { return Touch(touch: false) }
+        let said: [Press.Answered] = switch press { case let .answer(a): [a]; case let .answers(all), let .tray(all): all; default: [] }
+        if !said.isEmpty, said.allSatisfy({ $0.text == "Not yet" }) { return Touch(touch: false) }
+        guard Launch.text("key") == "saved", !said.isEmpty else { return Touch(touch: true) }
+        let items = said.filter { $0.text != "Not yet" }.map { a in
+            let decide = board.queue.decide.first { $0.id == a.id }
+            return ["id": a.id, "title": decide?.title ?? board.queue.look.first { $0.id == a.id }?.title ?? a.id, "words": a.text, "question": "0"].merging(decide?.branch.map { ["branch": $0, "head": "3f9c2ab71d"] } ?? [:]) { $1 }
+        }
+        let text = try? JSONSerialization.data(withJSONObject: ["v": 1, "project": project, "at": board.at, "nonce": "sample", "items": items])
+        return Touch(touch: true, sign: text.map { .init(payload: String(decoding: $0, as: UTF8.self), allow: [SampleKeys.key.id]) })
+    }
 
     /// The board's words (core/board/drop-words.mjs), and a key that is another once its chat or its studies are.
     func dropAsk(_ id: String, study: String?, project: String) throws -> DropAsk {
@@ -15,7 +27,7 @@ extension SampleSource: AnswerSource {
         return DropAsk(key: "\(id) \(study ?? "") \(chat?.thread?.count ?? 0) \(studies.map(\.name))", title: study == nil ? "Drop this idea?" : "Drop this study?",
                        lines: ["This deletes \(goes).", "Decisions you answered stay on record, and so do the team’s notes on the work: briefs, reports and what members wrote. This can’t be undone."])
     }
-    func press(_ press: Press, project: String) async throws -> BoardState {
+    func press(_ press: Press, signed _: Signed?, project: String) async throws -> BoardState {
         guard project == board.project.name else {
             var other = state(project: project)
             if case let .answer(a) = press { other.answers[a.id] = a.text }
@@ -24,7 +36,7 @@ extension SampleSource: AnswerSource {
         let now = board.at
         switch press {
         case let .answer(a): board.answers[a.id] = a.text
-        case let .answers(all): for a in all { board.answers[a.id] = a.text }
+        case let .answers(all), let .tray(all): for a in all { board.answers[a.id] = a.text }
         case let .idea(text, images):
             let id = next()
             board.questions?.append(Question(id: id, at: now, text: text, brainstorm: true, images: images))

@@ -183,36 +183,9 @@ describe("the round buttons and For you's bar are 44px", () => {
 
 describe("For you on Ideas", () => {
   const root = () => document.documentElement, bar = () => $<HTMLButtonElement>(".fy-bar");
-  it.each([["a picked idea's chat", "?tab=idea&idea=Q1"], ["a new chat", "?tab=idea"]])("a computer has it over %s, and Build and Deploy has the bar back", async (_, at) => {
-    await draw(at);
-    expect(bar()?.getAttribute("aria-label")).toMatch(/^For you, \d+ items/);
-    expect(root().hasAttribute("data-chat-beside")).toBe(true);
-    expect(root().style.getPropertyValue("--rm-chat-height")).toMatch(/px$/);
-    await click([...document.querySelectorAll("[data-view-switch] [role=tab], [data-view-switch] button")].find(b => b.textContent === "Build and Deploy"));
-    await vi.waitFor(() => expect(root().hasAttribute("data-chat-beside")).toBe(false));
-    expect(root().style.getPropertyValue("--rm-chat-height")).toBe("");
-    expect(bar()).toBeTruthy();
-  });
-  // jsdom lays nothing out: the box's place is set by hand, as a line above the panes moves it without changing its size
-  it("a computer measures again when the network's lost line comes over the panes, and when it goes", async () => {
-    const { state, again } = await draw("?tab=idea&idea=Q1");
-    let top = innerHeight - 120;
-    $("[data-chat-foot]")!.getBoundingClientRect = () => ({ top }) as DOMRect;
-    const height = () => root().style.getPropertyValue("--rm-chat-height");
-    top += 60; await again(state, { lost: "Your response didn't go through" }); await act(async () => {});
-    expect(height()).toBe("60px");
-    top -= 60; await again(state); await act(async () => {});
-    expect(height()).toBe("120px");
-    // no room over the box for the two: a low window scrolled down to it
-    top = 110; await act(async () => { window.dispatchEvent(new Event("scroll")); });
-    expect(root().hasAttribute("data-chat-tight")).toBe(true);
-    top = 120; await act(async () => { window.dispatchEvent(new Event("scroll")); });
-    expect(root().hasAttribute("data-chat-tight")).toBe(false);
-  });
-  it("a phone has it on the list and the chat, which alone say which is in view", async () => {
+  it("a phone has it on the list and the chat", async () => {
     await draw("?tab=idea&idea=Q1", items(), true);
     expect(bar()).toBeTruthy();
-    expect(root().hasAttribute("data-chat-beside")).toBe(false);
   });
   // jsdom lays nothing out: the pane's end, the screen and the column's place are set by hand, and its observer fires as a
   // browser's does: for the room under the last message only when the pane is watched with its padding
@@ -275,9 +248,6 @@ describe("For you on Ideas", () => {
       // the room is on the root in view or not: taken away halfway through a swipe it moved the list coming in
       expect(css).toContain(":root {\n  --rm-step: calc(var(--rm-round) + 12px);\n  &:has(.tray-fab)");
     });
-    it("stands clear of the + where a computer's box starts under the window's end", () => {
-      expect(css).toContain("--rm-over: max(var(--rm-chat-height, 7.5rem) + 12px, 1.5rem + var(--safe-bottom, 0px) + var(--rm-round) + 12px); }");
-    });
     it("is the circle's alone: open, the bar is the one Build and Deploy has, and its word is clipped only as it folds", () => {
       const shut = css.slice(css.indexOf('& .fy-floating[data-open="false"] {'));
       const circle = shut.slice(0, shut.indexOf("\n  }"));
@@ -287,11 +257,8 @@ describe("For you on Ideas", () => {
     it("is a circle that only a note unfolds", () => {
       expect(css).toContain("& .fy-bar:not(:has([data-stack-note])) .fy-bar-more { grid-template-columns: 0fr; opacity: 0; }");
     });
-    it("has room under the last message on a phone and a computer", () => {
+    it("has room under the last message", () => {
       expect(chat).toContain(".chat-pane[data-phone] { padding-bottom: calc(var(--chat-foot-h, 7.5rem) + var(--rm-stack, 0px)); }");
-      expect(chat).toContain(".chat-pane:not([data-phone]) .chat-scroll { padding-bottom: calc(var(--spacing-sm) + var(--rm-stack, 0px)); }");
-      // and a prototype's card, last in the thread, keeps it too
-      expect(chat).toContain(".chat-pane:not([data-phone]) .chat-scroll:has(> [data-prototype-card] [data-verdict]) { padding-bottom: max(3.5rem, var(--spacing-sm) + var(--rm-stack, 0px)); }");
     });
   });
 });

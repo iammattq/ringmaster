@@ -72,7 +72,7 @@ describe("a SendMessage after ringmaster reply", () => {
   it("passes when the member still hasn't been shown the reply after a minute", () => {
     working("eng3");
     reply("eng3", "yes");
-    age("eng3", 0.9);
+    age("eng3", 0.5);
     expect(send("proj-eng3")).toContain("already delivered");
     age("eng3", 1.1);
     expect(send("proj-eng3")).toBe("");

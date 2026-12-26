@@ -119,7 +119,7 @@ struct SignInTests {
     @Test func aPressGoesAgainWithTheNextSocketsKey() async throws {
         let source = board(Door.session(dead, (200, state)))
         await source.opens("Trailhead", key: "k1")
-        async let pressed = source.press(.mark(.start, "T31"), project: "Trailhead")
+        async let pressed = source.press(.mark(.start, "T31"), signed: nil, project: "Trailhead")
         while Door.sent.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         try await Task.sleep(for: .milliseconds(200))
         #expect(Door.sent.count == 1, "it waits: the dead key isn't tried again")
@@ -132,13 +132,13 @@ struct SignInTests {
     @Test func withNoNewKeyNothingIsSentAgain() async {
         let source = board(Door.session(dead, (200, state)))
         await source.opens("Trailhead", key: "k1", wait: 0.3)
-        await #expect(throws: BoardError.refused("The board is reconnecting. Nothing was sent.")) { try await source.press(.mark(.start, "T31"), project: "Trailhead") }
+        await #expect(throws: BoardError.refused("The board is reconnecting. Nothing was sent.")) { try await source.press(.mark(.start, "T31"), signed: nil, project: "Trailhead") }
         #expect(Door.sent.count == 1)
     }
     @Test func wordsGoWithoutANewKeyAsThePageSendsThem() async throws {
         let source = board(Door.session(dead, (200, state)))
         await source.opens("Trailhead", key: "k1", wait: 0.3)
-        _ = try await source.press(.mark(.archive, "Q14"), project: "Trailhead")
+        _ = try await source.press(.mark(.archive, "Q14"), signed: nil, project: "Trailhead")
         #expect(sent("x-board-key-wait") == ["1", nil])
         #expect(Set(sent("x-board-press")).count == 1)
     }
@@ -146,7 +146,7 @@ struct SignInTests {
         let source = board(Door.session((200, state)))
         await source.brings("k1", to: "Trailhead")
         await source.opens("Harbor", key: "h1")
-        _ = try await source.press(.mark(.start, "T31"), project: "Trailhead")
+        _ = try await source.press(.mark(.start, "T31"), signed: nil, project: "Trailhead")
         #expect(sent("x-board-key") == ["k1"], "its own project's key")
         #expect(sent("x-board-key-wait") == [nil])
     }

@@ -189,6 +189,7 @@ describe("the signed approval", () => {
 
   it("waits without a key, with a key file that can't be trusted, and at an address the key doesn't sign at", () => {
     expect(go({ keys: { state: "none" }, signed: key.sign(payload()) }).error).toContain("No passkey is saved yet");
+    expect(go({ keys: { state: "ok", keys: [{ id: "a", kind: "app", board: `https://${HOST}` }] } })).toEqual({ error: "No passkey is saved yet, and approving a computer needs one" }); // the iPhone app's own (T1013)
     expect(go({ keys: { state: "bad", why: "x" }, signed: key.sign(payload()) }).error).toContain("can’t check your key");
     expect(go({ origin: "http://localhost:4777" })).toMatchObject({ elsewhere: true, error: expect.stringContaining(`https://${HOST}`) });
   });

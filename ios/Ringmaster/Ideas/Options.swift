@@ -40,6 +40,15 @@ enum Options {
         }
     }
 
+    /// The worker an option names at its end, "[worker: codex gpt-6.3-astra]", as the board reads it (core/board/options.mjs
+    /// workerOf, then actions.mjs parsePick). Empty when it names none that the board runs.
+    static func worker(_ option: String) -> [String: String] {
+        guard let m = option.firstMatch(of: /(?i)\[worker:\s*([^\]]*)\][\s.!?,;:]*$/) else { return [:] }
+        let named = m.1.split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
+        guard (1...2).contains(named.count), let agent = ["claude": "claude", "codex": "codex", "gemini": "agy", "agy": "agy"][named[0]] else { return [:] }
+        return named.count == 2 && named[1] != "default" ? ["agent": agent, "model": named[1]] : ["agent": agent]
+    }
+
     private static func plain(_ s: String) -> String {
         s.lowercased().replacing(/[^a-z0-9']+/, with: " ").trimmingCharacters(in: .whitespaces)
     }

@@ -9,8 +9,9 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { codeOf } from "../board/src/passkey";
 import { notifies } from "../board/src/settings/Settings";
-import { passkey } from "./helpers/passkey";
+import { appKey, BOARD, passkey } from "./helpers/passkey";
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "t1006-")));
 for (const k of Object.keys(process.env)) if (k.startsWith("RINGMASTER_")) delete process.env[k];
@@ -377,9 +378,32 @@ describe("the board", () => {
     const token = await pairApp(), no = { ok: false, error: "The app can’t do that. Open the board’s page instead" };
     expect((await ask("POST", "/api/silence", app(token), { project: "proj", key: "blocked:eng4:x", for: "1h" })).json).toMatchObject({ ok: true, until: expect.any(String) });
     for (const [method, url] of [["GET", "/api/silence"], ["PUT", "/api/silence"], ["POST", "/api/silence/all"], ["GET", "/"], ["GET", "/api/version"], ["GET", "/api/push?project=proj"], ["GET", "/api/repos"], ["GET", "/api/computers?project=proj&line=mac"], ["GET", "/api/press-keys?project=proj&save=0000"],
-      ["POST", "/api/push/subscribe"], ["POST", "/api/push/unsubscribe"], ["POST", "/api/devices/remove"], ["POST", "/api/press-keys?project=proj"], ["POST", "/api/add-project"], ["POST", "/api/client-error"], ["POST", "/api/state?project=proj"]] as const)
+      ["POST", "/api/push/subscribe"], ["POST", "/api/push/unsubscribe"], ["POST", "/api/devices/remove"], ["POST", "/api/add-project"], ["POST", "/api/client-error"], ["POST", "/api/state?project=proj"]] as const)
       expect([method, url, (await ask(method, url, app(token), method === "GET" ? undefined : {})).json]).toEqual([method, url, no]);
     expect((await ask("POST", "/api/silence", phone, { project: "proj", key: "k", for: "1h" })).status).toBe(403);
+  });
+
+  it("lets the app offer its own key, which waits to be saved, and change nothing else of the board's keys", async () => {
+    const at = "/api/press-keys?project=proj", token = await pairApp(), mine = appKey(), web = passkey("ES256", BOARD).entry, other = appKey().entry, code = await codeOf(mine.sent);
+    keyed = { state: "ok", keys: [web, other], cutover: {} };
+    const before = structuredClone(keyed), saved = [{ id: web.id, name: web.name }, { id: other.id, name: other.name, app: true }], waiting = [{ id: mine.id, name: "iPhone app", origin: BOARD, app: true, code }];
+    // whatever it says of itself, it is kept as the app's, for this board, and is not among the saved
+    const sent = await ask("POST", at, app(token), { ...mine.sent, kind: "passkey", origin: "https://evil.example", board: "https://evil.example" });
+    expect([sent.status, sent.json.waiting, sent.json.command]).toEqual([200, waiting, undefined]);
+    expect(sent.json.keys).toMatchObject(saved);
+    // saving is the page's: no way in for the app, by either method, not even to its own key's command
+    const no = { ok: false, error: "The app can’t do that. Open the board’s page instead" };
+    for (const [method, url] of [["GET", `${at}&save=${encodeURIComponent(code)}`], ["POST", `${at}&save=${encodeURIComponent(code)}`], ["PUT", at], ["PATCH", at], ["DELETE", at], ["DELETE", `${at}&id=${other.id}`], ["POST", "/api/press-keys/remove?project=proj"]] as const)
+      expect([method, url, (await ask(method, url, app(token), method === "GET" ? undefined : { ...mine.sent, id: other.id })).json]).toEqual([method, url, no]);
+    // nor does what it sends change a key that is there, saved or waiting: not one again under a new name, not another's id
+    for (const body of [{ ...mine.sent, name: "renamed" }, { ...appKey().sent, id: other.id }, { ...other, name: "renamed" }, { ...web, name: "renamed" }, { id: other.id, remove: true }, {}]) {
+      await ask("POST", at, app(token), body);
+      const { json } = await ask("GET", at, app(token));
+      expect([body, json.waiting, json.command, json.keys]).toEqual([body, waiting, undefined, saved.map(k => expect.objectContaining(k))]);
+    }
+    expect(keyed).toEqual(before);
+    // the page does give its command, so what the app was refused above is there to be had
+    expect((await ask("GET", `${at}&save=${encodeURIComponent(code)}`, local())).json.command).toContain(mine.id);
   });
 });
 

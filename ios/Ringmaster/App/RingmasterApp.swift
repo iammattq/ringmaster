@@ -59,7 +59,7 @@ final class Session {
         board.removed = { [weak self] in self?.lost() }
         board.start()
         self.board?.stop()
-        self.board = board
+        self.board = board; nav.desk.approvals.empty() // nothing pressed on the last one is sent to this one
         Task { [notices, source = source as? any NotifySource] in await notices.open(source) }
         showTapped()
     }
@@ -90,7 +90,7 @@ final class Session {
         if let address = board?.address {
             // the board is told, with the approval as it was
             notices.leave((try? Keychain().token(for: address.host)).map { LiveSource(address: address, signIn: AppSignIn(tokens: Leaving(token: $0))) })
-            Keychain().forget(address.host)
+            Keychain().forget(address.host); PhoneKeys.here.forget(address.host)
         }
         UserDefaults.standard.removeObject(forKey: Self.kept)
         showing?.cancel(); tapped = nil

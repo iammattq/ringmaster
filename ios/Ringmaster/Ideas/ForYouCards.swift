@@ -28,11 +28,11 @@ struct ForYouCards: View {
     private var nav: Nav { session.nav }
 
     var body: some View {
-        let items = desk.cards(board), word = desk.line(in: board)
+        let items = desk.cards(board), word = desk.line(in: board), unsent = desk.approvals.said(from: board.project), approvals = !desk.approvals.entries(in: board.project).isEmpty
         // the safe area is read outside: inside a view that ignores it, it is 0
         GeometryReader { safe in GeometryReader { g in
             let bar = nav.button ?? CGRect(x: 16, y: g.size.height - 12 - 48 - 53 - max(4, min(safe.safeAreaInsets.bottom, 40) - 12.5), width: 142, height: 48)
-            let width = g.size.width - 32, room = bar.minY - 12 - safe.safeAreaInsets.top - 8 - (word == nil ? 0 : said + 12), backs = CGFloat(min(Self.behind, max(0, items.count - 1)))
+            let width = g.size.width - 32, room = bar.minY - 12 - safe.safeAreaInsets.top - 8 - (word == nil && unsent.isEmpty ? 0 : said + 12), backs = CGFloat(min(Self.behind, max(0, items.count - 1)))
             // the cards behind show less of themselves before the front one has to scroll
             let lift = backs == 0 ? 0 : min(36, max(12, (room - need) / backs)), most = room - lift * backs
             let height = max(0, min(most, max(g.size.height * 0.46, need)))
@@ -42,20 +42,30 @@ struct ForYouCards: View {
                     Spacer(minLength: 0)
                     deck(items, height, lift, fits: need <= most).frame(width: width, height: height)
                         .scaleEffect(out || still ? 1 : 0.88, anchor: UnitPoint(x: 24 / max(width, 1), y: 1 + 36 / max(height, 1))).offset(y: out || still ? 0 : 8)
-                    if let word { SaidLine(word: word) { desk.word = nil }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { said = $0 }.transition(.opacity) }
+                    if word != nil || !unsent.isEmpty {
+                        VStack(spacing: 8) {
+                            ForEach(unsent, id: \.project) { line in SaidLine(word: line) { desk.approvals.hush(line.project) } }
+                            if let word { SaidLine(word: word) { desk.word = nil } }
+                        }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { said = $0 }.transition(.opacity)
+                    }
                 }
                 .frame(width: width).padding(.leading, 16).padding(.bottom, g.size.height - bar.minY + 12)
                 .compositingGroup().opacity(out ? 1 : 0)
-                ForYouButton(count: board.waiting.count, open: out || still ? width : bar.width, out: out) { close() }
-                    .opacity(!still || out ? 1 : 0).offset(x: 16, y: bar.minY)
+                ForYouButton(count: desk.count(board), open: out || still ? width - (approvals ? 60 : 0) : bar.width, out: out) { close() }
+                    .opacity(out || !still && desk.count(board) > 0 ? 1 : 0).offset(x: 16, y: bar.minY)
+                if approvals { // gone at once when they start back: New stands there again
+                    ApprovalsButton().opacity(out ? 1 : 0).animation(out ? move : nil, value: out).offset(x: 16 + width - 48, y: bar.minY).transition(.opacity)
+                }
             }
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
-            .animation(move, value: items.map(\.id)).animation(move, value: desk.held).animation(move, value: word).animation(move, value: need)
+            .animation(move, value: items.map(\.id)).animation(move, value: desk.held).animation(move, value: word).animation(move, value: unsent).animation(move, value: approvals).animation(move, value: need)
         }
         .ignoresSafeArea() }
         .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal).accessibilityAction(.escape) { close() }
         .onAppear { if Launch.text("play").isEmpty { fan() } }
-        .onDisappear { desk.finish(board) }
+        .onDisappear { nav.fanned = false; desk.finish(board) }
+        .onChange(of: out) { nav.fanned = out }
         .onChange(of: board.project) { was, _ in desk.seen(in: was); nav.stack = false }
         .onChange(of: pulling) { if !pulling, drag != 0 { withAnimation(move) { drag = 0 } } }
         .onChange(of: front) { if let i = items.firstIndex(where: { $0.id == front }) { place = i }; hear() }
@@ -66,7 +76,7 @@ struct ForYouCards: View {
             if front.map({ !ids.contains($0) }) ?? true { withAnimation(move) { front = ids.isEmpty ? nil : ids[place % ids.count] } }
         }
         .onChange(of: scene) { if scene == .background { desk.finish(board) } }
-        .onChange(of: nav.sheet) { was, now in if was == .foryou, now == nil { if let word = desk.word, word.page == nil, word.project == board.project { desk.word = nil }; hear() } }
+        .onChange(of: nav.sheet) { was, now in if was == .approvals, now == nil { hear() }; if was == .foryou, now == nil { if let word = desk.word, word.page == nil, word.project == board.project { desk.word = nil }; hear() } }
         .onChange(of: desk.isDone(board) && nav.sheet == nil, initial: true) { _, done in if done { close() } }
         #if DEBUG
         .task { await play() }
@@ -267,8 +277,8 @@ extension ForYouCards {
         guard !codes.isEmpty, board.isSample, let source = board.answers, let all = board.state?.forYou else { return }
         // answered in the sample itself, so they stay away when it gives the whole board back after a press
         let others = all.filter { !codes.contains($0.code) }.map { Press.Answered(id: $0.id, text: "-") }
-        guard var state = try? await source.press(.answers(others), project: board.project) else { return }
-        state.questions?.removeAll { $0.answerWaits && !codes.contains($0.id) }
+        guard var state = try? await source.press(.answers(others), signed: nil, project: board.project) else { return }
+        for q in state.questions ?? [] where q.answerWaits && !codes.contains(q.id) { state = (try? await source.press(.mark(.read, q.id), signed: nil, project: board.project)) ?? state }
         board.take(state, board.project)
     }
     private func play() async {

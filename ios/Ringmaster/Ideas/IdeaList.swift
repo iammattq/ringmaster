@@ -45,7 +45,7 @@ struct IdeaList: View {
                             if place == .done, let none = groups.none { Text(none).font(.inter(15)).foregroundStyle(Color.muted).padding(.top, 14) }
                             group(place, groups[place]) { show($0, scroll) }
                         }
-                        Color.clear.frame(height: board.waiting.isEmpty || session.nav.searching ? 16 : 76).id("end").accessibilityHidden(true) // the last row clears For you
+                        Color.clear.frame(height: (board.waiting.isEmpty && session.nav.desk.approvals.entries(in: board.project).isEmpty) || session.nav.searching ? 16 : 76).id("end").accessibilityHidden(true) // the last row clears For you and the approvals
                     }
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16)).listRowSeparator(.hidden).listRowBackground(Color.clear)
                 }
