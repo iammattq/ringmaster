@@ -5,7 +5,7 @@
 1. For a recording attached to a card, run `ringmaster frames <recording>` for the overview, then use `--from` and `--to` around the glitch. Put the affected frame times in milliseconds in the brief. Give studies and visual changes a first step within about 20 minutes, beside the reference.
 2. Have the member capture a matched pair for each changed frame. Use the same viewport size, theme, app state, scroll and settled screen. The before shows main today, or the reference being copied. The after shows the reviewed branch. Browser scripts run on the PC as captures.
 3. Send all capture paths, the branch, base and report to the reviewer. Read its per-pair findings. On a retake or second round send the new paths. Personally open a review frame when its words leave a specific doubt. In a send-back that asks for pictures, name the frames to capture.
-4. Before posting, open the real running preview and the exact final pair yourself, side by side or on the slider. Zoom in. Play motion and check each motion step from the brief against the frame strip. Describe what the strip shows. A screen still loading needs a fresh capture. Fix visible defects before asking, subject to the three-send-back decision.
+4. Before posting, open the real running preview (in Chrome at `http://localhost:4790/<name>/`; the look's own `/preview/` link is on the board's address, where agents' Chrome is refused, T1011) and the exact final pair yourself, side by side or on the slider. Zoom in. Play motion and check each motion step from the brief against the frame strip. Describe what the strip shows. A screen still loading needs a fresh capture. Fix visible defects before asking, subject to the three-send-back decision.
 5. For a few-pixel position or size change, put three to five choices side by side on one look. For a study whose deliverable is a page, open the published page and post a study look with its URL at the member's first done, without waiting on review rounds: the look has no `branch`, so Good doesn't merge, and the reviewer runs beside it; the merge decide waits for its pass (T436). Before the designer answers, only a defect that stops the page being seen or heard goes back (a crash, a page that doesn't load, a broken merge); the rest goes in the look's `what` or the next round. `ringmaster reply --back --why review` refuses otherwise (playbook/pm/review.md).
 
 ## Posting
@@ -26,11 +26,12 @@ Wait for the choice. Make a task creates one linked task through the usual intak
 
 ## After a verdict on an idea's prototype
 
-A study look linked to an idea is that idea's prototype. The designer can answer it in the idea's chat with one press: Proceed, Refine, Park or Drop (T867). The press clears the look and writes its ledger line, so never clear it, record it or ask about it again. The bell names the idea, the look and any question withdrawn with it.
+A study look linked to an idea is that idea's prototype. The designer can answer it in the idea's chat with one press: Proceed, Refine, Park or Drop (T867). When two studies of one idea have looks open, each is answered on its own. The press clears the look and writes its ledger line, so never clear it, record it or ask about it again. The bell names the idea, the look and any question withdrawn with it.
 
-- Proceed: nobody asks what comes next. The idea stays in Ideas, counting its cards as they land, until the designer presses Reviewed (T909). Write its plan now. Queue each card of the plan with `ringmaster next add '<text>' --category <name> --idea <idea>`, so the card links back to the idea. Proceed is the go for the plan, not for a merge or a release.
+- Proceed: nobody asks what comes next. The idea stays Active, counting its cards as they land, until the designer presses Done (T1027); all of them landed doesn't end it. Write its plan now. Queue each card of the plan with `ringmaster next add '<text>' --category <name> --idea <idea>`, so the card links back to the idea. Proceed is the go for the plan, not for a merge or a release.
 - Refine: make the next round from their words, as for Needs work on a study.
-- Park or Drop: do nothing more on it. They may add why afterwards, and nothing waits for it.
+- Park: do nothing more on it. They may add why afterwards, and nothing waits for it. When the idea has more on it, the button reads Park the idea, and that is what it does.
+- Drop: the board asks, then deletes the idea, or that one study of it, for good (T1028): its chat, studies, pages and looks. Only the designer's own press does it; there is no command, and never delete one by hand. The decisions ledger, briefs, reports and commits stay. Don't ask about it, make it again or point at its page.
 - Change: they took the verdict back and its look is up again. Stop what you began and wait for the new verdict. The board refuses Change once a new card of the idea is queued, one of its cards is taken, the next round is published, a newer look of the study is up or the study was decided or archived since.
 
 A Good on the same look from For you is still an ordinary study answer: follow the section above.
@@ -41,7 +42,7 @@ A card whose brief has `Image reference: <path> — controls <roles>` is an imag
 
 - The picture goes up beside the designer's reference: the target is the reference (filled in when you give none, marked `reference`). Pass the generated picture as `--capture`.
 - `phone`: a capture of the picture in the real card at phone size: portrait and 1290 px wide or less (a desktop capture fails). The pair catches style drift; the phone capture catches legibility and cropping.
-- `still`: when the look's link is a page (a WebGL preview, a demo), a static image of it as a phone shows it. A live page can render black on the designer's phone (L-T116-boombox2). Open the page yourself before posting.
+- `still`: when the look's link is a page (a WebGL preview, a demo), a static image of it as a phone shows it. A live page can render black on the designer's phone (L-T116-boombox2). Open the page yourself before posting, at `http://localhost:4790/<name>/`.
 - No study looks on an image card: only a capture look shows the reference beside the result.
 
 Before posting, compare the picture with the reference yourself and ask the reviewer to as well. Check it against what the brief says the reference controls, not against the previous round. Don't paraphrase the designer's notes into a new style. When their note says "too literal" or "restrained", the next round is still an edit of the closest picture with the reference attached, unless the designer drops the reference (`Image dropped: <path> — <decision id>` in the brief).

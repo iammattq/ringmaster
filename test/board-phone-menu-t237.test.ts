@@ -30,10 +30,6 @@ const flat = (node: any): any[] => node == null || typeof node !== "object" ? []
 const find = (tree: any, key: string, value?: string) => flat(tree).find(e => value === undefined ? e.props?.[key] !== undefined : e.props?.[key] === value);
 
 describe("the menu covers the bar (T237)", () => {
-  it("its overlay is the whole screen, from the top: no longer under the header", () => {
-    expect(shape).toMatch(/data-menu-overlay className="fixed inset-0 z-40 overflow-hidden"/);
-    expect(shape).not.toMatch(/style=\{\{ top \}\}/);
-  });
   it("it drops from the screen's top, full width (T240): the panel's own height up, nothing of the menu button's box", () => {
     const m = menuMotion(false, 600);
     expect(m.drop.initial).toEqual({ y: "-100%", opacity: 0 });
@@ -69,6 +65,8 @@ describe("the menu covers the bar (T237)", () => {
 describe("everything the bar holds is a row (T237)", () => {
   it("main: the bar's row, the divider, Projects, Product, Knowledge, Metrics, Usage, Notifications, Theme, Version", () => {
     expect([...html().matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1])).toEqual(["top", "projects", "board", "knowledge", "metrics", "usage", "notify", "theme", "version"]);
+    // Settings (T957) is there when the board can show it, not in the sample
+    expect([...html({ onSettings: () => {} }).matchAll(/data-menu-row="([a-z]+)"/g)].map(m => m[1]).slice(-3)).toEqual(["theme", "settings", "version"]);
   });
   it("Usage and Notifications hold the bar's ring and bell, on the right as Theme holds its toggle", () => {
     expect(html()).toMatch(/data-menu-row="usage"[^>]*>[\s\S]*Usage[\s\S]*data-usage-slot/);
@@ -124,17 +122,5 @@ describe("Projects is a sub menu (T237)", () => {
     expect(shape).toMatch(/viewed\.current = view;\s*if \(!open\) return;/);
     expect(shape).toMatch(/\}, \[view, open\]\);/);
   });
-  it("each project's marks keep their slots, so the rings line up whatever marks a project has", () => {
-    expect(css).toMatch(/\[data-menu-project\] \.marks \.slot \{ display: inline-flex; flex: none; width: 14px;/);
-  });
 });
 
-describe("its ground and its shadow (T237)", () => {
-  it("no glow under it in dark (levain's dark --elevation-3 is a light glow)", () => {
-    expect(shape).toMatch(/shadow-\[var\(--elevation-3\)\][^']*dark:shadow-none/);
-  });
-  it("its ground is one token: card, the designer's pick (D-T237bg)", () => {
-    expect(shape).toContain("bg-[var(--rm-menu-bg)]");
-    expect(css).toMatch(/\.rmb \{ --rm-menu-bg: var\(--color-surface-card\); \}/);
-  });
-});

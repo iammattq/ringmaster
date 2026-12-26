@@ -61,6 +61,13 @@ const node = (args: string[], more: Record<string, string> = {}): Ran => {
   const r = spawnSync("node", args, { env: env({ ...extra(), ...more }), encoding: "utf8", cwd: repo });
   return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
 };
+/** node(), not waited for: several at once. */
+const nodeAsync = (args: string[]) => new Promise<Ran>(res => {
+  const c = spawn("node", args, { env: env(extra()), cwd: repo, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "", err = "";
+  c.stdout.on("data", d => (out += d)); c.stderr.on("data", d => (err += d));
+  c.on("close", code => res({ code, out: out.trim(), err: err.trim() }));
+});
 /** What to run: `ringmaster next …`, a board press, or a line of code with `p` the project's paths. */
 const next = (...args: string[]) => [`${CORE}/next.mjs`, ...args];
 const press = (a: Record<string, unknown>) => [`${dir}/press.mjs`, JSON.stringify(a)];
@@ -106,6 +113,7 @@ beforeEach(() => {
   write(data("todo.json"), [{ id: "T3", text: "three", at }, { id: "T4", text: "four", at }]);
   write(data("taken.json"), [{ id: "T8", text: "eight", at, category: "fix", tier: "L" }, { id: "T9", text: "nine", at, category: "fix", tier: "L" }]);
   write(data("board-ids.json"), { last: { T: 9, Q: 1, F: 0 }, queued: {}, done: {} });
+  for (const id of ["T1", "T2", "T11"]) write(data(`tasks/${id}-x.md`), `# ${id}: x\n`);
 });
 
 describe("a write made between another's read and its write", () => {
@@ -544,11 +552,12 @@ describe("the lock", () => {
     const h = await holder();
     const was = ["next.json", "todo.json", "taken.json", "board-ids.json"].map(f => fs.readFileSync(data(f), "utf8"));
     try {
-      for (const a of [["hold", "T1", "why"], ["take", "T1"], ["pick", "T1", "--agent", "codex", "--decide", "D-1"]]) {
-        const r = node(next(...a));
-        expect(r, a.join(" ")).toMatchObject({ code: 1, err: `ringmaster next: ${BUSY}` });
-      }
-      for (const a of [{ kind: "task", text: "x" }, { kind: "queue", id: "T3" }, { kind: "unqueue", id: "T1" }]) expect(node(press(a)), a.kind).toMatchObject({ code: 0, out: BUSY });
+      // at once: each waits the lock's 3 s out
+      const cli = [["hold", "T1", "why"], ["take", "T1"], ["pick", "T1", "--agent", "codex", "--decide", "D-1"]];
+      const presses = [{ kind: "task", text: "x" }, { kind: "queue", id: "T3" }, { kind: "unqueue", id: "T1" }];
+      const ran = await Promise.all([...cli.map(a => nodeAsync(next(...a))), ...presses.map(a => nodeAsync(press(a)))]);
+      cli.forEach((a, i) => expect(ran[i], a.join(" ")).toMatchObject({ code: 1, err: `ringmaster next: ${BUSY}` }));
+      presses.forEach((a, i) => expect(ran[cli.length + i], a.kind).toMatchObject({ code: 0, out: BUSY }));
     } finally { await h.kill(); }
     expect(["next.json", "todo.json", "taken.json", "board-ids.json"].map(f => fs.readFileSync(data(f), "utf8"))).toEqual(was);
     // the holder was killed: its lock went with it

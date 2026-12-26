@@ -5,7 +5,8 @@
 // more than 15 minutes old (counting only time with work running, T293) with a member whose Claude runs with no now (else it refreshes the PM's line itself, T363), while a queued card waits with no hold, or while a held card's --after cards are all done and it is neither started nor held again (T435). One nudge per stop: if the PM was already sent
 // back once (stop_hook_active), it lets the turn end, so it can't loop; except two checks that refuse every stop (T571): a
 // passed PR nothing on the designer's board names, and a choice offered in a reply's Options with no decide (each has a
-// way out the PM can always take). On an /ask turn it sends back only an answer that turns to other news (T120, T198).
+// way out the PM can always take). On an /ask turn it sends back only an answer that turns to other news (T120, T198) or
+// gives a card the wrong number of send-backs (T964).
 //
 // A project adds its own checks with `extraGuards` in its config: scripts run from the project's root with the hook's
 // input on stdin, each printing one reason per line to send the PM back for (nothing when all is well).
@@ -15,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ANSWERS, BOARD, CONFIG, DATA, HANDOFF, INBOX, NAME, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, projectPaths, rel } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
-import { READY_RUNG, blockerWords, freeMembers, outsideReason, holdDrift, holdFacts, holdKey, isCapacityHold, knownCodes, pmHold, readyHolds, refreshNext, startWords, startableHolds } from "./tiers.mjs";
+import { READY_RUNG, blockerWords, freeMembers, outsideReason, holdDrift, holdFacts, holdKey, isCapacityHold, knownCodes, readyHolds, refreshNext, rungHold, startWords, startableHolds } from "./tiers.mjs";
 import { namesOf, readCategories } from "./categories.mjs";
 import { clearContextWarning, setContextWarning } from "./context-warning.mjs";
 import { gateFailures, heldAnswers } from "./looks.mjs";
@@ -25,6 +26,7 @@ import { entries, ours, probe } from "./sessions.mjs";
 import { lastContext, lastText, tailSince, turnCalls, turnPrompt, turnStart } from "./transcript.mjs";
 import { heardFrom, limitOf } from "./checkin.mjs";
 import { bellFile, designerHold } from "./board/actions.mjs";
+import { chatBacksRefusal } from "./back-count.mjs";
 import { ASK_FRAME, askPhrase, filedThisTurn, offTopic } from "./pm-asks.mjs";
 import { refreshPmLine } from "./board/pm-line.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
@@ -77,6 +79,14 @@ if (askTurn) {
     if (text) hard.push(["choice-open", text]);
   } catch (e) { console.error(`pm-guard: the open-choice check failed (${e?.message ?? e})`); }
 }
+/** T964 (the PM told the designer twice that T936 had been sent back four times; the log had none): why its last message's
+ *  send-back count is wrong, or "". */
+function wrongBacks(said) {
+  try {
+    const wrong = chatBacksRefusal(said, readEvents(DATA));
+    return wrong && `Your message gives the wrong number of send-backs for ${wrong}, and correct it for the designer in this turn. Safety review rounds aren't send-backs.`;
+  } catch (e) { console.error(`pm-guard: the send-back count check failed (${e?.message ?? e})`); return ""; }
+}
 /**
  * Whether a passed-PR alarm's PR is still open now (T597), read again at the refusal: its branch's tip is in main (a
  * merge by hand, a fast-forward included), or GitHub says the PR isn't open (merged or closed there), clears it; the
@@ -104,13 +114,15 @@ if (input.stop_hook_active) {
 }
 // An /ask turn (the doorbell's frame, T120): the doorbell's guard lets it change nothing, so nothing is sent back for
 // (answers, member asks, the board, the queue, looks, alarms, promises). Every latch stays as it was, so each item
-// comes up at the next turn's end. The one check there is the answer's topic (T198): an answer that turns to other news
-// ("Separately, …") is sent back once to answer only the question.
+// comes up at the next turn's end. The checks there are on the answer's words: one that turns to other news
+// ("Separately, …", T198) or miscounts a card's send-backs (T964) is sent back once.
 if (askTurn) {
-  const turn = offTopic(input.last_assistant_message ?? lastText(input.transcript_path));
-  if (turn) {
-    process.stdout.write(JSON.stringify({ decision: "block", reason: `PM guard: Your answer brings in "${turn}", which the question didn't ask about. Answer only the question; that news goes in its own update on your next turn.` }));
-    refused(DATA, "pm", "pm", ["ask-off-topic"]);
+  const said = input.last_assistant_message ?? lastText(input.transcript_path);
+  const turn = offTopic(said), miscount = wrongBacks(said);
+  const sent = [turn && ["ask-off-topic", `Your answer brings in "${turn}", which the question didn't ask about. Answer only the question; that news goes in its own update on your next turn.`], miscount && ["backs-in-chat", miscount]].filter(Boolean);
+  if (sent.length) {
+    process.stdout.write(JSON.stringify({ decision: "block", reason: "PM guard: " + sent.map(x => x[1]).join(" ") }));
+    refused(DATA, "pm", "pm", sent.map(x => x[0]));
   }
   process.exit(0);
 }
@@ -245,13 +257,18 @@ function liveMember() {
   // a hold that outlived its blocker (T435, another project's T262 fix 3): every --after card is done, and the card is neither
   // taken nor held again with new words since. Asked once per hold (T887: it came at every stop, and again as its blocker
   // merged), so again only once the hold changes; `ringmaster next` keeps showing it. Nothing starts it itself (D-T116).
-  // An H card waits for the harness line's room, or its take would be refused (startableHolds)
+  // An H card waits for the harness line's room, or its take would be refused (startableHolds). An automatic hold on
+  // shared files is asked about the same way once its cards are done (T1038)
   // quiet while no member is left to start one (T603, D-effq D): every free one goes to a card with no hold, which
-  // queued-no-reason asks for already; the ready card waits as a capacity-held one would
-  const room = () => freeMembers().free.length > waiting.length;
+  // queued-no-reason asks for already; the ready card waits as a capacity-held one would. No more are named than there are
+  // members left, and only those count as asked: the next is asked about once one is free for it. One asked about already
+  // keeps its member, so the next is never named for the same one (T1038)
+  const left = () => Math.max(0, freeMembers().free.length - waiting.length);
   const asked = readJson(`${STATE}/${READY_RUNG}`, {}) ?? {}, unasked = (x) => !x.id || asked[x.id] !== holdKey(x.hold);
-  const ready = held.some(x => x.hold.after?.length && unasked(x)) && room() ? startableHolds(list, holdFacts()).filter(r => !r.reheld && unasked(r.item)) : [];
-  if (ready.length) writeJson(`${STATE}/${READY_RUNG}`, Object.fromEntries([...list.filter(x => x.id && pmHold(x) && asked[x.id] === holdKey(pmHold(x))), ...ready.map(r => r.item)].filter(x => x.id).map(x => [x.id, holdKey(pmHold(x))])));
+  const waits = [...held.filter(x => x.hold.after?.length), ...(Array.isArray(list) ? list : []).filter(x => x.hold?.auto?.base)];
+  const free = waits.some(unasked) ? left() : 0;
+  const ready = free ? startableHolds(list, holdFacts()).slice(0, free).filter(r => unasked(r.item)) : [];
+  if (ready.length) writeJson(`${STATE}/${READY_RUNG}`, Object.fromEntries([...list.filter(x => x.id && rungHold(x) && asked[x.id] === holdKey(rungHold(x))), ...ready.map(r => r.item)].filter(x => x.id).map(x => [x.id, holdKey(rungHold(x))])));
   if (ready.length) refuse("hold-ready", `${ready.length === 1 ? "A held card is" : "Held cards are"} ready, their blockers done: ${ready.map(r => `${r.id ?? JSON.stringify(r.item.text)} (${r.blockers.map(blockerWords).join("; ")}): ${startWords(r)}`).join("; ")}. Start each now, or hold it again with a new reason if it must still wait: ${ready.some(r => r.item.hold.merged) && !ready.every(r => r.item.hold.merged) ? `ringmaster next hold <id> "<reason>" --after <ids> (add --merged on ${ready.filter(r => r.item.hold.merged).map(r => r.id).join(", ")}, as now)` : `ringmaster next hold <id> "<reason>" --after <ids>${ready.every(r => r.item.hold.merged) ? " --merged" : ""}`}.`);
   // no idle member beside a startable card (T515): while a pool member sits idle, a hold must name the card whose code
   // it needs (--after); "step 3 of 5" or "after the look" isn't one. A --merged hold whose blockers are all done stacks
@@ -288,9 +305,16 @@ function idleMembers() {
 // reads stale: a landing send-back moves the branch past the look's head, and re-adding it (same id) is refused while
 // removing it would drop the approval the queued merge reads (D-T548what). Any other reason, or an unanswered look,
 // still gets the gate (looks.mjs gateFailures, the board's rule too, T597).
+// Nor does the PM get sent back over a look with nothing left to do about it (T980): one whose answer they parked, while
+// that answer stands (the answers check above raises it again past 2 hours), or one a newer look re-looks. L-T958 was
+// both, and was named every turn while answer, withdraw and merge each refused it.
 {
-  const bad = gateFailures(readJson(QUEUE, {}));
-  const ids = Object.keys(bad);
+  const queue = readJson(QUEUE, {}) ?? {}, bad = gateFailures(queue);
+  const looks = [].concat(queue.look ?? []), given = readJson(ANSWERS, {}) ?? {}, parked = readJson(`${STATE}/parked-answers.json`, {}) ?? {};
+  const held = id => { const t = String(given[id] ?? "").trim(); return !!t && String(parked[id]?.text ?? "").trim() === t; };
+  // the re-look is of this look as it stands: the same branch, from the commit this one was checked at (withdraw.mjs, T969)
+  const replaced = id => { const l = looks.find(x => x.id === id); return !!l?.verifiedAt && looks.some(n => n.id !== id && n.relook?.of === id && n.branch === l.branch && n.relook.base === l.verifiedAt); };
+  const ids = Object.keys(bad).filter(id => !held(id) && !replaced(id));
   if (ids.length) refuse("look-gate", `Looks that fail the gate (the board hides them): ${ids.map(id => `${id} (${bad[id]})`).join("; ")}. Open each link, compare it with its target, take a fresh screenshot and re-add it with ringmaster looks add, or remove it.`);
 }
 
@@ -393,6 +417,8 @@ if (crossed.length && input.session_id) {
   // file it or drop it. (An /ask turn never gets here: nothing can be filed there, and the frame asks for a one-line offer.)
   const ask = askPhrase(said);
   if (ask && !filedThisTurn(turnCalls(input.transcript_path))) refuse("ask-in-chat", `You wrote "${ask}": an ask left in chat is lost there. Put it on the queue in this turn (ringmaster ask '<json>' for a decide, a run item for something the designer runs), or drop the ask from your message.`);
+  const miscount = wrongBacks(said);
+  if (miscount) refuse("backs-in-chat", miscount);
 }
 
 if (why.length) {

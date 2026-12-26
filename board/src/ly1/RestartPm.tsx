@@ -161,6 +161,7 @@ export function RestartPm({ pm, now, onRestart, onForce, measure, short, refused
     </span>
   );
   if (view?.kind === 'done') {
+    if (view.start) return note('ok', short ? 'Started' : 'PM started', 'PM started');
     const full = view.forced ? 'Fresh PM opened from its handoff' : 'PM restarted from its handoff';
     return note('ok', short ? 'Restarted' : full, full);
   }

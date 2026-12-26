@@ -1,10 +1,21 @@
 // The PM's answer to a board question (T49), as markdown: the little a chat reply uses. Paragraphs, headings, lists,
 // fenced code, quotes, tables (T69) and rules; inline code, bold, italics and links. Built as React elements, never as HTML, so
 // nothing in the text runs. levain has no markdown block (a gap, reported with T49).
-import { Fragment, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, type ReactNode } from 'react';
+import type { BoardState } from '../../core/types';
+import { opensStudy } from '../../core/board/idea-extras.mjs';
 import { blocks, INLINE } from './mdBlocks';
 
 export { firstLine, plainText } from './mdBlocks';
+
+/** The studies that were dropped (T1028: the state's `dropped`, and `previews`, where their pages were): a link to one, in a decision
+ *  on record say, is its words alone. A link anywhere else is itself, whatever its address spells. */
+export const DroppedStudies = createContext<Pick<BoardState, 'dropped' | 'previews'>>({});
+function Link({ href, children }: { href: string; children: ReactNode }) {
+  const { dropped, previews } = useContext(DroppedStudies);
+  const gone = !!previews?.some(b => href.startsWith(b)) && !!dropped?.some(d => d.startsWith('study:') && opensStudy(href, d.slice(6)));
+  return gone ? <span data-dropped-link>{children} (dropped)</span> : <a href={href} target="_blank" rel="noreferrer" className="ref">{children}</a>;
+}
 
 /** A line's inline marks as elements: code, bold, italics, links (http, https and mailto only; another's address is said beside its words). */
 export function inline(text: string): ReactNode[] {
@@ -18,7 +29,7 @@ export function inline(text: string): ReactNode[] {
     else if (m[3]) out.push(<em key={k++}>{inline(t.slice(1, -1))}</em>);
     else {
       const l = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(t)!;
-      out.push(/^(https?:|mailto:)/.test(l[2]!) ? <a key={k++} href={l[2]} target="_blank" rel="noreferrer" className="ref">{inline(l[1]!)}</a> : <Fragment key={k++}>{l[1]} ({l[2]})</Fragment>);
+      out.push(/^(https?:|mailto:)/.test(l[2]!) ? <Link key={k++} href={l[2]!}>{inline(l[1]!)}</Link> : <Fragment key={k++}>{l[1]} ({l[2]})</Fragment>);
     }
     at = m.index + t.length;
   }

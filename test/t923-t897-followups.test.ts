@@ -76,7 +76,7 @@ describe("a field's label inside a Touches list (finding 3)", () => {
 describe("the overlap holds read every Touches (finding 4)", () => {
   const brief = (id: string, target: string, touches: string) => write(data(`tasks/${id}-x.md`), `# ${id}: x\n\nTarget: ${target}\n\n${touches}\n\nDone = y\n\nStop if: z\n\nSettled: none\n`);
   const take = (id: string, tier: string) => run("next.mjs", "take", id, "--tier", tier);
-  const both = ["repair the launcher. Touches: core/team.sh", "Touches: test/launcher.test.ts"] as const;
+  const both = ["repair the launcher. Touches: core/team.sh", "Touches: core/launcher.mjs"] as const;
   beforeEach(() => {
     write(data("taken.json"), [card("T1", { tier: "H" })]);
     write(data("next.json"), [card("T2", { tier: "H" })]);
@@ -84,7 +84,7 @@ describe("the overlap holds read every Touches (finding 4)", () => {
 
   it("a running H brief's Touches in a sentence holds another H card on that file, as its own line does", () => {
     brief("T1", ...both);
-    for (const f of ["core/team.sh", "test/launcher.test.ts"]) {
+    for (const f of ["core/team.sh", "core/launcher.mjs"]) {
       brief("T2", "x", `Touches: ${f}`);
       const r = take("T2", "H");
       expect(r.status, f).not.toBe(0);

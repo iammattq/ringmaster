@@ -145,7 +145,7 @@ it("isolates five concurrent workers across mixed slots and projects", async () 
     for (const child of active) if (child.pid && child.exitCode === null) process.kill(-child.pid, "SIGTERM");
     await Promise.all(runs);
     // Both repositories, their worktrees and all machine state are under dir.
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 });
     for (const w of workers) expect(fs.existsSync(w.tree) || fs.existsSync(w.root)).toBe(false);
   }
 }, 100000);

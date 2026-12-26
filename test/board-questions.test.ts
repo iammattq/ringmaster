@@ -184,7 +184,7 @@ describe("the stand-in's Make a study and a study's outcome (T406)", () => {
     expect(apply(s, { kind: "question", makeStudy: "Q1" }).error).toBe("Q1 is already study T2");
   });
   const st = () => ({ ...base(), studies: [{ name: "rim", title: "Rim", at, path: "/p", url: "/u" }, { name: "sky", title: "Sky", at, path: "/p", url: "/u" }], studiesDecided: [] });
-  it("Needs work counts the round and keeps it open; Go ahead and Drop move it to the decided, Drop with its reason", () => {
+  it("Needs work counts the round and keeps it open; Go ahead moves it to the decided", () => {
     expect(apply(st(), { kind: "study-needs-work", name: "rim", text: " " }).error).toBe("Say what needs work");
     let s = apply(st(), { kind: "study-needs-work", name: "rim", text: "darker" }, at).state;
     expect(s.studies[0]).toMatchObject({ name: "rim", round: 2 });
@@ -193,12 +193,9 @@ describe("the stand-in's Make a study and a study's outcome (T406)", () => {
     s = apply(s, { kind: "study-go", name: "rim" }, at).state;
     expect(s.studies.map((x: { name: string }) => x.name)).toEqual(["sky"]);
     expect(s.studiesDecided[0]).toMatchObject({ name: "rim", round: 3, decided: { how: "go", at } });
-    expect(apply(s, { kind: "study-drop", name: "sky", text: "" }).error).toBe("Say why it's dropped, in a line");
-    expect(apply(s, { kind: "study-drop", name: "sky", text: "x".repeat(201) }).error).toMatch(/at most 200 characters/);
-    s = apply(s, { kind: "study-drop", name: "sky", text: " not\n needed " }, at).state;
+    s = apply(s, { kind: "study-go", name: "sky" }, at).state;
     expect(s.studies).toEqual([]);
     expect(s.studiesDecided.map((x: { name: string }) => x.name)).toEqual(["sky", "rim"]);
-    expect(s.studiesDecided[0]).toMatchObject({ archived: at, decided: { how: "drop", words: "not needed" } });
     expect(apply(s, { kind: "study-go", name: "sky" }).error).toBe("sky is decided already");
     expect(apply(s, { kind: "study-go", name: "nope" }).error).toBe("no study nope on this board");
   });

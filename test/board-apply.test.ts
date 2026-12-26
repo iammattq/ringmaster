@@ -108,7 +108,8 @@ describe("Park, Drop and Pick up on an idea, in memory (T535)", () => {
   const idea = { id: "Q7", from: "brainstorm", title: "a rim", state: "active", badge: "Queued", at: "t", cards: ["T9"], track: [], events: [] };
   const s0 = () => ({ ...base(), next: [{ id: "T9", at: "t", text: "build the rim" }, { id: "T10", at: "t", text: "other" }], ideas: [idea] });
   it("park takes its queued cards out of Queued and keeps them to offer back; pick up puts the named ones back", () => {
-    expect(apply(s0(), { kind: "idea-park", id: "Q7", how: "later", reason: " " }).error).toBe("Say why it's parked, in a line");
+    expect(apply(s0(), { kind: "idea-park", id: "Q7", how: "later", reason: "x".repeat(201) }).error).toMatch(/at most 200 characters/);
+    expect(apply(s0(), { kind: "idea-park", id: "Q7", how: "later" }).state.ideas[0]).not.toHaveProperty("reason"); // none asked for (T1027)
     let s = apply(s0(), { kind: "idea-park", id: "Q7", how: "later", reason: "after the release" }).state;
     expect(s.next.map((t: any) => t.id)).toEqual(["T10"]);
     expect(s.ideas[0]).toMatchObject({ state: "parked", reason: "after the release", shelved: [{ id: "T9", text: "build the rim" }] });
@@ -117,32 +118,62 @@ describe("Park, Drop and Pick up on an idea, in memory (T535)", () => {
     expect(apply(s, { kind: "idea-pickup", id: "Q7", cards: ["T10"] }).error).toBe("T10 isn't a card Q7 offers back");
     s = apply(s, { kind: "idea-pickup", id: "Q7", cards: ["T9"] }).state;
     expect(s.next.map((t: any) => t.id)).toEqual(["T10", "T9"]);
-    expect(s.ideas[0]).toMatchObject({ state: "active", badge: "Queued" });
+    expect(s.ideas[0]).toMatchObject({ state: "active", badge: "Building 0 of 1" });
     expect(s.ideas[0]).not.toHaveProperty("reason");
     expect(s.ideas[0]).not.toHaveProperty("shelved");
-    expect(apply(s, { kind: "idea-pickup", id: "Q7" }).error).toBe("Q7 isn't parked");
+    expect(apply(s, { kind: "idea-pickup", id: "Q7" }).error).toBe("Q7 is Active already");
   });
-  it("the server's rule (T549): a parked idea can be dropped; a dropped or a closed one takes neither", () => {
+  it("a message in a parked one picks it up with its queued cards (T1027)", () => {
+    const q = { id: "Q7", at: "t", text: "a rim", brainstorm: true, answer: { at: "t", text: "Here is how." } };
+    let s = apply({ ...s0(), questions: [q] }, { kind: "idea-park", id: "Q7", how: "later" }).state;
+    s = apply(s, { kind: "question", text: "and the phone?", followUp: "Q7" }).state;
+    expect(s.ideas[0]).toMatchObject({ state: "active" });
+    expect(s.ideas[0]).not.toHaveProperty("shelved");
+    expect(s.next.map((t: any) => t.id)).toEqual(["T10", "T9"]);
+  });
+  it("a message in one Active over a Park lifts it, its badge as it was (T1027)", () => {
+    const q = { id: "Q7", at: "t", text: "a rim", brainstorm: true, answer: { at: "t", text: "Here is how." } };
+    const held = { ...idea, badge: "Needs you: a look", you: true, held: true, shelved: [{ id: "T9", text: "build the rim" }] };
+    const s = apply({ ...s0(), next: [], questions: [q], ideas: [held] }, { kind: "question", text: "and the phone?", followUp: "Q7" }).state;
+    expect(s.ideas[0]).toMatchObject({ state: "active", badge: "Needs you: a look" });
+    for (const gone of ["held", "shelved"]) expect(s.ideas[0]).not.toHaveProperty(gone);
+    expect(s.next.map((t: any) => t.id)).toEqual(["T9"]);
+  });
+  it("what goes on with one Active over a Park lifts it, as the server does (T1027)", () => {
+    const q = { id: "Q7", at: "t", text: "a rim", brainstorm: true, answer: { at: "t", text: "Here is how." } };
+    const held = { ...idea, badge: "Needs you: a look", you: true, held: true, shelved: [{ id: "T9", text: "build the rim" }], prototype: { study: "rim", title: "The rim", url: "", look: "L-T5" } };
+    const look = { id: "L-T5", title: "The rim" }, decide = { id: "D-rim", title: "Which rim?", options: ["Thin", "Thick"] }, task = { id: "L-T8", title: "A task of it" };
+    const s1 = { ...s0(), next: [], questions: [q], ideas: [held], answers: {}, queue: { look: [look, task], decide: [decide], run: [] }, studies: [{ name: "rim", title: "The rim" }], studyIdeas: { rim: "Q7" }, ideaItems: { "L-T5": "Q7", "D-rim": "Q7" } };
+    const after = (a: object) => { const r = apply(s1, a as any, "now"); expect(r.error).toBeUndefined(); return r.state; };
+    for (const a of [{ kind: "question", makeTask: "Q7" }, { kind: "question", makeStudy: "Q7", option: "Study it" }, { kind: "study-needs-work", name: "rim", text: "thinner" }, { kind: "study-go", name: "rim" },
+      { kind: "answer", id: "L-T5", text: "Needs work: thinner" }, { kind: "answer", id: "D-rim", text: "Thin: on the phone" }, { kind: "answers", answers: [{ id: "D-rim", text: "Neither" }] },
+      { kind: "idea-verdict", id: "Q7", look: "L-T5", verdict: "refine", text: "thinner" }, { kind: "idea-verdict", id: "Q7", look: "L-T5", verdict: "proceed" }]) {
+      const s = after(a);
+      expect(s.ideas[0].state).toBe("active");
+      for (const gone of ["held", "shelved"]) expect(s.ideas[0]).not.toHaveProperty(gone);
+      expect(s.next.map((t: any) => t.id)).toEqual(["T9"]);
+    }
+    for (const a of [{ kind: "answer", id: "L-T5", text: "Good" }, { kind: "answer", id: "D-rim", text: "Thin" }, { kind: "answer", id: "L-T8", text: "Needs work: thinner" }]) {
+      const s = after(a);
+      expect(s.ideas[0]).toHaveProperty("held", true);
+      expect(s.next).toEqual([]);
+    }
+  });
+  it("the server's rule (T549): a parked, a dropped or a closed idea takes no Park", () => {
     let s = apply(s0(), { kind: "idea-park", id: "Q7", how: "later", reason: "after the release" }).state;
-    s = apply(s, { kind: "idea-park", id: "Q7", how: "no", reason: "not after all" }).state;
-    expect(s.ideas[0]).toMatchObject({ state: "done", dropped: true, reason: "not after all", shelved: [{ id: "T9", text: "build the rim" }] });
+    s = { ...s, ideas: [{ ...s.ideas[0], state: "done", dropped: true }] };
     expect(apply(s, { kind: "idea-park", id: "Q7", how: "later", reason: "x" }).error).toBe("Q7 is dropped already");
-    expect(apply(s, { kind: "idea-park", id: "Q7", how: "no", reason: "x" }).error).toBe("Q7 is dropped already");
     const note = { ...s0(), ideas: [{ ...idea, id: "T7", from: "todo", state: "parked", cards: [] }] };
     expect(apply(note, { kind: "idea-park", id: "T7", how: "later", reason: "x" }).error).toBe("T7 is parked already");
-    expect(apply(note, { kind: "idea-park", id: "T7", how: "no", reason: "x" }).state.ideas[0]).toMatchObject({ state: "done", dropped: true });
     for (const [q, word] of [[{ closed: "t", archived: "t" }, "closed"], [{ archived: "t" }, "archived"]] as const) {
       const done = { ...s0(), questions: [{ id: "Q7", at: "t", text: "a rim", brainstorm: true, ...q }], ideas: [{ ...idea, state: "done" }] };
       expect(apply(done, { kind: "idea-park", id: "Q7", how: "later", reason: "x" }).error).toBe(`Q7 is done already: it's ${word}`);
-      expect(apply(done, { kind: "idea-park", id: "Q7", how: "no", reason: "x" }).error).toBe(`Q7 is done already: it's ${word}`);
     }
     const study = { ...s0(), studiesDecided: [{ name: "rim", title: "Rim" }], ideas: [{ ...idea, id: "study:rim", from: "study", state: "done", cards: [] }] };
-    expect(apply(study, { kind: "idea-park", id: "study:rim", how: "no", reason: "x" }).error).toBe("study:rim is done already: it's decided");
+    expect(apply(study, { kind: "idea-park", id: "study:rim", how: "later", reason: "x" }).error).toBe("study:rim is done already: it's decided");
   });
-  it("no drops it: Done, with the reason", () => {
-    const s = apply(s0(), { kind: "idea-park", id: "Q7", how: "no", reason: "too slow to read" }).state;
-    expect(s.ideas[0]).toMatchObject({ state: "done", dropped: true, reason: "too slow to read" });
-    expect(apply(s, { kind: "idea-pickup", id: "Q7" }).state.ideas[0]).toMatchObject({ state: "active", badge: "Talking" });
+  it("an old page's Drop is refused, whatever the idea: it asks first now (T1028)", () => {
+    expect(apply(s0(), { kind: "idea-park", id: "Q7", how: "no", reason: "too slow to read" }).error).toMatch(/deletes for good, so it asks first/);
   });
 });
 

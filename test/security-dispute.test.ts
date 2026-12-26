@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findingsIn, outsideRefusal, sortFindings } from "../core/security-review.mjs";
+import { drafts } from "./helpers/rounds-ask";
 
 const CORE = path.resolve(__dirname, "../core");
 let dir: string, repo: string;
@@ -215,11 +216,12 @@ describe("a rounds question that another one replaced", () => {
     expect(questions()).toEqual([]);
   });
 
-  it("asks the designer when the One more round filed on it isn't their own", () => {
+  it("leaves the PM a draft to ask the designer when the One more round filed on it isn't their own", () => {
     const r = again("One more round", false);
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain('needs the designer\'s "One more round" on D-T1rounds3, now on the board');
-    expect(questions().map((q: any) => q.id)).toEqual(["D-T1rounds3"]);
+    expect(r.stderr).toContain('needs the designer\'s "One more round" on D-T1rounds3, which the PM asks');
+    expect(questions()).toEqual([]);
+    expect(drafts(data(".")).map((l: any) => l.draft.id)).toEqual(["D-T1rounds3"]);
   });
 
   it("runs no more on its Stop", () => {

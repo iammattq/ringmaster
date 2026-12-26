@@ -33,6 +33,7 @@ function env(extra: Record<string, string> = {}) {
 }
 const data = (rel: string) => path.join(repo, ".ringmaster", rel);
 const read = (file: string) => JSON.parse(fs.readFileSync(file, "utf8"));
+const brief = (id: string) => { fs.mkdirSync(data("tasks"), { recursive: true }); fs.writeFileSync(data(`tasks/${id}-x.md`), `# ${id}: x\n`); };
 
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "rm-agent-sel-"));
@@ -152,6 +153,7 @@ describe("task agent selector data flow", () => {
     expect(next("hold", "T1", "waiting on the designer").status).toBe(0);
     expect(read(data("next.json"))[0]).toMatchObject({ agent: "agy", hold: { reason: "waiting on the designer" } });
     expect(next("category", "T1", "feature").status).toBe(0);
+    brief("T1");
     const t = next("take", "T1", "--as", "T50", "--tier", "V");
     expect(t.status, t.stderr).toBe(0);
     expect(read(data("taken.json")).find((x: { id: string }) => x.id === "T50")).toMatchObject({ agent: "agy", tier: "V" });
@@ -292,6 +294,7 @@ describe("task agent selector data flow", () => {
     expect(listed.stdout).toContain("T1 [feature] [Opus · High] Claude Opus High");
     expect(listed.stdout).toContain("T2 [feature] [Gemini 4 Carbon · High] Gemini Carbon High");
 
+    for (const id of ["T1", "T2"]) brief(id);
     expect(next("take", "T1", "--tier", "L").status).toBe(0);
     expect(next("take", "T2", "--as", "T60", "--tier", "V").status).toBe(0);
     const taken = read(data("taken.json"));
@@ -329,6 +332,7 @@ describe("Fable is the designer's pick on the board only (T562, D-T562fable)", (
     expect(apply(repo, { kind: "task", text: "No model" })).toBe("");
     expect(read(data("next.json"))[1]).not.toHaveProperty("modelBy");
     expect(apply(repo, { kind: "category", id: "T1", category: "feature" })).toBe("");
+    for (const id of ["T1", "T2"]) brief(id);
     const t = next("take", "T1", "--tier", "L");
     expect(t.status, t.stderr).toBe(0);
     expect(read(data("taken.json"))[0]).toMatchObject({ id: "T1", model: "fable", effort: "high", modelBy: "designer" });

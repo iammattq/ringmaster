@@ -1,0 +1,159 @@
+{
+  "project": { "name": "Trailhead", "root": "/sample/trailhead" },
+  "projects": [
+    { "name": "Trailhead", "root": "/sample/trailhead", "waiting": 6, "blocked": 0, "working": true },
+    { "name": "Ledger", "root": "/sample/ledger", "waiting": 0, "blocked": 0, "working": false },
+    { "name": "Fieldnotes", "root": "/sample/fieldnotes", "waiting": 1, "blocked": 0, "working": false }
+  ],
+  "designer": "Sam",
+  "boardTheme": null,
+  "environments": [],
+  "pool": 4,
+  "queue": {
+    "updated": "2026-12-24T14:35:00.000Z",
+    "decide": [
+      { "id": "D-12", "title": "Keep offline routes for how long?", "q": "They take about 4 MB each. After that the phone deletes them, and they stay on the account.", "rec": "30 days", "options": ["30 days", "Until I delete them", "Ask each time"] },
+      { "id": "Q18", "title": "Should shared pictures show the start point?", "q": "It often gives away where someone lives.", "options": ["Hide it", "Show it"] },
+      { "id": "D-14", "title": "Merge the faster trail search?", "q": "It finds a trail as you type, with no signal too. Its checks passed and the review found nothing.", "rec": "Merge", "options": ["Merge", "Not yet"] }
+    ],
+    "look": [
+      { "id": "L-T39", "title": "New trail map colours", "what": "Paths are ochre, streams are blue. Both pass contrast in sunlight mode.", "branch": "feature/t39-map-colours", "screenshot": "sample/map-after.png", "target": "sample/map-before.png", "phone": "sample/map-phone.png", "verifiedAt": "4c1d9e2b7a", "links": [{ "name": "Preview", "url": "https://example.com/t39" }] }
+    ],
+    "run": [
+      { "id": "R-7", "title": "Sign in to the map tiles", "what": "The old key ends on Friday. This asks for the new one and keeps it on your computer.", "commands": ["trailhead tiles login", "trailhead tiles check"], "verify": "trailhead tiles check --quiet" }
+    ]
+  },
+  "answers": {},
+  "work": {
+    "updated": "2026-12-24T14:38:00.000Z",
+    "people": [
+      { "who": "PM", "now": "Reviewing T41", "since": "2026-12-24T14:31:00.000Z" },
+      { "who": "eng1", "now": "T42: writing the tests", "since": "2026-12-24T14:32:00.000Z" },
+      { "who": "eng2", "now": "T44: drawing the chart", "since": "2026-12-24T14:34:00.000Z" },
+      { "who": "eng3", "now": "T45: measuring first", "since": "2026-12-24T14:36:00.000Z" }
+    ],
+    "done": ["Weather for the start time (T38)", "Undo a deleted hike (T37)"]
+  },
+  "todo": [{ "at": "2026-12-20T10:00:00.000Z", "text": "Badges for peaks", "id": "T31" }],
+  "next": [
+    { "at": "2026-12-23T09:00:00.000Z", "text": "Remind me to log a hike", "id": "T46" },
+    { "at": "2026-12-23T09:30:00.000Z", "text": "Import from a GPS watch", "id": "T47", "hold": { "reason": "after T42 lands", "at": "2026-12-23T10:00:00.000Z" } },
+    { "at": "2026-12-24T08:00:00.000Z", "text": "Photos on the map", "id": "T48" },
+    { "at": "2026-12-23T16:00:00.000Z", "text": "Metric and imperial units", "id": "T49" }
+  ],
+  "questions": [
+    { "id": "Q12", "at": "2026-12-22T12:00:00.000Z", "text": "How big is an offline map?", "read": "2026-12-22T12:10:00.000Z", "answer": { "at": "2026-12-22T12:04:00.000Z", "text": "About 4 MB for a day hike." } },
+    { "id": "Q16", "at": "2026-12-24T14:10:00.000Z", "text": "Can two people edit one hike?", "answer": { "at": "2026-12-24T14:12:00.000Z", "text": "Not today. The last save wins, so one person's changes are lost without a word.\n\nThere are two ways to fix it:\n\nOptions:\na. Task: Warn before a save replaces someone's changes\nb. Study: Compare ways for two people to edit at once" } },
+    { "id": "Q14", "at": "2026-12-24T14:02:00.000Z", "text": "Hike with friends, live. I want to see where everyone is on the map.", "brainstorm": true, "answer": { "at": "2026-12-24T14:04:00.000Z", "text": "Live positions cost battery, and they say where someone is. Two things matter most:\n\n- **Who sees you.** Only people you hike with today.\n- **How often.** Every minute is enough on foot." },
+      "thread": [{ "id": "Q17", "at": "2026-12-24T14:20:00.000Z", "text": "Every minute is fine. What happens with no signal?", "answer": { "at": "2026-12-24T14:30:00.000Z", "text": "The last place stays on the map with its time, and it catches up when the signal is back.\n\nWhat should end a shared hike?\n\nOptions:\na. It ends when you stop your own hike\nb. It ends at midnight, whatever happens\nc. Park: wait until offline routes are out" } }] },
+    { "id": "Q11", "at": "2026-12-23T09:00:00.000Z", "text": "A yearly summary of my hikes, one page I can share.", "brainstorm": true, "read": "2026-12-24T12:50:00.000Z", "answer": { "at": "2026-12-23T09:02:00.000Z", "text": "Start with what people remember: the highest point, the longest day, the months." },
+      "thread": [{ "id": "Q13", "at": "2026-12-23T09:20:00.000Z", "text": "Yes. The height chart first.", "answer": { "at": "2026-12-23T09:22:00.000Z", "text": "The chart is a card of its own, so every hike can have it too." } }, { "id": "Q15", "at": "2026-12-24T12:30:00.000Z", "text": "When does the page itself start?", "answer": { "at": "2026-12-24T12:40:00.000Z", "text": "When the chart lands. It's being drawn now." } }] },
+    { "id": "Q9", "at": "2026-12-23T11:55:00.000Z", "text": "Trail conditions from other hikers", "brainstorm": true, "read": "2026-12-23T12:05:00.000Z", "answer": { "at": "2026-12-23T12:00:00.000Z", "text": "Mud, snow and fallen trees go out of date fast. A report could fade after a week." } }
+  ],
+  "ids": { "last": { "T": 49, "Q": 18, "F": 21 }, "queued": {}, "done": {} },
+  "inbox": { "eng1": { "at": "2026-12-24T14:36:00.000Z", "kind": "progress", "text": "T42 step 3: writing the tests" }, "eng2": { "at": "2026-12-24T14:38:00.000Z", "kind": "progress", "text": "T44 step 2: drawing the chart" }, "eng3": { "at": "2026-12-24T14:36:30.000Z", "kind": "ack", "text": "T45: the list still jumps when a photo loads" } },
+  "watch": { "at": "2026-12-24T14:40:00.000Z", "people": { "eng1": { "state": "active", "lastSeen": "2026-12-24T14:40:00.000Z", "alive": true }, "eng2": { "state": "active", "lastSeen": "2026-12-24T14:40:00.000Z", "alive": true }, "eng3": { "state": "active", "lastSeen": "2026-12-24T14:39:00.000Z", "alive": true } }, "runs": [], "builds": 0 },
+  "sync": null,
+  "release": "v0.64.0",
+  "doorbell": { "version": "a1b2c3d", "current": "a1b2c3d", "behind": false },
+  "completed": {
+    "releases": [
+      { "tag": "v1.4.0", "date": "2026-12-23" },
+      { "tag": "v1.3.0", "date": "2026-12-16" },
+      { "tag": "v1.2.0", "date": "2026-12-09" }
+    ],
+    "lines": [
+      { "text": "v1.4.0 released: the right forecast, and hikes you can put back", "release": "v1.4.0" },
+      { "text": "The forecast is for the time you set off (T38)", "id": "F20", "release": "v1.4.0", "by": "hash", "stats": {
+        "v": 1, "id": "T38", "members": ["eng2"], "sessions": 1, "from": "2026-12-22T09:00:00.000Z", "to": "2026-12-22T14:55:00.000Z", "wallMs": 21300000, "activeMs": 6840000,
+        "tokens": { "input": 48210, "output": 96540, "cacheWrite": 612300, "cacheRead": 9184000 }, "models": { "claude-opus-5-6": { "tokens": { "input": 48210, "output": 96540, "cacheWrite": 612300, "cacheRead": 9184000 }, "cost": 11.42 } },
+        "cost": 11.42, "pricesAt": "2026-12-01", "source": "done", "at": "2026-12-22T14:55:00.000Z" } },
+      { "text": "A deleted hike can be put back for 30 days (T37)", "id": "F19", "release": "v1.4.0", "by": "hash" },
+      { "text": "Place names on the map are larger (T35)", "id": "F18", "release": "v1.4.0", "by": "hash" },
+      { "text": "v1.3.0 released: maps without a signal", "release": "v1.3.0" },
+      { "text": "Maps kept on the phone for the places you pick (T29)", "id": "F16", "release": "v1.3.0" },
+      { "text": "Fix: a long trail's name no longer hides its length (T30)", "id": "F15", "release": "v1.3.0" },
+      { "text": "Hikes sorted by month (T28)", "id": "F14", "release": "v1.2.0" }
+    ],
+    "stats": {"releases": 5, "averageGapDays": 8.3, "unreleased": 4, "placed": 63, "total": 67},
+    "unreleasedDecisions": {"with": 6, "against": 1, "own": 2, "none": 0},
+    "prs": {"counts": [{"label": "Today", "opened": 3, "merged": 2, "releases": 0}, {"label": "This week", "opened": 11, "merged": 9, "releases": 1}, {"label": "This month", "opened": 38, "merged": 36, "releases": 3}], "recent": [{"branch": "feature/t41", "number": 88, "url": "https://github.com/example/trailhead/pull/88", "state": "open", "checks": "pending", "title": "Sunset time beside the forecast"}, {"branch": "feature/t40", "number": 87, "url": "https://github.com/example/trailhead/pull/87", "state": "open", "checks": "fail", "title": "Share a hike as a picture"}, {"branch": "feature/t39", "number": 86, "url": "https://github.com/example/trailhead/pull/86", "state": "merged", "checks": "pass", "title": "Start a hike from the lock screen"}]}
+  },
+  "metrics": [
+    {"v": 3, "version": "v1.0.0", "from": null, "to": "2026-11-20T15:00:00.000Z", "partial": ["askToMain", "followUps", "suite.avgSecs"], "cards": {"merged": 14, "feature": null, "fix": null, "firstPass": null, "sizeMedian": null}, "you": {"answered": null, "decides": null, "looks": null, "needsWork": null, "minutes": null, "answerMedianMin": null, "approvalToMainMin": null}, "ledger": {"merge": {"with": 6, "against": 2, "own": 1}, "choice": {"with": 8, "against": 3, "own": 2}}, "breakages": {"harness": {"repairs": 0, "incidents": 0, "items": []}}, "cost": {"pm": null, "members": null}, "perCard": {"usd": 14.2, "minutes": 4.6, "breakages": 0.21, "answered": null, "pmTurns": 31, "tokens": {"total": 9400000.0, "pm": {"in": 0, "out": 0}, "members": {"in": 0, "out": 0}}}, "cardsPerDay": 2.1, "askToMain": null, "followUps": null, "suite": {"avgSecs": null, "runs": 4}},
+    {"v": 3, "version": "v1.1.0", "from": null, "to": "2026-11-29T15:00:00.000Z", "partial": ["followUps"], "cards": {"merged": 11, "feature": null, "fix": null, "firstPass": null, "sizeMedian": null}, "you": {"answered": null, "decides": null, "looks": null, "needsWork": null, "minutes": null, "answerMedianMin": 16, "approvalToMainMin": 31}, "ledger": {"merge": {"with": 7, "against": 1, "own": 1}, "choice": {"with": 5, "against": 2, "own": 0}}, "breakages": {"harness": {"repairs": 0, "incidents": 0, "items": []}}, "cost": {"pm": null, "members": null}, "perCard": {"usd": 12.85, "minutes": 3.9, "breakages": 0.18, "answered": null, "pmTurns": 28, "tokens": {"total": 8100000.0, "pm": {"in": 0, "out": 0}, "members": {"in": 0, "out": 0}}}, "cardsPerDay": 1.4, "askToMain": {"medianMin": 410, "queueMin": 120, "buildingMin": 215, "landingMin": 48, "of": 11}, "followUps": null, "suite": {"avgSecs": 214, "runs": 4}},
+    {"v": 3, "version": "v1.2.0", "from": null, "to": "2026-12-06T15:00:00.000Z", "partial": ["suite.avgSecs"], "cards": {"merged": 2, "feature": null, "fix": null, "firstPass": null, "sizeMedian": null}, "you": {"answered": null, "decides": null, "looks": null, "needsWork": null, "minutes": null, "answerMedianMin": 12, "approvalToMainMin": 24}, "ledger": {"merge": {"with": 2, "against": 0, "own": 0}, "choice": {"with": 1, "against": 0, "own": 1}}, "breakages": {"harness": {"repairs": 0, "incidents": 0, "items": []}}, "cost": {"pm": null, "members": null}, "perCard": {"usd": 11.4, "minutes": 3.1, "breakages": 0, "answered": null, "pmTurns": 26, "tokens": {"total": 7700000.0, "pm": {"in": 0, "out": 0}, "members": {"in": 0, "out": 0}}}, "cardsPerDay": 0.3, "askToMain": {"medianMin": 268, "queueMin": 60, "buildingMin": 160, "landingMin": 30, "of": 2}, "followUps": {"share": 0.5, "count": 1, "of": 2}, "suite": {"avgSecs": null, "runs": 4}},
+    {"v": 3, "version": "v1.3.0", "from": null, "to": "2026-12-15T15:00:00.000Z", "partial": [], "cards": {"merged": 16, "feature": null, "fix": null, "firstPass": null, "sizeMedian": null}, "you": {"answered": null, "decides": null, "looks": null, "needsWork": null, "minutes": null, "answerMedianMin": 11, "approvalToMainMin": 22}, "ledger": {"merge": {"with": 9, "against": 1, "own": 0}, "choice": {"with": 9, "against": 2, "own": 2}}, "breakages": {"harness": {"repairs": 0, "incidents": 0, "items": []}}, "cost": {"pm": null, "members": null}, "perCard": {"usd": 10.92, "minutes": 2.9, "breakages": 0.13, "answered": null, "pmTurns": 24.5, "tokens": {"total": 6900000.0, "pm": {"in": 0, "out": 0}, "members": {"in": 0, "out": 0}}}, "cardsPerDay": 1.8, "askToMain": {"medianMin": 322, "queueMin": 84, "buildingMin": 190, "landingMin": 37, "of": 16}, "followUps": {"share": 0.25, "count": 4, "of": 16}, "suite": {"avgSecs": 187, "runs": 4}},
+    {"v": 3, "version": "v1.4.0", "from": null, "to": "2026-12-23T15:00:00.000Z", "partial": [], "cards": {"merged": 20, "feature": null, "fix": null, "firstPass": null, "sizeMedian": null}, "you": {"answered": null, "decides": null, "looks": null, "needsWork": null, "minutes": null, "answerMedianMin": 9, "approvalToMainMin": 18}, "ledger": {"merge": {"with": 11, "against": 1, "own": 2}, "choice": {"with": 7, "against": 3, "own": 1}}, "breakages": {"harness": {"repairs": 0, "incidents": 0, "items": []}, "board": {"repairs": 0, "incidents": 0, "items": []}, "project": {"repairs": 1, "incidents": 0, "items": ["T36 The forecast was an hour off after midnight"]}}, "cost": {"pm": null, "members": null}, "perCard": {"usd": 11.76, "minutes": 2.8, "breakages": 0.05, "answered": null, "pmTurns": 21, "tokens": {"total": 5600000.0, "pm": {"in": 0, "out": 0}, "members": {"in": 0, "out": 0}}}, "cardsPerDay": 2.5, "askToMain": {"medianMin": 251, "queueMin": 52, "buildingMin": 158, "landingMin": 29, "of": 20}, "followUps": {"share": 0.35, "count": 7, "of": 20}, "suite": {"avgSecs": 171, "runs": 4}}
+  ],
+  "evals": {"latest": {"version": "v1.4.0", "at": "2026-12-23T16:00:00.000Z", "cards": ["T3", "T9", "T14", "T22", "T31"], "passed": 4, "usd": 12.4, "pmTurns": 96, "minutes": 70}, "baseline": {"version": "v1.2.0", "at": "2026-12-06T16:00:00.000Z", "cards": ["T3", "T9", "T14", "T22", "T31"], "passed": 3, "usd": 13.5, "pmTurns": 104, "minutes": 66}},
+  "pm": { "state": "working", "since": 1798122600000, "tokens": 84000, "cost": 3.2, "harness": "claude" },
+  "progress": {
+    "stages": {
+      "T46": { "stage": "briefed" }, "T47": { "stage": "queued" }, "T48": { "stage": "queued" }, "T49": { "stage": "queued" },
+      "T42": { "stage": "building", "who": "eng1", "step": 3, "steps": 5 },
+      "T44": { "stage": "building", "who": "eng2", "step": 2, "steps": 4 },
+      "T45": { "stage": "building", "who": "eng3", "step": 1, "steps": 3, "since": "2026-12-24T14:36:00.000Z" },
+      "T39": { "stage": "you", "who": "eng4" }, "T41": { "stage": "review", "who": "eng4" },
+      "T40": { "stage": "checks", "who": "eng1", "checks": { "state": "running", "failed": [], "pending": ["tests"], "pr": 112 } },
+      "T38": { "stage": "merged" }, "T37": { "stage": "merged" }
+    },
+    "facts": {
+      "T42": { "last": { "at": "2026-12-24T14:36:00.000Z", "text": "T42 step 3: writing the tests" } },
+      "T44": { "last": { "at": "2026-12-24T14:38:00.000Z", "text": "T44 step 2: drawing the chart" } },
+      "T39": { "doneAt": "2026-12-24T14:21:00.000Z", "reviewed": "2026-12-24T14:28:00.000Z", "item": { "kind": "look", "at": "2026-12-24T14:29:00.000Z" } },
+      "T41": { "doneAt": "2026-12-24T14:31:00.000Z" },
+      "T40": { "at": "2026-12-24T14:26:00.000Z", "suite": "running" }
+    },
+    "started": [{ "id": "T40", "text": "Sort hikes by distance", "at": "2026-12-24T10:15:00.000Z" }, { "id": "T42", "text": "Save a route while offline", "at": "2026-12-24T14:32:00.000Z" }, { "id": "T44", "text": "Elevation profile on every hike", "at": "2026-12-24T14:34:00.000Z" }, { "id": "T45", "text": "Faster search for long lists", "at": "2026-12-24T14:36:00.000Z" }],
+    "members": { "eng1": ["T42"], "eng2": ["T44"], "eng3": ["T45"], "eng4": ["T39", "T41"] }
+  },
+  "estimates": { "building": 8, "review": 11, "checks": 14, "landing": 6, "tiers": {} },
+  "holders": {
+    "T42": { "kind": "member", "who": "eng1", "lead": "Writing the tests", "at": "2026-12-24T14:32:00.000Z" },
+    "T44": { "kind": "member", "who": "eng2", "lead": "Drawing the chart", "at": "2026-12-24T14:34:00.000Z" },
+    "T45": { "kind": "member", "who": "eng3", "lead": "Measuring first", "at": "2026-12-24T14:36:00.000Z" },
+    "T39": { "kind": "you", "who": "Sam", "lead": "Waiting for your look", "at": "2026-12-24T14:29:00.000Z" },
+    "T41": { "kind": "pm", "who": "PM", "lead": "Reviewing", "at": "2026-12-24T14:31:00.000Z" },
+    "T40": { "kind": "checks", "who": "The checks", "lead": "Running the tests", "at": "2026-12-24T14:26:00.000Z" }
+  },
+  "inReview": [
+    { "id": "T39", "text": "New trail map colours", "line": "Waiting for your look", "who": "eng4", "you": true },
+    { "id": "T41", "text": "Share a hike as a picture", "line": "Being reviewed", "who": "eng4" }
+  ],
+  "releases": {
+    "latest": "v1.4.0", "count": 2, "nextKind": "minor", "next": "v1.5.0", "targets": { "T42": "v1.5.0", "T39": "v1.5.0", "T48": "v1.6.0" },
+    "versions": [
+      { "version": "v1.5.0", "status": "ready", "lines": [{ "text": "Larger buttons on the summit card (T36)", "id": "T36", "kind": "feature", "version": "v1.5.0" }], "pending": ["T42", "T39"] },
+      { "version": "v1.6.0", "status": "planned", "lines": [], "pending": ["T48"] }
+    ],
+    "lines": [{ "text": "Fix: the map keeps its zoom (T34)", "id": "T34", "kind": "fix", "version": null }, { "text": "Larger buttons on the summit card (T36)", "id": "T36", "kind": "feature", "version": "v1.5.0" }],
+    "cut": {
+      "version": "v1.5.0", "planned": "v1.5.0", "status": "ready", "moved": ["T42", "T39"], "to": "v1.6.0", "command": "ringmaster release tag v1.5.0",
+      "lines": [{ "text": "Fix: the map keeps its zoom (T34)", "id": "T34", "kind": "fix", "version": null }, { "text": "Larger buttons on the summit card (T36)", "id": "T36", "kind": "feature", "version": "v1.5.0" }]
+    },
+    "deploy": {
+      "next": { "version": "v1.4.0", "command": "ringmaster release deploy v1.4.0" },
+      "versions": { "v1.3.0": { "deployedAt": "2026-12-16T15:20:00.000Z" }, "v1.2.0": { "deployedAt": "2026-12-09T10:05:00.000Z" } }
+    }
+  },
+  "doneGroups": [
+    { "version": "v1.5.0", "status": "planned", "count": 1, "cards": [{ "id": "T36", "text": "Larger buttons on the summit card (T36)", "at": "2026-12-24T09:40:00.000Z" }] },
+    { "version": "v1.6.0", "status": "planned", "count": 0, "cards": [] },
+    { "version": null, "status": "none", "count": 1, "cards": [{ "id": "T34", "text": "Fix: the map keeps its zoom (T34)", "at": "2026-12-24T11:15:00.000Z" }] },
+    { "version": "v1.4.0", "status": "shipped", "at": "2026-12-23", "count": 3, "notes": "releases/v1.4.0", "cards": [{ "id": "T38", "text": "The forecast is for the time you set off (T38)", "at": "2026-12-22T15:13:00.000Z" }, { "id": "T37", "text": "A deleted hike can be put back for 30 days (T37)", "at": "2026-12-22T16:39:00.000Z" }, { "id": "T35", "text": "Place names on the map are larger (T35)" }] }
+  ],
+  "ideas": [
+    { "id": "Q14", "title": "Hike with friends, live", "state": "active", "at": "2026-12-24T14:30:00.000Z", "from": "brainstorm", "badge": "It asked you something", "you": true, "unread": true, "cards": [], "messages": 4, "track": {}, "name": "Hike with friends, live", "stand": "Needs one answer: what ends a shared hike", "events": [] },
+    { "id": "Q11", "title": "A yearly summary", "state": "active", "at": "2026-12-24T12:40:00.000Z", "from": "brainstorm", "badge": "Building", "cards": ["T44"], "messages": 9, "track": {}, "name": "A yearly summary", "stand": "The height chart is being drawn; the page comes after it", "build": { "landed": 0, "total": 1, "cards": ["T44"] }, "summary": { "at": "2026-12-23T09:30:00.000Z", "upTo": "2026-12-23T09:22:00.000Z", "text": "One page a year that people can share: the highest point, the longest day and the months.", "decisions": [{ "on": "Q13", "quote": "The height chart first.", "what": "The height chart comes first, on every hike" }], "topics": [] }, "events": [{ "at": "2026-12-23T10:00:00.000Z", "text": "Made into T44, Elevation profile on every hike" }, { "at": "2026-12-24T14:34:00.000Z", "text": "T44 is being built" }] },
+    { "id": "Q9", "title": "Trail conditions from other hikers", "state": "active", "at": "2026-12-23T12:00:00.000Z", "from": "brainstorm", "badge": "Talking", "cards": [], "messages": 3, "track": {}, "events": [] },
+    { "id": "T31", "title": "Badges for peaks", "state": "parked", "at": "2026-12-18T15:00:00.000Z", "from": "todo", "cards": [], "messages": 0, "track": {}, "reason": "Not until routes work offline", "events": [] },
+    { "id": "Q5", "title": "Weather for the start time", "state": "done", "at": "2026-12-20T09:00:00.000Z", "from": "brainstorm", "release": "v1.4.0", "cards": ["T38"], "messages": 4, "track": {}, "events": [] },
+    { "id": "Q3", "title": "Race against a friend", "state": "done", "dropped": true, "reason": "Hikes aren't races", "at": "2026-12-15T09:00:00.000Z", "from": "brainstorm", "cards": [], "messages": 2, "track": {}, "events": [] }
+  ],
+  "feedback": { "held": 1, "new": 5 },
+  "cardIdea": { "T44": "Q11", "T41": "Q14" },
+  "cardRevs": { "D-12": "a1b2c3", "Q18": "d4e5f6", "D-14": "0a1b2c", "L-T39": "070809" },
+  "at": "2026-12-24T14:40:00.000Z",
+  "version": "a1b2c3d"
+}

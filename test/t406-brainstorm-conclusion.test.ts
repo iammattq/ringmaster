@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseOptions, pickOf } from "../core/board/options.mjs";
+import { pickOf } from "../core/board/options.mjs";
 import { featureOf } from "../core/ledger.mjs";
 import { apply } from "../board/src/apply.mjs";
 
@@ -43,9 +43,6 @@ describe("pickOf: what a brainstorm response picks", () => {
     expect(pickOf(OPTIONS, "a/b")).toBeNull();
     expect(pickOf(OPTIONS, "a, but thinner")).toBe("Frosted rim: but thinner");
     expect(pickOf(OPTIONS, "b, and on the phone")).toBe("Clear rim, thinner: and on the phone");
-  });
-  it("parseOptions is the board's (moved to core, unchanged)", () => {
-    expect(parseOptions("Two.\n\n**Options:**\na. X\nb) Y\nthen").options).toEqual(["X", "Y"]);
   });
 });
 

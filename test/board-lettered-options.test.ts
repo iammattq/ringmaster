@@ -7,8 +7,6 @@
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { recOption } from "../core/board/rec.mjs";
-import { recOption as ledgerRecOption } from "../core/ledger.mjs";
 import { ItemBody, type Item } from "../board/src/items";
 import { QuestionActions } from "../board/src/ly1/QuestionActions";
 import { QuestionThread, ReplyBox, actsOf } from "../board/src/ly1/QuestionThread";
@@ -118,9 +116,6 @@ describe("the decide dialog", () => {
     const h = html(decide({}));
     expect(h).not.toContain("data-option-row");
     expect(h).toMatch(/>Yes</);
-  });
-  it("the board names the same rec option the ledger does", () => {
-    expect(recOption).toBe(ledgerRecOption);
   });
 });
 

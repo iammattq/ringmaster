@@ -79,7 +79,7 @@ beforeEach(async () => {
   put(dir + "/machine.json", { designer: "Sam", projects: [repo] });
   await serve();
 });
-afterEach(() => { child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }); });
 
 it("T743: only the board page can change the worker default and ring the PM", async () => {
   const action = { kind: "worker-harness", harness: "claude" };

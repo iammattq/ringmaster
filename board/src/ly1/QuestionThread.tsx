@@ -16,6 +16,7 @@ import { CARD_DELTA, type CardDelta } from '../connection';
 import { DialogBody } from '../dialog';
 import { Markdown } from '../markdown';
 import { settles } from '../../../core/board/options.mjs';
+import { readHeader, splitHeader } from '../../../core/okf.mjs';
 import { AnswerOptions, parseOptions, type ActKind, type MakeKind, type OptionActs } from '../options';
 import { lastOf } from '../apply.mjs';
 import { FromRule, passageOf, type Passage } from '../passage';
@@ -145,8 +146,8 @@ export function conceptState(c: BoardConcept): { state: string; label: string } 
  */
 /** A concept's frontmatter type and its body, for reading: the type shows as a caption, the frontmatter itself never does. */
 export function conceptBody(text: string): { type: string; body: string } {
-  const f = /^---\n([\s\S]*?)\n---\n+/.exec(text);
-  return f ? { type: /^type:\s*(\S+)/m.exec(f[1])?.[1] ?? '', body: text.slice(f[0].length) } : { type: '', body: text };
+  const { header, body } = splitHeader(text);
+  return header === null ? { type: '', body: text } : { type: readHeader(header).fields.find(f => f.key === 'type')?.value ?? '', body: body.replace(/^\n+/, '') };
 }
 
 function ConceptText({ text }: { text: string }) {
@@ -286,7 +287,7 @@ export function Bubble({ m, respond, makes, acts, saveConcept }: { m: Message; r
 
 /** A thread's Make handlers, by kind: each given the answer's question it's made from, and the option picked (T646). */
 export type ThreadMakes = Partial<Record<ActKind, (from: string, option?: string) => void>>;
-/** One handler for an answer's Park:, Drop: and Decided: options (T858): the server reads which from the option. None for
+/** One handler for an answer's Park: and Drop: options, and an old one's Decided: (T858, T1027): the server reads which from the option. None for
  *  Park on an idea `parked` already: the server refuses it, so its option is a plain reply. */
 export const settleActs = (settle: (from: string, option: string) => void, parked = false): ThreadMakes => {
   const on = (from: string, option?: string) => { if (option) settle(from, option); };
@@ -294,7 +295,7 @@ export const settleActs = (settle: (from: string, option: string) => void, parke
 };
 /** The live answer's Makes (T429, D-T429opt; T646: a task, a study or an idea from a picked option), as the thread's own
  *  buttons do them: a brainstorm's makes from its last answer and waits while any card is being written (BrainstormMakes);
- *  a plain question's makes from the thread, each kind waiting while its own is written. A Park, Drop or Decided (T858) is the last answer's in either: its option is
+ *  a plain question's makes from the thread, each kind waiting while its own is written. A Park or Drop, or an old Decided (T858), is the last answer's in either: its option is
  *  read there. None without a handler. */
 export function actsOf(q: BoardQuestion, makes: ThreadMakes = {}): OptionActs | undefined {
   const kinds = (Object.keys(makes) as ActKind[]).filter(k => makes[k]);

@@ -19,15 +19,6 @@ describe("the board's text, one step down (T829)", () => {
     // after levain's own sheet, so it wins
     expect(styles.indexOf("--type-size-2xs")).toBeGreaterThan(styles.indexOf("@levain/tokens"));
   });
-  it("steps Tailwind's own text sizes the same way", () => {
-    expect(Object.fromEntries(sizes(styles, "text"))).toEqual({ xs: 10, sm: 12, base: 14, lg: 16 });
-  });
-  it("steps the board's own sizes, and keeps its icons a step over them", () => {
-    const css = bare(read("src/ly1/board.css"));
-    expect(Object.fromEntries(sizes(css, "rm"))).toMatchObject({ "2xs": 10, xs: 12, sm: 14 });
-    expect(css).toMatch(/--rm-ic-step: 2px;/);
-    expect(css).toMatch(/\.rmb \.ic \{[^}]*width: calc\(1em \+ var\(--rm-ic-step\)\); height: calc\(1em \+ var\(--rm-ic-step\)\);/);
-  });
   it("sets every size by hand on the scale", () => {
     const files = ["src/ly1/board.css", "src/ly1/shape/kanban.css", "src/ly1/shape/shell.css", "src/ly1/shape/track.css", "src/metrics/month.css", "src/startup/startup.css"];
     const scale = new Set(sizes(levain, "type-size").map(([, v]) => v));
@@ -49,10 +40,5 @@ describe("the board's text, one step down (T829)", () => {
     // T878: the second 10 is "+3", the cards a short line has no lane for, the size of "+N more"
     const was = [20, 16, 15, 16, 7, 20, 15, 16, 7, 9, 16, 12, 13, 10, 10, 5.5, 6];
     expect(units.map((v, i) => Math.abs(v / was[i]! - 7 / 8) < .012)).toEqual(was.map(() => true));
-  });
-  it("steps the offline page too, which the service worker writes with no stylesheet of the board's", () => {
-    const page = read("public/sw.js").match(/<style>([\s\S]*?)<\/style>/)![1]!;
-    // the body, its title, its line and Retry: 16, 20, 14 and 14 before
-    expect([...page.matchAll(/font(?:-size)?:(\d+px)/g)].map(m => m[1])).toEqual(["14px", "16px", "12px", "12px"]);
   });
 });

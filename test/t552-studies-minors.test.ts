@@ -61,20 +61,20 @@ beforeEach(() => {
 });
 
 describe("a To do note a study names as its card (T552 item 1)", () => {
-  it("is the study's card on the board and on the server: neither parked, dropped nor picked up as an idea", () => {
+  it("is the study's card on the board and on the server: neither parked nor picked up as an idea", () => {
     study("rim", "T7");
     put(file("todo.json"), [{ id: "T7", at: "2026-12-06T09:00:00.000Z", text: "The rim, built" }, { id: "T8", at: "2026-12-06T09:01:00.000Z", text: "A thought" }]);
     const s = board();
     expect(s.cardIdea).toMatchObject({ T7: "study:rim" });
     // T661: it has its own Parked row, marked as the study's card (Start and Drop there, not Park or Pick up)
     expect(s.ideas.find(i => i.id === "T7")).toMatchObject({ from: "todo", state: "parked", of: "study:rim" });
-    expect(mod.apply(root, { kind: "idea-park", id: "T7", how: "no", reason: "no" })).toBe("no idea T7 on this board");
+    expect(mod.apply(root, { kind: "idea-park", id: "T7", how: "later", reason: "no" })).toBe("no idea T7 on this board");
     expect(mod.apply(root, { kind: "idea-pickup", id: "T7" })).toBe("no idea T7 on this board");
     expect(have("ideas.json", {})).toEqual({});
     expect(read(file("todo.json"))).toHaveLength(2);
-    expect(page(s, { kind: "idea-park", id: "T7", how: "no", reason: "no" })).toEqual({ error: "no idea T7 on this board" });
+    expect(page(s, { kind: "idea-park", id: "T7", how: "later", reason: "no" })).toEqual({ error: "no idea T7 on this board" });
     // the note beside it, which no study or Brainstorm names, is an idea
-    expect(mod.apply(root, { kind: "idea-park", id: "T8", how: "no", reason: "no" })).toBe("");
+    expect(mod.apply(root, { kind: "idea-park", id: "T8", how: "later" })).toBe("T8 is parked already");
   });
 });
 
@@ -85,20 +85,20 @@ describe("Park and Drop on a decided or archived study (T552 items 2 and 3)", ()
     prev.studyDecided(data, "sky", "drop", "not needed");
     const s = board();
     expect(s.ideas.find(i => i.id === "study:sky")).toMatchObject({ state: "done", dropped: true });
-    for (const how of ["later", "no"] as const) {
+    for (const how of ["later"] as const) {
       expect(mod.apply(root, { kind: "idea-park", id: "study:sky", how, reason: "again" })).toBe("study:sky is dropped already");
       expect(page(s, { kind: "idea-park", id: "study:sky", how, reason: "again" })).toEqual({ error: "study:sky is dropped already" });
     }
     expect(have("ideas.json", {})).toEqual({});
     expect(bells()).toEqual([]);
   });
-  it("one decided Go ahead, or archived: done already, neither parked nor dropped; no mark, no bell", () => {
+  it("one decided Go ahead, or archived: done already, not parked; no mark, no bell", () => {
     study("sea");
     prev.studyDecided(data, "sea", "go", "ship it");
     study("dune");
     prev.archiveStudy(data, "dune", true);
     const s = board();
-    for (const how of ["later", "no"] as const) {
+    for (const how of ["later"] as const) {
       expect(mod.apply(root, { kind: "idea-park", id: "study:sea", how, reason: "x" })).toBe("study:sea is done already: it's decided");
       expect(mod.apply(root, { kind: "idea-park", id: "study:dune", how, reason: "x" })).toBe("study:dune is done already: it's archived");
       expect(page(s, { kind: "idea-park", id: "study:sea", how, reason: "x" })).toEqual({ error: "study:sea is done already: it's decided" });
@@ -106,10 +106,9 @@ describe("Park and Drop on a decided or archived study (T552 items 2 and 3)", ()
     }
     expect(have("ideas.json", {})).toEqual({});
     expect(bells()).toEqual([]);
-    // an open study beside them is parked by what it is, and can be dropped
+    // an open study beside them is parked by what it is
     study("reef");
     expect(mod.apply(root, { kind: "idea-park", id: "study:reef", how: "later", reason: "x" })).toBe("study:reef is parked already");
-    expect(mod.apply(root, { kind: "idea-park", id: "study:reef", how: "no", reason: "not now" })).toBe("");
   });
 });
 

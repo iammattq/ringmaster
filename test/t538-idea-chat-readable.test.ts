@@ -56,14 +56,6 @@ describe("T868: a plain transcript with one reply box", () => {
     expect(new Set($$("[id]").map(e => e.id)).size).toBe($$("[id]").length);
     expect($$("[data-pane=chat] textarea, [data-chat-composer] textarea").length).toBe(1);
   });
-  for (const [id, kind] of [["Q925", "active"], ["Q910", "parked"], ["Q909", "done"]] as const) {
-    it(`no Park, Drop or tool button in an idea's chat (${kind})`, async () => {
-      await draw(value(chat, id));
-      expect($("[data-pane=chat]")!.getAttribute("data-chat")).toBe(kind);
-      for (const gone of ["[data-park]", "[data-drop]", "[data-chat-tools]", "[data-start-job]", "[data-make-task]"]) expect($(gone), gone).toBeNull();
-      for (const gone of ["Park", "Drop", "Start a job", "Make a task"]) expect(words(), gone).not.toContain(gone);
-    });
-  }
   it("a parked idea keeps Pick up, beside its open box", async () => {
     await draw(value(chat, "Q910"));
     expect(box()!.disabled).toBe(false);
@@ -75,13 +67,13 @@ describe("T868: a plain transcript with one reply box", () => {
 
 describe("T868: the … menu", () => {
   const items = () => $$("[role=menuitem]");
-  it("closed until pressed; the Fable review with its limit, then Summarize to doc; nothing else", async () => {
+  it("closed until pressed; the Fable review with its limit, then Summarize to doc, then the idea's own Park and Drop (T1027)", async () => {
     await draw(value(chat, "Q925"));
     expect(items()).toEqual([]);
     const more = $("[data-chat-more]")!;
     expect(more.getAttribute("aria-label") ?? more.textContent).toBe("More");
     await click(more);
-    expect(items().length).toBe(2);
+    expect(items().slice(2).map(b => b.textContent)).toEqual(["Park", "Drop"]);
     expect(items()[0].textContent).toMatch(/Fable review.*\$/);
     expect(items()[1].textContent).toContain("Summarize to doc");
     await click(items()[1]);
@@ -94,9 +86,10 @@ describe("T868: the … menu", () => {
     await click(items()[0]);
     expect(calls.some(c => /review/i.test(String(c[0])) && c[1] === "Q925")).toBe(true);
   });
-  it("a parked idea has none: Pick up comes first", async () => {
+  it("a parked idea's has Done alone (T1027): Pick up comes first", async () => {
     await draw(value(chat, "Q910"));
-    expect($("[data-chat-more]")).toBeNull();
+    await click($("[data-chat-more]"));
+    expect(items().map(b => b.textContent)).toEqual(["Done"]);
   });
 });
 

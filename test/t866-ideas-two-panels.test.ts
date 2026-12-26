@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // T866: Ideas in two panels, the list and the chat (board/src/ly1/shape). The whole board is drawn on a computer and on a
-// phone: Ideas opens on "What's on your mind?" even with an idea waiting; a pick, an address or For you shows an idea's
+// phone: Ideas opens on "What's on your mind?" even with an idea waiting; a pick or an address shows an idea's
 // chat; New goes back; the chat is kept across Build and Deploy; a half-written first message is kept; "This idea" opens
-// and closes from the chat's head. Then the list alone: Active and Parked, the one waiting first, and the search over
-// what is done or dropped. The swipe, the sizes and the motion: board/e2e/t866.mjs, on the PC.
+// and closes from the chat's head. Then the list alone: Active and Parked, the one waiting first, Done folded, and the
+// search over all of it. The swipe, the sizes and the motion: board/e2e/t866.mjs, on the PC.
 import fs from "node:fs";
 import path from "node:path";
 import { act, createElement } from "../board/node_modules/react";
@@ -95,11 +95,11 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
     await load("?tab=idea&idea=Q99999");
     expect($("[data-chat-empty]")!.textContent).toBe("This feature isn’t on the board. Pick another from the list, or press New.");
   });
-  // For you isn't on Ideas (T900): it's opened from Build and Deploy, and Ideas then has the decide's idea
-  it("a decide opened from For you has its idea's chat on Ideas, where For you isn't", async () => {
+  // For you opens an item where you are (T1045): Ideas keeps the chat it had, and has For you too
+  it("a decide opened from For you on Build and Deploy leaves Ideas' chat as it was", async () => {
     await load("?tab=idea");
     expect(chat()).toBe("new");
-    expect($(".fy-bar")).toBeNull();
+    expect($(".fy-bar")).toBeTruthy();
     await go("Build and Deploy", "project");
     const card = () => $('[data-stack-card="D-Q715colour"]')!.closest<HTMLElement>(".fy-deck-card")!;
     await press(".fy-bar");
@@ -107,9 +107,8 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
     await act(async () => card().click());
     await settle(() => !!$("[role=dialog]"));
     await go("Ideas", "idea");
-    expect(chat()).toBe(fixture.itemIdea["D-Q715colour"]);
-    expect($(".fy-bar")).toBeNull();
-    if (narrow) expect(pillOn()).toMatch(/^Chat/);
+    expect(chat()).toBe("new");
+    expect($(".fy-bar")).toBeTruthy();
   });
   it("Build and Deploy and back keeps the chat", async () => {
     await load("?tab=idea");
@@ -271,16 +270,16 @@ describe("the list", () => {
   const groups = () => Object.fromEntries([...document.querySelectorAll<HTMLElement>("[data-ideas]")].map(s => [s.querySelector("h3")!.textContent, [...s.querySelectorAll<HTMLElement>("[data-id]")].map(r => r.dataset.id)]));
   const search = (text: string) => type($<HTMLInputElement>("[data-ideas-search] input")!, text);
 
-  it("Active and Parked, both open, the one waiting on the designer first; done and dropped ones aren't listed", async () => {
+  it("Active and Parked, both open, the one waiting on the designer first; Done folded under them, its count on it (T1027)", async () => {
     await draw();
-    expect(groups()).toEqual({ "Active · 2": ["Q2", "Q1"], "Parked · 1": ["Q3"] });
+    expect(groups()).toEqual({ "Active · 2": ["Q2", "Q1"], "Parked · 1": ["Q3"], "Done · 2": [] });
     expect(document.body.textContent).not.toMatch(/Day and night|Pools store light/);
   });
   it("a word of a dropped idea's title or reason finds it, with its reason; in any case, all the words", async () => {
     await draw();
     for (const words of ["night", "SLOW", " slow  day "]) {
       await search(words);
-      expect(groups()).toEqual({ "Done and dropped · 1": ["Q4"] });
+      expect(groups()).toEqual({ "Done · 1": ["Q4"] });
       expect($('[data-id="Q4"]')!.textContent).toContain("dropped: Too slow to read");
     }
   });
@@ -292,21 +291,21 @@ describe("the list", () => {
   it("it narrows Active and Parked too, says when nothing matches, and Escape clears it", async () => {
     await draw();
     await search("pools");
-    expect(groups()).toEqual({ "Active · 1": ["Q2"], "Done and dropped · 1": ["Q5"] });
+    expect(groups()).toEqual({ "Active · 1": ["Q2"], "Done · 1": ["Q5"] });
     await search("zebra");
     expect(groups()).toEqual({});
     expect($("[data-ideas-nomatch]")!.textContent).toBe("Nothing matches “zebra”.");
     const input = $<HTMLInputElement>("[data-ideas-search] input")!;
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(input.value).toBe("");
-    expect(Object.keys(groups())).toEqual(["Active · 2", "Parked · 1"]);
+    expect(Object.keys(groups())).toEqual(["Active · 2", "Parked · 1", "Done · 2"]);
   });
-  it("only done ones left: the list says where they are, and the search still finds them", async () => {
+  it("only done ones left: the list says so over the folded Done, and the search still finds them", async () => {
     await draw(ideas.slice(3));
-    expect(groups()).toEqual({});
-    expect($("[data-ideas-quiet]")!.textContent).toBe("Nothing active or parked. Search finds the done and dropped ones.");
+    expect(groups()).toEqual({ "Done · 2": [] });
+    expect($("[data-ideas-quiet]")!.textContent).toBe("Nothing active or parked.");
     await search("pools");
-    expect(groups()).toEqual({ "Done and dropped · 1": ["Q5"] });
+    expect(groups()).toEqual({ "Done · 1": ["Q5"] });
   });
   it("many found: the first ones, then Show all", async () => {
     await draw(Array.from({ length: 45 }, (_, n) => idea({ id: `Q${100 + n}`, title: `Old ${n}`, state: "done", release: "v0.1.0" })));

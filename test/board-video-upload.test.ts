@@ -78,7 +78,7 @@ beforeEach(async () => {
   put(dir + "/machine.json", { designer: "Sam", projects: [repo] });
   await serve();
 });
-afterEach(() => { child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }); });
 
 describe("a to-do's recordings (T229)", () => {
   it("tells a recording by its bytes: an MP4 or MOV's ftyp brand, WebM's EBML doctype; not an AVIF, a Matroska file or an image", () => {

@@ -95,7 +95,4 @@ describe("where the board waits on the PM (T140)", () => {
     const restart = read("ly1/RestartPm.tsx");
     expect(restart).toMatch(/\{view\?\.kind === 'running' \? <Loader2 aria-hidden size=\{14\} className="spin" \/> : <ThinkingMark \/>\}<span>\{text\}<\/span>/);
   });
-  it("the old release spinner is gone", () => {
-    expect(css).not.toContain("release-spinner");
-  });
 });

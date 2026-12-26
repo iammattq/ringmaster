@@ -46,13 +46,29 @@
 .rmb .rm-idea-badge[data-you] .ic { flex: none; width: 0.75rem; height: 0.75rem; }
 /* why it is parked or how it ended, and its doc: two lines at most, its whole words its tooltip */
 .rmb .rm-idea-quiet { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; min-width: 0; margin: 0; overflow: hidden; overflow-wrap: anywhere; color: var(--color-text-muted); }
+/* T1027: a row's "…", over the card's own top line; the title keeps clear of it */
+.rmb .rm-idea[data-has-menu] { position: relative; }
+.rmb .rm-idea-menu { position: absolute; top: 2px; right: 2px; }
+.rmb .rm-idea[data-has-menu] .rm-idea-title { padding-right: var(--spacing-sm); }
+/* a folded group's head: its whole line opens it */
+.rmb .rm-ideas-fold { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: var(--spacing-xs); padding: var(--spacing-3xs) 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rmb .rm-ideas-fold svg { flex: none; transition: transform 150ms ease-out; }
+.rmb .rm-ideas-fold[aria-expanded='true'] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .rmb .rm-ideas-fold svg { transition: none; } }
+/* the line a row leaves in the group it left */
+.rmb .rm-idea-moved { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-xs); padding: var(--spacing-2xs) var(--spacing-xs); border: 1px dashed var(--color-border-default); border-radius: var(--radius-lg); }
+.rmb .rm-idea-moved p { min-width: 0; margin: 0; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.rmb .rm-idea-moved .rm-idea-pick { flex: none; white-space: nowrap; }
 /* a card's own actions: Pick up; a To do note's Start and Drop, and Drop's ask (T661) */
-.rmb .rm-idea-danger { color: var(--color-error); }
+.rmb .rm-idea-danger { color: var(--color-error-fg); }
 .rmb .rm-idea-more { padding: var(--spacing-3xs) var(--spacing-xs); }
 /* the phone: a card and its actions are at least 44 px tall */
 @media (max-width: 767.98px) {
   .rmb .rm-idea-pick { display: inline-flex; align-items: center; min-height: 2.75rem; margin-block: -0.5rem; padding-inline: var(--spacing-2xs); }
   .rmb .rm-idea-pick:first-child { margin-left: calc(-1 * var(--spacing-2xs)); } /* its words start where the card's do */
+  .rmb .rm-idea-menu { top: 0; right: 0; }
+  .rmb .rm-idea-menu button { min-width: 2.75rem; min-height: 2.75rem; }
+  .rmb .rm-ideas-fold { min-height: 2.75rem; }
   .rmb .rm-idea-more .archive-link { display: inline-flex; align-items: center; min-height: 2.75rem; }
 }
 

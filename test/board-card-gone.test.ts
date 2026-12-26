@@ -231,7 +231,7 @@ describe("the card revision an answer carries (T782 round 6)", () => {
     const { useBoardModel } = await import("../board/src/model");
     const sent: Record<string, unknown>[] = [];
     let m: M | null = null;
-    const Probe = ({ s }: { s: never }) => { m = useBoardModel({ act: async (a: Record<string, unknown>) => { sent.push(a); return true; } } as never, s, null) as never; return null; };
+    const Probe = ({ s }: { s: never }) => { m = useBoardModel({ tell: async (a: Record<string, unknown>) => { sent.push(a); return { ok: true }; } } as never, s, null) as never; return null; };
     const root = createRoot(doc.createElement("div") as never);
     return { sent, now: () => m!, show: async (s: never) => { await act(async () => root.render(h(Probe, { s }))); } };
   };

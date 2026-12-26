@@ -41,7 +41,7 @@ export function slotLocks() {
 }
 
 /** One round of "a bench queued behind a bench runs before a suite queued after it, every time": heavy.test.ts ran 5
- *  rounds in turn in one test; T335 gives each round its own file (test/heavy-bench-order-<n>.test.ts) and fake home. */
+ *  rounds in turn in one test; T335 gave each round its own file (test/heavy-bench-order-<n>.test.ts) and fake home; T1012 kept two. */
 export async function benchOrderRound(s: ReturnType<typeof slotLocks>, round: number) {
   const { job, started, stop, until, wait } = s;
   const { home } = s.paths();

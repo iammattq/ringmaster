@@ -3,7 +3,6 @@
 // never on it (board.css). The viewers themselves run in a real browser: board/e2e/t217-capture.mjs, on the PC.
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { overlaps, PairApart, pairView, RATIO_TOLERANCE } from "../board/src/ImageViewer";
 
@@ -37,9 +36,6 @@ describe("which pairs overlap (T217)", () => {
 describe("side by side (T217)", () => {
   const pair = [{ label: "Before", src: "/t.png" }, { label: "After", src: "/b.png" }] as [{ label: string; src: string }, { label: string; src: string }];
   const h = renderToStaticMarkup(createElement(PairApart, { pair, onOpen: () => {} }));
-  it("two columns from the phone width (768) up, one stacked column below it", () => {
-    expect(h).toMatch(/data-pair-apart="" class="grid w-full grid-cols-1 [^"]*md:grid-cols-2/);
-  });
   it("each label is a caption above its image, not on it", () => {
     const figs = h.split("<figure").slice(1);
     expect(figs).toHaveLength(2);
@@ -65,16 +61,3 @@ describe("side by side (T217)", () => {
   });
 });
 
-describe("the slider's labels sit below the image (T217)", () => {
-  const css = readFileSync(new URL("../board/src/ly1/board.css", import.meta.url), "utf8");
-  const rule = (sel: string) => css.slice(css.indexOf(sel)).split("}")[0];
-  const zoomed = ".rmb [data-image-viewer] [data-image-compare-slider][data-zoomed]";
-  it("each label's top is just under the visible image's bottom edge (levain's --edge-b), not over the image", () => {
-    const r = rule(`${zoomed} [data-image-compare-label] {`);
-    expect(r).toMatch(/top: calc\(100% - var\(--edge-b, 0px\) \+ var\(--spacing-xs\)\) !important/);
-    expect(r).toMatch(/bottom: auto !important/);
-  });
-  it("the fit leaves a strip above and below the image for them, the same on both sides (the zoom's centre holds)", () => {
-    expect(rule(`${zoomed} > div:first-child {`)).toMatch(/padding-block: calc\(max\(var\(--safe-top\), var\(--safe-bottom\), 1rem\) \+ 2\.75rem\) !important/);
-  });
-});

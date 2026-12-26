@@ -13,7 +13,7 @@ export { IDEAS };
 /** The list and the chat. The list's count is its Active ones', amber while one waits on the designer; a new idea's chat has none.
  * The list is keyed by project, so a search never carries over to another one's ideas. */
 export function ideaColumns(state: BoardState, idea?: { messages: number }): [list: ColumnSpec & { body: ReactNode }, chat: ColumnSpec & { body: ReactNode }] {
-  const active = (state.ideas ?? []).filter(i => i.state === 'active'), you = active.some(i => i.you);
+  const active = (state.ideas ?? []).filter(i => i.state === 'active' && !i.aside), you = active.some(i => i.you);
   return [
     { title: IDEAS, glyph: you ? 'you' : 'todo', count: active.length, you, body: <IdeasList key={state.project?.name} /> },
     { title: CHAT, glyph: 'ask', count: idea?.messages ?? 0, hideCount: !idea, body: <IdeaChat /> },

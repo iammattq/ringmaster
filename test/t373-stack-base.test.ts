@@ -1,7 +1,8 @@
 // T373 (PM review v0.28.0, item 4): L-T370b's Good stopped at merge's stacked guard, as its branch's base wasn't in main
 // and had no approved merge on the queue, and a run item was needed to clear it. `ringmaster ask` (a decide with branch)
 // and `ringmaster looks add` (a look with branch, or with for) now refuse such a branch, naming the base and its state
-// (unmerged, sent back, or no merge on the queue), by the rule merge's guard applies (core/stack.mjs).
+// (unmerged, sent back, or no merge on the queue), by the rule merge's guard applies (core/stack.mjs). Since T936 ask keeps
+// the decide back instead (test/t936-kept-back.test.ts).
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -147,18 +148,18 @@ describe("ask: a merge decide on a branch stacked on an unmerged base (T373)", (
     expect(queue().decide.map((d: { id: string }) => d.id)).toEqual(["D-T239m", "D-T238m"]);
   });
 
-  it("refuses when the base is unmerged with no merge on the queue, the queue unchanged", () => {
+  it("keeps it back when the base is unmerged with no merge on the queue, the queue unchanged (T936)", () => {
     const before = fs.readFileSync(data("decisions.json"), "utf8");
     const r = ask(topDecide());
-    expect(r.code).toBe(1);
-    expect(r.err).toContain(`D-T238m not added: ${TOP} is stacked on ${BASE}, which isn't in main: no merge for it on the queue`);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain(`D-T238m kept back, on no board: ${TOP} is stacked on ${BASE}, which isn't in main: no merge for it on the queue`);
     expect(fs.readFileSync(data("decisions.json"), "utf8")).toBe(before);
   });
 
-  it("refuses with --look too, leaving both off", () => {
+  it("keeps it back with --look too, leaving both off (T936)", () => {
     const r = run("ask.mjs", JSON.stringify(topDecide()), "--look", JSON.stringify({ id: "L-T238", what: "the top's row", noBefore: "a new row", target: "shots/note.txt" }), "--capture", "shots/top.png");
-    expect(r.code).toBe(1);
-    expect(r.err).toContain(`D-T238m not added: ${TOP} is stacked on ${BASE}`);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain(`D-T238m kept back, on no board: ${TOP} is stacked on ${BASE}`);
     expect(queue()).toMatchObject({ decide: [], look: [] });
   });
 

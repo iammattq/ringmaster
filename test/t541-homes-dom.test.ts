@@ -31,11 +31,23 @@ const draw = (v: ShapeValue) => act(async () => root.render(createElement(ShapeC
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
 const $$ = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)];
 describe("(b) a study's line", () => {
-  it("an open study: its note and round; no box, no Pick up and no button in the foot", async () => {
+  it("an open study: its note and round, and Pick up alone (T1027); no box", async () => {
     await draw(value(chat, "study:wire-colours"));
     expect($("[data-study-line]")!.textContent).toBe("Study: B reads best at night · Round 2");
-    expect($$("[data-chat-foot] button")).toEqual([]);
+    expect($$("[data-chat-foot] button").map(b => b.textContent)).toEqual(["Pick up"]);
     expect($("[data-chat-composer]")).toBeNull();
+  });
+  it("an Active one, its card open: the same line (T1024); its build's, or a fix on a dropped one, has none", async () => {
+    const as = (over: Any) => ({ ...chat, ideas: chat.ideas.map((i: Any) => (i.id === "study:wire-colours" ? { ...i, state: "active", badge: "Building", ...over } : i)) });
+    await draw(value(as({}), "study:wire-colours"));
+    expect($("[data-chat-rest]")!.textContent).toBe("Study: B reads best at night · Round 2");
+    expect($$("[data-chat-foot] button")).toEqual([]);
+    await draw(value(as({ reason: undefined }), "study:wire-colours"));
+    expect($("[data-chat-rest]")!.textContent).toBe("An open study · Round 2");
+    for (const over of [{ dropped: true, reason: "not needed" }, { prototype: { verdict: { how: "proceed" } } }]) {
+      await draw(value(as(over), "study:wire-colours"));
+      expect($("[data-chat-rest]")!.textContent).toBe("This feature has no chat to respond to.");
+    }
   });
   it("a decided study: what was decided", async () => {
     await draw(value(chat, "study:pool-shapes"));
@@ -63,13 +75,9 @@ describe("(c) a Parked idea: Pick up alone (T868: dropping it is asked for)", ()
     expect($$("[data-chat-rest] button").map(b => b.textContent)).toEqual(["Pick up"]);
     expect($("[data-chat-composer]")).not.toBeNull();
   });
-  it("the board still takes a parked idea's drop (an option's, T858)", () => {
+  it("an old page's drop of a parked idea is refused (T1028)", () => {
     const put = (how: string, reason: string) => (apply as Any)(chat, { kind: "idea-park", id: "T640", how, reason }).error;
-    expect(put("no", "not this game")).toBeUndefined();
+    expect(put("no", "not this game")).toMatch(/deletes for good, so it asks first/);
     expect(put("later", "again")).toBe("T640 is parked already");
-  });
-  it("a Done idea has no Drop", async () => {
-    await draw(value(chat, "Q908"));
-    expect($("[data-drop]")).toBeNull();
   });
 });

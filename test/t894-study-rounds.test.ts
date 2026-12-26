@@ -16,10 +16,15 @@ const page = (files: Record<string, string>) => {
   for (const [k, v] of Object.entries(files)) put(`${f}/${k}`, v);
   return f;
 };
-const get = (p: string) => new Promise<{ status: number; text: string }>((resolve, reject) => {
-  http.get({ host: "127.0.0.1", port: srv.port, path: p }, res => { let t = ""; res.on("data", d => t += d); res.on("end", () => resolve({ status: res.statusCode!, text: t })); }).on("error", reject);
+const get = (p: string) => new Promise<{ status: number; text: string; to?: string }>((resolve, reject) => {
+  http.get({ host: "127.0.0.1", port: srv.port, path: p }, res => { let t = ""; res.on("data", d => t += d); res.on("end", () => resolve({ status: res.statusCode!, text: t, to: res.headers.location })); }).on("error", reject);
 });
-const text = async (p: string) => { const r = await get(p); return r.status === 200 ? r.text : r.status; };
+/** What a visitor gets there: a page is read at its key, without the script the server puts first (T1041). */
+const text = async (p: string) => {
+  const r = await get(p);
+  if (r.to) return (await get(new URL(r.to, `http://p${p}`).pathname)).text.replace(/<script>[^]*?<\/script>/, "");
+  return r.status === 200 ? r.text : r.status;
+};
 const publish = (name: string, files: Record<string, string>, more = {}) => publishPreview(name, page(files), { dir, remoteHost: TS, study: true, ...more });
 
 beforeAll(async () => {

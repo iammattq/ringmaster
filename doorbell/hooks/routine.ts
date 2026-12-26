@@ -40,6 +40,30 @@ export async function readRec<T>($: EngineInterface, f: string, empty: T): Promi
   try { return JSON.parse(await $.fs.read(f)) as T } catch { return empty }
 }
 
+/** The designer's registered keys (core/press-sign.mjs KEYS_FILE, T803); with no such file nothing is signed or checked. */
+export const KEYS_FILE = '/etc/ringmaster/press-keys.json'
+/** Whether a stat's rejection says the file isn't there. The engine rejects ENOENT; the tests' has no files at all and says so. */
+export const noFile = (e: unknown) => /ENOENT|no such file|no implementation for fs\.stat/i.test(`${(e as { code?: unknown })?.code ?? ''} ${(e as { message?: unknown })?.message ?? e}`)
+/** Why each of a poll's lines isn't the designer's own approval, '' for one that is, or that approves nothing (T803):
+ *  `ringmaster press-check` says it, as a hooks module can't load core/press-sign.mjs. When it can't be asked, no answer
+ *  is taken as signed: none is routine, and each rings saying so. */
+export async function unsigned($: EngineInterface, p: Paths, bells: Bell[]): Promise<string[]> {
+  const none = bells.map(() => ''), asked = (b: Bell) => (b.kind === 'answer' && !!b.text.trim()) || (b.kind === 'next' && !!(b.agent || b.model)) || b.kind === 'confirm'
+  if (!bells.some(asked)) return none
+  // only root can take the file away, and `ringmaster merge` and `answer` check again themselves. A stat that fails any
+  // other way says nothing of the file, so the lines are asked about; so is a confirm, which can't be without a key
+  const file = await $.fs.stat(KEYS_FILE).then(() => true, e => !noFile(e))
+  if (!file && !bells.some(b => b.kind === 'confirm')) return none
+  const lines = bells.filter(asked)
+  let why: unknown
+  try {
+    const r = await $.process.run(['node', p.timeout, '-k', '5', '20', p.bin, 'press-check', JSON.stringify(lines)], { cwd: p.project, timeoutMs: 30_000 })
+    if (r.exitCode === 0) why = JSON.parse(r.stdout)
+  } catch { /* said below */ }
+  const said = Array.isArray(why) && why.length === lines.length && why.every(w => typeof w === 'string') ? (why as string[]) : lines.map(() => "the check of the designer's signature didn't run")
+  return bells.map(b => (asked(b) ? said[lines.indexOf(b)]! : ''))
+}
+
 /** The routine answers among a poll's bell lines, and the lines left to ring. */
 export function routines(bells: Bell[], q: Queue): { acts: Act[]; rest: Bell[] } {
   const said = new Map<string, string>()

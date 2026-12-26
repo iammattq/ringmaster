@@ -76,7 +76,7 @@ beforeEach(async () => {
   put(dir + "/machine.json", { designer: "Sam", projects: [repo] });
   await serve();
 });
-afterEach(() => { child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }); });
 
 // a report as the designer pastes it: 5,000 characters over many lines, some not ASCII
 const REPORT = Array.from({ length: 200 }, (_, i) => `Line ${String(i + 1).padStart(3, "0")}: café — naïve “quotes” ${"x".repeat(14)}`).join("\n").slice(0, 5000);

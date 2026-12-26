@@ -8,8 +8,8 @@
 //     header. Then the network back: the line gone and a change made meanwhile on the board, within 10 s;
 //   - an answer sent offline says it didn't go through, the card comes back, the words stay; a task queued while the
 //     link is aborted the same, its text still in the + window's Task tab (T259, T541);
-//   - a relaunch with the network down (a new page, offline, then with every connection reset) shows "Can't reach the
-//     board" with Retry, never a white page, and loads the board by itself when the network is back.
+//   - a relaunch with the network down (a new page, offline, then with every connection reset) shows the offline
+//     page (T958: its cause and fix) with Retry, never a white page, and loads the board by itself when the network is back.
 // Captures into <out> (<viewport>-<step>.png). Prints PASS or FAIL per check; exits 1 on any FAIL. With --before (main's
 // build), the same steps for the before captures: its results are reported, not counted. On the PC only:
 //   node e2e/t173-check.mjs <fixture base url> <out> [--before]
@@ -89,7 +89,7 @@ async function run(b, vp) {
   const all = (page = p) => page.evaluate(() => document.body?.textContent ?? '').catch(() => '');
   /** blank: no text, or the browser's own error page (on a Home Screen app that's a white page) */
   const blank = async (page = p) => page.url().startsWith('chrome-error') || (await text(page)).length === 0;
-  const kept = async () => !(await blank()) && (await text()).includes('Your work');
+  const kept = async () => !(await blank()) && (await text()).includes('Build and Deploy');
   const line = () => p.locator('[data-offline]').first().isVisible().catch(() => false);
   const reloaded = () => p.evaluate(() => window.__t173 !== 1).catch(() => true);
   const net = async (mode, on) => {
@@ -186,13 +186,13 @@ async function run(b, vp) {
     const t = await text(q);
     await shot(q, `relaunch-${mode}`);
     check(tag(`relaunch, ${mode}: not blank`), !(await blank(q)), [q.url(), t.slice(0, 80)]);
-    check(tag(`relaunch, ${mode}: "Can't reach the board" with Retry`), t.includes("Can't reach the board") && (await q.getByRole('button', { name: 'Retry' }).count()) === 1, t.slice(0, 120));
+    check(tag(`relaunch, ${mode}: the offline page with Retry`), t.includes('Ringmaster isn’t running on this computer') && (await q.getByRole('button', { name: 'Retry' }).count()) === 1, t.slice(0, 120));
     await q.getByRole('button', { name: 'Retry' }).click({ timeout: 2000 }).catch(() => {}); await pause(2000);
-    check(tag(`relaunch, ${mode}: Retry while still down: the same page, not blank`), !(await blank(q)) && (await text(q)).includes("Can't reach the board"), (await text(q)).slice(0, 80));
+    check(tag(`relaunch, ${mode}: Retry while still down: the same page, not blank`), !(await blank(q)) && (await text(q)).includes('Ringmaster isn’t running on this computer'), (await text(q)).slice(0, 80));
     await net(mode, false);
     const t1 = Date.now();
     let back = null;
-    while (Date.now() - t1 < 30_000) { if ((await text(q)).includes('Your work')) { back = Date.now() - t1; break; } await pause(250); }
+    while (Date.now() - t1 < 30_000) { if ((await text(q)).includes('Build and Deploy')) { back = Date.now() - t1; break; } await pause(250); }
     await shot(q, `relaunch-${mode}-back`);
     check(tag(`relaunch, ${mode}: the board loads by itself once the network's back (${back === null ? 'not in 30 s' : (back / 1000).toFixed(1) + ' s'})`), back !== null && back <= LIVE_MS, back);
     await q.close();

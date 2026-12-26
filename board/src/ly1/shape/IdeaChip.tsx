@@ -19,7 +19,7 @@ export function IdeaChip({ id, idea }: { id?: string; idea?: string }) {
   const name = `${i.id}: ${i.title}`;
   return (
     <button type="button" className="cat" data-idea={i.id} title={name} aria-label={name}
-      onClick={e => { e.stopPropagation(); pickIdea(i.id); }}>
+      onClick={e => { e.stopPropagation(); pickIdea(i.id, true); }}>
       <Lightbulb aria-hidden size={11} strokeWidth={2} style={{ display: 'inline', verticalAlign: '-1px', marginRight: 3 }} />{cut(i.title)}
     </button>
   );

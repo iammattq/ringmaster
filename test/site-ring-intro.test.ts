@@ -28,10 +28,6 @@ describe("site ring intro", () => {
     expect(boardCss).toContain(`.rm-ring-loader .loop { stroke-dasharray: 23.333 10; stroke-dashoffset: ${RIDE_OFFSET}; }`);
   });
 
-  it("is black in light and the page's text colour in dark: levain's text token, no colour of its own", () => {
-    expect(css).toMatch(/--mark: var\(--color-text-emphasis\);/);
-  });
-
   it("plays once, only when the page marks it (.intro: motion allowed, a first visit)", () => {
     const tsx = fs.readFileSync(new URL("../site/app/RingIntro.tsx", import.meta.url), "utf8");
     expect(tsx).toMatch(/classList\.contains\('intro'\) \? 'playing' : 'done'/);

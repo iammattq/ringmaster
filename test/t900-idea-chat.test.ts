@@ -202,9 +202,10 @@ describe("New chat", () => {
 });
 
 describe("For you", () => {
-  it("isn't on the Ideas section, and stays where it was on the others", () => {
+  // over an idea's chat it's a circle clear of the box since T1045 (t1045-for-you-stays.test.ts)
+  it("is on every section but Metrics", () => {
     const { showsForYou } = Shape as Any;
-    expect(showsForYou("idea")).toBe(false);
+    expect(showsForYou("idea")).toBe(true);
     expect(showsForYou("project")).toBe(true);
     expect(showsForYou("market")).toBe(true);
     expect(showsForYou("metrics")).toBe(false);

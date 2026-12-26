@@ -57,12 +57,12 @@ describe("Open in Safari (T174)", () => {
 
 describe("a frame that won't show the page (T174)", () => {
   it("shown: its address reads as the page", () => {
-    expect(showsPage({ location: { href: "https://h.ts.net/preview/a/" } })).toBe(true);
+    expect(showsPage({ location: { href: "https://h.ts.net/api/attachment?x=1" } }, "/api/attachment?x=1")).toBe(true);
   });
   it("refused: blank, or another origin's error page (reading it throws), or no window", () => {
-    expect(showsPage({ location: { href: "about:blank" } })).toBe(false);
-    expect(showsPage({ get location(): { href: string } { throw new Error("SecurityError"); } })).toBe(false);
-    expect(showsPage(null)).toBe(false);
+    expect(showsPage({ location: { href: "about:blank" } }, "/api/attachment?x=1")).toBe(false);
+    expect(showsPage({ get location(): { href: string } { throw new Error("SecurityError"); } }, "/api/attachment?x=1")).toBe(false);
+    expect(showsPage(null, "/api/attachment?x=1")).toBe(false);
   });
 });
 

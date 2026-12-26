@@ -1,0 +1,8 @@
+switch -board sample -demo switch
+new -board sample -page build -demo new
+add -board sample -page build -demo add
+map-move -board sample -page build -map busy -station 2 -demo map-move
+map-pinch -board sample -page build -map busy -demo map-pinch
+ideas -board sample -demo ideas
+answer -board sample -sheet foryou -only D-12,Q18,L-T39,R-7,Q16 -demo answer
+stack -board sample -page build -stack yes -play stack

@@ -140,7 +140,7 @@ body {
 .rm-market-row[data-settled] .rm-market-title { color:var(--color-text-muted) }
 .rm-market-n { display:flex; flex:none; flex-direction:column; align-items:center; width:40px }
 .rm-market-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; font-weight:500 }
-.rm-market-detail { position:sticky; top:calc(var(--rm-bar) + var(--spacing-md)); max-height:calc(100dvh - var(--rm-bar) - 2*var(--spacing-md)); overflow-y:auto; overscroll-behavior:contain; padding:16px; border:1px solid var(--color-border-subtle); border-radius:var(--radius-lg); background:var(--color-surface-card) }
+.rm-market-detail { position:sticky; top:calc(var(--rm-guide, 0px) + var(--rm-bar) + var(--spacing-md)); max-height:calc(100dvh - var(--rm-guide, 0px) - var(--rm-bar) - 2*var(--spacing-md)); overflow-y:auto; overscroll-behavior:contain; padding:16px; border:1px solid var(--color-border-subtle); border-radius:var(--radius-lg); background:var(--color-surface-card) }
 .rm-market-quote { outline:none; display:grid; gap:8px; margin:0; padding:2px 0 2px 12px; border-left:3px solid var(--color-border-emphasis) }
 /* its count on the switch is amber while a report is held, as a column head's and a pill's are */
 .rm-market-tab .count.you { color:var(--rm-amber) }
@@ -158,9 +158,8 @@ body {
 .rm-domains > * { flex:none }
 .rm-domain { border-radius:calc(var(--radius-lg) + 0.25rem); background:var(--color-border-subtle) }
 html.dark .rm-domain { background:var(--color-surface-section) }
-.rm-domain h2 { margin:0; font-size:0.875rem; line-height:1.5; font-weight:500 }
+.rm-domain h2 { margin:0; border-radius:inherit; font-size:0.875rem; line-height:1.5; font-weight:500 }
 .rm-domain-head { display:flex; align-items:center; gap:var(--spacing-xs); width:100%; min-height:2.75rem; padding:var(--spacing-3xs) var(--spacing-xs); border-radius:inherit; color:var(--color-text-default); text-align:left }
-.rm-domain h2 { border-radius:inherit }
 button.rm-domain-head:focus-visible { outline:2px solid var(--color-border-focus); outline-offset:-2px }
 @media (hover:hover) { button.rm-domain-head:hover { background:var(--rm-hover) } }
 .rm-domain-icon { display:grid; flex:none; place-items:center; width:1.75rem; height:1.75rem; border-radius:var(--radius-md); color:var(--rm-domain); background:color-mix(in srgb, var(--rm-domain) 12%, var(--rm-card)) }
@@ -197,7 +196,7 @@ html .rm-domain[data-empty] { background:none }
 .rm-doc-sent { display:flex; flex-direction:column; gap:var(--spacing-3xs); padding-block:var(--spacing-3xs) var(--spacing-2xs) }
 .rm-doc-foot { flex:none; padding:var(--spacing-xs) var(--spacing-lg); border-top:1px solid var(--color-border-subtle) }
 .rm-doc-foot[data-phone] { position:fixed; right:0; bottom:var(--rm-keyboard,0px); left:0; z-index:32; padding:var(--spacing-xs) var(--spacing-sm) calc(var(--spacing-xs) + max(0px, env(safe-area-inset-bottom,0px) - var(--rm-keyboard,0px))); background:var(--color-surface-canvas) }
-.rmb:has(.rm-doc-foot[data-phone]) :is([data-fab-menu], .fy-floating[data-open='false']) { visibility:hidden; pointer-events:none }
+.rmb:has(.rm-doc-foot[data-phone]) :is([data-fab-menu], .fy-floating[data-open='false'], .tray-fab) { visibility:hidden; pointer-events:none }
 .rm-doc-quote { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; margin:0; padding-left:var(--spacing-2xs); border-left:2px solid var(--color-border-default); color:var(--color-text-muted) }
 /* the rule something was sent from, in its card and its chat */
 .rm-from-rule { display:flex; flex-direction:column; align-items:flex-start; gap:var(--spacing-3xs); padding-left:var(--spacing-2xs); border-left:2px solid var(--color-border-default); color:var(--color-text-muted); overflow-wrap:anywhere }
@@ -207,3 +206,17 @@ html .rm-domain[data-empty] { background:none }
 .rm-doc[data-phone] :is([data-doc-back], [data-doc-tabs] [role='tab']) { position:relative }
 .rm-doc[data-phone] [data-doc-back]::after { content:''; position:absolute; inset:-4px }
 .rm-doc[data-phone] [data-doc-tabs] [role='tab']::after { content:''; position:absolute; inset:-4px 0 -12px }
+/* The first-feature guide (T960, ly1/shape/GuideBar.tsx): over the header, pinned. While it shows, Shape puts its height on
+   the body as --rm-guide, and --rm-top (what the phone's pinned rows sit under) is that height, the safe area in it. */
+.rm-guide { position:sticky; top:0; z-index:31; display:flex; align-items:center; gap:var(--spacing-md); padding:var(--spacing-xs) var(--spacing-md); border-bottom:1px solid var(--color-border-subtle); background:var(--color-surface-card) }
+.rm-guide-n { flex:none; color:var(--color-text-muted) }
+.rm-guide-words { flex:1 1 0; min-width:0; overflow-wrap:anywhere }
+.rm-guide-acts { display:flex; flex:none; align-items:center; gap:var(--spacing-2xs); margin-left:auto }
+.rm-guide[data-phone] { position:fixed; inset:0 0 auto; flex-wrap:wrap; gap:0 var(--spacing-xs); padding:calc(env(safe-area-inset-top, 0px) + var(--spacing-2xs)) var(--spacing-sm) var(--spacing-xs) }
+.rm-guide[data-phone] .rm-guide-words { order:1; flex-basis:100% }
+.rm-guide[data-phone] .rm-guide-acts button { position:relative }
+.rm-guide[data-phone] .rm-guide-acts button::after { content:''; position:absolute; inset:-6px 0 }
+.rm-guide-link { position:relative; margin-left:auto; padding:var(--spacing-3xs) var(--spacing-2xs); border-radius:var(--radius-sm); color:var(--color-text-muted); white-space:nowrap; cursor:pointer }
+.rm-guide-link::after { content:''; position:absolute; inset:-10px 0 }
+@media (hover: hover) { .rm-guide-link:hover { color:var(--color-text-default); text-decoration:underline; text-underline-offset:2px } }
+.rm-guide-link:focus-visible { outline:2px solid var(--color-border-focus) }

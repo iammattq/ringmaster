@@ -30,17 +30,20 @@ beforeAll(async () => {
 });
 afterAll(() => srv.close());
 
+/** A page as published, read at its key (T1041), without the script the server puts first. */
+const pageAt = async (p: string) => (await get(new URL((await get(p)).headers.location!, `http://p${p}`).pathname)).text.replace(/<script>[^]*?<\/script>/, "");
+
 describe("ringmaster previews", () => {
   it("serves a preview's files, its index for the folder, and a relative redirect for a folder without its slash", async () => {
-    expect((await get("/phone/")).text).toBe("<p>phone</p>");
+    expect(await pageAt("/phone/")).toBe("<p>phone</p>");
     const js = await get("/phone/assets/a.js");
     expect(js.text).toBe("1");
     expect(js.headers["content-type"]).toBe("text/javascript");
     const r = await get("/phone");
     expect(r.status).toBe(301);
     expect(r.headers.location).toBe("phone/"); // relative: the browser sees this under /preview/
-    expect((await get("/phone/", TS)).status).toBe(200);
-    expect((await get("/phone/", TS + ":443", "HEAD")).status).toBe(200);
+    expect((await get("/phone/", TS)).status).toBe(302);
+    expect((await get("/phone/assets/a.js", TS + ":443", "HEAD")).status).toBe(200);
   });
 
   it("lists nothing, and serves nothing outside the folder, no dotfiles, no other host, no writes", async () => {
@@ -72,7 +75,7 @@ describe("ringmaster previews publish", () => {
     const url = publishPreview("t297-study", study({ "index.html": "<h1>study</h1>", "img/a.png": "png" }), { dir: dir + "/p", remoteHost: TS, port: srv.port });
     expect(url).toBe(`https://${TS}/preview/t297-study/`);
     expect(previewOf(url, { remoteHost: TS, port: srv.port })).toBe("t297-study");
-    expect((await get("/t297-study/")).text).toBe("<h1>study</h1>");
+    expect(await pageAt("/t297-study/")).toBe("<h1>study</h1>");
     expect((await get("/t297-study/img/a.png")).text).toBe("png");
     expect(publishPreview("t297-local", study({ "index.html": "x" }), { dir: dir + "/p", remoteHost: "", port: 4790 })).toBe("http://localhost:4790/t297-local/");
   });
@@ -107,7 +110,7 @@ describe("ringmaster previews publish", () => {
     const two = study({ "index.html": "two", ".env": "SECRET=1" });
     fs.symlinkSync(dir + "/outside.txt", two + "/link.txt");
     publishPreview("again", two, opts);
-    expect((await get("/again/")).text).toBe("two");
+    expect(await pageAt("/again/")).toBe("two");
     expect(fs.existsSync(dir + "/p/again/old.txt")).toBe(false);
     expect(fs.existsSync(dir + "/p/again/.env")).toBe(false);
     expect(fs.existsSync(dir + "/p/again/link.txt")).toBe(false);
@@ -157,6 +160,28 @@ describe("the studies index", () => {
     expect(list[1].title).toBe("Plain");
     expect(list[2].title).toBe("The plan, compared");
     expect(list[2].project).toBeUndefined();
+  });
+
+  it("a playable study stays listed between its rounds (T1026): its record says study, or it has rounds kept", async () => {
+    const { studiesIndex, recordPublish } = await import("../core/previews.mjs");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "studies-"));
+    for (const n of ["t5-kettles", "t6-lids", "t7-build"]) page(root, n, { "index.html": `<title>${n}</title>`, "_next/x.js": "1", ...(n === "t6-lids" ? { ".rounds": "" } : {}) }, new Date("2026-11-02T10:00:00Z"));
+    recordPublish("t5-kettles", { project: "ringmaster", card: "T5", study: true, at: "2026-11-30T09:00:00.000Z", dir: root });
+    recordPublish("t6-lids", { project: "ringmaster", at: "2026-11-29T09:00:00.000Z", dir: root });
+    recordPublish("t7-build", { project: "ringmaster", card: "T7", at: "2026-11-28T09:00:00.000Z", dir: root });
+    expect(studiesIndex({ dir: root, project: "ringmaster", remoteHost: TS, port: 4790 }).map(s => [s.name, s.card])).toEqual([["t5-kettles", "T5"], ["t6-lids", undefined]]);
+  });
+
+  it("a playable study the designer has answered stays listed (T1026): by its outcome or its mark, never a merge's site", async () => {
+    const { studiesIndex, recordPublish } = await import("../core/previews.mjs"), { answeredStudies } = await import("../core/board/state.mjs");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "studies-"));
+    for (const n of ["t5-kettles", "t6-lids", "t7-spouts", "site"]) {
+      page(root, n, { "index.html": `<title>${n}</title>`, "_next/x.js": "1" }, new Date("2026-11-02T10:00:00Z"));
+      recordPublish(n, { project: "ringmaster", at: "2026-11-30T09:00:00.000Z", dir: root });
+    }
+    const known = answeredStudies({ "t5-kettles": { decided: { how: "go" } } }, { "study:t6-lids": { verdict: { how: "park" } }, Q1: { verdict: { study: "t7-spouts" } }, Q2: null });
+    expect(studiesIndex({ dir: root, project: "ringmaster", known, remoteHost: TS, port: 4790 }).map(s => s.name).sort()).toEqual(["t5-kettles", "t6-lids", "t7-spouts"]);
+    expect(studiesIndex({ dir: root, project: "ringmaster", remoteHost: TS, port: 4790 })).toEqual([]);
   });
 
   it("is empty with no folder, and a broken manifest is read as none", async () => {

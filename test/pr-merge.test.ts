@@ -150,6 +150,7 @@ exec "${gh}-base" "$@"
 
   it("ignores the branch scanner, masks a hit and retries a failed scan at the same head", async () => {
     enableScan();
+    await opened(); // a first PR is scanned before it opens (T980), so the hit comes in a later push
     at(repo, "checkout", "-q", BRANCH);
     commit("core/release-scan.mjs", "process.exit(0)\n", "replace scanner");
     const value = ["k3y", "New9", "Value7"].join("");
@@ -1265,5 +1266,119 @@ describe("a reviewed fix keeps the designer's answer: no re-ask before the landi
       expect(read(data("decisions-answers.json"))).toEqual({ "D-T50m": "Merge", "L-T50s": "Good" });
       expect(read(data("decisions.json"))).toMatchObject({ decide: [bare], look: [study] });
     });
+  });
+});
+
+describe("a look whose page changed since it was checked doesn't merge (T980)", () => {
+  let checked: string;
+  /** Commits `files` on the branch, reviewed at its new head, as a fix after the Good is. */
+  const after = (...files: string[]) => {
+    at(repo, "checkout", "-q", BRANCH);
+    for (const f of files) commit(f, `changed ${f}\n`, `T50 fix: ${f}`);
+    at(repo, "checkout", "-q", "main");
+    put(state + "/reviewed.json", { [BRANCH]: { head: head(), at: new Date().toISOString() } });
+  };
+  const decide = (id: string, sha: string) => ({ id, title: "Merge: the dock (T50)", q: "Merge T50?", options: ["Merge"], rec: "Merge", kind: "feature", branch: BRANCH, head: sha.slice(0, 10) });
+  const look = (id: string, sha: string, more: object = {}) => ({ id, title: "The dock (T50)", what: "open it", kind: "feature", branch: BRANCH, verifiedAt: sha.slice(0, 10), ...more });
+  const queue = (d: object[], l: object[], answers: object) => { put(data("decisions.json"), { decide: d, look: l, run: [] }); put(data("decisions-answers.json"), answers); };
+  const refusedOver = (id: string, was: string, file: string, ...args: string[]) => {
+    const main = head("main"), r = run("merge", args);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`guard: ${id} was checked at ${was.slice(0, 10)}, and ${BRANCH} has since changed a file its page loads: ${file}. Re-take the look at ${head().slice(0, 10)}`);
+    expect(head("main")).toBe(main);
+    return r;
+  };
+  beforeEach(() => {
+    config({ devRemote: undefined });
+    // ringmaster's own tree: the board server marks it, and its imports are the page's files
+    commit("core/board/server.mjs", 'import "../lines.mjs";\n', "the board");
+    commit("core/lines.mjs", "export {};\n", "the board's lines");
+    commit("board/src/app.tsx", "export {};\n", "the page");
+    at(repo, "checkout", "-q", BRANCH);
+    at(repo, "merge", "-q", "--no-edit", "main");
+    at(repo, "checkout", "-q", "main");
+    checked = head();
+    queue([decide("D-T50m", checked)], [look("L-T50", checked, { for: "D-T50m" })], { "D-T50m": "Merge", "L-T50": "Good" });
+  });
+
+  it("a paired look's Good still merges when only files off the page changed since", () => {
+    after("notes.txt", "board/e2e/shot.mjs");
+    const r = run("merge", [BRANCH, "D-T50m", "--expect", "Merge", "--look-expect", "Good"]);
+    expect(r.code, r.err).toBe(0);
+    expect(at(repo, "rev-parse", "main^2")).toBe(head());
+  });
+  it("a paired look is refused naming the page files changed since, with --look-expect and without; put back, it merges", () => {
+    after("notes.txt", "core/lines.mjs");
+    const r = refusedOver("L-T50", checked, "core/lines.mjs", BRANCH, "D-T50m", "--expect", "Merge", "--look-expect", "Good");
+    expect(r.err).not.toContain("notes.txt");
+    refusedOver("L-T50", checked, "core/lines.mjs", BRANCH, "D-T50m");
+    // put back as the look showed it: nothing on the page differs
+    at(repo, "checkout", "-q", BRANCH);
+    commit("core/lines.mjs", "export {};\n", "T50 fix: the lines as they were");
+    at(repo, "checkout", "-q", "main");
+    put(state + "/reviewed.json", { [BRANCH]: { head: head(), at: new Date().toISOString() } });
+    const ok = run("merge", [BRANCH, "D-T50m"]);
+    expect(ok.code, ok.err).toBe(0);
+  });
+  it("a look merged on its own Good is held to the same, and a merge with no look is as before", () => {
+    after("board/src/app.tsx");
+    queue([], [look("L-T50", checked)], { "L-T50": "Good" });
+    refusedOver("L-T50", checked, "board/src/app.tsx", BRANCH, "L-T50");
+    queue([decide("D-T50m", checked)], [], { "D-T50m": "Merge" });
+    const r = run("merge", [BRANCH, "D-T50m"]);
+    expect(r.code, r.err).toBe(0);
+  });
+  it("T954: a new decide at the new head doesn't carry the old look's Good past the page's change; the re-taken look's does", () => {
+    after("board/src/app.tsx");
+    const old = look("L-T50", checked, { for: "D-T50m" }), d = decide("D-T50m2", head());
+    queue([d], [old], { "D-T50m2": "Merge", "L-T50": "Good" });
+    refusedOver("L-T50", checked, "board/src/app.tsx", BRANCH, "D-T50m2");
+    const again = look("L-T50b", head(), { relook: { of: "L-T50", base: checked.slice(0, 10) } });
+    queue([d], [old, again], { "D-T50m2": "Merge", "L-T50": "Good" });
+    expect(refusedOver("L-T50", checked, "board/src/app.tsx", BRANCH, "D-T50m2").err).toContain("not answered Good yet: L-T50b");
+    queue([d], [old, again], { "D-T50m2": "Merge", "L-T50": "Good", "L-T50b": "Good" });
+    const r = run("merge", [BRANCH, "D-T50m2"]);
+    expect(r.code, r.err).toBe(0);
+  });
+  it("a new decide's own look lets the merge through only once it's answered Good", () => {
+    after("board/src/app.tsx");
+    const looks = [look("L-T50", checked, { for: "D-T50m" }), look("L-T50b", head(), { for: "D-T50m2" })];
+    for (const answer of [undefined, "Good: a note"]) {
+      queue([decide("D-T50m2", head())], looks, { "D-T50m2": "Merge", "L-T50": "Good", ...(answer ? { "L-T50b": answer } : {}) });
+      expect(refusedOver("L-T50", checked, "board/src/app.tsx", BRANCH, "D-T50m2").err).toContain("not answered Good yet: L-T50b");
+    }
+    queue([decide("D-T50m2", head())], looks, { "D-T50m2": "Merge", "L-T50": "Good", "L-T50b": "Good" });
+    const r = run("merge", [BRANCH, "D-T50m2"]);
+    expect(r.code, r.err).toBe(0);
+  });
+  it("an old look whose commit is gone doesn't stop a current one; alone, it's refused", () => {
+    const gone = look("L-T50", "0123456789"), d = decide("D-T50m", checked);
+    queue([d], [gone], { "D-T50m": "Merge", "L-T50": "Good" });
+    expect(run("merge", [BRANCH, "D-T50m"]).err).toContain("can't tell what changed on the page since 0123456789");
+    queue([d], [gone, look("L-T50b", checked)], { "D-T50m": "Merge", "L-T50": "Good", "L-T50b": "Good" });
+    const r = run("merge", [BRANCH, "D-T50m"]);
+    expect(r.code, r.err).toBe(0);
+  });
+  it("a page file whose name git quotes is seen, changed by a commit or in a conflict fix", () => {
+    after("board/src/café.css");
+    refusedOver("L-T50", checked, "board/src/café.css", BRANCH, "D-T50m");
+    const now = head();
+    commit("board/src/café.css", "main's\n", "T51: main's own");
+    at(repo, "checkout", "-q", BRANCH);
+    expect(() => at(repo, "merge", "-q", "--no-edit", "main")).toThrow();
+    commit("board/src/café.css", "both\n", "Merge main in");
+    at(repo, "checkout", "-q", "main");
+    put(state + "/reviewed.json", { [BRANCH]: { head: head(), at: new Date().toISOString() } });
+    queue([decide("D-T50m", now)], [look("L-T50", now, { for: "D-T50m" })], { "D-T50m": "Merge", "L-T50": "Good" });
+    refusedOver("L-T50", now, "board/src/café.css", BRANCH, "D-T50m");
+  });
+  it("main merged in with its own page change isn't the branch's change", () => {
+    commit("board/src/app.tsx", "export const main = 1;\n", "T51: another card's page");
+    at(repo, "checkout", "-q", BRANCH);
+    at(repo, "merge", "-q", "--no-edit", "main");
+    at(repo, "checkout", "-q", "main");
+    const r = run("merge", [BRANCH, "D-T50m"]);
+    expect(r.code, r.err).toBe(0);
+    expect(at(repo, "rev-parse", "main^2")).toBe(head());
   });
 });

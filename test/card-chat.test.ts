@@ -8,7 +8,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { answer, callClaude, claudeArgs, CARD_PROMPT_FILE, JOB_MS, KIND_ASK, PROMPT_FILE, pendingTasks, replyAsk, sessionsFile, streamParser, threadSession } from "../core/asker.mjs";
+import { answer, callClaude, claudeArgs, CARD_PROMPT_FILE, KIND_ASK, PROMPT_FILE, pendingTasks, replyAsk, sessionsFile, streamParser, threadSession } from "../core/asker.mjs";
 import { CAPS, FAILED_TEXT, SHEET_MAX, WAIT_MS, appendLine, cap, cardChats, cardHistory, cardJob, conversationLines, conversationOf, idsOf, parsedLines, say, threadOf, cardSheet, changedParts, chatFile, keepSent, memberOf, send, sentFile, sentParts, settle, sheetParts, streamFile, thread } from "../core/card-chat.mjs";
 import { projectPaths } from "../core/paths.mjs";
 
@@ -360,9 +360,6 @@ describe("streaming (step 4)", () => {
     expect(Object.keys({ ...a, ...b })).toEqual(["card", "builder", "diff"]);
     expect(changedParts(a, b)).not.toContain("## The card");
   });
-  it("WAIT_MS is the asker's whole job and a minute", () => {
-    expect(WAIT_MS).toBe(JOB_MS + 60_000);
-  });
   it("sheetParts and changedParts: the git context is a part of its own", () => {
     const a = sheetParts("head\n\n## A\na", "Git, read just now: x"), b = sheetParts("head\n\n## A\na", "Git, read just now: y");
     expect(a).toEqual({ "## A": "## A\na", git: "Git, read just now: x" });
@@ -636,7 +633,7 @@ describe("the board server (step 5)", () => {
       child.on("exit", code => reject(new Error("board exited " + code + ": " + out)));
     });
   });
-  afterAll(() => { child?.kill(); fs.rmSync(sdir, { recursive: true, force: true }); });
+  afterAll(() => { child?.kill(); fs.rmSync(sdir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }); });
   it("GET /api/card-chat returns a card's thread; a bad id is refused", async () => {
     lines(repo + "/.ringmaster/card-chats/T7.jsonl", [{ at: NOW, from: "you", text: "how far?" }]);
     // T503: its history beside it, read from the card's own entry

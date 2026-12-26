@@ -228,7 +228,7 @@ fs.readFileSync = function (f, ...a) {
 };
 `);
   });
-  afterEach(() => { for (const s of open) s.destroy(); child?.kill("SIGKILL"); child = null; fs.rmSync(dir, { recursive: true, force: true }); });
+  afterEach(() => { for (const s of open) s.destroy(); child?.kill("SIGKILL"); child = null; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }); });
 
   describe("sends less", () => {
     it("a page gets its state compressed, and its journal line at the close says by how much", { timeout: 40_000 }, async () => {

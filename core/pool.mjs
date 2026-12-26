@@ -27,6 +27,7 @@ import { QueueBusy, isMain, openItems, readJson, withQueueLock, writeJson } from
 import { askOf, latestLine } from "./board/asks.mjs";
 import { branchCodes, itemCodes } from "./board/origins.mjs";
 import { writeBoardFile } from "./status.mjs";
+import { isTree, treeGit } from "./tree-git.mjs";
 import { finalCodes, leadingCodes } from "./board/progress.mjs";
 import { finishedCodes, runningCards } from "./tiers.mjs";
 import { IDLE_MIN, START_GRACE_MS, boardNow, busy, busyDirs, close, entries, liveSessions, mergedIdle, probe, reportedDone } from "./sessions.mjs";
@@ -57,8 +58,8 @@ export const poolNames = (n = poolSize()) => Array.from({ length: n }, (_, i) =>
 /** A pool member's name (any size up to the max): eng1…eng10. */
 export const isPoolName = (name, n = poolSize(poolSource(), () => {})) => poolNames(n).includes(name);
 
-const git = (tree, ...a) => execFileSync("git", ["-C", tree, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-/** Uncommitted files in a worktree, untracked included; 0 when it doesn't exist. */
+const git = (tree, ...a) => treeGit(tree, a);
+/** Uncommitted files in a worktree, untracked included; 0 when it doesn't exist or isn't one of the project's. */
 export function dirtyCount(tree) {
   if (!fs.existsSync(tree)) return 0;
   try { return git(tree, "status", "--porcelain").split("\n").filter(Boolean).length; } catch { return 0; }
@@ -336,6 +337,8 @@ export function whyNotFree(name, { now = Date.now(), board = readJson(BOARD, { p
   // one filed on a branch since merged into main (T561) is stale: it doesn't hold the member
   if ((l.kind === "question" || l.kind === "blocked") && !staleAsk(name, l)) return `its ${l.kind === "blocked" ? "blocker" : "question"} is unanswered ("${String(l.text).slice(0, 60)}"): ringmaster reply ${name} first`;
   if (task && !isFinished(name)) return `has a task on the board (${task}) and no window: CONTINUE=1 ringmaster team ${name} <branch> - resumes it`;
+  // another repo in the member's place (T973): nothing here can say what's uncommitted in it, so it isn't taken as free
+  if (fs.existsSync(tree + "/.git") && !isTree(tree)) return `${tree} is a repo of its own, not a worktree of this project`;
   const d = dirtyCount(tree);
   if (d) return `${plural(d, "uncommitted file")} in ${tree}`;
   if (review) { const r = reviewWhy(name, { board }); if (r) return r; }

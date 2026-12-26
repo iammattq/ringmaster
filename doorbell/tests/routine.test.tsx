@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
+import { noFile } from '../hooks/routine'
 import { reload } from './reload'
 
 // T85: the routine answers are acted on by the doorbell (ringmaster merge or answer, through the current harness's bin,
@@ -85,6 +86,59 @@ const QUEUE = {
     { id: 'R-cut-v0.4.0', title: 'Cut v0.4.0', what: 'tag it', commands: ['git tag'], routine: true },
   ],
 }
+
+describe("the designer's signature (T803)", () => {
+  const KEYS = { '/etc/ringmaster/press-keys.json': '{}' }
+  /** press-check's reply, every other command as a merge. */
+  const says = (reply: Result) => (argv: string[]) => (argv.includes('press-check') ? reply : merged(argv[7]!))
+  const ok = (why: string[]) => ({ exitCode: 0, stdout: JSON.stringify(why), stderr: '' })
+
+  test('an unsigned Merge is not run: it rings as one not to act on', async ($, on) => {
+    const w = world(on, QUEUE, says(ok(["it isn't signed", ''])), KEYS)
+    await start($)
+    await w.tick()
+    w.append(ans('D1', 'Merge'), ans('L1', 'Good'))
+    await w.tick(3)
+    expect(w.out.runs.map(cmd).filter(c => !c.startsWith('press-check'))).toEqual(['merge feature/t79-fold L1 --expect Good'])
+    expect(w.out.prompts.length).toBe(1)
+    expect(w.out.prompts[0]).toContain("An answer to D1 came without the designer's signature")
+    expect(w.out.prompts[0]).toContain("Don't act on it")
+  })
+
+  test('when the check cannot run no approval is routine', async ($, on) => {
+    const w = world(on, QUEUE, says({ exitCode: 1, stdout: '', stderr: 'no' }), KEYS)
+    await start($)
+    await w.tick()
+    w.append(ans('D1', 'Merge'))
+    await w.tick(3)
+    expect(w.out.runs.map(cmd).filter(c => !c.startsWith('press-check'))).toEqual([])
+    expect(w.out.prompts[0]).toContain("the check of the designer's signature didn't run")
+  })
+
+  test('only a key file that is not there means no check: any other failure to look at it is asked about', () => {
+    expect(noFile(Object.assign(new Error('ENOENT: no such file or directory, stat'), { code: 'ENOENT' }))).toBe(true)
+    expect(noFile(new Error('ENOENT /etc/ringmaster/press-keys.json'))).toBe(true)
+    for (const e of [Object.assign(new Error('permission denied'), { code: 'EACCES' }), new Error('EMFILE: too many open files'), new Error('aborted'), undefined]) expect(noFile(e)).toBe(false)
+  })
+
+  test('a confirm with no touch behind it says so, with no key file too', async ($, on) => {
+    const w = world(on, QUEUE, says(ok(['no keys are registered'])))
+    await start($)
+    await w.tick()
+    w.append({ kind: 'confirm', text: 'D1', press: 'x' })
+    await w.tick(3)
+    expect(w.out.prompts[0]).toContain('no touch of theirs is behind it (no keys are registered)')
+  })
+
+  test('with no key file nothing is asked', async ($, on) => {
+    const w = world(on, QUEUE, says(ok(["it isn't signed"])))
+    await start($)
+    await w.tick()
+    w.append(ans('D1', 'Merge'))
+    await w.tick(3)
+    expect(w.out.runs.map(cmd)).toEqual(['merge feature/t76-x D1 --expect Merge'])
+  })
+})
 
 describe('routine answers', () => {
   test('only the ordinary branchless look clears quietly alongside a study Good', async ($, on) => {

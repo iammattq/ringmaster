@@ -15,6 +15,7 @@ import type { BoardState, Harnesses, PmConfig, PmLogKind, PmLogLine, PmVitals } 
 import type { OnSwitchPm } from './PmHarnessPicker';
 import { PmHead } from './PmVitals';
 import type { OnRestart } from './RestartPm';
+import { StartPm } from './StartPm';
 
 /** Each kind's icon (lucide, as the board's other icons) and its word, the icon's name. */
 export const PM_KINDS: Record<PmLogKind, { Icon: LucideIcon; word: string }> = {
@@ -38,17 +39,20 @@ export function pmLines(log: PmLogLine[] | undefined, now?: string, since?: stri
   return now ? [{ at: since ?? '', text: now, kind: 'other' }] : [];
 }
 
-export function PmStrip({ log, all, workers, now, since, landing, pm, pmConfig, harnesses, onOpen, onRestart, onForce, onWatch, onSwitchHarness }: {
+export function PmStrip({ project, log, all, workers, now, since, landing, pm, pmConfig, harnesses, onOpen, onRestart, onForce, onStart, onWatch, onSwitchHarness }: {
+  /** the project's name: what a press of Start the PM said on one never shows on another (T954) */
+  project?: string;
   /** the log's newest 20 rather than its newest 5 (the PM's panel, T808: it has the room; T840) */
   all?: boolean;
   /** the worker settings' row, between the head and the lines (the PM's panel, T856) */
   workers?: ReactNode;
-  log?: PmLogLine[]; now?: string; since?: string; landing?: string; pm: PmVitals | null; pmConfig?: PmConfig; harnesses?: Harnesses; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onWatch?: () => void; onSwitchHarness?: OnSwitchPm
+  log?: PmLogLine[]; now?: string; since?: string; landing?: string; pm: PmVitals | null; pmConfig?: PmConfig; harnesses?: Harnesses; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onStart?: OnRestart; onWatch?: () => void; onSwitchHarness?: OnSwitchPm
 }) {
   const lines = pmLines(log, now, since, all ? 20 : 5);
   return (
     <section className="pm-log" aria-label="PM statuses" data-pm-log>
       <PmHead pm={pm} pmConfig={pmConfig} harnesses={harnesses} onOpen={onOpen} onRestart={onRestart} onForce={onForce} onWatch={onWatch} onSwitchHarness={onSwitchHarness} />
+      {onStart && <StartPm key={project} pm={pm} pmConfig={pmConfig} first={!log?.length} onStart={onStart} />}
       {workers}
       {lines.length > 0 && (
         <ol className="pm-lines">

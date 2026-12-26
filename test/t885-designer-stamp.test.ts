@@ -73,7 +73,7 @@ describe("the board server", () => {
     put(dir + "/machine.json", { designer: "Sam", projects: [repo, dir + "/other"] });
     await serve();
   });
-  afterEach(async () => { await stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  afterEach(async () => { await stop(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }); });
 
   it("a press with a live page's key is stamped", async () => {
     const page = await live();

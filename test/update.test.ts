@@ -51,7 +51,7 @@ afterEach(() => {
   child?.kill(); child = null;
   // the server a hand-over started is its own process: end it by the fake copy's path
   try { execFileSync("pkill", ["-f", harness + "/"]); } catch {}
-  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 });
 });
 
 describe("the board server and a new harness version", () => {

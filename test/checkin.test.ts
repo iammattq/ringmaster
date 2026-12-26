@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeClaude } from "./helpers/fake-claude";
+import { memberTree } from "./helpers/member-tree";
 
 const CORE = path.resolve(__dirname, "..", "core");
 let dir: string, repo: string, state: string;
@@ -80,12 +81,7 @@ describe("a member whose code is out to the designer (T119)", () => {
   afterEach(() => { claude?.kill(); claude = null; });
   /** A member's worktree whose last commit was 40 minutes ago, with a live process named claude in it (its session). */
   async function member(name: string) {
-    const t = path.join(dir, name);
-    fs.mkdirSync(t);
-    const date = new Date(Date.now() - 40 * 60000).toISOString();
-    const g = (...a: string[]) => execFileSync("git", ["-C", t, ...a], { env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }, stdio: "pipe" });
-    g("init", "-q", "-b", "work");
-    g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
+    const t = memberTree(repo, path.join(dir, name), 40);
     fakeClaude(dir);
     claude = spawn(dir + "/claude", ["60"], { cwd: t, stdio: "ignore" });
     await new Promise(r => setTimeout(r, 100));

@@ -73,6 +73,7 @@ describe("the box, each kind", () => {
     expect([label(h), tone(h)]).toEqual(["Working on the PC", "waiting"]);
     expect(h).not.toContain('class="wait"');
     expect(text(h)).toContain("Tests: t327-ci · about 4 min left");
+    expect(label(box({ kind: "pc", working: true, on: "workshop", text: "Tests: a" }))).toBe("Working on workshop"); // T988
     const w = box({ kind: "pc", to: "PC", text: "Tests: t327-ci · 2nd in line" });
     expect(label(w)).toBe("Waiting for");
     expect(w).toMatch(/class="wait"[^>]*>PC</);
@@ -109,10 +110,6 @@ describe("the dialog's Silence", () => {
     expect(h).toContain('data-silence="blocked:eng4:x"');
     for (const b of ["Silence 1 hour", "Silence 4 hours", "Silence until tomorrow"]) expect(h).toContain(b);
     expect(h).not.toContain("Unsilence");
-  });
-  it("ghost buttons: no outline variant's gradient border (it read as focus rings)", () => {
-    expect(draw()).not.toContain("pill-gradient-border");
-    expect(draw()).toContain("bg-transparent");
   });
   it("silenced: until when, and Unsilence", () => {
     const h = draw(new Date(Date.now() + 3_600_000).toISOString());

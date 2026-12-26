@@ -25,12 +25,19 @@ describe('the rule a hold names', () => {
   });
   it('the same files, as the harness writes it: which card and which file', () => {
     for (const why of ['H', 'touches']) expect(ruleHold(auto('after T907, same core/tool-guard.mjs', why, 'T907')))
-      .toEqual({ what: 'Waits for T907', why: 'both change core/tool-guard.mjs', text: 'Waits for T907: both change core/tool-guard.mjs', on: ['T907'] });
+      .toEqual({ what: 'Waits for T907 to be done', why: 'both change core/tool-guard.mjs', text: 'Waits for T907 to be done: both change core/tool-guard.mjs', on: ['T907'] });
     // in the harness's own words, from the harness
     const words = harnessBlock('T9999', { taken: [{ id: 'T9901', tier: 'H', at }], board: { people: [] }, inbox: {} });
     expect(ruleHold(harnessHold(words))?.text).toBe("Waits for T9901: this card doesn't say which files it changes");
     expect(ruleHold(auto("after T817, no Touches line to show it's separate"))?.text).toBe("Waits for T817: this card doesn't say which files it changes");
     expect(ruleHold(auto("after T817, T817 has no Touches line to show it's separate"))?.text).toBe("Waits for T817: T817 doesn't say which files it changes");
+  });
+  it('ready (T1038): it says it can start, never that it waits; two done on branches apart: one must land', () => {
+    const on = (more: object) => ruleHold({ ...auto('after T907, same core/a.mjs', 'touches', 'T907'), auto: { after: 'T907', why: 'touches', cards: ['T907'], ...more } } as never);
+    expect(on({ base: 'feature/t907-x' })).toEqual({ what: 'Can start', why: 'T907 is done, both change core/a.mjs', text: 'Can start: T907 is done, both change core/a.mjs' });
+    expect(on({ base: 'feature/t908-x', cards: ['T907', 'T908'] })?.text).toBe('Can start: T907 and T908 are done');
+    expect(on({ lands: true, cards: ['T907', 'T908'] })).toMatchObject({ text: 'Waits for T907 or T908 to land: it changes files of each', on: ['T907', 'T908'] });
+    expect(on({ lands: true })).toMatchObject({ text: 'Waits for T907 to land: both change core/a.mjs', on: ['T907'] });
   });
   it('the same files, as the PM writes it (T910\'s own hold); only the two known endings may follow', () => {
     expect(ruleHold({ ...byHand('same core/tool-guard.mjs as T907', 'T907'), stacked: ['T907'] } as never)).toMatchObject({ text: 'Waits for T907: both change core/tool-guard.mjs', on: ['T907'] });
@@ -89,7 +96,7 @@ async function open(tab: 'Flow' | 'Kanban') {
 }
 /** The words of `el` that carry a status colour, and all of them. */
 const flags = (el: Element | null) => [...el?.querySelectorAll('.flag') ?? []].map(f => [f.className, f.textContent]);
-const HOLDS = { T841: ['Waits for a place', '4 Ringmaster cards run at once'], T842: ['Waits for T817', 'both change core/tool-guard.mjs'], T843: ['Waits for T817', 'both change core/tool-guard.mjs'] };
+const HOLDS = { T841: ['Waits for a place', '4 Ringmaster cards run at once'], T842: ['Waits for T817 to be done', 'both change core/tool-guard.mjs'], T843: ['Waits for T817', 'both change core/tool-guard.mjs'] };
 
 describe('on the board', () => {
   it('a rule leads its Queued card and its dialog in blue; another card\'s work reads as before; blocked is red', async () => {

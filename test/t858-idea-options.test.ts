@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// T858: an idea is parked, dropped or decided by asking in its chat. An answer's "Park: …", "Drop: …" or "Decided: …"
-// option does it once, its words kept as the reason or the conclusion, on every kind of idea; and every Active or Parked
-// idea that isn't a study keeps a reply box (a Parked one, a question made into a card, a To do note).
+// T858: an idea is parked or dropped by asking in its chat. An answer's "Park: …" or "Drop: …" option does it once, its words
+// kept as the reason, on every kind of idea; a saved "Decided: …" does what Done does (T1027), its words the conclusion. And
+// every idea that isn't a study or dropped keeps a reply box (a Parked one, a question made into a card, a To do note).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -18,6 +18,8 @@ import { QuestionActions } from "../board/src/ly1/QuestionActions";
 import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
 import { IdeaChat } from "../board/src/ly1/shape/IdeaChat";
 import { pickedIdea } from "../board/src/ly1/shape/Shape";
+let DROP_ASKS: typeof import("../core/board/idea-drop.mjs").DROP_ASKS;
+let olderDrop: typeof import("./older-drop").olderDrop;
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const PARK = "Park: waits for the new login", DROP = "Drop: nobody needs it", DECIDED = "Decided: one rail, on the left, for every size", PLAIN = "Keep talking";
@@ -43,7 +45,9 @@ describe("the server", () => {
   const ideas = () => ideasOf({ questions: qmod.questionsFor(paths.projectPaths(root)), todo: have("todo.json", []), next: have("next.json", []), taken: have("taken.json", []), marks: have("ideas.json", {}) } as Any).ideas as Any[];
   const idea = (id = "Q1") => ideas().find(i => i.id === id);
   const ledger = () => { const f = paths.projectPaths(root).ledger; return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : ""; };
-  const press = (option: string, on = "Q1", id = "Q1") => mod.apply(root, { kind: "idea-option", id, on, option } as Any);
+  const press = (option: string, on = "Q1", id = "Q1") => mod.apply(root, { kind: "idea-option", id, on, option } as Any, { designer: true });
+  const close = (text: string) => mod.apply(root, { kind: "brainstorm-close", id: "Q1", text } as Any, { designer: true });
+  const conclusion = () => qmod.questionsFor(paths.projectPaths(root)).find((q: Any) => q.id === "Q1")!.conclusion?.text;
   const say = (text: string, id = "Q1") => mod.apply(root, { kind: "question", text, followUp: id } as Any);
   /** Every data file's text: unchanged means nothing was written. */
   const files = () => fs.readdirSync(data).filter(f => f !== ".queue-lock").sort().map(f => [f, fs.statSync(file(f)).isFile() ? fs.readFileSync(file(f), "utf8") : ""]);
@@ -55,6 +59,8 @@ describe("the server", () => {
     vi.stubEnv("RINGMASTER_STATE_ROOT", path.join(dir, "states"));
     vi.stubEnv("RINGMASTER_ASKER", "");
     mod = await import("../core/board/actions.mjs");
+    ({ DROP_ASKS } = await import("../core/board/idea-drop.mjs"));
+    ({ olderDrop } = await import("./older-drop"));
     qmod = await import("../core/board/questions.mjs");
     paths = await import("../core/paths.mjs");
   });
@@ -89,14 +95,19 @@ describe("the server", () => {
     },
   };
   for (const [name, make] of Object.entries(KINDS)) {
-    it(`${name}: Park, Drop and Decided each do it, with their words kept; a second press changes nothing`, () => {
+    it(`${name}: Park and Decided each do it, with their words kept, and Drop never does; a second press changes nothing`, () => {
       for (const [option, want] of [
         [PARK, { state: "parked", reason: "waits for the new login" }], [DROP, { state: "done", dropped: true, reason: "nobody needs it" }],
-        [DECIDED, { state: "done", reason: "one rail, on the left, for every size" }]] as const) {
+        [DECIDED, { state: "done" }]] as const) {
         root = fs.mkdtempSync(path.join(dir, "proj-"));
         data = path.join(root, ".ringmaster");
         put(path.join(data, "config.json"), { name: "proj" });
         const on = make(), was = files();
+        if (option === DROP) { // an option never drops (T1028): the confirm does
+          expect(press(option, on)).toBe(DROP_ASKS);
+          expect(files()).toEqual(was);
+          continue;
+        }
         // offered and not pressed: the idea is as it was
         expect(idea().state).toBe("active");
         expect(files()).toEqual(was);
@@ -106,40 +117,43 @@ describe("the server", () => {
         const after = files();
         expect(press(option, on)).toBe(`Option ${"abc"["park drop decided".split(" ").indexOf(actionOf(option).kind!)]} of ${on} is used already`);
         expect(files()).toEqual(after);
-        if (option === DECIDED) expect(ledger()).toContain("one rail, on the left, for every size");
+        if (option === DECIDED) expect(conclusion()).toBe("one rail, on the left, for every size");
+        expect(ledger()).toBe("");
       }
     });
   }
-  it("a Parked idea: a message is kept and answered and it stays parked; then Drop or Decided from its chat", () => {
-    for (const [option, want] of [[DROP, { state: "done", dropped: true, reason: "nobody needs it" }], [DECIDED, { state: "done", reason: "one rail, on the left, for every size" }]] as const) {
+  it("a Parked idea: a message picks it up and is answered (T1027), no reason asked for; then each option from its chat", () => {
+    for (const [option, want] of [[PARK, { state: "parked", reason: "waits for the new login" }], [DECIDED, { state: "done" }]] as const) {
       root = fs.mkdtempSync(path.join(dir, "proj-"));
       data = path.join(root, ".ringmaster");
       put(path.join(data, "config.json"), { name: "proj" });
       mod.apply(root, { kind: "question", text: "A rail", brainstorm: true } as Any);
       answer("Q1", "ok");
-      mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "later" } as Any);
+      mod.apply(root, { kind: "idea-park", id: "Q1", how: "later" } as Any);
+      expect(idea()).toMatchObject({ state: "parked" });
+      expect(idea().reason).toBeUndefined();
       jobs = [];
       expect(say("still worth it?")).toBe("");
       expect(jobs).toMatchObject([{ id: "Q2", thread: "Q1" }]);
-      expect(idea()).toMatchObject({ state: "parked", reason: "later" });
+      expect(idea()).toMatchObject({ state: "active" });
       answer("Q2", OFFER);
-      expect(idea()).toMatchObject({ state: "parked", reason: "later" });
-      expect(press(PARK, "Q2")).toBe("Q1 is parked already");
       expect(press(option, "Q2")).toBe("");
       expect(idea()).toMatchObject(want);
-      expect(have("ideas.json", {}).Q1.parked).toBeUndefined();
+      if (option !== PARK) expect(have("ideas.json", {}).Q1.parked).toBeUndefined();
     }
   });
-  it("parked, then decided by the older close (an old page): Done, so no message reopens its conclusion", () => {
+  it("parked, then decided by the older close (an old page): Done, with its conclusion in the ledger; a message brings it back", () => {
     KINDS["an Active Brainstorm"]();
     expect(press(PARK)).toBe("");
-    expect(mod.apply(root, { kind: "brainstorm-close", id: "Q1", text: "" } as Any)).not.toBe("");
+    expect(close("")).not.toBe("");
     expect(idea()).toMatchObject({ state: "parked" });
-    expect(mod.apply(root, { kind: "brainstorm-close", id: "Q1", text: "one rail" } as Any)).toBe("");
-    expect(idea()).toMatchObject({ state: "done", reason: "one rail" });
-    const was = files();
-    expect(say("and on a tablet?")).not.toBe("");
-    expect(files()).toEqual(was);
+    expect(mod.apply(root, { kind: "brainstorm-close", id: "Q1", text: "one rail" } as Any)).toMatch(/^Only the designer/);
+    expect(close("one rail")).toBe("");
+    expect(idea()).toMatchObject({ state: "done" });
+    expect(conclusion()).toBe("one rail");
+    expect(ledger()).toMatch(/B-Q1 ·.*one rail/);
+    expect(say("and on a tablet?")).toBe("");
+    expect(idea()).toMatchObject({ state: "active" });
   });
   it("a question made into a card: the first message goes on in the same idea, and the asker has the question and answer", () => {
     put(file("questions.json"), [{ id: "Q1", at: now(), text: "Why a rail?", archived: now(), task: "T1" }]);
@@ -179,7 +193,7 @@ describe("the server", () => {
   it("picked up, then parked again: a message to it still starts from the pick-up, never the chat before it", () => {
     mod.apply(root, { kind: "question", text: "A rail", brainstorm: true } as Any);
     answer("Q1", "the old private chat");
-    const park = () => mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "later" } as Any);
+    const park = () => mod.apply(root, { kind: "idea-park", id: "Q1", how: "later" } as Any);
     expect(park()).toBe("");
     expect(mod.apply(root, { kind: "idea-pickup", id: "Q1" } as Any)).toBe("");
     const seed = have("ideas.json", {}).Q1.seed;
@@ -190,83 +204,59 @@ describe("the server", () => {
     expect(jobs[0]).toMatchObject({ since: seed.at });
     expect(jobs[0].full).toContain("still worth it?");
     expect(jobs[0].full).not.toContain("the old private chat");
-    expect(idea().state).toBe("parked");
+    expect(idea().state).toBe("active");
   });
-  it("parked with a queued card, then Decided: the card stays on the idea and isn't queued again", () => {
+  it("parked with a queued card, then Decided: the card stays on the idea, and Pick up can queue it again", () => {
     KINDS["an Active Brainstorm"]();
     put(file("next.json"), [{ id: "T1", at: now(), text: "Build it", question: "Q1" }]);
     put(file("board-ids.json"), { last: { Q: 1, T: 1 } });
     expect(press(PARK)).toBe("");
     expect(have("next.json", [])).toEqual([]);
     expect(press(DECIDED)).toBe("");
-    expect(mod.apply(root, { kind: "idea-pickup", id: "Q1", cards: ["T1"] } as Any)).toBe("Q1 is done: it's closed, so it can't be picked up");
     expect(have("next.json", [])).toEqual([]);
     expect(have("ideas.json", {}).Q1.cards).toHaveLength(1);
+    expect(mod.apply(root, { kind: "idea-pickup", id: "Q1", cards: ["T1"] } as Any)).toBe("");
+    expect(have("next.json", [])).toMatchObject([{ id: "T1" }]);
+    expect(idea().state).toBe("active");
   });
-  it("a question made into a task, then Decided: no other card is made from it, asked for or answered late", () => {
+  it("Decided while a study is being written, as Done is: the study is made and the idea stays Done (T1027)", () => {
     put(file("questions.json"), [{ id: "Q1", at: now(), text: "Why a rail?", archived: now(), task: "T1" }]);
     put(file("board-ids.json"), { last: { Q: 1, T: 1 } });
     put(file("next.json"), [{ id: "T1", at: now(), text: "Build the rail" }]);
     answer("Q1", OFFER);
     expect(mod.apply(root, { kind: "question", makeStudy: "Q1" } as Any)).toBe("");
     const turn = have("questions.json", []).at(-1).id;
-    expect(press(DECIDED)).toMatch(/study is being written/);
-    // its writer gave no answer for an hour: Decided goes through, and an answer that comes after makes nothing
-    put(file("questions.json"), have("questions.json", []).map((q: Any) => (q.id === turn ? { ...q, at: new Date(Date.now() - 3600e3).toISOString() } : q)));
     expect(press(DECIDED)).toBe("");
+    expect(idea()).toMatchObject({ state: "done", still: "1 task still queued" });
     answer(turn, "A study of rails");
-    qmod.settleIdeas(paths.projectPaths(root), undefined, () => {});
-    expect(have("questions.json", [])[0].study).toBeUndefined();
-    expect(have("next.json", [])).toHaveLength(1);
-    for (const a of [{ kind: "question", makeIdea: "Q1" }, { kind: "question-idea", id: "Q1", text: "A rail idea" }])
-      expect(mod.apply(root, a as Any)).toBe("Q1 is closed: its conclusion is in decided.md");
-    expect(have("todo.json", [])).toEqual([]);
+    qmod.settleIdeas(paths.projectPaths(root), new Date(Date.now() + 1000).toISOString(), () => {});
+    expect(have("next.json", [])).toHaveLength(2);
+    expect(idea().state).toBe("done");
   });
-  it("a Make that timed out before Decided makes nothing though a message reopened the thread since", () => {
-    put(file("questions.json"), [{ id: "Q1", at: now(), text: "Why a rail?", archived: now(), task: "T1" }]);
-    put(file("board-ids.json"), { last: { Q: 1, T: 1 } });
-    put(file("next.json"), [{ id: "T1", at: now(), text: "Build the rail" }]);
-    answer("Q1", OFFER);
-    expect(mod.apply(root, { kind: "question", makeStudy: "Q1" } as Any)).toBe("");
-    const turn = have("questions.json", []).at(-1).id;
-    put(file("questions.json"), have("questions.json", []).map((q: Any) => (q.id === turn ? { ...q, at: new Date(Date.now() - 3600e3).toISOString() } : q)));
-    expect(press(DECIDED)).toBe("");
-    expect(say("one more thing")).toBe("");
-    answer(turn, "A study of rails");
-    qmod.settleIdeas(paths.projectPaths(root), undefined, () => {});
-    expect(have("next.json", [])).toHaveLength(1);
-  });
-  it("decided again: the line it supersedes is the latest by number, wherever the ledger's features put it", () => {
+  it("the older close again: the line it supersedes is the latest by number, wherever the ledger's features put it", () => {
     KINDS["an Active Brainstorm"]();
     const f = paths.projectPaths(root).ledger;
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, "## Rails\n- B-Q1-2 · 2026-12-20 · Brainstorm: A rail — second\n\n## Brainstorms\n- B-Q1 · 2026-12-19 · Brainstorm: A rail — first (superseded by B-Q1-2)\n");
-    expect(press(DECIDED)).toBe("");
+    expect(close("one rail")).toBe("");
     expect(ledger()).toMatch(/B-Q1-3 ·.*one rail/);
     expect(ledger()).toMatch(/second \(superseded by B-Q1-3\)/);
     expect(ledger()).toMatch(/first \(superseded by B-Q1-2\)/);
   });
-  it("Decided with its card merged but still in taken.json: Done as the board shows it, so no message reopens it", () => {
-    KINDS["an Active Brainstorm"]();
-    put(file("taken.json"), [{ id: "T1", at: now(), text: "Build it", taken: now() }]);
-    put(file("questions.json"), have("questions.json", []).map((q: Any) => ({ ...q, tasks: ["T1"] })));
-    expect(press(DECIDED)).toBe("");
-    put(paths.projectPaths(root).board, { people: [], done: [{ id: "T1", text: "The rail is built (T1)" }] });
-    expect(say("one more thing")).toBe("Q1 is archived: unarchive it first");
-  });
-  it("Decided again after a response opened it: a second ledger line that supersedes the first", () => {
+  it("Decided with its card still queued: Done at once; a response opens it, and the last conclusion stands", async () => {
     KINDS["an Active Brainstorm"]();
     put(file("next.json"), [{ id: "T1", at: now(), text: "Build it" }]);
     put(file("questions.json"), have("questions.json", []).map((q: Any) => ({ ...q, tasks: ["T1"] })));
     expect(press(DECIDED)).toBe("");
-    // its card is still open: Active until that's done, as Decided does today, and it takes a response
-    expect(idea().state).toBe("active");
+    expect(idea()).toMatchObject({ state: "done", still: "1 task still queued" });
+    await new Promise(r => setTimeout(r, 5));
     expect(say("one more thing")).toBe("");
+    expect(idea().state).toBe("active");
     const on = have("questions.json", []).at(-1).id; // (the queued card's line took a Q number too)
     answer(on, "Options:\na. Decided: two rails\nb. Keep it");
     expect(press("Decided: two rails", on)).toBe("");
-    expect(ledger()).toMatch(/B-Q1-2 ·.*two rails/);
-    expect(ledger()).toMatch(/B-Q1 ·.*superseded by B-Q1-2/);
+    expect(idea().state).toBe("done");
+    expect(conclusion()).toBe("two rails");
   });
   it("Dropped: no message to its thread from an old page, first question or response; Active again by an open card, or Done in Ask, it takes one", () => {
     KINDS["an Active Brainstorm"]();
@@ -275,7 +265,7 @@ describe("the server", () => {
     // a card being written when it's dropped: that turn names the thread too
     expect(mod.apply(root, { kind: "question", makeTask: "Q1" } as Any)).toBe("");
     const turn = have("questions.json", []).at(-1).id;
-    expect(press(DROP, "Q2")).toBe("");
+    olderDrop(root, "Q1", "nobody needs it");
     jobs = [];
     const refused = () => { const was = files(); for (const id of ["Q1", "Q2", turn]) expect(say("still there?", id), id).toBe("Q1 is dropped: it takes no messages"); expect(files()).toEqual(was); };
     refused();
@@ -309,7 +299,7 @@ describe("the server", () => {
   it("an answer's options are used while it's the thread's last: refused, nothing written, once a reply is due or a later answer came", () => {
     KINDS["an Active Brainstorm"]();
     expect(say("and on a tablet?")).toBe("");
-    const refused = () => { const was = files(); for (const o of [PARK, DROP, DECIDED]) expect(press(o)).toBe("Q1 has gone on since Q1: use its last answer"); expect(files()).toEqual(was); };
+    const refused = () => { const was = files(); for (const o of [PARK, DECIDED]) expect(press(o)).toBe("Q1 has gone on since Q1: use its last answer"); expect(files()).toEqual(was); };
     refused();
     answer("Q2", OFFER);
     refused();
@@ -318,7 +308,7 @@ describe("the server", () => {
   });
   it("a dropped To do note: no message picks it up, from an old page; Pick up alone restores it", () => {
     put(file("todo.json"), [{ id: "T7", at: now(), text: "A rail" }]);
-    expect(mod.apply(root, { kind: "idea-park", id: "T7", how: "no", reason: "nobody needs it" } as Any)).toBe("");
+    olderDrop(root, "T7", "nobody needs it");
     const was = files();
     expect(mod.apply(root, { kind: "idea-pickup", id: "T7", text: "is it worth it?" } as Any)).toBe("T7 is dropped: it takes no messages");
     expect(files()).toEqual(was);
@@ -340,19 +330,22 @@ describe("in memory, as the server (board/src/apply.mjs)", () => {
     ideas: [{ id: "Q1", from: "brainstorm", state: "active", title: "A rail", at, cards: [], messages: 2, track: {}, events: [], ...idea }] });
   const go = (s: Any, option: string) => applyTo(s, { kind: "idea-option", id: "Q1", on: "Q1", option } as Any, at) as Any;
   it("each option does it once", () => {
-    for (const [option, want] of [[PARK, { state: "parked", reason: "waits for the new login" }], [DROP, { state: "done", dropped: true }], [DECIDED, { state: "done", reason: "one rail, on the left, for every size" }]] as const) {
+    for (const [option, want] of [[PARK, { state: "parked", reason: "waits for the new login" }], [DECIDED, { state: "done" }]] as const) {
       const r = go(s0(), option);
       expect(r.state.ideas[0]).toMatchObject(want);
       expect(r.state.questions[0].picks).toMatchObject([{ on: "Q1", option, make: actionOf(option).kind }]);
       expect(go(r.state, option).error).toMatch(/is used already/);
     }
   });
-  it("a Parked idea stays parked after a message, then each of Drop and Decided settles it", () => {
-    const said = applyTo(s0({ state: "parked", reason: "later" }), { kind: "question", text: "still worth it?", followUp: "Q1" } as Any, at) as Any;
-    expect(said.state.questions[0].thread).toMatchObject([{ text: "still worth it?" }]);
-    expect(said.state.ideas[0]).toMatchObject({ state: "parked", reason: "later" });
-    for (const [option, want] of [[DROP, { state: "done", dropped: true, reason: "nobody needs it" }], [DECIDED, { state: "done", reason: "one rail, on the left, for every size" }]] as const)
-      expect(go(s0({ state: "parked", reason: "later" }), option).state.ideas[0]).toMatchObject(want);
+  it("a message picks a Parked or Done idea up; Decided settles a Parked one; a Drop option is refused, since it asks first (T1028)", () => {
+    for (const was of [{ state: "parked", reason: "later" }, { state: "done" }]) {
+      const said = applyTo(s0(was), { kind: "question", text: "still worth it?", followUp: "Q1" } as Any, at) as Any;
+      expect(said.state.questions[0].thread).toMatchObject([{ text: "still worth it?" }]);
+      expect(said.state.ideas[0]).toMatchObject({ state: "active" });
+      expect(said.state.ideas[0].reason).toBeUndefined();
+    }
+    expect(go(s0({ state: "parked", reason: "later" }), DECIDED).state.ideas[0]).toMatchObject({ state: "done" });
+    expect(go(s0(), DROP).error).toMatch(/deletes for good, so it asks first/);
     expect(go(s0({ state: "parked", reason: "later" }), PARK).error).toBe("Q1 is parked already");
   });
   it("a Dropped idea takes no message", () => {
@@ -409,11 +402,11 @@ describe("the page", () => {
 
   it("Active: each option's row presses it, named for what it does; no Park at the top (T868)", async () => {
     await draw(idea(), thread());
-    for (const [kind, option, verb] of [["park", PARK, "Park it"], ["drop", DROP, "Drop it"], ["decided", DECIDED, "Mark it decided"]]) {
+    for (const [kind, option, verb] of [["park", PARK, "Park it"], ["drop", DROP, "Drop it"], ["decided", DECIDED, "Mark it done"]]) {
       const row = $(`[data-makes="${kind}"]`)!;
       expect(row.textContent).toContain(verb);
       await act(async () => { row.querySelector("button")!.click(); });
-      expect(calls.at(-1)).toEqual(["settleIdea", "Q1", "Q1", option]);
+      expect(calls.at(-1)).toEqual(kind === "drop" ? ["askDrop", "Q1", undefined] : ["settleIdea", "Q1", "Q1", option]);
     }
     expect($("[data-park]")).toBeNull();
   });
@@ -425,10 +418,11 @@ describe("the page", () => {
     expect(h).not.toMatch(/aria-label="Park it/);
     expect(h).toMatch(/aria-label="Drop it \(option b\)/);
   });
-  it("Parked: the box under its line and Pick up; a message goes to its thread; its options press; no … menu", async () => {
+  it("Parked: the box under its line and Pick up; a message goes to its thread; its options press; Done alone in the … menu (T1027)", async () => {
     await draw(idea({ state: "parked", reason: "later" }), thread());
     expect($("[data-chat-rest]")!.textContent).toBe("Parked: laterPick up");
-    expect($("[data-chat-more]")).toBeNull();
+    await act(async () => $("[data-chat-more]")!.click());
+    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Done"]);
     for (const kind of ["drop", "decided"]) expect($(`[data-makes="${kind}"]`), kind).not.toBeNull();
     // parked already: its Park is a plain reply, never a press the server refuses
     expect($('[data-makes="park"]')).toBeNull();
@@ -439,7 +433,8 @@ describe("the page", () => {
   });
   it("a question made into a card: the box, and no Make it would be refused", async () => {
     await draw(idea({ from: "question", cards: ["T5"] }), thread({ brainstorm: undefined, archived: at, task: "T5" }));
-    expect($("[data-chat-more]")).toBeNull();
+    await act(async () => $("[data-chat-more]")!.click());
+    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Park", "Drop"]); // no jobs of a Brainstorm's
     await send("and then?");
     expect(calls.find(c => c[0] === "respond")).toEqual(["respond", "Q1", "and then?"]);
   });

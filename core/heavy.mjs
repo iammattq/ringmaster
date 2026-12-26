@@ -2,7 +2,7 @@
 // `ringmaster heavy`: runs a heavy job (a whole test suite, a capture, a benchmark, a build) on the designer's PC when it
 // answers, else on the laptop, under that machine's slot locks, for any project. See playbook/PM.md, "Machine time".
 //
-//   ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir> [--resume]] [--limit <min>|none] [--timing <why>] [--later | --close-pc] [--card <ID>] <command…>
+//   ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop|<a computer you added>] [--out <dir> [--resume]] [--limit <min>|none] [--timing <why>] [--later | --close-pc] [--card <ID>] <command…>
 //   ringmaster heavy <label> --on mac --kind ios [--out <dir>] [--limit <min>|none] [<checks…>]
 //
 // - The Mac (T776) takes one kind, `ios`: the project's iOS simulator build and its checks, and nothing else goes there.
@@ -24,8 +24,9 @@
 //   ~/<repo> (slot 0) or ~/<repo>-<n>, dependencies installed when a lockfile changed, the root's or one a folder down
 //   (pnpm-lock.yaml: pnpm, package-lock.json: npm ci, in each folder that has one; `heavy.install` overrides), then the command runs in the same folder relative to the
 //   repo, its output streamed back and its exit code returned. `--out <dir>` comes back to the same path on the laptop
-//   afterwards. TEST_ALL, TEST_WORKERS, CAPDIR and any variables named in HEAVY_ENV go with it.
-//   HEAVY_OUT_LOCAL (the Codex launcher's, T657) brings it back there instead, with rsync --safe-links.
+//   afterwards, without any link that leads out of it (rsync --safe-links, T985). TEST_ALL, TEST_WORKERS, CAPDIR and
+//   any variables named in HEAVY_ENV go with it.
+//   HEAVY_OUT_LOCAL (the Codex launcher's, T657) brings it back there instead.
 // - Slots: the laptop has one, the PC as many as its info file's "slots". The lock files (heavy*.lock in
 //   HEAVY_LOCK_DIR) are plain flocks any other tool on the machine may take too, so jobs from both never put more on a
 //   machine than it has slots. A job takes a
@@ -122,7 +123,7 @@ export function inBenchHours(hours, now = new Date()) {
  *  that isn't one. `limit`: null (by the job's history), "none", or minutes. `timing`: why this is a timing run, there only with --timing. */
 export function parseArgs(argv) {
   const [label, ...rest] = argv;
-  if (!label) throw new Error(`usage: ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop] [--out <dir> [--resume]] [--limit <min>|none] [--timing <why>] [--later | --close-pc] [--card <ID>] <command…>\n       ringmaster heavy <label> --on mac --kind ios [--out <dir>] [--limit <min>|none] [<checks…>]\n--later starts ${benchLaterHours()} local when the PC and its queue are empty`);
+  if (!label) throw new Error(`usage: ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop|<a computer you added>] [--out <dir> [--resume]] [--limit <min>|none] [--timing <why>] [--later | --close-pc] [--card <ID>] <command…>\n       ringmaster heavy <label> --on mac --kind ios [--out <dir>] [--limit <min>|none] [<checks…>]\n--later starts ${benchLaterHours()} local when the PC and its queue are empty`);
   const o = { label, kind: null, on: null, out: null, limit: null, cmd: [] };
   let i = 0;
   for (; i < rest.length; i += 2) {
@@ -143,7 +144,10 @@ export function parseArgs(argv) {
   if ("card" in o && !o.later && o.kind !== "capture") throw new Error("ringmaster heavy: --card goes with --later or --kind capture");
   if (o.kind && !KINDS.includes(o.kind)) throw new Error(`ringmaster heavy: --kind is one of ${KINDS.join(", ")}`);
   if ("timing" in o && (!(o.timing = o.timing.trim()) || o.timing.startsWith("--"))) throw new Error('ringmaster heavy: --timing needs a reason: --timing "<why this whole-suite run is a timing run>"');
-  if (o.on && !["pc", "laptop", "mac"].includes(o.on)) throw new Error("ringmaster heavy: --on is pc, laptop or mac");
+  // any other name is a computer that was added (T988): main looks it up
+  if (o.on && !/^[a-z0-9][a-z0-9-]{0,62}$/i.test(o.on)) throw new Error("ringmaster heavy: --on is pc, laptop, mac or the name of a computer you added");
+  const own = !o.on || ["pc", "laptop", "mac"].includes(o.on);
+  if (!own && (o.later || o.closePc || o.resume)) throw new Error("ringmaster heavy: --later, --close-pc and --resume are for the PC, not an added computer");
   // the Mac takes iOS builds and nothing else does (T776)
   if (o.kind === "ios") o.on ??= "mac";
   if ((o.on === "mac") !== (o.kind === "ios")) throw new Error("ringmaster heavy: --on mac and --kind ios go together: the Mac runs a project's iOS simulator build, everything else the PC or the laptop");
@@ -306,7 +310,9 @@ const pcInfo = () => MACHINE.pcInfo || ".ringmaster-pc.json";
 const pcLockDir = () => MACHINE.pcLockDir || ".heavy-slots";
 /** That folder as a bash word on the PC. */
 const pcLockWord = (dir = pcLockDir()) => path.isAbsolute(dir) ? q(dir) : "~/" + q(dir);
-const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=2"];
+// every connection to the PC: no forwards, so a job there gets no way back in and no use of this machine's keys or screen,
+// whatever the ssh config says (T985)
+const SSH_OPTS = ["BatchMode=yes", "ConnectTimeout=2", "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no"].flatMap((v) => ["-o", v]);
 /** The job's own link (T284): a keepalive every 15 s, given up after 4 unanswered, so a dropped link ends ssh with 255
  *  in about a minute instead of hanging. The PC's sshd answers them, so a command that prints nothing isn't silence. */
 export const KEEPALIVE = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
@@ -345,7 +351,11 @@ export function probePc() {
 }
 
 const lockDir = () => process.env.HEAVY_LOCK_DIR || `/tmp/claude-${os.userInfo().uid}`;
-const base = (machine) => path.join(lockDir(), { pc: "heavy-pc", mac: "heavy-mac" }[machine] ?? "heavy");
+const base = (machine) => path.join(lockDir(), { pc: "heavy-pc", mac: "heavy-mac" }[machine] ?? addedOnes.get(machine)?.lock ?? "heavy");
+/** The added computers this job may go to (T988), by the id their jobs' cards carry: { computer, lock, places }. */
+const addedOnes = new Map();
+/** A machine as a person reads it. */
+const called = (m) => addedOnes.get(m)?.computer.name ?? `the ${m}`;
 /** Slot i of a machine (the laptop's one slot is heavy.lock). */
 export const slotFiles = (machine, i = 0) => ({ lock: base(machine) + (i ? `-${i}` : "") + ".lock", who: base(machine) + (i ? `-${i}` : "") + ".who" });
 /** The gate a job passes to take a slot; a bench holds it once its quiet wait ends (T514), so nothing new gets in. */
@@ -538,7 +548,7 @@ export async function acquire(machines, slotsOf, label, bench, { once = false, c
       const places = machines.map((m) => `${m}:${placeOf(m)}`).join(" ");
       if (places !== said && !(once && said)) {
         console.error((said ? "ringmaster heavy: still waiting, " : "ringmaster heavy: waiting for ") +
-          machines.map((m) => `the ${m}: ${holders(m, slotsOf(m))}, ${ordinal(placeOf(m))}`).join("; or "));
+          machines.map((m) => `${called(m)}: ${holders(m, slotsOf(m))}, ${ordinal(placeOf(m))}`).join("; or "));
         said = places;
       }
       if (Date.now() >= deadline) throw Object.assign(new Error("gave up waiting"), { gaveUp: true });
@@ -600,6 +610,8 @@ export const lostWords = (secs, what = "the PC") => `lost ${what} after ${Math.m
 /** Whether ssh's exit was the link failing, not the command: 255 and ssh's own log (its -E file) saying the link went.
  *  A command that itself exits 255 leaves that log empty, so it keeps its code. */
 export const linkLost = (code, sshLog) => code === 255 && /not responding|closed by remote|reset by peer|broken pipe|timed out|connection refused|no route to host|network is unreachable|connection closed|could not resolve/i.test(sshLog);
+/** Whether ssh's own log says it never got in, so nothing it was given can have run. */
+const neverIn = (sshLog) => /^ssh: (connect to host|could not resolve)|banner exchange|^kex_exchange_identification: |^host key verification failed|permission denied \(/im.test(sshLog);
 
 /** A slot held this long is an alarm (T117): a job that has held one for 2 hours is likely hung or forgotten. */
 export const SLOT_MAX_MIN = 120;
@@ -651,8 +663,16 @@ export function freeMerged(list, root, { log = STATE + "/agents.jsonl", dry = fa
   return out;
 }
 
+/** Stops every job that runs on an added computer (T989, Remove): each heavy ends its own there (stopRunning). One that waits
+ *  for it is left: it is refused when its turn comes. Returns how many there were. */
+export function stopJobsOn(id, list = jobs()) {
+  const on = list.filter((j) => j.machine === id && j.state === "running" && isHeavy(j.pid));
+  for (const j of on) { try { process.kill(j.pid, "SIGTERM"); } catch {} }
+  return on.length;
+}
+
 /** The slots held now, for the board (T121): each running job's label, kind, machine, since and member. */
-export const heldSlots = (list, memberOf = () => undefined) => list.filter((j) => j.state === "running").map((j) => ({ pid: j.pid, label: j.label, kind: j.kind ?? null, machine: j.machine, since: j.since, member: memberOf(j.tree) ?? null }));
+export const heldSlots = (list, memberOf = () => undefined) => list.filter((j) => j.state === "running").map((j) => ({ pid: j.pid, label: j.label, kind: j.kind ?? null, machine: j.machine, ...(j.on ? { on: j.on } : {}), since: j.since, member: memberOf(j.tree) ?? null }));
 /**
  * The watchdog's alarms for jobs holding a slot over SLOT_MAX_MIN (T117): one run item per job, naming the job and the
  * member whose worktree started it (`memberOf(tree)`, else the folder's name). Keyed by the job's pid, so a Not now holds
@@ -663,7 +683,7 @@ export const heldSlots = (list, memberOf = () => undefined) => list.filter((j) =
 export function longSlots(list, memberOf = () => undefined, now = Date.now()) {
   return list.filter((j) => j.state === "running" && now - Date.parse(j.since) >= SLOT_MAX_MIN * 60_000).map((j) => {
     const mins = Math.round((now - Date.parse(j.since)) / 60_000), held = `${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, "0")}`;
-    const who = memberOf(j.tree) || path.basename(j.tree), where = { pc: "a PC slot", mac: "the Mac's slot" }[j.machine] ?? "the laptop's slot";
+    const who = memberOf(j.tree) || path.basename(j.tree), where = { pc: "a PC slot", mac: "the Mac's slot" }[j.machine] ?? (j.on ? `a slot on ${j.on}` : "the laptop's slot");
     return {
       id: `W-slot-${j.pid}`,
       title: `${who}'s ${j.kind || "heavy"} job ${j.label} has held ${where} ${held}`,
@@ -1281,13 +1301,14 @@ export function verdictOf(file) {
 /**
  * `ringmaster heavy <label> --kind suite --on <on> sh -c <cmd>` at `commit`, waited for, with its verdict (verdictOf):
  * { state, why?, code, text, stdout, stderr }. The landing queue (core/suite.mjs) and a PR's check (core/pr.mjs) run
- * the PC this way.
+ * the PC this way. HEAVY_LANDS (T988): its pass lets work land, so it never goes to a computer that was added, whatever
+ * a project's settings name.
  */
 export function runHeavy(label, cmd, { commit, on = "pc", cwd, env = process.env } = {}) {
   const f = path.join(lockDir(), `heavy-result-${process.pid}-${crypto.randomBytes(6).toString("hex")}.json`);
   let r;
   try {
-    r = spawnSync("node", [fileURLToPath(import.meta.url), label, "--kind", "suite", "--on", on, "sh", "-c", cmd], { cwd, env: { ...env, HEAVY_COMMIT: commit, HEAVY_RESULT: f }, encoding: "utf8", maxBuffer: 256 << 20 });
+    r = spawnSync("node", [fileURLToPath(import.meta.url), label, "--kind", "suite", "--on", on, "sh", "-c", cmd], { cwd, env: { ...env, HEAVY_COMMIT: commit, HEAVY_RESULT: f, HEAVY_LANDS: "1" }, encoding: "utf8", maxBuffer: 256 << 20 });
     const v = r.error ? { state: "unrun", why: `heavy couldn't run: ${r.error.message}` } : verdictOf(f);
     return { ...v, code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", text: `${r.stdout ?? ""}\n${r.stderr ?? ""}` };
   } finally { rm(f); }
@@ -1330,7 +1351,7 @@ function stopRunning(sig) {
  *  (T376, T493): [text, fn] pairs; stderr is piped and passed on unchanged, and each fn is called once, at the first
  *  stderr line holding its text. `onOut(text, stream)` (T769) gets everything the child prints on its piped streams, and
  *  `onChild` the child itself. */
-function run(bin, args, { onMarks, onEnd, onOut, onChild, ...opts } = {}) {
+function run(bin, args, { onMarks, onEnd, onOut, onChild, raw = false, ...opts } = {}) {
   return new Promise((resolve) => {
     lastEnd = null;
     if (stopped) return resolve(stopped);
@@ -1339,7 +1360,7 @@ function run(bin, args, { onMarks, onEnd, onOut, onChild, ...opts } = {}) {
     onChild?.(c);
     // whole characters only: a chunk can end inside one (T769)
     const heard = (s, from) => { const d = new StringDecoder("utf8"); s.on("data", (b) => onOut(d.write(b), from)); };
-    if (c.stdout) for (const [from, to] of [[c.stdout, process.stdout], [c.stderr, process.stderr]]) {
+    if (c.stdout && !raw) for (const [from, to] of [[c.stdout, process.stdout], [c.stderr, process.stderr]]) {
       if (!from) continue;
       // a reader that has gone (`| head`) doesn't end the job, or change its exit
       if (!to.listenerCount("error")) to.on("error", () => {});
@@ -1515,8 +1536,8 @@ async function pcRun(o, out, pc, top, slot, endCard, limit = null, snap = conten
   }
   async function bringBack(cut = false) {
     if (cut && !out?.captureId) return;
-    const args = ["-a", ...transport];
-    if (process.env.HEAVY_OUT_LOCAL) args.push("--safe-links");
+    // a link that leads out of the folder isn't made here: opened as a picture, it would read this machine's file (T985)
+    const args = ["-a", "--safe-links", ...transport];
     // Compare contents so an unchanged seed keeps its local inode for T745.
     if (out.captureId) args.push("--checksum");
     if (cut) {
@@ -1674,6 +1695,7 @@ function quietWatch({ silent, limit, token }) {
   };
   const w = {
     stopped: false, killed: false, unread: false,
+    get started() { return last !== null; },
     child: (c) => { child = c; },
     output(text, from) {
       if (last === null) {
@@ -1812,11 +1834,11 @@ export function benchWarning(runs, { kind, card }, now = new Date()) {
 export function recordTime(entry) {
   const rows = pastRuns();
   const other = entry.machine === "pc" ? "laptop" : "pc";
-  const alone = entry.machine === "mac"; // nothing else runs its jobs
+  const alone = entry.machine === "mac" || addedOnes.has(entry.machine); // its times say nothing about the other two
   const last = !alone && rows.filter((r) => r.cmd === entry.cmd && r.machine === other && r.code === 0).at(-1);
   fs.mkdirSync(stateDir(), { recursive: true });
   fs.appendFileSync(timesFile(), JSON.stringify(entry) + "\n");
-  return `ringmaster heavy: ${fmt(entry.secs)} on the ${entry.machine} (exit ${entry.code})` +
+  return `ringmaster heavy: ${fmt(entry.secs)} on ${called(entry.machine)} (exit ${entry.code})` +
     (alone ? "" : last ? `; ${other} last: ${fmt(last.secs)} (${last.at.slice(0, 10)})` : `; no ${other} time yet`);
 }
 
@@ -2119,8 +2141,9 @@ const macProblem = (m) => !m.configured ? 'no mac set up: "mac" in the machine c
  * when the laptop goes (stdin, a pipe it holds open, ends); the simulator device is shut down at every end. What fails
  * before the project's own build, or in the simulator, is exit 75 with no end line: the job didn't run.
  */
+export const INSTALL = 'for f in pnpm-lock.yaml package-lock.json */pnpm-lock.yaml */package-lock.json; do [ -f "$f" ] || continue; case "$f" in *pnpm-lock.yaml) i="pnpm install --frozen-lockfile --reporter=silent";; *) i="npm ci --silent";; esac; ( cd "$(dirname "$f")" && $i ) || exit; done';
 export function macScript({ ios, cmd, env, token, label, cwdRel = "", shot = false, waitS = 1800, limit = 0, settle = 40, simS = 60, r = repo(), install = CONFIG.heavy?.install }) {
-  const how = install || 'for f in pnpm-lock.yaml package-lock.json */pnpm-lock.yaml */package-lock.json; do [ -f "$f" ] || continue; case "$f" in *pnpm-lock.yaml) i="pnpm install --frozen-lockfile --reporter=silent";; *) i="npm ci --silent";; esac; ( cd "$(dirname "$f")" && $i ) || exit; done';
+  const how = install || INSTALL;
   return [
     `root="$HOME/ringmaster-heavy"; p="$root/"${q(r)}; in="$root/.in-${token}"; dd="$p/dd"; out="$p/out-${token}"; id=${q(ios.bundleId)}`,
     macSafe,
@@ -2234,11 +2257,150 @@ async function macRun(o, ios, top, endCard, limit = null, snap = contentOf(top))
   return code;
 }
 
+/** Where a job's command and files are on an added computer: --out inside the repo follows the tree, else a folder of its own. */
+const addedOut = (top, out) => { const { local, remote, inRepo } = outPaths(top, out, "tree"); return { local, there: inRepo ? remote : "out" }; };
+
+/** Runs a job on a computer that was added (T988, core/join/jobs.mjs): the tree up, the job, its files back. The checks
+ *  come right before anything is sent: a place can be waited for long, and a new approval made meanwhile. Its exit code,
+ *  LIMIT or LOST_PC as on the PC. `refused` says why its command never started there: main tries the next machine. */
+async function addedRun(o, { computer, project, jobs }, top, slot, endCard, limit = null, snap = contentOf(top)) {
+  const { pressKeys } = await import("./press-sign.mjs"), { loginFor } = await import("./join/computer.mjs");
+  const { approved, leaving } = await import("./join/approved.mjs"), keys = pressKeys();
+  computer = approved(keys).find((c) => c.ok && c.id === computer.id) ?? computer;
+  project = computer.projects?.find((p) => p.root === project.root) ?? project;
+  const why = jobs.refusal(computer, { project, kind: o.kind, keys });
+  if (why) { notRun(why); return { refused: why }; }
+  const to = jobs.sshArgs(computer, loginFor(project)), token = endToken(), name = jobs.slotName(o.kind, slot);
+  // the copies have a time limit: a computer that takes the link and then nothing would hold this job, and its place, for good
+  const copyMs = Number(process.env.HEAVY_COPY_MS || 15 * 60_000);
+  let late = false;
+  const ssh = (script, { onChild, ms = copyMs, ...opts }) => {
+    let t; late = false;
+    return run(sshBin(), [...to, "bash -c " + q(script)], { ...opts, onChild: (c) => { t = setTimeout(() => { late = true; c.kill("SIGKILL"); }, ms); onChild?.(c); } }).finally(() => clearTimeout(t));
+  };
+  const drop = () => ssh(jobs.dropLines(name, token), { stdio: ["ignore", "ignore", "ignore"], ms: 30_000 });
+  const never = async (why) => { await drop(); const no = `${computer.name}: ${why}`; notRun(no); return { refused: no }; };
+  let packed = null;
+  const up = await ssh(jobs.intoLines(token), { stdio: ["pipe", "ignore", "inherit"], onChild: (c) => {
+    const tar = spawn("git", ["archive", "--format=tar", snap.commit], { cwd: top, stdio: ["ignore", "pipe", "inherit"] });
+    packed = new Promise((done) => { tar.once("error", () => done(1)); tar.once("close", (code) => done(code ?? 1)); });
+    c.once("exit", (code) => { if (code !== 0) tar.kill(); });
+    c.stdin.on("error", () => {});
+    tar.stdout.pipe(c.stdin);
+  } });
+  const cut = () => (Object.hasOwn(leaving(), computer.id) ? `${computer.name} is being removed, so the board stopped the job there` : "heavy was stopped on the laptop while the job ran");
+  if (stopped) { if (Object.hasOwn(leaving(), computer.id)) notRun(cut()); return { code: stopped }; }
+  if (up !== 0 || await packed !== 0) return never(late ? `the files took longer than ${minWords(copyMs / 1000)} to get there` : "the files couldn’t be copied there");
+  const out = o.out ? addedOut(top, o.out) : null;
+  // nothing the caller's environment names goes along: only how many tests at once, and where the files go
+  const env = Object.fromEntries(["TEST_ALL", "TEST_WORKERS", ...(out ? ["CAPDIR"] : [])].filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
+  if (process.env.HEAVY_ENV) console.error(`ringmaster heavy: HEAVY_ENV isn't sent to an added computer: ${process.env.HEAVY_ENV}`);
+  const script = jobs.jobScript({ slot: name, cmd: o.cmd, env, cwdRel: path.relative(top, process.cwd()), out: out?.there, local: out?.local, limit: limit?.secs ?? 0, token, install: CONFIG.heavy?.install });
+  const sshLog = path.join(lockDir(), `heavy-ssh-${process.pid}.log`);
+  rm(sshLog);
+  const t0 = mono(), silent = silentLimit(o.kind, o.limit), quiet = quietWatch({ silent, limit, token });
+  let tail = "", endRc = null, endSig = null, child = null, printed = 0;
+  const code = await run(sshBin(), ["-E", sshLog, ...to, "bash -c " + q(script)], { stdio: ["pipe", "pipe", "pipe"],
+    onChild: (c) => { child = c; quiet.child(c); },
+    onOut: (t, from) => { quiet.output(t, from); if ((printed += t.length) > jobs.BACK.printed) child.kill(); },
+    onEnd: (t) => { tail = (tail + t).slice(-8192); const rc = pcEnded(tail, token); if (rc !== null) { endRc = rc; endSig = pcSignal(tail, token); } } });
+  quiet.end();
+  let said = "";
+  try { said = fs.readFileSync(sshLog, "utf8"); } catch {}
+  rm(sshLog);
+  if (said) process.stderr.write(said);
+  if (stopped) { notRun(cut(), true); return { code: stopped }; }
+  // no start line: the job never started when that computer's own exit says so (it comes after the line would have), or
+  // when ssh never got in. After any other end (the link went, ssh was killed) it may have, unseen: that computer notices
+  // a dead link only after a minute, and the install can end in that time. Another machine would then run it twice
+  const tooMuch = printed > jobs.BACK.printed, unseen = !quiet.started && !tooMuch && code >= 128 && !(code === 255 && neverIn(said));
+  if (!quiet.started && !tooMuch && !unseen) return never(jobs.NOT_STARTED[code] ?? (code === 255 ? "it couldn’t be reached for the job" : `a step before the job failed there (exit ${code})`));
+  // files that won't be fetched go too, when the job had already ended and kept them; and the uploaded ones, when it may
+  // never have taken them
+  const over = async (code) => { if (out || !quiet.started) await drop(); return { code }; };
+  if (tooMuch) {
+    console.error(`ringmaster heavy: stopped: it printed more than ${jobs.BACK.printed >> 20} MB. Exit ${LIMIT}.`);
+    notRun(`heavy stopped it: it printed more than ${jobs.BACK.printed >> 20} MB`, true);
+    return over(LIMIT);
+  }
+  if (unseen || (endRc !== code && linkLost(code, said))) {
+    const words = lostWords((mono() - t0) / 1000, computer.name);
+    console.error(`ringmaster heavy: ${words}: the link dropped, so the job's state there is unknown (it stops itself once that computer sees the link gone). Exit ${LOST_PC}.`);
+    endCard?.("lost", words);
+    notRun(`the link to ${computer.name} dropped (${words})`, true);
+    return over(LOST_PC);
+  }
+  if (quiet.stopped || (limit && code === LIMIT && endRc === null && mono() - t0 >= limit.secs * 1000)) {
+    const words = quiet.stopped ? `after ${silent.words} with no output` : `at its limit of ${limit.words}`;
+    console.error(`ringmaster heavy: stopped ${words}. ${LIMIT_HINT} See why it ${quiet.stopped ? "went quiet" : "ran long"}; a longer one: --limit <min>. Exit ${LIMIT}.`);
+    endCard?.("limit", quiet.stopped ? `stopped ${words}` : `stopped at its ${minWords(limit.secs)} limit`, quiet.stopped ? { silent: true } : {});
+    notRun(`heavy stopped it ${words}`, true);
+    return over(LIMIT);
+  }
+  if (endRc === code && endSig) notRun(`the command was ended by SIG${endSig} on ${computer.name}`, true);
+  else if (endRc === code) ranTo(code, computer.id);
+  else { notRun(`${computer.name} ended the job (exit ${code}) before its command did`, true); return over(code); }
+  if (out) {
+    const into = fs.mkdtempSync(path.join(os.tmpdir(), "heavy-back-"));
+    let back = null, why = "";
+    try {
+      const got = ssh(jobs.backLines(name, out.there), { stdio: ["ignore", "pipe", "inherit"], raw: true, onChild: (c) => {
+        // it stops the moment it is more than a job may send, or isn't files
+        back = jobs.takeBack(c.stdout, into).catch((e) => { why = e.message; c.kill("SIGKILL"); });
+      } });
+      const rc = await got, n = await back;
+      if (late) why = `they took longer than ${minWords(copyMs / 1000)}`;
+      if (!why && rc !== 0) why = `the copy ended with ${rc}`;
+      if (!why) {
+        const local = process.env.HEAVY_OUT_LOCAL || out.local;
+        // again: the job can have run for an hour since the first look
+        const bad = jobs.outProblem(top, local);
+        if (bad) throw new Error(bad);
+        jobs.land(into, local);
+        if (n.dropped) console.error(`ringmaster heavy: ${n.dropped} file${n.dropped === 1 ? "" : "s"} from ${computer.name} left out: a name that starts with a dot, is HEAD, or isn't plain`);
+      }
+    } catch (e) { why ||= e.message; } finally { fs.rmSync(into, { recursive: true, force: true }); }
+    outcome.filesReturned = !why;
+    if (why) { await drop(); console.error(`ringmaster heavy: brought nothing back to ${o.out} from ${computer.name}: ${why}`); }
+  }
+  return { code };
+}
+
+/** The added computers a job may go to (T988), noted in addedOnes, in the order to try them: the one --on names, or, with
+ *  no name, each that takes this kind for this project. A refusal by name is { error }. */
+async function addedFor(o, lands, top) {
+  const by = o.on && !["pc", "laptop", "mac"].includes(o.on) ? o.on.toLowerCase() : "";
+  if (lands) return by ? { error: `the PR check and the landing queue's suite never run on a computer you added: their pass lets work land` } : { ids: [] };
+  if (!PROJECT || (o.on && !by)) return by ? { error: "this isn't a project the board knows" } : { ids: [] };
+  const [{ approved, leaving, mayRun }, { place, pressKeys }, jobs] = await Promise.all([import("./join/approved.mjs"), import("./press-sign.mjs"), import("./join/jobs.mjs")]);
+  // RINGMASTER_PROJECT can name another project than the files here belong to: the approval is for that project's files only
+  if (place(top) !== place(PROJECT)) return by ? { error: `these files aren't ${NAME}'s: run it from a checkout of ${NAME}` } : { ids: [] };
+  const keys = pressKeys();
+  const all = approved(keys), ids = [];
+  const named = all.filter((c) => c.name.toLowerCase() === by);
+  if (by && !named.length && Object.values(leaving()).some((c) => c.name.toLowerCase() === by)) return { error: `${o.on} is being removed` };
+  if (by && !named.length) return { error: `no computer you added is called ${o.on} (Settings, Computers)` };
+  if (named.length > 1) return { error: `two computers you added are called ${o.on}: rename one in Tailscale and add it again` };
+  for (const computer of by ? named : all) {
+    const why = !computer.ok ? `${computer.name}’s approval doesn’t check out: ${computer.why}` : !mayRun(computer.id, PROJECT, keys) ? `you didn’t pick ${NAME} for ${computer.name}` : jobs.noPlace(computer, o.kind);
+    if (why && by) return { error: why };
+    // under the name it was approved with: its login there comes from that, whatever the project is called now
+    const project = computer.projects?.find((p) => p.root === place(PROJECT));
+    // on its own, a job goes only where nothing is known to be wrong, and only one that needs nothing it isn't sent
+    if (why || (!by && (computer.system !== "Linux" || !o.kind || process.env.HEAVY_ENV || jobs.lastCheck(computer.id)?.state === "failed"))) continue;
+    addedOnes.set(computer.id, { computer, project, jobs, lock: jobs.lockName(computer, o.kind), places: jobs.placesFor(computer, o.kind) });
+    ids.push(computer.id);
+  }
+  return { ids };
+}
+
 async function main() {
   let o;
   // HEAVY_RESULT (T530): written at every exit; an old one never stands for this run
   if (process.env.HEAVY_RESULT) { rm(process.env.HEAVY_RESULT); process.on("exit", writeResult); }
   try { o = parseArgs(process.argv.slice(2)); } catch (e) { notRun(`heavy refused the job: ${e.message}`); console.error(e.message); process.exit(2); }
+  // runHeavy's, and it stays set for the command: a heavy that a landing check starts is part of what lets work land
+  const lands = !!process.env.HEAVY_LANDS;
   let top = "";
   try { top = git(["rev-parse", "--show-toplevel"], { stdio: ["ignore", "pipe", "ignore"] }); } catch {}
   // a marked timing run (T496) goes through; its times line says why
@@ -2256,16 +2418,26 @@ async function main() {
     const no = !top ? "asked for the mac, but this isn't a git checkout" : macProblem(probeMac());
     if (no) { notRun(`the Mac didn't take it: ${no}`); console.error(`ringmaster heavy: ${no}; nothing ran`); process.exit(75); }
   }
-  const pc = o.on === "laptop" || ios ? { configured: false } : probePc();
-  if (o.on !== "laptop" && !ios) { try { if (notePc(pc)) console.error("ringmaster heavy: the pc is set up but not answering; the board says so"); } catch (e) { console.error(`ringmaster heavy: couldn't note the pc's state: ${e.message}`); } }
-  const c = ios ? { machine: "mac", reason: "asked, ios" } : choose(o, pc);
+  // the computers that were added (T988): the one --on names, or those that may take it when the PC is off or full
+  if (!o.out && !ios) o.out = impliedOut(o.cmd);
+  let extra = ios || !top ? { ids: [] } : await addedFor(o, lands, top);
+  const byName = !!o.on && !["pc", "laptop", "mac"].includes(o.on);
+  if (byName && !top) extra = { error: "this isn't a git checkout" };
+  if (extra.ids?.length) {
+    const { outProblem } = await import("./join/jobs.mjs");
+    const bad = o.kind === "capture" && !o.out ? "a capture there needs --out <dir> (or CAPDIR): only that folder comes back" : o.out ? outProblem(top, process.env.HEAVY_OUT_LOCAL || o.out) : "";
+    if (bad) extra = byName ? { error: bad } : { ids: [] };
+  }
+  if (extra.error) { notRun(`${o.on} didn't take it: ${extra.error}`); console.error(`ringmaster heavy: ${extra.error}; nothing ran`); process.exit(75); }
+  const pc = o.on === "laptop" || ios || byName ? { configured: false } : probePc();
+  if (o.on !== "laptop" && !ios && !byName) { try { if (notePc(pc)) console.error("ringmaster heavy: the pc is set up but not answering; the board says so"); } catch (e) { console.error(`ringmaster heavy: couldn't note the pc's state: ${e.message}`); } }
+  const c = ios ? { machine: "mac", reason: "asked, ios" } : byName ? { machine: extra.ids[0], reason: "asked" + (o.kind ? `, ${o.kind}` : "") } : choose(o, pc);
   if (c.error) {
     notRun(`the PC didn't take it: ${c.error}`);
     if (process.env.HEAVY_LATER && pc.configured && !pc.reachable) outcome.pcDown = true;
     console.error(`ringmaster heavy: ${c.error}`); process.exit(75);
   }
-  // on the PC only --out comes back: take it from CAPDIR or a ~/.cache/pm-out path, and refuse a capture with none
-  if (!o.out && !ios) o.out = impliedOut(o.cmd);
+  // on the PC only --out comes back (taken from CAPDIR or a ~/.cache/pm-out path, above): refuse a capture with none
   if (c.machine === "pc" && !o.out && o.kind === "capture") {
     notRun("heavy refused the job: a capture on the pc needs --out");
     console.error("ringmaster heavy: a capture on the pc needs --out <dir> (or CAPDIR): only that folder comes back to the laptop. Add it, or --on laptop.");
@@ -2274,9 +2446,9 @@ async function main() {
   // the PC runs a snapshot of a git checkout; a job started outside one stays on the laptop
   if (!top && c.machine === "pc") { if (o.on === "pc") { notRun("the PC didn't take it: this isn't a git checkout"); console.error("ringmaster heavy: asked for the pc, but this isn't a git checkout"); process.exit(75); } Object.assign(c, { machine: "laptop", reason: "not in a git checkout" }); }
   // a suite or build the PC would take goes to the laptop when every PC slot is busy and the laptop is free;
-  // --on and benches (whose numbers belong to one machine) stay put
-  const machines = c.machine === "pc" && !o.on && o.kind !== "bench" ? ["pc", "laptop"] : [c.machine];
-  const slotsOf = (m) => (m === "pc" ? Math.max(1, Number(pc.slots) || 1) : 1);
+  // --on and benches (whose numbers belong to one machine) stay put. A computer that was added comes before the laptop (T988)
+  let machines = c.machine === "pc" && !o.on && o.kind !== "bench" ? ["pc", ...extra.ids, "laptop"] : c.machine === "laptop" && !o.on ? [...extra.ids, "laptop"] : [c.machine];
+  const slotsOf = (m) => (m === "pc" ? Math.max(1, Number(pc.slots) || 1) : addedOnes.get(m)?.places ?? 1);
   // the job's card for the watchdog: waiting, then running; gone when this process exits
   // its branch and head too, so a job whose branch has merged can be freed (T121)
   const branch = process.env.HEAVY_BRANCH !== undefined ? process.env.HEAVY_BRANCH : top ? gitOut(top, "branch", "--show-current") : "", head = top ? gitOut(top, "rev-parse", "HEAD") : "";
@@ -2298,7 +2470,7 @@ async function main() {
   const later = process.env.HEAVY_LATER || "";
   // a lost card (T284) outlives the process, for the board; this job's start takes down the tree's earlier lost ones
   let lost = false;
-  try { clearLost(top || process.cwd()); const card = noteJob({ tree: top || process.cwd(), label: o.label, kind: o.kind, machine: machines[0], state: "waiting", ...(branch ? { branch } : {}), ...(head ? { head } : {}), ...(later ? { later } : {}) }); process.on("exit", () => { if (!lost) rm(card); }); } catch {}
+  try { clearLost(top || process.cwd()); const card = noteJob({ tree: top || process.cwd(), label: o.label, kind: o.kind, machine: machines[0], on: addedOnes.get(machines[0])?.computer.name, state: "waiting", ...(branch ? { branch } : {}), ...(head ? { head } : {}), ...(later ? { later } : {}) }); process.on("exit", () => { if (!lost) rm(card); }); } catch {}
   // a card kept after the job ends (endedCard): "lost" (T284) or "limit" (T360), its words under that key
   const endCard = (state, words, more = {}) => { try { noteJob({ state, [state]: words, ...more }); lost = true; } catch {} };
   try { const w = benchWarning(pastRuns(), { kind: o.kind, card: branch ? branchCodes(branch)[0] ?? null : null }); if (w) console.error(w); } catch {}
@@ -2320,23 +2492,26 @@ async function main() {
       console.error("ringmaster heavy: the pc stopped answering while this bench waited for it; nothing ran");
       process.exit(75);
     }
-    console.log(`on ${got.machine}: ${got.machine === c.machine ? c.reason : "pc busy" + (o.kind ? `, ${o.kind}` : "")}`);
+    const one = addedOnes.get(got.machine);
+    console.log(`on ${one?.computer.name ?? got.machine}: ${got.machine === c.machine || c.machine === "laptop" ? c.reason : "pc busy" + (o.kind ? `, ${o.kind}` : "")}`);
     if (got.machine === "pc" && !o.out) console.error("ringmaster heavy: no --out, so only the output and exit code come back; files the job writes stay on the pc");
     // its limit on the PC (T360), from this project's past runs, said once so a member knows before it bites
     limit = got.machine !== "laptop" ? limitFor(pastRuns(), { label: o.label, kind: o.kind, cmd: o.cmd.join(" "), machine: got.machine }, o.limit) : null;
     if (got.machine !== "laptop") console.error(limit ? `ringmaster heavy: limit ${limit.words} (--limit <min> or --limit none to change it)` : "ringmaster heavy: no limit (--limit none)");
-    const hush = got.machine === "pc" ? silentLimit(o.kind, o.limit) : null;
+    const hush = got.machine === "pc" || one ? silentLimit(o.kind, o.limit) : null;
     if (hush) console.error(`ringmaster heavy: stopped too if it prints nothing for ${hush.words}, so let its output through (no \`| tail\`, no log file)`);
     if (!handlers) { for (const sig of Object.keys(STOP_CODES)) process.on(sig, () => stopRunning(sig)); handlers = true; }
-    c.machine = got.machine;
-    try { noteJob({ machine: got.machine, state: "running" }); } catch {}
+    if (!one) c.machine = got.machine;
+    let refused = "";
+    try { noteJob({ machine: got.machine, state: "running", on: one?.computer.name }); } catch {}
     t0 = Date.now();
     // what runs (T376: its card, commit and tree go on the times line); a failure here leaves them off, never the run
     snap = null;
     try { if (top) snap = contentOf(top); } catch {}
     outcome = null;
     try {
-      code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, endCard, limit, snap ?? undefined)
+      if (one) ({ code, refused = "" } = await addedRun(o, one, top, got.slot, endCard, limit, snap ?? undefined));
+      else code = c.machine === "pc" ? await runPc(o, pc, top, got.slot, endCard, limit, snap ?? undefined)
         : c.machine === "mac" ? await macRun(o, ios, top, endCard, limit, snap ?? undefined) : await laptopRun(o, top);
       if (stopped) {
         code = stopped;
@@ -2344,6 +2519,17 @@ async function main() {
       }
       if (o.kind === "bench" && o.out && !stopped && !benchBusy) tagBench(path.resolve(o.out), c.machine, { ...(top ? { commit: snap?.head ?? git(["rev-parse", "HEAD"], { cwd: top }) } : {}), ...(c.machine === "pc" && pc.renderer ? { renderer: pc.renderer } : {}) });
     } finally { got.release(); }
+    if (one && !refused) c.machine = got.machine;
+    // it may not go there now, or never started there (T988): another machine takes it, unless it was asked by name
+    if (refused) {
+      // a stop that came during its check, which blocks (Remove was pressed, T989), counts here, not on the next machine
+      await new Promise((ok) => setImmediate(ok));
+      console.error(`ringmaster heavy: ${refused}; nothing ran there`);
+      if (stopped || byName) process.exit(stopped || 75);
+      machines = machines.filter((m) => m !== got.machine);
+      try { noteJob({ machine: machines[0], on: addedOnes.get(machines[0])?.computer.name, state: "waiting" }); } catch {}
+      continue;
+    }
     // a bench whose PC side found a job from elsewhere on the PC (T516): nothing ran; wait for an empty PC again
     // (its mark and BENCH_BUSY together: a bench that printed the mark itself and ended some other way ran)
     if (!(benchBusy && code === BENCH_BUSY) || stopped) { benchBusy = false; break; }
@@ -2353,7 +2539,7 @@ async function main() {
     if (stopped) { notRun("heavy was stopped while a bench waited to start again"); process.exit(stopped); }
   }
   const end = Date.now();
-  const entry = { at: new Date().toISOString(), machine: c.machine, kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (end - t0) / 1000, code, ...timesFields({ branch, snap, asked, t0, linkAt: pcLinkAt, slotAt: pcSlotAt, quietAt: pcQuietAt, quietEnd: pcQuietEnd, end }), ...(c.machine === "pc" && Number.isFinite(pcFree) ? { freeGb: pcFree } : {}), ...(o.timing ? { timing: o.timing } : {}), ...(later ? { later } : {}) };
+  const entry = { at: new Date().toISOString(), machine: c.machine, ...(addedOnes.has(c.machine) ? { on: called(c.machine) } : {}), kind: o.kind, label: o.label, cmd: o.cmd.join(" "), secs: (end - t0) / 1000, code, ...timesFields({ branch, snap, asked, t0, linkAt: pcLinkAt, slotAt: pcSlotAt, quietAt: pcQuietAt, quietEnd: pcQuietEnd, end }), ...(c.machine === "pc" && Number.isFinite(pcFree) ? { freeGb: pcFree } : {}), ...(o.timing ? { timing: o.timing } : {}), ...(later ? { later } : {}) };
   if (finishCapture) {
     entry.card = card || null;
     if (outcome?.filesReturned || (c.machine === "laptop" && outcome?.ran)) {

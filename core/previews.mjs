@@ -7,6 +7,15 @@
 // no dotfiles, no path that leads out of the folder (through .. or a link), GET and HEAD only. Host must be loopback
 // or the machine config's `remoteHost` (the tailnet name), as the board's rule.
 //
+// A page can't act as the board (T1041). On the tailnet name the two share one address, so each answer here tells the
+// browser to run the page in a sandbox with no origin of its own (SANDBOX, no allow-same-origin): its script can't read
+// what the board answers, and the board refuses its presses. The header comes from here, so pages published before are
+// covered. Without an origin a page's module scripts, fonts and data files load only if any origin may read them, and at
+// the plain address that would let any website read a page. So the plain address leads to /~<key>/<name>/, a key per page
+// that can't be guessed and lasts until this server restarts (an old one leads to the new); only there may others read.
+// IN_PAGE goes first in each page there: storage and cookies in memory, where a page without an origin has none (they
+// would throw), workers from the page's own files, its own pictures readable from a canvas, and a built site's fonts.
+//
 //   ringmaster previews publish <name> <folder>   (T297) copies a study page's folder (it must hold index.html) into the
 //        previews folder as <name>, replacing what was there, and prints its address: https://<remoteHost>/preview/<name>/,
 //        or http://localhost:<port>/<name>/ when there's no remoteHost. A name is letters, digits, . _ - (no .., no /,
@@ -23,15 +32,18 @@
 //
 // The studies (T399): the pages in the folder that are studies, for the board's Studies list and the asker's prompt. A
 // page is a folder holding index.html; a built app (manifest.webmanifest or _next/ in it: the board and site builds) is
-// left out (even when publish recorded it: merge publishes `site`) unless a study look links it.
+// left out (even when publish recorded it: merge publishes `site`) unless a study look links it or it's a playable study
+// (T1026: its record's study mark, or rounds kept), which stays listed between its rounds.
+import { droppedSaid } from "./board/drop-words.mjs";
 import { execFileSync } from "node:child_process";
 import { captureCard, captureLimit, checkPictures, isStudy, pictures } from "./capture-limit.mjs";
 export { isStudy };
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { MACHINE, NAME, projectPaths } from "./paths.mjs";
+import { DATA, MACHINE, NAME, projectPaths } from "./paths.mjs";
 import { isMain } from "./queue-lib.mjs";
 
 const TYPES = {
@@ -60,13 +72,18 @@ export function previewUrl(name, { remoteHost = MACHINE.remoteHost ?? "", port =
   return remote ? `https://${remote}/preview/${name}/` : `http://localhost:${port}/${name}/`;
 }
 
-/** The preview a URL names (one previewUrl makes, on this machine's remoteHost or localhost), or "". */
+/** Where a preview's address starts, on this machine: a link anywhere else isn't one. */
+export const previewBases = ({ remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) =>
+  [...(tailnetName(remoteHost) ? [`https://${tailnetName(remoteHost)}/preview/`] : []), `http://localhost:${port}/`, `http://127.0.0.1:${port}/`];
+
+/** The preview a URL names (one previewUrl makes, on this machine's remoteHost or localhost, or that page's address as the
+ *  browser shows it, with its key), or "". */
 export function previewOf(url, { remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) {
   let u;
   try { u = new URL(String(url)); } catch { return ""; }
   const remote = tailnetName(remoteHost);
-  const m = u.protocol === "https:" && remote && u.host.toLowerCase() === remote ? u.pathname.match(/^\/preview\/([^/]+)\/(index\.html)?$/)
-    : u.protocol === "http:" && ["localhost", "127.0.0.1"].includes(u.hostname) && Number(u.port) === port ? u.pathname.match(/^\/([^/]+)\/(index\.html)?$/) : null;
+  const m = u.protocol === "https:" && remote && u.host.toLowerCase() === remote ? u.pathname.match(/^\/preview\/(?:~[\w-]+\/)?([^/]+)\/(index\.html)?$/)
+    : u.protocol === "http:" && ["localhost", "127.0.0.1"].includes(u.hostname) && Number(u.port) === port ? u.pathname.match(/^\/(?:~[\w-]+\/)?([^/]+)\/(index\.html)?$/) : null;
   return m && !nameProblem(m[1]) ? m[1] : "";
 }
 
@@ -160,6 +177,9 @@ const writeManifest = (dir, m) => {
   fs.renameSync(tmp, file);
 };
 
+/** What the manifest has of page `name`, or null. */
+export const pageRecord = (name, dir = previewsDir()) => { const m = readManifest(dir); return Object.hasOwn(m, name) && m[name] && typeof m[name] === "object" ? m[name] : null; };
+
 /** A study's note (T400): one line, what it found; whitespace folded, at most NOTE_MAX characters. */
 export const NOTE_MAX = 200;
 export const noteOf = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
@@ -222,9 +242,10 @@ const headTitle = (file, mtimeMs) => {
  * read. `projects` (T400: the board's { name, root }) adds the studies kept inside them (projectStudies), each opened
  * through `open(name)` (the board's link that copies it into the folder); a copy made that way (its record has a
  * `source`) is listed once, as its project's. `project` (T403: a board's) keeps only that project's: the pages whose
- * record names it, the ones a study look in `looks` (that board's queue) links, and its own project studies.
+ * record names it, the ones a study look in `looks` (that board's queue) links, and its own project studies. `known`
+ * (T1026): the pages the designer has answered as studies there (answeredStudies), so a built one is listed as a study is.
  */
-export function studiesIndex({ dir = previewsDir(), looks = [], projects = [], project = "", open = (n) => `/api/study?name=${encodeURIComponent(n)}`, remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) {
+export function studiesIndex({ dir = previewsDir(), looks = [], known = [], projects = [], project = "", open = (n) => `/api/study?name=${encodeURIComponent(n)}`, remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) {
   let names;
   try { names = fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory() && !nameProblem(e.name)).map(e => e.name); } catch { names = []; }
   const manifest = readManifest(dir);
@@ -241,7 +262,9 @@ export function studiesIndex({ dir = previewsDir(), looks = [], projects = [], p
     const rec = recOf(name);
     if (project && rec?.project !== project && !(name in lookTitle)) continue; // another project's, or not recorded (T403)
     if (typeof rec?.source === "string" && rec.source) continue; // a project study's copy: listed as its project's below
-    if (!(name in lookTitle) && builtApp(folder)) continue; // a built app stays out even when publish recorded it (merge publishes `site`); only a study look brings it back
+    // a built app stays out even when publish recorded it (merge publishes `site`), unless a study look links it or it's a
+    // study itself, by its record, its rounds or the designer's answer: a playable one stays between its looks (T1026)
+    if (!(name in lookTitle) && rec?.study !== true && !known.includes(name) && builtApp(folder) && !fs.existsSync(path.join(folder, ROUNDS_MARK))) continue;
     const at = rec && !Number.isNaN(Date.parse(rec.at)) ? new Date(rec.at).toISOString() : new Date(st.mtimeMs).toISOString();
     out.push({
       name, title: lookTitle[name] || headTitle(index, st.mtimeMs) || name, ...noteIn(rec),
@@ -499,6 +522,38 @@ export function restoreStudy(data, name, outcome, archived) {
   if (String(readArchived(data)[name] ?? "") !== String(archived ?? "")) archiveStudy(data, name, !!archived, { at: archived });
 }
 
+// The Drops (T1028), in the data folder's dropped.jsonl, one line each: { at, id, studies: [name], cards, also, alone?, stays?, by }.
+// It is all that is kept of a dropped idea: which ids, no title or words. Read so that a late answer or publish isn't written
+// back, a link to one says so, and a study left in the project's own folder (`stays`) isn't listed again.
+export const droppedFile = (data) => path.join(data, "dropped.jsonl");
+export function readDropped(data) {
+  let text;
+  try { text = fs.readFileSync(droppedFile(data), "utf8"); } catch { return []; }
+  const names = (v) => (Array.isArray(v) ? v.filter(x => typeof x === "string") : []);
+  return text.split("\n").flatMap(l => {
+    try { const d = JSON.parse(l); return typeof d?.id === "string" ? [{ ...d, studies: names(d.studies), cards: names(d.cards), also: names(d.also), stays: names(d.stays) }] : []; } catch { return []; }
+  });
+}
+/** The Drop that took `id` (an idea's id, a question's, a note's or study card's, or study:<page>), or null. One study's own
+ *  Drop (`alone`) took that study, not the idea it names. */
+export const droppedAs = (data, id) => readDropped(data).find(d => (!d.alone && d.id === id) || d.also.includes(id) || d.cards.includes(id) || d.studies.some(n => id === `study:${n}`)) ?? null;
+/** Every id a Drop took, for the page: a link to one says so, and a ledger line of one is words (T1028). */
+export const droppedIds = (data) => [...new Set(readDropped(data).flatMap(d => [...(d.alone ? [] : [d.id]), ...d.also, ...d.cards, ...d.studies.map(n => `study:${n}`)]))];
+/** Those of them that went with one study's own Drop, their idea still there: a link to one says the study was dropped. */
+export const droppedAlone = (data) => { const all = readDropped(data), whole = new Set(all.filter(d => !d.alone).flatMap(d => [d.id, ...d.also, ...d.cards])); return [...new Set(all.filter(d => d.alone).flatMap(d => [...d.also, ...d.cards, ...d.studies.map(n => `study:${n}`)]))].filter(id => !whole.has(id)); };
+/** The studies a Drop left where they lie, which no list shows. */
+export const droppedStays = (data) => new Set(readDropped(data).flatMap(d => d.stays));
+
+/** Takes page `name` out of the folder's record and the data folder's archive and outcomes (T1028); its files aren't touched. */
+export function forgetStudy(data, name, dir = previewsDir()) {
+  const bad = nameProblem(name);
+  if (bad) throw new Error(bad);
+  const m = readManifest(dir), had = readArchived(data), o = readOutcomes(data);
+  if (Object.hasOwn(m, name)) { delete m[name]; writeManifest(dir, m); }
+  if (Object.hasOwn(had, name)) archiveStudy(data, name, false);
+  if (Object.hasOwn(o, name)) { delete o[name]; writeOutcomes(data, o); }
+}
+
 /** A study's line in an index for a Claude (T399 asker, T400 member): title (what it found) · project and card · date ·
  *  its page on disk. */
 export const studyLine = (s) => `- ${s.title}${s.note ? ` (found: ${s.note})` : ""} · ${s.project ? `${s.project}${s.card ? ` ${s.card}` : ""}` : "project not recorded"} · ${String(s.at).slice(0, 10)} · ${s.path}`;
@@ -510,30 +565,139 @@ export function relatedContext({ brief = "", card = "", list = [] } = {}) {
   return `This is a study. Before you start, read the earlier studies related to it (title (what it found) · project · date · the page on disk, newest first), and name the ones you read in your report:\n${list.map(studyLine).join("\n")}`;
 }
 
+/** How a page runs (T1041): its script, forms and new windows work, in no origin. A window it opens stays in the sandbox
+ *  too (no allow-popups-to-escape-sandbox). */
+const SANDBOX = "sandbox allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock allow-popups";
+/** Runs first in a page, as the page's own script: what a page without an origin would throw on, kept until it's closed. */
+function inPage() {
+  const memory = () => {
+    const kept = new Map(), own = {
+      getItem: (k) => kept.get(String(k)) ?? null, setItem: (k, v) => { kept.set(String(k), String(v)); }, removeItem: (k) => { kept.delete(String(k)); },
+      clear: () => kept.clear(), key: (n) => [...kept.keys()][n] ?? null, get length() { return kept.size; },
+    };
+    return new Proxy(own, {
+      get: (o, k) => (k in o ? o[k] : kept.get(k)), set: (o, k, v) => { kept.set(String(k), String(v)); return true; }, has: (o, k) => k in o || kept.has(k),
+      deleteProperty: (o, k) => { kept.delete(k); return true; }, ownKeys: () => [...kept.keys()],
+      getOwnPropertyDescriptor: (o, k) => (kept.has(k) ? { value: kept.get(k), writable: true, enumerable: true, configurable: true } : undefined),
+    });
+  };
+  for (const k of ["localStorage", "sessionStorage"]) try { window[k]; } catch { Object.defineProperty(window, k, { value: memory(), configurable: true }); }
+  try { document.cookie; } catch {
+    const jar = new Map();
+    Object.defineProperty(document, "cookie", { configurable: true, get: () => [...jar].map(c => c.join("=")).join("; "), set: (c) => {
+      const [kv, ...how] = String(c).split(";"), [k, ...v] = kv.split("="), said = (n) => how.map(h => h.split("=")).find(([a]) => a.trim().toLowerCase() === n)?.[1];
+      const age = said("max-age"), until = said("expires");
+      if (age !== undefined ? Number(age) <= 0 : Date.parse(until) <= Date.now()) jar.delete(k.trim()); else jar.set(k.trim(), v.join("="));
+    } });
+  }
+  // a page may ask whether it has a service worker, and is told no
+  try { navigator.serviceWorker; } catch {
+    const none = { controller: null, ready: new Promise(() => {}), register: () => Promise.reject(new DOMException("No service workers here", "NotSupportedError")), getRegistration: async () => undefined, getRegistrations: async () => [], addEventListener() {}, removeEventListener() {}, startMessages() {} };
+    Object.defineProperty(navigator, "serviceWorker", { value: none, configurable: true });
+  }
+  // a new address the browser won't show here still gets its step in the history
+  for (const k of ["pushState", "replaceState"]) {
+    const native = history[k];
+    history[k] = function (state, title, url) { try { return native.call(this, state, title, url); } catch (e) { if (e.name !== "SecurityError") throw e; return native.call(this, state, title); } };
+  }
+  // the page's own pictures and clips, asked for so that it may read them back from a canvas, as it could with an origin
+  const base = /^[^?#]*?\/~[\w-]{22}\//.exec(location.href)?.[0], set = new WeakSet();
+  const own = (at) => { try { return !!base && !!at && new URL(at, document.baseURI).href.startsWith(base); } catch { return false; } };
+  const readable = (el, at) => {
+    if (own(at)) { if (el.crossOrigin === null) { set.add(el); el.crossOrigin = "anonymous"; } } else if (at && set.delete(el)) el.crossOrigin = null;
+  };
+  for (const kind of [HTMLImageElement, HTMLMediaElement]) {
+    const d = Object.getOwnPropertyDescriptor(kind.prototype, "src");
+    Object.defineProperty(kind.prototype, "src", { ...d, set(at) { readable(this, at); d.set.call(this, at); } });
+  }
+  // a stylesheet named by its full plain address (a built site's) shows, but its fonts may be read only under the key: they
+  // are loaded from there beside it, and the page's own text stays as it is
+  const name = base && location.href.slice(base.length).split("/")[0], plain = base && `${base.replace(/~[\w-]{22}\/$/, "")}${name}/`;
+  const fonts = async (at) => {
+    const keyed = (u) => (u.startsWith(plain) ? base + name + "/" + u.slice(plain.length) : u);
+    const faces = (await (await fetch(keyed(at))).text()).match(/@font-face\s*\{[^}]*\}/g);
+    if (!faces) return;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(faces.join("\n").replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (_, q, u) => `url("${keyed(new URL(u, at).href)}")`));
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  };
+  const look = (el) => {
+    if (el.localName === "link" && el.relList.contains("stylesheet") && plain && el.href.startsWith(plain)) { fonts(el.href).catch(() => {}); return; }
+    if (el.localName === "source") el = el.parentElement;
+    if (el instanceof HTMLImageElement || el instanceof HTMLMediaElement) readable(el, el.getAttribute("src") ?? el.querySelector("source")?.getAttribute("src"));
+  };
+  new MutationObserver((all) => {
+    for (const m of all) if (m.type === "attributes") look(m.target); else for (const n of m.addedNodes) if (n.nodeType === 1) { look(n); n.querySelectorAll("img,video,audio,link").forEach(look); }
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["src"] });
+  // a worker starts from a copy that names its script, so what it asks for by a relative address is told where that is
+  const inWorker = (at) => {
+    const to = (u) => new URL(u, at).href, { importScripts, fetch } = self, { open } = XMLHttpRequest.prototype;
+    self.importScripts = (...all) => importScripts.apply(self, all.map(to));
+    self.fetch = (what, how) => fetch.call(self, what instanceof Request ? what : to(what), how);
+    XMLHttpRequest.prototype.open = function (method, u, ...rest) { return open.call(this, method, to(u), ...rest); };
+    Object.defineProperty(self, "location", { value: new URL(at), configurable: true });
+  };
+  const Native = window.Worker;
+  if (Native) window.Worker = class Worker extends Native {
+    constructor(at, how) {
+      const url = new URL(at, document.baseURI), mine = url.host === location.host && /^https?:$/.test(url.protocol), of = JSON.stringify(url.href);
+      const first = `(${inWorker})(${of});`, js = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
+      super(!mine ? at : how?.type === "module" ? js(`import ${JSON.stringify(js(first))}; import ${of};`) : URL.createObjectURL(new Blob([`${first} importScripts(${of});`], { type: "text/javascript" })), how);
+    }
+  };
+  document.currentScript.remove();
+}
+const IN_PAGE = Buffer.from(`<script>(${inPage})()</script>`);
+/** Where IN_PAGE goes in a page: right after its doctype (before it, the page would be laid out by the old rules). */
+function startOf(file) {
+  const b = Buffer.alloc(65536), fd = fs.openSync(file, "r");
+  let s; try { s = b.toString("latin1", 0, fs.readSync(fd, b, 0, b.length, 0)); } finally { fs.closeSync(fd); }
+  return /^(?:\xEF\xBB\xBF)?(?:(?:\s|<!--(?:(?!-->)[^])*-->)*<!doctype[^>]*>)?/i.exec(s)[0].length;
+}
+/** What a worker script is answered with: a page here can start none any more, and one left by an earlier page would go on
+ *  answering for it, without the sandbox. The browser asks for its script at the next visit; this one takes its place,
+ *  removes itself and loads its pages again. */
+const NO_WORKER = `addEventListener("install", () => skipWaiting());
+addEventListener("activate", e => e.waitUntil(registration.unregister().then(() => clients.matchAll({ type: "window" })).then(all => { for (const c of all) c.navigate(c.url); })));
+`;
+
 /** Starts it; resolves { port, close() } once it listens. */
 export function startPreviews({ dir = previewsDir(), port = previewsPort(), remoteHost = MACHINE.remoteHost ?? "" } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const root = fs.realpathSync(dir);
   const remote = tailnetName(remoteHost);
   let actual = port;
+  const secret = crypto.randomBytes(32);
+  const keyOf = (name) => `~${crypto.createHmac("sha256", secret).update(name).digest("base64url").slice(0, 22)}`;
+  const sameKey = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
   const hostOk = (h) => {
     h = String(h ?? "").toLowerCase();
     return h === `127.0.0.1:${actual}` || h === `localhost:${actual}` || (!!remote && (h === remote || h === `${remote}:443`));
   };
   const no = (res, code) => { res.writeHead(code, { "content-type": "text/plain; charset=utf-8" }); res.end(code === 404 ? "not found" : code === 421 ? "wrong host" : "no"); };
 
+  // a page a Drop deleted (T1028) says so, whichever registered project it was
+  const gone = (name) => { for (const r of MACHINE.projects ?? []) try { const d = droppedAs(projectPaths(r).data, `study:${name}`); if (d) return droppedSaid(d.alone); } catch { /* another project's */ } return ""; };
+  const missing = (res, name) => { const said = name && gone(name); return said ? (res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }), res.end(said)) : no(res, 404); };
+
   const server = http.createServer((req, res) => {
     try {
+      for (const [k, v] of Object.entries({ "content-security-policy": SANDBOX, "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" })) res.setHeader(k, v);
       if (!hostOk(req.headers.host)) return no(res, 421);
-      if (req.method !== "GET" && req.method !== "HEAD") return no(res, 405);
+      if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) return no(res, 405);
+      if (req.headers["service-worker"] !== undefined) { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }); res.end(req.method === "HEAD" ? "" : NO_WORKER); return; }
       const url = new URL(req.url ?? "/", "http://previews");
       let rel;
       try { rel = decodeURIComponent(url.pathname); } catch { return no(res, 400); }
       const parts = rel.split("/").filter(Boolean);
+      const key = parts[0]?.startsWith("~") ? parts.shift() : "", keyed = !!key && parts.length > 0 && sameKey(key, keyOf(parts[0]));
+      if (keyed) res.setHeader("access-control-allow-origin", "*"); // a file that isn't there too: the page is told so, as before
+      // a page asks first when it sends a header of its own for one of its files
+      if (req.method === "OPTIONS") return keyed ? (res.writeHead(204, { "access-control-allow-methods": "GET, HEAD", "access-control-allow-headers": "*" }), res.end()) : no(res, 405);
       if (parts.some(p => p === ".." || p.startsWith(".") || p.includes("\\") || p.includes("\0"))) return no(res, 404);
       let file = path.join(root, ...parts);
       let real;
-      try { real = fs.realpathSync(file); } catch { return no(res, 404); }
+      try { real = fs.realpathSync(file); } catch { return missing(res, parts[0]); }
       if (real !== root && !real.startsWith(root + path.sep)) return no(res, 404);
       let st = fs.statSync(real);
       if (st.isDirectory()) {
@@ -545,10 +709,19 @@ export function startPreviews({ dir = previewsDir(), port = previewsPort(), remo
         st = fs.statSync(real);
       }
       if (!st.isFile()) return no(res, 404);
-      const type = TYPES[path.extname(real).toLowerCase()] ?? "application/octet-stream";
-      res.writeHead(200, { "content-type": type, "content-length": st.size, "x-content-type-options": "nosniff", "cache-control": type.startsWith("text/html") ? "no-cache" : "max-age=300" });
+      const type = TYPES[path.extname(real).toLowerCase()] ?? "application/octet-stream", page = type.startsWith("text/html");
+      if (page && !keyed) {
+        // relative, as above: up past the folders of this address, then the same page under its key
+        const up = "../".repeat(url.pathname.split("/").length - 2), to = [keyOf(parts[0]), ...parts.map(encodeURIComponent)].join("/");
+        res.writeHead(302, { location: `${up}${to}${url.pathname.endsWith("/") ? "/" : ""}${url.search}`, "cache-control": "no-store" }); res.end(); return;
+      }
+      const at = page ? startOf(real) : 0;
+      res.writeHead(200, { "content-type": type, "content-length": st.size + (page ? IN_PAGE.length : 0), "cache-control": page ? "no-cache" : "max-age=300" });
       if (req.method === "HEAD") { res.end(); return; }
-      fs.createReadStream(real).pipe(res);
+      if (!page) { fs.createReadStream(real).pipe(res); return; }
+      if (at) res.write(fs.readFileSync(real).subarray(0, at));
+      res.write(IN_PAGE);
+      fs.createReadStream(real, { start: at }).pipe(res);
     } catch {
       if (!res.headersSent) no(res, 400); else res.destroy();
     }
@@ -577,6 +750,8 @@ if (isMain(import.meta.url) && process.argv[2] === "publish") {
         { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n");
     } catch { /* publication outside a checkout */ }
     const id = captureCard({ card, branch, top });
+    if (DATA && id && droppedAs(DATA, id)) throw new Error(`the designer dropped ${id}: nothing more is published for it`);
+    if (DATA && droppedAs(DATA, `study:${name}`)) throw new Error(`the designer dropped a study named ${name}: nothing more is published at it; give another study another name`);
     const url = publishPreview(name, folder, { card: id, study });
     try { recordPublish(name, { project: NAME ?? "", card: id ?? "", note, study }); } catch (e) { console.error(`ringmaster previews publish: published, but not recorded in ${STUDIES_FILE}: ${e.message}`); }
     console.log(url);

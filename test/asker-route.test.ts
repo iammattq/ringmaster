@@ -114,11 +114,12 @@ describe("a brainstorm's Makes (T339, D-T339)", () => {
     qmod.settleIdeas(projectPaths(root));
     expect(mod.apply(root, { kind: "question", text: "and c?", followUp: "Q1" })).toBe("");
   });
-  it("an archived brainstorm takes no Make or response until unarchived", () => {
+  it("an archived brainstorm takes no Make until unarchived; a response picks it up (T1027)", () => {
     start();
     expect(mod.apply(root, { kind: "question-archive", id: "Q1" })).toBe("");
     expect(mod.apply(root, { kind: "question", makeIdea: "Q1" })).toBe("Q1 is archived: unarchive it first");
-    expect(mod.apply(root, { kind: "question", text: "x", followUp: "Q1" })).toBe("Q1 is archived: unarchive it first");
+    expect(mod.apply(root, { kind: "question", text: "x", followUp: "Q1" })).toBe("");
+    expect(questions().at(-1)).toMatchObject({ text: "x", followUp: "Q1" });
   });
 });
 

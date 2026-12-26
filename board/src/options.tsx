@@ -10,8 +10,8 @@
 // An option that says its action (T646: "Task: …", "Study: …", "Idea: …") is that action: picked, it presses the thread's
 // own Make of its kind with the option, so the card is written from its words in one press; its row carries the action's
 // label and icon, then "Writing the task…" and "Made into task T12", never pressable twice.
-// One that says what becomes of its idea (T858: "Park: …", "Drop: …", "Decided: …") does that, with its words as the reason
-// or the conclusion, and then reads "Parked", "Dropped" or "Decided".
+// One that says what becomes of its idea (T858: "Park: …", "Drop: …") does that, with its words as the reason, and then
+// reads "Parked" or "Dropped". A saved "Decided: …" does what Done does (T1027), its words the conclusion; none is offered now.
 import { Button, Tag } from '@levain/ui-react';
 import { CircleCheck, CirclePause, CircleX, FlaskConical, Lightbulb, ListPlus, Reply } from 'lucide-react';
 import { recOption } from '../../core/board/rec.mjs';
@@ -39,17 +39,17 @@ export type ActKind = MakeKind | SettleKind;
 export type OptionActs = { make: Partial<Record<ActKind, (option?: string) => void>>; writing?: MakeKind
   /** one thing at a time (a brainstorm): while anything is written, every kind waits */ one?: boolean };
 /** What a picked option says it does, by kind: the verb on its row, the noun once made. */
-export const ACT_VERB: Record<ActKind, string> = { task: 'Make a task', study: 'Make a study', idea: 'Save for later', park: 'Park it', drop: 'Drop it', decided: 'Mark it decided' };
-const ACT_NOUN: Record<ActKind, string> = { task: 'Task', study: 'Study', idea: 'Idea', park: 'Park', drop: 'Drop', decided: 'Decided' };
+export const ACT_VERB: Record<ActKind, string> = { task: 'Make a task', study: 'Make a study', idea: 'Save for later', park: 'Park it', drop: 'Drop it', decided: 'Mark it done' };
+const ACT_NOUN: Record<ActKind, string> = { task: 'Task', study: 'Study', idea: 'Idea', park: 'Park', drop: 'Drop', decided: 'Done' };
 /** What a used one says (T858). */
-const SETTLED: Record<SettleKind, string> = { park: 'Parked', drop: 'Dropped', decided: 'Decided' };
+const SETTLED: Record<SettleKind, string> = { park: 'Parked', drop: 'Dropped', decided: 'Done' };
 const ACT_ICON = { task: ListPlus, study: FlaskConical, idea: Lightbulb, park: CirclePause, drop: CircleX, decided: CircleCheck } as const;
 const isSettle = (k: ActKind | null): k is SettleKind => settles(k);
 /** An option's action and the words it shows (T646): a "Task:", "Study:" or "Idea:" option is that kind, shown without its
  *  prefix (the label says it); an old "Make the task" option (T429) is a task with no picked words; else a reply. */
-/** Whether an option of kind `k` waits on what's being written: its own kind, or anything in a brainstorm. Park and Drop
- *  never wait; Decided does, whatever is being written (the server closes no idea with a card on its way, T858). */
-const waits = (acts: OptionActs | undefined, k: ActKind) => !!acts?.writing && k !== 'park' && k !== 'drop' && (!!acts.one || k === 'decided' || acts.writing === k);
+/** Whether an option of kind `k` waits on what's being written: its own kind, or anything in a brainstorm. What becomes
+ *  of the idea never waits (T858, T1027). */
+const waits = (acts: OptionActs | undefined, k: ActKind) => !!acts?.writing && !settles(k) && (!!acts.one || acts.writing === k);
 /** The option's pick that made (or is making) its card (T646), if any. */
 const pickOf_ = (picks: OptionPick[] | undefined, o: string) => picks?.find(p => p.option === o);
 export function optionAct(o: string): { kind: ActKind | null; words: string; option?: string } {

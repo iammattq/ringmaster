@@ -348,6 +348,8 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb .switcher-menu:not([data-grown]) .switcher-list { position: absolute; top: 0; left: 0; width: max-content; min-width: 13rem; }
 .rmb .switcher-row { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 2.25rem; padding: 0 0.5rem; border-radius: 0.375rem; text-align: left;
   color: var(--color-text-muted); cursor: pointer; outline: none; }
+.rmb .switcher-options { display: flex; flex-direction: column; }
+.rmb .switcher-add { margin-top: 0.25rem; color: var(--color-text-muted); }
 .rmb .switcher-row .name { flex: 1; min-width: 0; }
 .rmb .switcher-row[aria-selected='true'] { color: var(--color-text-default); font-weight: 600; }
 @media (hover: hover) { .rmb .switcher-row:hover { background-color: var(--rm-hover); color: var(--color-text-default); } }
@@ -557,6 +559,22 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 .rmb .pm-restart-note { display: inline-flex; align-items: center; gap: 0.25rem; margin-left: 0.25rem; color: var(--color-text-muted); }
 .rmb .pm-restart-note .warn { flex: none; color: var(--rm-amber); }
 
+/* Start the PM (T954, StartPm.tsx): under the strip's head while no PM runs. T952's start and starting screens at the
+   strip's size: a title, a line, the study's row card (the board's card, hairlines between rows), the button full width */
+.rmb .pm-start, .rmb .pm-start-why { display: flex; flex-direction: column; gap: var(--spacing-xs); }
+.rmb .pm-start { padding: var(--spacing-2xs) 0 var(--spacing-3xs); font-size: var(--rm-xs); line-height: 1.5; color: var(--color-text-muted); }
+.rmb .pm-start p { margin: 0; text-wrap: pretty; overflow-wrap: anywhere; }
+.rmb .pm-start-title { display: flex; align-items: center; gap: 0.375rem; font-size: var(--rm-sm); font-weight: 500; color: var(--color-text-default); }
+.rmb .pm-start-rows { margin: 0; padding: 0; list-style: none; border-radius: var(--radius-lg, 0.5rem); background: var(--rm-card); box-shadow: var(--rm-edge); }
+.rmb .pm-start-rows li { display: flex; align-items: center; gap: var(--spacing-xs); min-height: 2.5rem; padding: 0.5rem 0.75rem; color: var(--color-text-default); }
+.rmb .pm-start-rows li + li { border-top: 1px solid var(--color-border-subtle); }
+.rmb .pm-start-rows li[data-next] { color: var(--color-text-muted); }
+.rmb .pm-start-rows li > svg { flex: none; color: var(--color-text-muted); }
+.rmb .pm-start-rows small { display: block; font-size: inherit; color: var(--color-text-muted); }
+.rmb .pm-start-done, .rmb .pm-start-done .ic.st { color: var(--color-success-fg); }
+.rmb .pm-start-press { width: 100%; }
+@media (pointer: coarse) { .rmb .pm-start-press { min-height: 2.75rem; } }
+
 /* ---- an answer to a board question (T49, markdown.tsx): the board's body type, its blocks spaced as a dialog's ---- */
 .md > * + * { margin-top: 0.75rem; }
 .md { overflow-wrap: anywhere; }
@@ -682,7 +700,18 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 
 /* the add menu (T259, D-T259menu; AddMenu.tsx, levain's FabMenu) sits 1.5rem in from the bottom-right, clear of the safe
    area: the columns end that far above the screen's bottom, so their last card's controls scroll clear of it */
-.rmb .fab-room { padding-bottom: calc(56px + 1.5rem + var(--safe-bottom) + var(--spacing-sm)); }
+:root { --rm-round: 44px; } /* the round buttons and For you's bar: one height (T1045) */
+.rmb .fab-room { padding-bottom: calc(var(--rm-round) + 1.5rem + var(--safe-bottom) + var(--spacing-sm)); }
+/* the closed + is 44 px (T1045); levain's FabMenu has no size, and writes its 56 inline (DS gap). Its open window, whose ×
+   is still 56, is untouched. The press moves the 6 px between the two middles as the panel grows and folds back. */
+.rmb [data-fab-menu]:not([data-open="true"]) { --fab-w: var(--rm-round) !important; --fab-h: var(--rm-round) !important; --fab-r: calc(var(--rm-round) / 2) !important; }
+.rmb [data-fab-menu]:not([data-open="true"]) > [data-fab-trigger] { width: var(--rm-round) !important; height: var(--rm-round) !important; }
+@media (prefers-reduced-motion: no-preference) {
+  .rmb [data-fab-menu][data-open="true"] > [data-fab-trigger] { animation: rm-fab-grow var(--duration-morph) var(--ease-spring-out); }
+  .rmb [data-fab-menu][data-closing] > [data-fab-trigger] { animation: rm-fab-fold var(--duration-shift) var(--ease-spring-out); }
+}
+@keyframes rm-fab-grow { from { translate: 6px 6px; } }
+@keyframes rm-fab-fold { from { translate: -6px -6px; } }
 /* T312: open, the menu draws in light mode's colours on its own fill, and light mode's canvas (a row's hover, the back
    arrow's) is a near-white grey that sits hard on the cream. On the open menu alone it is the fill lightened halfway to
    white: a lighter cream (#faf4e7, 1.10:1 on #f5e9cf) and, in light, a lighter blue (#eef2fa, 1.13:1 on #dce5f6); the
@@ -762,11 +791,6 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
 /* T792 · For you, T779 G. Fixed outside the column strip and view wipes. */
 /* T814: the button's yellow is dark's amber in both themes (light's amber is a text colour, too dark to carry dark words) */
 .fy-floating { --fy-a: var(--rm-amber); --fy-y: #f2af48; --fy-ink: #1a1408; }
-/* T813: the room for the bar goes with it while it's gone (data-gone: nothing waiting) and comes back as it slides up
-   (:where keeps these rules' weight as it was, so chat.css's fab-room:has(.chat-pane) still wins) */
-.rmb:has(:where(.fy-floating:not([data-gone]))) .rm-shell.fab-room { padding-bottom: calc(64px + 1.5rem + var(--safe-bottom) + var(--spacing-sm)); }
-:root[data-chat-in-view]:has(:where(.fy-floating:not([data-gone]))) .rmb .chat-pane[data-phone] { padding-bottom: calc(var(--chat-foot-h, 7.5rem) + 76px); }
-:root[data-chat-in-view] .fy-floating[data-open="false"] { --fy-bottom: calc(var(--rm-chat-height, 7.5rem) + 12px + var(--rm-keyboard, 0px)); }
 .fy-bar { position: fixed; z-index: 31;
   display: flex; align-items: center; gap: 10px; padding: 0 16px 0 14px;
   border-radius: 999px; background: var(--fy-y); color: var(--fy-ink); cursor: pointer;
@@ -829,16 +853,17 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
 .fy-floating .fy-bar[data-unread="true"] .fy-bar-n::after { content: ''; position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 9999px;
   background: var(--fy-ink); box-shadow: 0 0 0 2px var(--fy-y); }
 }
-.fy-floating { --fy-left: calc(1.5rem + var(--safe-left, 0px)); --fy-bottom: calc(1.5rem + var(--safe-bottom, 0px)); --fy-barh: 64px;
-  --fy-w: min(620px, calc(100vw - 3rem - 56px - 24px)); --fy-w-open: var(--fy-w); --lift: 30px; --fy-front: min(58dvh, 720px);
-  --fy-gap: 14px; --fy-rest: 226px; /* the bar less its title: what the title may not take */ }
-@media (width < 48rem) { .fy-floating { --fy-left: calc(1rem + var(--safe-left, 0px)); --fy-bottom: calc(1.5rem + 4px + var(--safe-bottom, 0px)); --fy-barh: 48px;
-  --fy-w: calc(100vw - 2rem - 56px - 24px - var(--safe-left, 0px) - var(--safe-right, 0px)); --fy-w-open: calc(100vw - 2rem - var(--safe-left, 0px) - var(--safe-right, 0px)); --lift: 36px; --fy-front: 46dvh;
+.fy-floating { --fy-left: calc(1.5rem + var(--safe-left, 0px)); --fy-bottom: calc(1.5rem + var(--safe-bottom, 0px)); --fy-barh: var(--rm-round);
+  --fy-w: min(620px, calc(100vw - 3rem - var(--rm-round) - 24px)); --fy-w-open: var(--fy-w); --lift: 30px; --fy-front: min(58dvh, 720px);
+  --fy-gap: 12px; --fy-rest: 204px; /* the bar less its title: what the title may not take */ }
+@media (width < 48rem) { .fy-floating { --fy-left: calc(1rem + var(--safe-left, 0px)); 
+  --fy-w: calc(100vw - 2rem - var(--rm-round) - 24px - var(--safe-left, 0px) - var(--safe-right, 0px)); --fy-w-open: calc(100vw - 2rem - var(--safe-left, 0px) - var(--safe-right, 0px)); --lift: 36px; --fy-front: 46dvh;
   --fy-gap: 10px; --fy-rest: 174px; } }
 /* phone: on open the bar widens over Add (under the scrim) to the full gutter, so the stack can too, and still match it */
-.fy-floating .fy-bar { left: var(--fy-left); bottom: var(--fy-bottom); width: max-content; min-width: 96px; max-width: none; height: var(--fy-barh);
+.fy-floating .fy-bar { --fy-move: 0s; left: var(--fy-left); bottom: var(--fy-bottom); width: max-content; min-width: 96px; max-width: none; height: var(--fy-barh);
   transition: background-color var(--duration-shift) var(--ease-out), box-shadow var(--duration-shift) var(--ease-out), color var(--duration-shift) var(--ease-out),
     transform var(--duration-quick) var(--ease-out), min-width var(--duration-morph) var(--ease-spring-out),
+    right var(--fy-move) var(--ease-spring-out), bottom var(--fy-move) var(--ease-spring-out), padding var(--fy-move) var(--ease-spring-out), scale var(--fy-in-t) var(--ease-out),
     translate var(--fy-in-t) var(--ease-out), opacity var(--fy-in-t) var(--ease-out), visibility 0s; }
 .fy-floating[data-open="true"] .fy-bar { min-width: var(--fy-w-open); z-index: 48; }
 /* T813 · gone (nothing waiting): the bar slides down past the screen's bottom edge and is hidden there (no focus, no
@@ -848,9 +873,9 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
 .fy-floating[data-gone] .fy-bar { translate: 0 calc(var(--fy-bottom) + var(--fy-barh) + 32px); visibility: hidden; pointer-events: none;
   transition: translate var(--fy-out-t) var(--fy-ease-in), visibility 0s var(--fy-out-t); }
 @media (width >= 48rem) {
-.fy-floating .fy-bar { gap: var(--fy-gap); padding: 0 24px 0 22px; font-size: 16px; }
-.fy-floating .fy-bar-glyph svg { width: 22px; height: 22px; }
-.fy-floating .fy-bar-n { min-width: 28px; height: 28px; border-radius: 14px; font-size: 12px; line-height: 28px; }
+.fy-floating .fy-bar { gap: var(--fy-gap); padding: 0 20px 0 18px; font-size: 14px; }
+.fy-floating .fy-bar-glyph svg { width: 20px; height: 20px; }
+.fy-floating .fy-bar-n { min-width: 24px; height: 24px; border-radius: 12px; font-size: 12px; line-height: 24px; }
 }
 @media (hover: hover) and (pointer: fine) {
 .fy-floating .fy-bar:hover:not([data-empty="true"]) { background-color: color-mix(in oklab, var(--fy-y) 88%, white); }
@@ -861,7 +886,7 @@ html:not(.dark) .rmb .landing-timer [data-part="track"] { background-color: var(
 .fy-scrim { inset: 0; z-index: 46; background: rgb(0 0 0 / .72); }
 .fy-deck { z-index: 47; left: var(--fy-left); bottom: calc(var(--fy-bottom) + var(--fy-barh) + 12px); width: var(--fy-w-open);
   height: min(var(--fy-front), calc(100dvh - var(--fy-bottom) - var(--fy-barh) - var(--safe-top) - 28px - 4 * var(--lift)));
-  transform-origin: 24px calc(100% + 36px); transform: translateY(8px) scale(.88); outline: none; user-select: none; }
+  transform-origin: 24px calc(100% + 12px + var(--rm-round) / 2); transform: translateY(8px) scale(.88); outline: none; user-select: none; }
 .fy-floating[data-open="true"] :is(.fy-deck, .fy-scrim) { visibility: visible; opacity: 1; transform: none;
   transition: transform var(--duration-morph) var(--ease-spring-out), opacity var(--duration-content-in) var(--ease-out); }
 .fy-deck-card { position: absolute; inset: 0; transform-origin: 50% 0%; cursor: pointer;
@@ -935,12 +960,12 @@ button.fy-more-opt:active, button.fy-more-pick:active { transform: scale(.98); }
 /* ---- T808 · the PM's panel (PmPanel.tsx), opened from the PM's stop on the Flow map (flow/PmStop.tsx) ---- */
 /* The panel (a computer), round 3 (the designer: "just have it be a card that fills the space"): one card, rounded and
    inset from the window's left edge and the header as For you's cards are (1.5rem), running down to just above the
-   For you bar (its 64 px and its 1.5rem foot, 12 px clear: the gap For you's deck keeps over it), about 380 px wide, over
+   For you bar (its 44 px and its 1.5rem foot, 12 px clear: the gap For you's deck keeps over it), about 380 px wide, over
    the board (fixed: the map doesn't move), under the bar's open stack (46+) and every dialog (50). The card is the
    board's card (--rm-card, its radius and edge) on the floating shadow; it scrolls inside. */
 .rmb .pm-panel { position: fixed; z-index: 30; display: flex; flex-direction: column; outline: none; overflow: hidden;
-  top: calc(var(--rm-bar) + 1.5rem); left: calc(1.5rem + var(--safe-left, 0px));
-  bottom: calc(1.5rem + var(--safe-bottom, 0px) + 64px + 12px); width: min(380px, calc(100vw - 3rem));
+  top: calc(var(--rm-guide, 0px) + var(--rm-bar) + 1.5rem); left: calc(1.5rem + var(--safe-left, 0px));
+  bottom: calc(1.5rem + var(--safe-bottom, 0px) + var(--rm-round) + 12px); width: min(380px, calc(100vw - 3rem));
   background: var(--rm-card); border-radius: var(--radius-lg, 0.5rem); box-shadow: var(--rm-edge), var(--elevation-3); }
 .rmb .pm-panel-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--spacing-sm);
   padding: var(--spacing-sm) var(--spacing-md) var(--spacing-xs); }
@@ -974,3 +999,135 @@ button.fy-more-opt:active, button.fy-more-pick:active { transform: scale(.98); }
 .rmb .pm-panel-body[data-pm-panel='sheet'] .pm-workers { min-height: 2.75rem; }
 .rmb .pm-workers-fields { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.25rem 0 0.75rem; }
 .rmb .pm-panel-body .pm-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+
+/* ---- the approvals tray (T1011, Tray.tsx): a round green button beside the + (T1033), the size of the + and level with it,
+   while an approval waits; its panel and the lines that show by themselves stand over the round buttons ---- */
+.rmb { --tray-fab-right: calc(1.5rem + var(--rm-round) + 12px + var(--safe-right, 0px)); --tray-fab-bottom: calc(1.5rem + var(--safe-bottom, 0px));
+  --tray-bottom: calc(var(--tray-fab-bottom) + var(--rm-round) + var(--spacing-sm)); --tray-right: calc(1.5rem + var(--safe-right, 0px)); }
+/* no + (Metrics): the button takes its corner */
+.rmb:not(:has([data-fab-menu])) { --tray-fab-right: calc(1.5rem + var(--safe-right, 0px)); }
+.tray-fab { position: fixed; z-index: 32; right: var(--tray-fab-right); bottom: var(--tray-fab-bottom); width: var(--rm-round); height: var(--rm-round); }
+/* a pale green under a dark check in both themes, as the + is a pale fill in both: levain's success pair, swapped in dark */
+.tray-fab button { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 9999px; background: var(--color-success-bg); color: var(--color-success-fg); cursor: pointer;
+  box-shadow: var(--elevation-3), inset 0 0 0 1px var(--color-border-default); transition: scale var(--duration-morph) var(--ease-spring), opacity var(--duration-content-in) var(--ease-out); }
+html.dark .tray-fab button { background: var(--color-success-fg); color: var(--color-success-bg); }
+.tray-fab button:active { scale: .97; }
+.tray-fab button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+/* For you's closed bar, unfolded by a note, a hover or the keyboard, ends short of it; the open one goes over it, as over the + */
+.rmb:has(.tray-fab) .fy-floating[data-open='false'] { --fy-w: min(620px, calc(100vw - 3rem - 2 * (var(--rm-round) + 12px) - 12px)); }
+/* the map keeps clear of it with For you's bar gone too */
+.rmb:has(.tray-fab) .rm-flow { --cover: var(--float); }
+/* the panel grows out of the button's middle */
+.tray { position: fixed; z-index: 33; right: var(--tray-right); bottom: var(--tray-bottom); width: 24rem; max-height: calc(100dvh - var(--tray-bottom) - var(--safe-top, 0px) - 3.75rem);
+  transform-origin: calc(100% + var(--tray-right) - var(--tray-fab-right) - var(--rm-round) / 2) calc(100% + var(--spacing-sm) + var(--rm-round) / 2);
+  display: flex; flex-direction: column; overflow: hidden; border-radius: var(--radius-lg); background: var(--color-surface-card); color: var(--color-text-default);
+  box-shadow: var(--elevation-3), inset 0 0 0 1px var(--color-border-subtle); }
+.tray:focus { outline: none; }
+.tray-head { flex: none; display: flex; align-items: center; gap: var(--spacing-2xs); min-height: 44px; padding-left: var(--spacing-sm); }
+.tray-x { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--radius-lg); color: var(--color-text-muted); cursor: pointer; outline: none; }
+.tray-x:focus-visible { box-shadow: inset 0 0 0 2px var(--color-border-focus); }
+@media (hover: hover) { .tray-x:hover { color: var(--color-text-default); } }
+.tray-notes { display: flex; align-items: flex-start; gap: var(--spacing-2xs); padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-sm); border-top: 1px solid var(--color-border-subtle); overflow-wrap: anywhere; }
+.tray-notes:first-child { border-top: 0; }
+.tray-scroll { position: relative; flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.tray-list { flex: 0 1 auto; min-height: 0; margin: 0; padding: 0 var(--spacing-sm); overflow-y: auto; overscroll-behavior: contain; scroll-padding-bottom: 3.5rem; list-style: none; border-top: 1px solid var(--color-border-subtle); }
+/* more below: the list fades under an arrow, which shows where the cut falls between two lines too; gone at the end */
+.tray-more { position: absolute; inset: auto 1px 0; height: 3.5rem; display: flex; align-items: flex-end; justify-content: center; padding-bottom: var(--spacing-3xs); pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--color-surface-card) 60%); color: var(--color-text-default); opacity: 0; transition: opacity var(--duration-shift) var(--ease-out); }
+.tray-more[data-more='true'] { opacity: 1; }
+.tray-row { display: flex; flex-direction: column; gap: var(--spacing-xs); padding-block: var(--spacing-xs); overflow-wrap: anywhere; }
+/* the question beside its Take out; the words and the branch under both */
+.tray-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--spacing-xs); row-gap: var(--spacing-3xs); align-items: start; }
+.tray-line > :is(p, pre):not(:first-child) { grid-column: 1 / -1; }
+.tray-row + .tray-row { border-top: 1px solid var(--color-border-subtle); }
+/* the Button is a span around its button: that span, centred on the question’s first line, adds no height to the row */
+.tray-line > span { grid-column: 2; grid-row: 1; align-self: start; margin: 0.625rem calc(-1 * var(--spacing-xs)) -10rem 0; translate: 0 -50%; }
+.tray-foot { flex: none; display: flex; flex-direction: column; align-items: stretch; gap: var(--spacing-2xs); padding: var(--spacing-sm); border-top: 1px solid var(--color-border-subtle); text-align: center; }
+@media (width < 48rem) {
+  .rmb { --tray-right: calc(1rem + var(--safe-right, 0px)); }
+  .tray { left: calc(1rem + var(--safe-left, 0px)); width: auto; }
+  .rmb:has(.tray-fab) .fy-floating[data-open='false'] { --fy-w: calc(100vw - 2.5rem - 2 * (var(--rm-round) + 12px) - var(--safe-left, 0px) - var(--safe-right, 0px)); }
+  /* beside it a note has For you's own words' place, and at the narrowest its count's too; the keyboard unfolds nothing */
+  .rmb:has(.tray-fab) .fy-floating[data-open='false'] .fy-bar:has([data-stack-note]) { --fy-rest: 100px;
+    & :is(.fy-bar-word, .fy-bar-up), & .fy-bar-lead::before { display: none; } }
+  .rmb:has(.tray-fab) .fy-floating[data-open='false'] .fy-bar:not(:has([data-stack-note])) .fy-bar-more { grid-template-columns: 0fr; opacity: 0; }
+  /* the open stack covers the round buttons: this one comes up as it closes, so a press from the stack is seen to land */
+  .rmb:has(.fy-floating[data-open='true']) .tray-fab button { scale: .6; opacity: 0; }
+  /* over a document's foot, where the round buttons are hidden (styles.css), a line stands on the foot, however tall
+     its box grows (DocView measures it), and goes up with it over the keyboard */
+  .rmb:has(.rm-doc-foot[data-phone]) { --tray-bottom: calc(var(--rm-doc-foot-h, 5rem) + var(--spacing-sm) + var(--rm-keyboard, 0px));
+    /* a tall box and the keyboard leave little room: the line may go up over the page's own bar, and scrolls in what is left */
+    & .tray { max-height: calc(100dvh - var(--tray-bottom) - var(--safe-top, 0px) - var(--spacing-xs)); }
+    & .tray[data-open='false'] .tray-notes { min-height: 0; & > div { align-self: stretch; overflow-y: auto; } } }
+}
+@media (width < 22.5rem) {
+  .rmb:has(.tray-fab) .fy-floating[data-open='false'] .fy-bar:has([data-stack-note]) { --fy-rest: 68px;
+    & .fy-bar-n { display: none; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tray-more { transition: none; }
+  .fy-floating .fy-bar { scale: none !important; }
+  .rmb .tray-fab { transition: none !important; }
+  .rmb .tray-fab button { scale: none !important; transition: opacity var(--duration-content-in) var(--ease-out); }
+}
+
+/* ---- over an idea's chat (T1045): For you is a circle just above the message box, at its right, and the approvals button
+   stands on it. IdeaChat's Frame says on the root which chat is there (the phone's Chat column, or the computer's pane
+   beside the list), how high its foot reaches (--rm-chat-height: the amber line and the Parked bar with the box) and, on a
+   computer, where it ends. --rm-stack is the room the thread keeps for them under its last message (chat.css). ---- */
+/* (the chat's room is its own, in view or not: gone halfway through a swipe, the page got shorter and the list coming in jumped) */
+:root {
+  --rm-step: calc(var(--rm-round) + 12px);
+  &:has(.tray-fab), &:has(.fy-floating:not([data-gone])) { --rm-stack: calc(var(--rm-step) + 8px); }
+  &:has(.tray-fab):has(.fy-floating:not([data-gone])) { --rm-stack: calc(2 * var(--rm-step) + 8px); }
+}
+:root[data-chat-in-view] { --rm-by: calc(1rem + var(--safe-right, 0px)); --rm-over: calc(var(--rm-chat-height, 7.5rem) + 12px + var(--rm-keyboard, 0px)); }
+:root[data-chat-beside] { --rm-by: calc(var(--rm-chat-right, 1.5rem) + 12px);
+  /* never lower than just over the +: in a low window (a phone on its side) the box starts below the window's end */
+  --rm-over: max(var(--rm-chat-height, 7.5rem) + 12px, 1.5rem + var(--safe-bottom, 0px) + var(--rm-round) + 12px); }
+:root:is([data-chat-in-view], [data-chat-beside]) {
+  & .rmb { --tray-fab-right: var(--rm-by); --tray-right: var(--rm-by); --tray-fab-bottom: var(--rm-over); --tray-up: 0px; }
+  &:not([data-chat-tight]):has(.fy-floating:not([data-gone])) .rmb { --tray-fab-bottom: calc(var(--rm-over) + var(--rm-step)); --tray-up: var(--rm-step); }
+  /* (the step up is a translate, so it moves as For you comes and goes and the box's own growing is followed at once) */
+  & .tray-fab { bottom: var(--rm-over); translate: 0 calc(-1 * var(--tray-up)); transition: translate var(--duration-shift) var(--ease-out); }
+  & .fy-floating {
+    --fy-edge: calc(1.5rem + var(--safe-right, 0px));
+    & .fy-bar { left: auto; right: var(--fy-edge); }
+    & .fy-bar-glyph svg { transition: width var(--fy-move) var(--ease-spring-out), height var(--fy-move) var(--ease-spring-out); }
+    /* (clipped along its line alone: its letters reach below the line's own height) */
+    & .fy-bar-word { max-width: 6em; overflow-x: clip; transition: max-width var(--duration-morph) var(--ease-spring-out), opacity var(--duration-content-in) var(--ease-out); }
+    /* the stack opens at its own size and place, at the right on a computer, and grows out of the circle's middle */
+    & .fy-deck { left: auto; right: var(--fy-edge);
+      transform-origin: calc(100% + var(--fy-edge) - var(--rm-by) - var(--rm-round) / 2) calc(100% + var(--fy-bottom) + var(--rm-round) / 2 + 12px - var(--rm-over)); }
+  }
+  & .fy-floating:is([data-open="true"], [data-folding]) .fy-bar { --fy-move: var(--duration-morph); }
+  & .fy-floating[data-open="false"] {
+    --fy-gap: 10px;
+    & .fy-bar { right: var(--rm-by); bottom: var(--rm-over); min-width: var(--rm-round); padding: 0 12px; }
+    & .fy-bar-glyph svg { width: 20px; height: 20px; }
+    & .fy-bar { box-shadow: 0 0 0 1px rgb(0 0 0 / .4), var(--elevation-2); } /* (the bar's falls on the box) */
+    & .fy-bar-word { max-width: 0; margin-left: calc(-1 * var(--fy-gap)); opacity: 0; }
+    & .fy-bar-up, & .fy-bar-lead::before { display: none; }
+    /* its name is its label: only a note unfolds it, to its left on its own line */
+    & .fy-bar:not(:has([data-stack-note])) .fy-bar-more { grid-template-columns: 0fr; opacity: 0; }
+    & .fy-bar-lead { max-width: min(22rem, 100vw - 7rem); margin-right: 0; }
+    & .fy-bar-n { position: absolute; top: -5px; right: -5px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--fy-ink); color: var(--fy-y);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--fy-y) 55%, transparent); font-size: 10px; line-height: 20px; &::after { display: none; } }
+  }
+  /* nothing waiting: it goes where it stands, with no slide over the box */
+  & .fy-floating[data-gone] .fy-bar { translate: none; scale: .6; opacity: 0; transition: scale var(--fy-out-t) var(--fy-ease-in), opacity var(--fy-out-t) var(--fy-ease-in), visibility 0s var(--fy-out-t); }
+  /* the arrows over the thread give way to a note's words */
+  &:has(.fy-floating[data-open="false"] [data-stack-note]) .chat-jumps { opacity: 0; pointer-events: none; }
+}
+/* a low window scrolled down to the box has no room over it: they stand under the pane instead, in a row from the + as on
+   Build and Deploy, the approvals beside it and For you's circle next, where a note can still unfold to its left */
+:root[data-chat-beside][data-chat-tight] {
+  --rm-by: calc(1.5rem + var(--safe-right, 0px) + var(--rm-step)); --rm-over: calc(1.5rem + var(--safe-bottom, 0px));
+  & .rmb { --tray-right: calc(1.5rem + var(--safe-right, 0px)); --tray-fab-right: calc(1.5rem + var(--safe-right, 0px) + var(--rm-step)); }
+  &:has(.tray-fab) { --rm-by: calc(1.5rem + var(--safe-right, 0px) + 2 * var(--rm-step)); }
+}
+@media (width < 48rem) { :root[data-chat-in-view] .fy-floating { --fy-edge: calc(1rem + var(--safe-right, 0px)); } }
+/* between the phone's list and its chat each fades out, changes place unseen halfway, and comes back (IdeaChat's Frame) */
+:root[data-chat-moving] .rmb :is(.fy-floating:not([data-gone]) .fy-bar, .tray-fab, .tray-fab button) { transition: none !important; }
+:root[data-chat-moving] .rmb :is(.fy-floating:not([data-gone]) .fy-bar, .tray-fab button) { opacity: var(--rm-chat-moving, 1); }
+

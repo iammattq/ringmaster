@@ -13,19 +13,32 @@
 //   that disagree in meaning alone, under other titles, aren't found: that takes a reader.
 //   Each pair is one question in the designer's For you, asked once ever, at most PER_DAY a day.
 //
+// And every file of the project's knowledge folders against OKF (T939, core/okf.mjs okfProblems): a header that is missing,
+// can't be read or has no type, an index.md or log.md with one, and a document whose Draft line and header `status`
+// disagree. It refuses nothing either: the check-in puts one line in the PM's inbox (<data>/inbox/knowledge.jsonl) when
+// files don't fit, and again only once which files or why has changed (okf-check.json in the harness's state folder).
+//
+// And each document's domain (T948): one with no `domain:` line in its header, or a key that isn't in the project's
+// knowledge/domains.json, and a list there that can't be read. The PM is told as for OKF (its record: domain-check.json).
+// A project with no list, whose documents name no domain, is left alone.
+//
 // The record, <data>/knowledge-check.json: { scanned: <iso>, uncovered: [ids], asked: { "<A> <B>": <iso> } }. A project
 // with no documents is left alone: nothing is written.
 //
 //   node core/knowledge-check.mjs             this project: the decisions no document names, and the pairs. Writes nothing
 //   node core/knowledge-check.mjs --dry-run   the same as a table, every registered project
+//   node core/knowledge-check.mjs --okf       the files that don't fit OKF, every registered project. Writes nothing
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { withAnswerLock } from "./answer-lock.mjs";
-import { docText, readDocs } from "./knowledge-docs.mjs";
+import { addNotice } from "./feedback.mjs";
+import { bundlesOf } from "./knowledge.mjs";
+import { docText, docsDir, domainsFile, parseDoc, plainText, readDocs, readDomains } from "./knowledge-docs.mjs";
 import { isLookNote, isMergeLine, isUnknown, readLedger } from "./ledger.mjs";
-import { MACHINE, PROJECT, projectPaths } from "./paths.mjs";
-import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { OKF_VERSION, isReserved, okfProblems, readHeader, splitHeader } from "./okf.mjs";
+import { MACHINE, PROJECT, projectPaths, stateFor } from "./paths.mjs";
+import { isMain, readJson, stateFile, writeJson, writeState } from "./queue-lib.mjs";
 
 const DAY_MS = 24 * 3600 * 1000;
 /** The most questions one day's check puts up; the rest wait for the next day's. */
@@ -104,7 +117,10 @@ export function check(p) {
  * once a day (the record's `scanned`). Returns { skipped } or { uncovered, pairs, raised: [question] }.
  */
 export function run(root, { now = Date.now() } = {}) {
-  const p = projectPaths(root), fresh = (rec) => Date.parse(rec?.scanned) > now - DAY_MS;
+  const p = projectPaths(root);
+  try { tellOkf(p, now); } catch (e) { console.error(`knowledge check: OKF: ${e.message}`); }
+  try { tellDomains(p, now); } catch (e) { console.error(`knowledge check: domains: ${e.message}`); }
+  const fresh = (rec) => Date.parse(rec?.scanned) > now - DAY_MS;
   if (fresh(readJson(recordFile(p), null))) return { skipped: "checked today" };
   const r = check(p);
   if (r.error) throw new Error(r.error);
@@ -127,6 +143,78 @@ export function run(root, { now = Date.now() } = {}) {
   });
 }
 
+/** Every .md file under `dir`, by its path there; a link, and a name that starts with a dot, is left out. A folder in it
+ *  that can't be listed is given itself, so the check names it and goes on. */
+function filesIn(dir, under = "") {
+  let entries;
+  try { if (!under && !fs.lstatSync(dir).isDirectory()) return []; entries = fs.readdirSync(path.join(dir, under), { withFileTypes: true }); }
+  catch (e) { if (e.code === "ENOENT") return []; if (under) return [under]; throw e; }
+  return entries.filter((e) => !e.name.startsWith(".")).sort((a, b) => a.name.localeCompare(b.name)).flatMap((e) => {
+    const rel = under ? `${under}/${e.name}` : e.name;
+    return e.isDirectory() ? filesIn(dir, rel) : e.isFile() && e.name.endsWith(".md") ? [rel] : [];
+  });
+}
+
+/** What is wrong with the file at `rel` in a bundle: okfProblems, and for a document (`docs`: the bundle holds them) a
+ *  Draft line and a header status that disagree, as another OKF reader goes by the status (none is "stable"). */
+export function fileProblems(rel, text, docs) {
+  const out = okfProblems(rel, text), m = docs && /^documents\/([^/]+)\.md$/.exec(rel), { header } = splitHeader(text);
+  if (!m || header === null || isReserved(m[1])) return out;
+  const read = readHeader(header);
+  if (read.long) return out;
+  const draft = parseDoc(text, m[1]).draft, marked = read.fields.find((f) => f.key === "status")?.value === "draft";
+  if (draft !== marked) out.push(draft ? "it has a Draft line, but its header has no status: draft" : "its header says status: draft, but it has no Draft line");
+  return out;
+}
+
+/** The biggest file the OKF check reads, in bytes. */
+const MAX_FILE = 1 << 20;
+const NOT_OWN = "it isn't a plain file of its own (a link, or a second name for another file)";
+/** Project `p`'s knowledge folders against OKF: [{ dir, files: how many, bad: [{ file, text, why: [line] }] }], those there
+ *  are; `text` is null for a file that isn't read, as another one's words could be behind it, and for one that can't be
+ *  read or checked: it is named with its reason, and the others are checked all the same. */
+export const okf = (p) => bundlesOf(p).map(({ dir, parts }) => {
+  const files = filesIn(dir), bad = files.map((file) => {
+    try {
+      const text = plainText(path.join(dir, file), { own: true, most: MAX_FILE });
+      return { file, text, why: text === null ? [NOT_OWN] : fileProblems(file, text, parts.includes("documents")) };
+    } catch (e) { return { file, text: null, why: [e.code === "ELOOP" ? NOT_OWN : `it can't be checked (${e.code ?? e.message})`] }; }
+  }).filter((x) => x.why.length);
+  return { dir, files: files.length, bad };
+}).filter((b) => b.files);
+
+/** What is wrong with the domains of project `p`: [{ file, why }]. A list, or a folder of documents, that can't be read is
+ *  all there is to say then. A document's own words are never in it, as another file's could be behind a second name. */
+export function domainProblems(p) {
+  const { domains, error } = readDomains(p), docs = readDocs(p), rel = (file) => path.relative(p.project, file), list = rel(domainsFile(p));
+  if (error) return [{ file: list, why: error }];
+  if (!docs.ok) return [{ file: rel(docsDir(p)), why: docs.error }];
+  return docs.documents.filter((d) => (d.domain ? !domains.some((x) => x.key === d.domain) : domains.length))
+    .map((d) => ({ file: rel(path.join(docsDir(p), `${d.slug}.md`)), why: d.domain ? `its domain isn't in ${list}` : "it has no domain" }));
+}
+
+const firstThree = (bad, line) => `${bad.slice(0, 3).map(line).join(", ")}${bad.length > 3 ? ", …" : ""}`;
+/** The day's OKF line to the PM (above). */
+const tellOkf = (p, now) => tell(p, now, "okf-check.json",
+  () => okf(p).flatMap((b) => b.bad.map((x) => ({ file: path.relative(p.project, path.join(b.dir, x.file)), why: x.why }))),
+  (bad) => `${bad.length} knowledge file${bad.length === 1 ? " doesn't" : "s don't"} fit OKF. Why: node ~/.local/share/ringmaster/current/core/knowledge-check.mjs --okf. ${firstThree(bad, (x) => x.file)}`);
+/** And its line on domains. */
+const tellDomains = (p, now) => tell(p, now, "domain-check.json", () => domainProblems(p),
+  (bad) => `Knowledge domains: ${bad.length} file${bad.length === 1 ? "" : "s"} to fix (nothing is blocked): ${firstThree(bad, (x) => `${x.file} (${x.why})`)}`);
+
+/** Puts one line in the PM's inbox on what `look` finds ([] for nothing), worded by `say`: looked for once a day, and told
+ *  again only once it has changed. Both are kept in `record`, in the state folder. The line, or "" for none. */
+function tell(p, now, record, look, say) {
+  if (!p.name) return "";
+  const state = stateFor(p.name), rec = readJson(stateFile(state, record), null) ?? {};
+  if (Date.parse(rec.scanned) > now - DAY_MS) return "";
+  const bad = look(), found = crypto.createHash("sha256").update(JSON.stringify(bad)).digest("hex").slice(0, 16), at = new Date(now).toISOString();
+  const text = bad.length && found !== rec.told ? say(bad) : "";
+  if (text) addNotice(path.join(p.inbox, "knowledge.jsonl"), { at, kind: "notice", text }, { again: true });
+  writeState(state, record, { scanned: at, told: bad.length ? found : "" });
+  return text;
+}
+
 /** The dry run's rows over `projects` (roots). */
 export const dryRun = (projects = MACHINE.projects ?? []) => projects.map((root) => {
   if (!fs.existsSync(root)) return { name: path.basename(root), missing: true };
@@ -142,8 +230,22 @@ if (isMain(import.meta.url)) {
     console.log("| Project | Documents read | With an error | Ledger lines | Uncovered decisions | Disagreeing pairs |\n|---|---|---|---|---|---|");
     for (const r of rows) console.log(r.missing ? `| ${r.name} | missing | | | | |` : `| ${r.name} | ${r.error || r.documents} | ${r.unread} | ${r.decisions} | ${r.documents ? r.uncovered : `none checked (${r.uncovered} would be, with no document)`} | ${r.pairs.length} |`);
     for (const r of rows) for (const x of r.pairs ?? []) console.log(`${r.name}: ${pairLine(x)}`);
+  } else if (arg === "--okf") {
+    const rows = (MACHINE.projects ?? []).map((root) => (fs.existsSync(root) ? { p: projectPaths(root), root } : { root }));
+    console.log(`OKF ${OKF_VERSION}\n\n| Project | Folder | Files | Fit | Don't fit |\n|---|---|---|---|---|`);
+    const bad = [];
+    for (const { p, root } of rows) {
+      const found = p ? okf(p) : [];
+      if (!found.length) console.log(`| ${p?.name || path.basename(root)} | ${p ? "none" : "missing"} | 0 | 0 | 0 |`);
+      for (const b of found) {
+        const dir = path.relative(root, b.dir);
+        console.log(`| ${p.name} | ${dir} | ${b.files} | ${b.files - b.bad.length} | ${b.bad.length} |`);
+        bad.push(...b.bad.map((x) => `${p.name}: ${dir}/${x.file}: ${x.why.join("; ")}`));
+      }
+    }
+    if (bad.length) console.log(`\n${bad.join("\n")}`);
   } else if (arg !== undefined || !PROJECT) {
-    console.error("usage: node core/knowledge-check.mjs [--dry-run], in a project");
+    console.error("usage: node core/knowledge-check.mjs [--dry-run | --okf], in a project");
     process.exitCode = 2;
   } else {
     const r = check(projectPaths(PROJECT));
@@ -151,6 +253,7 @@ if (isMain(import.meta.url)) {
     else if (!r.documents.length) console.log("no documents in knowledge/documents yet");
     else {
       for (const d of r.unread) console.log(`can't read ${d.slug}: ${d.error}`);
+      for (const x of domainProblems(projectPaths(PROJECT))) console.log(`domains: ${x.file}: ${x.why}`);
       console.log(`${r.uncovered.length} decisions no document names${r.uncovered.length ? ":" : ""}`);
       for (const e of r.uncovered) console.log(`  ${e.id} · ${e.date} · ${e.title}`);
       console.log(`${r.pairs.length} pairs that disagree${r.pairs.length ? ":" : ""}`);

@@ -2,7 +2,7 @@
 // The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionReply, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, DoneLine, FeedbackQuote, FeedbackReply, FeedbackReport, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, StoryReply, UploadReply } from '../../core/types';
+import type { ActionReply, AddRefusal, AddRequest, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, ComputersReply, DevicesReply, DoneLine, DropAsk, FeedbackQuote, FeedbackReply, FeedbackReport, Hello, JoinLineReply, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, ReposReply, Run, Sign, StoryReply, UploadReply } from '../../core/types';
 /** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan. */
 type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases };
 import { apply, pmAnswer } from './apply.mjs';
@@ -12,7 +12,11 @@ import { shiftLanded } from './metrics/landed-data';
 import { sampleIdeas, sampleLanded, sampleMetrics, sampleVersions } from './sample-data';
 import { oneCard } from '../../core/board/onecard.mjs';
 import { ACTION_TIMEOUT_MS, keepLive, LOAD_TIMEOUT_MS, lostLine, passDelta, PRESS_AGAIN_MS, PRESS_RETRY, retryAfter, type Lost } from './connection';
+import { dropTasks, dropWords } from '../../core/board/drop-words.mjs';
 import { silenceUntil } from '../../core/board/silence.mjs';
+import { unsignedFor, withTouch } from './passkey';
+import type { TrayGuard } from './stack/tray';
+import { START_OFFLINE, START_UNHEARD } from './vitals';
 
 /** The preview build (`pnpm build:demo`): a frozen snapshot, no server, actions applied in memory and lost on reload. */
 export const DEMO = import.meta.env.MODE === 'demo' || import.meta.env.MODE === 'sample';
@@ -251,6 +255,8 @@ const PICKED = 'rm-project';
 let defaultName: string | null = null;
 /** The project an address names, by name: a bare address ('') is the default project, when the page knows its name. */
 export const named = (want: string, bareName: string | null) => want || bareName || '';
+/** The project shown, by name, at the bare address too: the approvals tray's key (T1011), one tray however it was opened. */
+export const boardName = (at = shown) => named(at, defaultName);
 /** The project a press goes to, read once for all its tries (T908): at a bare address the one whose board is on screen, by
  *  name, since the server that takes over may have another default. */
 const pressTo = (screen: BoardState | null, at = shown) => qFor(at === shown ? named(at, screen?.project.name ?? null) : named(at, defaultName));
@@ -276,6 +282,81 @@ export function isState(v: unknown): v is BoardState {
     && !!s.queue && Array.isArray(s.queue.decide) && Array.isArray(s.queue.look)
     && Array.isArray(s.todo) && Array.isArray(s.next) && !!s.work && Array.isArray(s.work.people);
 }
+/** What this Ringmaster is (T955, GET /api/hello), asked when it has no board to show; null from a server before the
+ *  route. Rejects when none answers (a proxy's own page is no answer either). */
+async function askHello(): Promise<Hello | null> {
+  const h = await (await fetch('/api/hello', { signal: timeout(LOAD_TIMEOUT_MS) })).json() as Hello | null;
+  return h && Array.isArray(h.projects) && typeof h.computer === 'string' ? h : null;
+}
+/** The git repos the board's computer could add as a project (T959, GET /api/repos), or why they can't be had. */
+export async function askRepos(): Promise<ReposReply | { ok: false; error: string }> {
+  try {
+    const r = await (await fetch('/api/repos', { signal: timeout(LOAD_TIMEOUT_MS) })).json() as ReposReply | { ok: false; error?: string } | null;
+    if (r?.ok && Array.isArray(r.repos)) return r;
+    return { ok: false, error: (r && !r.ok && r.error) || 'The board server can’t list the repos' };
+  } catch { return { ok: false, error: 'The board server isn’t answering' }; }
+}
+/** Adds one of those as a project (T959); `project` is its name on the board, and `commit` the command that tells other computers
+ *  where it runs (T961). A repo with commands of its own is refused with them first (T975). Sent once: a lost reply may have
+ *  been a yes. */
+export async function addProject(ask: AddRequest): Promise<{ ok: true; project: string; warning?: string; commit?: string } | AddRefusal> {
+  const { folder } = ask;
+  flying++;
+  try {
+    const key = liveKeys[shown];
+    const r = await fetch('/api/add-project', { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { 'x-board-key': key } : {}) }, body: JSON.stringify(ask), signal: timeout(ADD_TIMEOUT_MS) });
+    const v = await r.json() as { ok: boolean; project?: string; warning?: string; commit?: string } & Partial<Omit<AddRefusal, 'ok'>> | null;
+    return v?.ok && typeof v.project === 'string' ? { ok: true, project: v.project, warning: v.warning, commit: v.commit }
+      : { ok: false, error: v?.error || `${folder} couldn’t be added`, ...(v?.agree && v.commands?.length && { commands: v.commands, agree: v.agree }) };
+  } catch { return { ok: false, error: `No reply from the board server. Check whether ${folder} is set up now, and try again if it isn’t` }; }
+  finally { flying--; }
+}
+/** The phones approved to open this board (T957), or why they can't be had; with `remove`, once that one is removed. */
+export async function askDevices(remove?: string): Promise<DevicesReply | { ok: false; error: string }> {
+  try {
+    const signal = timeout(LOAD_TIMEOUT_MS);
+    const r = await (await (remove === undefined ? fetch('/api/devices', { signal })
+      : fetch('/api/devices/remove', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: remove }), signal }))).json() as DevicesReply | { ok: false; error?: string } | null;
+    if (r?.ok && Array.isArray(r.devices)) return r;
+    return { ok: false, error: (r && !r.ok && r.error) || 'The board server can’t list the phones' };
+  } catch { return { ok: false, error: 'The board server isn’t answering' }; }
+}
+/** The computers that run jobs, and what adding one needs (T991), or why they can't be had. */
+export async function askComputers(): Promise<ComputersReply | { ok: false; error: string }> {
+  try {
+    const r = await (await fetch('/api/computers', { signal: timeout(LOAD_TIMEOUT_MS) })).json() as ComputersReply | { ok: false; error?: string } | null;
+    if (r?.ok && Array.isArray(r.computers) && Array.isArray(r.checks)) return r;
+    return { ok: false, error: (r && !r.ok && r.error) || 'The board server can’t list the computers' };
+  } catch { return { ok: false, error: 'The board server isn’t answering' }; }
+}
+/** Tries an added computer out again, says how many jobs it runs at once (T988), or removes it (T989): "" or why it couldn't. */
+export async function tellComputer(what: 'check' | 'settings' | 'remove', body: object): Promise<string> {
+  try {
+    const r = await (await fetch(`/api/computers/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: timeout(LOAD_TIMEOUT_MS) })).json() as { ok: boolean; error?: string } | null;
+    return r?.ok ? '' : r?.error || 'The board couldn’t save that';
+  } catch { return 'The board server isn’t answering'; }
+}
+/** The line to paste on a new computer (T991). The server looks its script up online first, so it can take a while. */
+export async function askJoinLine(system: 'linux' | 'mac'): Promise<JoinLineReply> {
+  try {
+    const r = await (await fetch(`/api/computers?line=${system}`, { signal: timeout(LINE_TIMEOUT_MS) })).json() as JoinLineReply | null;
+    if (r && (r.ok ? typeof r.line === 'string' : typeof r.error === 'string')) return r;
+  } catch { /* said below */ }
+  return { ok: false, error: 'The board server isn’t answering' };
+}
+/** A little longer than the server gives `ringmaster join-line` (core/board/computers.mjs). */
+const LINE_TIMEOUT_MS = 180_000;
+/** T957: a phone that was removed has its open page cut off: the page the board gives it now takes this one's place. */
+async function leaveIfRemoved() {
+  const r = await fetch('/api/version', { signal: timeout(LOAD_TIMEOUT_MS) }).catch(() => null);
+  if (r?.status === 403 && (await r.json().catch(() => null) as { unpaired?: boolean } | null)?.unpaired) location.reload();
+}
+/** Longer than the server gives an add: up to five commands, one after another, 60 s each (core/setup/projects.mjs). */
+const ADD_TIMEOUT_MS = 310_000;
+/** The first load's rejection while there's no board yet but the server answers: asked again, and no error. */
+const NOT_YET = 'no board yet';
+/** The server's refusal of a project it doesn't have (core/board/server.mjs, after its `pick`). */
+const UNKNOWN = 'no such project';
 /** What the page says for a reply that isn't a board. */
 const notABoard = (v: unknown) => (v && typeof v === 'object' && typeof (v as { error?: unknown }).error === 'string' ? (v as { error: string }).error : "The board server's reply wasn't a board");
 
@@ -301,17 +382,30 @@ const newKey = (at: string, dead: string | undefined) => new Promise<boolean>(do
 export const inFlight = () => flying > 0;
 /** A signal that aborts a request after `ms` (T173: a request on a dropped link can hang for minutes). */
 const timeout = (ms: number): AbortSignal | undefined => (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(ms) : undefined);
+/** How an action went: `error`, the board's refusal; `held` (T1011), it needs the designer's key, so the tray has it, or says why it couldn't take it. */
+export type Told = { ok: boolean; error?: string; held?: boolean };
+/** What to do when an action needs the key (T1011): `hold` takes it into the tray of `at`, its project, and no touch is asked;
+ *  `guard` is the tray's own check round the touch it asks (passkey.ts withTouch). Neither: asked at once. */
+export type TouchHow = { hold?: (s: Sign, at: string) => void; guard?: TrayGuard };
 /** The stack's held presses (T804) send through the board's own actions (model.tsx answer, dismissQuestion…), not a
  *  second copy of them: `told(fn, away)` runs `fn`, and the one action it starts at once goes with keepalive when `away`
  *  (the page is hidden or unloading, so the request outlives it); what comes back is how it went, the board's refusal
  *  in its own words. An action never starts inside `fn`: it didn't go. */
-let telling: { away: boolean; at?: string; result?: Promise<{ ok: boolean; error?: string }> } | null = null;
+let telling: { away: boolean; at?: string; result?: Promise<Told> } | null = null;
 /** `at`: the project shown when the press was made (`project()`), so a press held across a switch goes to its own board. */
-export function told(fn: () => unknown, away = false, at?: string): Promise<{ ok: boolean; error?: string }> {
+export function told(fn: () => unknown, away = false, at?: string): Promise<Told> {
   const t: NonNullable<typeof telling> = { away, at };
   telling = t;
   try { fn(); } finally { telling = null; }
   return t.result ?? Promise.resolve({ ok: false });
+}
+/** Whether an answer needs a touch of the designer's key (T803): asked at the press, and nothing is done. False when it can't be asked: the press finds out as it goes. */
+export async function needsTouch(a: BoardAction, at?: string): Promise<boolean> {
+  if (DEMO) return false;
+  try {
+    const r = await fetch('/api/touch' + (at ? `?project=${encodeURIComponent(at)}` : ''), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS) });
+    return r.ok && ((await r.json()) as { touch?: boolean }).touch === true;
+  } catch { return false; }
 }
 /** The browser says there's no network: an action fails at once instead of hanging. */
 const offlineNow = () => typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -345,6 +439,10 @@ async function reach<T>(once: () => Promise<Response>): Promise<{ status: number
 
 export type Board = {
   state: BoardState | null;
+  /** This Ringmaster has no projects (T955): what it is, for the welcome screen, until its first project's board arrives. */
+  hello: Hello | null;
+  /** At the welcome: why the first project's board isn't here though the server answers; null when nothing is wrong. */
+  unopened: string | null;
   live: Live | null;
   /** The live socket is open (updates arrive by themselves). */
   connected: boolean;
@@ -360,13 +458,15 @@ export type Board = {
    *  failure leaves no state to replace it (T319). */
   act: (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => Promise<boolean>;
   /** `act`, saying why the board refused (`error`; none when the network lost it) */
-  tell: (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => Promise<{ ok: boolean; error?: string }>;
+  tell: (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState, how?: TouchHow) => Promise<Told>;
   /** `at`'s state read from the server now, shown too when it's the board on screen; null when it couldn't be had (T804). */
   fresh: (at: string) => Promise<BoardState | null>;
   /** Restart PM (T50): "" when the board took it, else why not, said where it was pressed (no notice). */
   restartPm: () => Promise<string>;
   /** Restart anyway (T172): "" when the board took it, else why not. */
   restartPmForce: () => Promise<string>;
+  /** Start the PM (T954): "" when the board took it, else why not. */
+  startPm: () => Promise<string>;
   /** Switch PM harness/model/effort (`pm-harness` action): "" when the board took it, else why not. */
   switchPmHarness: (pick: { harness: 'claude' | 'agy' | 'codex'; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; restart?: boolean }) => Promise<string>;
   /** Silence (T187): `key`'s repeat alerts stop for an hour, four, until 08:00, or start again (off); the item stays.
@@ -390,6 +490,10 @@ export function useBoard(): Board {
   const [connected, setConnected] = useState(false);
   const [lost, setLost] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<string | null>(null);
+  const [hello, setHello] = useState<Hello | null>(null);
+  const [unopened, setUnopened] = useState<string | null>(null);
+  // the reply the welcome first showed on: the page runs that version, whatever serves its first board later
+  const welcomed = useRef<Hello | null>(null);
   // A whole-board reply can undo a second click just like a socket push (T715). Hold the
   // newest snapshot until the last optimistic action settles. Replaying the changes instead
   // could apply a move or add an option pick twice if the server already included it.
@@ -492,21 +596,59 @@ export function useBoard(): Board {
       receive(s);
       setTarget(null);
       if (!name) defaultName = s.project.name;
-      version = s.version ?? '';
-      setLoaded(s.version ?? null);
+      version = (welcomed.current ? welcomed.current.version : s.version) ?? '';
+      welcomed.current = null;
+      setHello(null);
+      setUnopened(null);
+      setLoaded(version || null);
       return true;
+    };
+    /** The first load: a board, or (T955) with no projects the welcome screen, asked again until the first one is there. */
+    const ask = async () => {
+      const r = await fetch('/api/state' + qFor(name), { signal: timeout(LOAD_TIMEOUT_MS) });
+      // at the welcome, a reply that isn't JSON (a board that can't be built) is no board: the check says if the server's there
+      const s: unknown = await r.json().catch(e => { if (!welcomed.current) throw e; return null; });
+      if (stop || isState(s)) return first(s);
+      // the check unanswered: whether there are projects isn't known, so it's asked again
+      const h = await askHello().catch(e => { throw welcomed.current ? e : notABoard(s); });
+      if (stop) return false;
+      if (h && !h.projects.length) {
+        if (!welcomed.current) { welcomed.current = h; setLoaded(h.version); }
+        setHello(h);
+        setUnopened(null);
+        setError(null);
+        throw NOT_YET;
+      }
+      const has = !!h && (!name || h.projects.some(p => p.name === name));
+      // the project came between the two requests
+      if (has && notABoard(s) === UNKNOWN) { setError(null); throw NOT_YET; }
+      // not the welcome's to answer: the reply says why, as it did before
+      if (!welcomed.current) return first(s);
+      // the first project came, and the address names another: its board, at the bare address. What else it names (an item
+      // to open, an idea, a document) is the other project's too, and IDs repeat: only how the page looks stays
+      if (h && !has) {
+        const u = new URL(location.href);
+        for (const k of [...u.searchParams.keys()]) if (!['mode', 'theme', 'debug'].includes(k)) u.searchParams.delete(k);
+        history.replaceState(null, '', u);
+        setName('');
+        return false;
+      }
+      // the server answers, the project's board doesn't open: said in the server's own words
+      setUnopened(notABoard(s));
+      setError(null);
+      throw NOT_YET;
     };
     // a switch has the state already (the check above); the first load asks, and asks again until it has one
     const ready = prefetched.current?.name === name ? prefetched.current.state : null;
     prefetched.current = null;
     if (ready && !first(ready)) return () => { stop = true; };
     const end = keepLive({
-      load: ready ? null : () => fetch('/api/state' + qFor(name), { signal: timeout(LOAD_TIMEOUT_MS) }).then(r => r.json()).then(first),
+      load: ready ? null : ask,
       // ?v= tells the server which version this page runs, so `ringmaster doctor` can list open pages
       open: () => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/live${qFor(name)}${qFor(name) ? '&' : '?'}v=${encodeURIComponent(version)}`),
       onMessage,
-      onConnected: up => { if (up) setError(null); setConnected(up); },
-      onLoadError: e => setError(String(e)),
+      onConnected: up => { if (up) setError(null); else void leaveIfRemoved(); setConnected(up); },
+      onLoadError: e => { if (e !== NOT_YET) setError(String(e)); },
       win: window,
       doc: document,
     });
@@ -515,7 +657,7 @@ export function useBoard(): Board {
 
   /** An action, and why it didn't go: `error` is the board's refusal in its own words; none when the network lost it
    *  (the header says that). */
-  const send = async (a: BoardAction, away: boolean, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState, at = shown): Promise<{ ok: boolean; error?: string }> => {
+  const send = async (a: BoardAction, away: boolean, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState, at = shown, how: TouchHow = {}): Promise<Told> => {
     if (DEMO) {
       // the preview: the same rules as the server, in memory
       void optimistic;
@@ -537,20 +679,36 @@ export function useBoard(): Board {
     flying++;
     try {
       const id = pressId(), to = pressTo(current.current, at);
+      const without = away ? 'away' : how.hold || how.guard ? null : unsignedFor(a); // the tray's goes through its checks first (withTouch)
+      let body: object = without ? { ...a, unsigned: without } : a;
       // the key is read at each try: a new server's socket brings a new one
-      const post = (waits: boolean, going: boolean) => reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id, ...(liveKeys[at] ? { 'x-board-key': liveKeys[at] } : {}), ...(waits ? { 'x-board-key-wait': '1' } : {}) }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS), ...(going ? { keepalive: true } : {}) }));
+      const post = (waits: boolean, going: boolean) => reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id, ...(liveKeys[at] ? { 'x-board-key': liveKeys[at] } : {}), ...(waits ? { 'x-board-key-wait': '1' } : {}) }, body: JSON.stringify(body), signal: timeout(ACTION_TIMEOUT_MS), ...(going ? { keepalive: true } : {}) }));
       // T885: with a key that died with its socket (a dropped link, a restarted server) the server does nothing and says 409;
       // the action goes again with the new socket's key. Never asked for by a page that is going, or for a project no
       // longer shown: no new key would come
       const key = liveKeys[at];
       let r = await post(!away && at === shown, away);
       if (r.status === 409) r = await post(false, await newKey(at, key));
+      // T1011: one that approves something waits in the tray; the board did nothing with it yet, so what it changed here goes back
+      const sign = r.status === 428 && how.hold ? (r.reply as { sign?: Sign }).sign : undefined;
+      if (sign && how.hold) {
+        const { before, after } = undo;
+        if (load === loads.current) setState(s => (s && revert ? revert(s) : s === after && before ? before : s));
+        how.hold(sign, at);
+        return { ok: false, held: true };
+      }
+      // T803: a press that approves something goes again with the designer's touch
+      const sent = await withTouch(a, r, signed => { body = signed; return post(false, false); }, how.guard);
+      if ('r' in sent) r = sent.r;
+      else { r = { status: 400, reply: { ok: false, error: sent.error } as ActionReply }; if (!revert && undo.after) setState(s => (s === undo.after ? undo.before : s)); }
       const { reply } = r;
       // a reply that lands after a switch belongs to the project left behind
       if (load !== loads.current) return { ok: reply.ok === true };
       // a refusal without a state (another origin, a second "updating"): `revert` takes back what this action changed (T319)
       if (isState(reply.state)) receive(reply.state);
       else if (!reply.ok && revert) setState(s => (s ? revert(s) : s));
+      // the tray says why its own didn't go
+      if (!reply.ok && how.guard) return { ok: false, error: reply.error ?? notABoard(reply) };
       if (!reply.ok) setError(revert && !isState(reply.state) ? `${(reply.error ?? notABoard(reply)).replace(/[.\s]+$/, '')}. ${a.kind === 'idea-model' ? "The model wasn't changed: pick it again." : "Your answer didn't go: send it again."}` : reply.error ?? notABoard(reply));
       else setLost(null);
       return reply.ok === true ? { ok: true } : { ok: false, error: reply.error ?? notABoard(reply) };
@@ -573,31 +731,38 @@ export function useBoard(): Board {
       flying--;
     }
   };
-  const tell = useCallback((a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState): Promise<{ ok: boolean; error?: string }> => {
+  const tell = useCallback((a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState, how?: TouchHow): Promise<Told> => {
     // inside told() (T804): this one action is its, keepalive when the page is going
     const t = telling;
     telling = null;
     // a held press whose board was switched away from: to its own project, and nothing changed on the board shown
     const elsewhere = t?.at !== undefined && t.at !== shown;
-    const result = elsewhere ? send(a, t.away, undefined, undefined, t.at) : send(a, t?.away ?? false, optimistic, revert);
+    const result = elsewhere ? send(a, t.away, undefined, undefined, t.at, how) : send(a, t?.away ?? false, optimistic, revert, shown, how);
     if (t) t.result = result;
     return result;
   }, [receive]); // eslint-disable-line react-hooks/exhaustive-deps -- `send` reads refs and setters only, as tell did
   const act = useCallback(async (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => (await tell(a, optimistic, revert)).ok, [tell]);
 
-  /** Restart PM (T50) or Restart anyway (T172): "" when the board took it, else why not. */
-  const restartAction = useCallback(async (kind: 'restart' | 'pm-restart-force'): Promise<string> => {
-    if (DEMO) return kind === 'restart' ? sampleRestart(setLive) : sampleForce(setLive);
+  /** Restart PM (T50), Restart anyway (T172) or Start the PM (T954): "" when the board took it, else why not. */
+  const restartAction = useCallback(async (kind: 'restart' | 'pm-restart-force' | 'pm-start'): Promise<string> => {
+    if (DEMO) return kind === 'restart' ? sampleRestart(setLive) : kind === 'pm-start' ? sampleStart(setLive) : sampleForce(setLive);
+    if (kind === 'pm-start' && offlineNow()) return START_OFFLINE; // nothing is sent
     const load = loads.current;
     try {
-      const id = pressId(), to = pressTo(current.current);
-      const { reply } = await reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id }, body: JSON.stringify({ kind } satisfies BoardAction) }));
+      const id = pressId(), to = pressTo(current.current), at = shown, start = kind === 'pm-start';
+      // Start the PM opens an agent's window, so it carries the page's key, and waits for a new one as `send` does (T885)
+      const post = (waits: boolean) => reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id, ...(start && liveKeys[at] ? { 'x-board-key': liveKeys[at] } : {}), ...(waits ? { 'x-board-key-wait': '1' } : {}) }, body: JSON.stringify({ kind } satisfies BoardAction), ...(start ? { signal: timeout(ACTION_TIMEOUT_MS) } : {}) }));
+      const key = liveKeys[at];
+      let r = await post(start);
+      if (r.status === 409) { await newKey(at, key); r = await post(false); }
+      const { reply } = r;
       if (load === loads.current && isState(reply.state)) receive(reply.state);
       return reply.ok ? '' : reply.error;
-    } catch (e) { return String(e); }
+    } catch (e) { return kind === 'pm-start' ? START_UNHEARD : String(e); } // no reply, or none that reads: it may have been taken
   }, [receive]);
   const restartPm = useCallback(() => restartAction('restart'), [restartAction]);
   const restartPmForce = useCallback(() => restartAction('pm-restart-force'), [restartAction]);
+  const startPm = useCallback(() => restartAction('pm-start'), [restartAction]);
   const switchPmHarness = useCallback(async (pick: { harness: 'claude' | 'agy' | 'codex'; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; restart?: boolean }): Promise<string> => {
     const body = { kind: 'pm-harness', ...pick } satisfies BoardAction;
     if (DEMO) {
@@ -651,7 +816,7 @@ export function useBoard(): Board {
     } catch { return null; }
   }, [receive]);
 
-  return { state, live, connected, loaded, error, lost, dismissLost, act, tell, fresh, restartPm, restartPmForce, switchPmHarness, silence, view, switching: target };
+  return { state, hello, unopened, live, connected, loaded, error, lost, dismissLost, act, tell, fresh, restartPm, restartPmForce, startPm, switchPmHarness, silence, view, switching: target };
 }
 
 /** The preview's Restart PM (no server, no PM): `?restartrefuse` refuses as a member's open question would; else the
@@ -678,6 +843,18 @@ function sampleForce(setLive: (f: (l: Live | null) => Live | null) => void): Pro
     [5000, () => step('done', { state: 'idle', since: Date.now(), tokens: 24_000, cost: 0.04, compactions: 0 })],
   ];
   for (const [ms, f] of plan) setTimeout(f, ms);
+  return Promise.resolve('');
+}
+
+/** The preview's Start the PM (T954; `?pm=none` has none running): the window, then a PM; `?startrefuse` refuses as a
+ *  machine with no terminal would. */
+function sampleStart(setLive: (f: (l: Live | null) => Live | null) => void): Promise<string> {
+  if (new URLSearchParams(location.search).has('startrefuse')) return Promise.resolve("The machine config has no terminal, so the board can't open the PM's window: run ringmaster pm in the project's folder");
+  const at = new Date().toISOString();
+  const step = (s: NonNullable<PmVitals['restart']>['step'], pm: Partial<PmVitals> = {}, unit?: string) => setLive(l => (l ? { ...l, at: Math.round(Date.now() / 1000), pm: { state: 'down', since: Date.parse(at), tokens: null, cost: null, ...pm, restart: { at, updated: new Date().toISOString(), step: s, forced: true, start: true, ...(unit ? { unit } : {}) } } } : l));
+  step('opening');
+  setTimeout(() => step('opening', {}, 'sample-app-pm-1'), 1500);
+  setTimeout(() => step('done', { state: 'working', since: Date.now(), tokens: 24_000, cost: 0.04 }), 6000);
   return Promise.resolve('');
 }
 
@@ -839,6 +1016,25 @@ export function landedOf(end = localDay(), month?: string): Promise<LandedReply>
   asked.catch(() => landeds.delete(key));
   landeds.set(key, asked);
   return asked;
+}
+
+/** What a Drop would delete now (T1028, GET /api/idea-drop), or why it can't be dropped. The preview says it of its own state. */
+export async function askDrop(state: BoardState, id: string, study?: string): Promise<DropAsk | { ok: false; error: string }> {
+  if (DEMO) {
+    const i = (state.ideas ?? []).find(x => x.id === id), one = i?.studies?.find(s => s.name === study);
+    if (!i) return { ok: false, error: `no idea ${id} on this board` };
+    const whole = !one || i.id === `study:${one.name}` || (i.studies!.length === 1 && i.cards.every(c => c === one.card || one.cards?.includes(c)));
+    const tasks = (whole ? i.tasks : one!.tasks) ?? [], studies = whole ? i.studies ?? [] : [one!];
+    if (tasks.length) return { ok: false, error: dropTasks({ id, whole, study, tasks }) };
+    const l = { id, whole, ...(one ? { study: one.name } : {}), chat: i.from === 'brainstorm' || i.from === 'question', studies, aside: whole ? (i.shelved ?? []).map(c => c.id) : [],
+      notes: whole ? state.todo.flatMap(t => (t.id && i.cards.includes(t.id) ? [t.id] : [])) : one!.notes ?? [], items: studies.flatMap(s => (s.look ? [s.look] : [])), under: whole ? [] : i.studies!.filter(s => s.of === one!.name), kept: [], asks: [] };
+    return { ok: true, id, whole, key: 'sample', ...dropWords(l) };
+  }
+  const p = project();
+  try {
+    const r = await fetch(`/api/idea-drop?${p ? `project=${encodeURIComponent(p)}&` : ''}id=${encodeURIComponent(id)}${study ? `&study=${encodeURIComponent(study)}` : ''}`, { signal: timeout(LOAD_TIMEOUT_MS) });
+    return (await r.json()) as DropAsk | { ok: false; error: string };
+  } catch { return { ok: false, error: 'The board couldn’t say what goes with it: check that it’s running, then try again' }; }
 }
 
 /** A card's chat (T453, GET /api/card-chat, T451): its lines, oldest first, and its history (T503). Rejects on a refusal or a lost link (the

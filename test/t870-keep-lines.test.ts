@@ -190,16 +190,6 @@ describe("T870: a kept line", () => {
   });
 });
 
-describe("T870: Use as conclusion", () => {
-  it("is gone from the chat", async () => {
-    const s = structuredClone(chat) as Any;
-    delete s.questions.find((q: Any) => q.id === "Q925").conclusion;
-    await draw(value(s, "Q925"));
-    expect(document.body.textContent).not.toMatch(/Use as conclusion|The conclusion/);
-    expect($("[data-pick-mark], .chat-mark")).toBeNull();
-  });
-});
-
 describe("T870: This idea's topics", () => {
   const about = { about: true };
   it("the topics in order, a kept line under the one it was said in; without topics, the kept lines alone; with neither, no part", async () => {

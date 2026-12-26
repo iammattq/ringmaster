@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
+import { backsRefusal } from "../core/back-count.mjs";
 import { fixInPlace } from "../core/tool-guard.mjs";
 import { CORE, PM, ROOT, data, dir, env, git, read, repo, write } from "./helpers/harness";
 
@@ -70,8 +71,8 @@ describe("1: the send-backs a merge question states are the log's", () => {
     write(data("metrics/events.jsonl"), ["review", "pictures"].map(why => JSON.stringify({ at: "2026-12-24T01:00:00.000Z", kind: "back", code: "T1", member: "eng1", branch: "t1-card", why })).join("\n") + "\n");
     expect(ask({ id: "D-T1r", q: "T1's review passed after one send-back." }).err).toContain("Say 2");
   });
-  // each from a question that really went up
-  for (const [i, q] of [
+  // each from a question that really went up, with two send-backs logged; read by the check ask calls
+  it.each([
     "Dry run on 363 send-backs, 0 refused.",
     "Members spend 8 on a send-back round.",
     "It rings you when a card reaches three send-backs.",
@@ -93,10 +94,8 @@ describe("1: the send-backs a merge question states are the log's", () => {
     "D-T915m went up wrong: it had one send-back.",
     "Review now stops at three send-backs.",
     "The review ends after three send-backs.",
-  ].entries()) it(`reads no count of its own in: ${q}`, () => {
-    logged("review", "review");
-    const r = ask({ id: `D-T1x${i}`, q });
-    expect(r.code, r.err).toBe(0);
+  ])("reads no count of its own in: %s", q => {
+    expect(backsRefusal(q, [{ why: "review" }, { why: "review" }], ["T1"])).toBe("");
   });
 });
 

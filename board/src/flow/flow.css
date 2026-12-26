@@ -9,8 +9,7 @@ html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }
 /* T816: the map runs down to the board's bottom, the For you bar and + floating over it. --float is the strip they float
    in (board.css: the bar's height and its gap below). --cover is how much of it the map keeps clear when it fits: all of
    it under the bar, none once the bar has slid away (T813): no station is where + is. */
-.rm-flow { --float:calc(64px + 1.5rem + var(--safe-bottom,0px)); --cover:0px; flex:1 1 0; min-height:0; display:flex; flex-direction:column }
-.rm-flow[data-phone] { --float:calc(48px + 1.5rem + 4px + var(--safe-bottom,0px)) }
+.rm-flow { --float:calc(var(--rm-round) + 1.5rem + var(--safe-bottom,0px)); --cover:0px; flex:1 1 0; min-height:0; display:flex; flex-direction:column }
 .rmb:has(.fy-floating:not([data-gone])) .rm-flow { --cover:var(--float) }
 .flow-map { flex:1 1 0; min-height:0; grid-template-rows:minmax(0,1fr); overflow:clip }
 /* the svg is the canvas; what's drawn past the fitted map shows in both strips too */

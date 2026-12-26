@@ -86,15 +86,15 @@ describe("the Parked row (IdeasList)", () => {
   const m = { start: (id: string) => { calls.push(`start ${id}`); return Promise.resolve(true); }, drop: (id: string) => { calls.push(`drop ${id}`); return Promise.resolve(true); }, pickUpIdea: (id: string) => { calls.push(`pickup ${id}`); return Promise.resolve(true); } };
   const draw = (ideas: Idea[]) => act(async () => root.render(createElement(ShapeContext.Provider, { value: { state: { ideas, questions: [] }, m, idea: undefined, view: "idea", setView: () => {}, pickIdea: () => {}, open: () => {}, fresh: false, newIdea: () => {} } as unknown as ShapeValue }, createElement(IdeasList))));
   const li = (id: string) => host.querySelector(`[data-id="${id}"]`) as HTMLElement;
-  const buttons = (id: string) => [...li(id).querySelectorAll("button")].map(b => b.textContent);
+  const buttons = (id: string) => [...li(id).querySelectorAll("button")].map(b => b.getAttribute("aria-label") ?? b.textContent);
   const press = (id: string, text: string) => act(async () => [...li(id).querySelectorAll("button")].find(b => b.textContent === text)!.click());
   beforeEach(() => { calls.length = 0; });
 
-  it("a question-made note: Start and Drop; a plain one: Start, Drop and Pick up; a parked Brainstorm: Pick up", async () => {
+  it("a question-made note: Start and Drop; a plain one: Start, Drop and Pick up; a parked Brainstorm: Pick up, and its … menu (T1027)", async () => {
     await draw([row({ id: "T8", title: "From a chat", of: "Q1" }), row({ id: "T7", title: "Plain" }), row({ id: "Q3", title: "Parked idea", from: "brainstorm", reason: "later" })]);
     expect(buttons("T8")).toEqual(["Start", "Drop"]);
     expect(buttons("T7")).toEqual(["Start", "Drop", "Pick up"]);
-    expect(buttons("Q3")).toEqual(["Pick up"]);
+    expect(buttons("Q3")).toEqual(["Pick up", "More for Parked idea"]);
   });
   it("Start calls start with the note's id", async () => {
     await draw([row({ id: "T8", title: "From a chat", of: "Q1" })]);

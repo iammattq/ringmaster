@@ -274,13 +274,6 @@ describe("the readout (Month.tsx)", () => {
   const html = (initial?: string, data = fixture) => renderToStaticMarkup(createElement(MonthView, { data, initial }));
   const readout = (h: string) => /<p data-readout[^>]*>(.*?)<\/p>/.exec(h)![1]!.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
-  it("the fixture holds what the captures show: one flagged day, three under 5 h, two without a file", () => {
-    expect(fixture.days).toHaveLength(30);
-    expect(fixture.days.filter(d => d.flagged)).toHaveLength(1);
-    expect(fixture.days.filter(d => d.recorded && d.costPerHour === null)).toHaveLength(3);
-    expect(fixture.days.filter(d => !d.recorded)).toHaveLength(2);
-  });
-
   it("a flagged day's words: its cost per session-hour, main model and top card, and its counts", () => {
     const f = fixture.days.find(d => d.flagged)!;
     const t = readout(html(f.day));

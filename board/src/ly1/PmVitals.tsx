@@ -7,7 +7,7 @@
 // Where (T139, over D313): the head of the PM's strip at the top of In progress (PmLog.tsx), on desktop and the phone
 // alike, no longer the header. The column has room for the whole line at both widths, so the header's icon form and its
 // popover are gone. "PM", its glyph, word and timer are one button that opens the PM's dialog; the ring follows.
-// With no reading (no PM running) the head is "PM" alone, still opening the dialog.
+// With no reading (no PM running) the head is "PM" alone, still opening the dialog; StartPm.tsx, under it, says so (T954).
 //
 // Restart PM (T50, RestartPm.tsx): at the head's right end, only while offered (red, turning) or while a restart runs or
 // has just finished. A stuck PM (T172) has Restart anyway there; between PMs (a forced restart's window opening) the
@@ -18,7 +18,7 @@
 import { formatSpan } from '@levain/ui-react';
 import { useEffect, useState } from 'react';
 import type { Harnesses, PmConfig, PmVitals as Vitals } from '../../../core/types';
-import { dollars, PM_STATE } from '../vitals';
+import { dollars, PM_STATE, pmWord } from '../vitals';
 import { contextOf, PmContextRing } from './context';
 import { WatchButton } from './faces';
 import { PmHarnessPicker, type OnSwitchPm } from './PmHarnessPicker';
@@ -34,7 +34,7 @@ function useNow() {
 
 /** The whole reading as a sentence, for a title or a button's name. */
 function sentence(pm: Vitals, time: string) {
-  const { word } = PM_STATE[pm.state];
+  const word = pmWord(pm);
   return `The PM is ${word}, for ${time}` + (pm.tokens ? `; its context is ${contextOf(pm.tokens)} tokens` : '') + (pm.cost != null ? `; this conversation has cost about ${dollars(pm.cost)}` : '');
 }
 
@@ -48,7 +48,7 @@ export function PmHead({ pm, pmConfig, harnesses, onOpen, onRestart, onForce, on
   if (!pm) {
     return (
       <div className="pm-head" data-pm-head>
-        <button type="button" className="pm-open" onClick={onOpen} aria-haspopup="dialog" aria-label="The PM">
+        <button type="button" className="pm-open" onClick={onOpen} aria-haspopup="dialog" aria-label="The PM isn't running">
           <StatusIcon status="idle" decorative /><span className="pm-name">PM</span>
         </button>
         {onSwitchHarness && <PmHarnessPicker pm={null} pmConfig={pmConfig} harnesses={harnesses} onSwitch={onSwitchHarness} />}
@@ -56,7 +56,7 @@ export function PmHead({ pm, pmConfig, harnesses, onOpen, onRestart, onForce, on
       </div>
     );
   }
-  const { status, word } = PM_STATE[pm.state];
+  const { status } = PM_STATE[pm.state], word = pmWord(pm, now);
   const time = formatSpan((now - pm.since) / 1000);
   return (
     <div className="pm-head" data-pm-head>

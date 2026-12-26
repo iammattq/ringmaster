@@ -10,7 +10,7 @@
 /** How many cards the bell lists before "+N more". */
 export const NOTICES_SHOWN = 3;
 
-export type NoticeKey = 'updated' | 'preview' | 'stale' | 'sync' | 'offline' | 'error' | 'doorbell';
+export type NoticeKey = 'updated' | 'preview' | 'stale' | 'sync' | 'offline' | 'error' | 'doorbell' | 'unsigned';
 export interface Notice { key: NoticeKey; sig: string; text: string }
 
 export interface NoticeInput {
@@ -24,6 +24,8 @@ export interface NoticeInput {
   connected: boolean
   error?: string | null
   doorbell?: { version: string | null; current: string | null; behind: boolean } | null
+  /** open approvals no key signed, once they are refused without one (T803) */
+  unsigned?: number
 }
 
 export function noticesFor(i: NoticeInput): Notice[] {
@@ -32,6 +34,7 @@ export function noticesFor(i: NoticeInput): Notice[] {
   if (i.updated) out.push({ key: 'updated', sig: 'updated', text: 'The board has been updated.' });
   if (!i.connected) out.push({ key: 'offline', sig: 'offline', text: 'Reconnecting to the board server…' });
   if (i.error) out.push({ key: 'error', sig: i.error, text: i.error });
+  if (i.unsigned) out.push({ key: 'unsigned', sig: String(i.unsigned), text: `${i.unsigned} ${i.unsigned === 1 ? 'approval waits' : 'approvals wait'} for a touch of your key.` });
   if (i.sync && i.sync.ok === false) out.push({ key: 'sync', sig: i.sync.error ?? 'failed', text: 'The harness sync failed.' });
   if (i.doorbell?.behind) out.push({ key: 'doorbell', sig: `${i.doorbell.version ?? ''}>${i.doorbell.current ?? ''}`, text: 'The PM is on an older doorbell; restart the PM when convenient.' });
   if (i.stale) out.push({ key: 'stale', sig: i.stale.at ?? 'never', text: `The PM hasn't updated the board for ${i.stale.ago}.` });
