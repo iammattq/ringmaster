@@ -150,15 +150,15 @@ describe("a Your work item's dialog: no Silence (T222: a decide, look, run or pa
   });
 });
 
-// T541: the board is the kanban (T540). A member's card there carries T570's holder line, not the box; the box is in
-// the member's dialog, its Silence row saying until when (the old shape's card, AgentFace, went with it)
+// A member's card on the map carries T570's holder line, not the box; the box is in the member's dialog, its Silence row
+// saying until when.
 describe("on the board", () => {
   const src = fs.readFileSync(new URL("../board/src/ly1/Board.tsx", import.meta.url), "utf8");
-  const kanban = fs.readFileSync(new URL("../board/src/ly1/shape/Kanban.tsx", import.meta.url), "utf8");
-  it("a waiting member's dialog shows its box; the kanban's card shows the holder line instead", () => {
+  const face = fs.readFileSync(new URL("../board/src/ly1/shape/CardFace.tsx", import.meta.url), "utf8");
+  it("a waiting member's dialog shows its box; its card shows the holder line instead", () => {
     expect(src).toContain("{shownAgent.wait && <WaitBox wait={shownAgent.wait} state={state} onOpenCard={openCard} />}");
     expect(src).toMatch(/agentSilence && <SilenceActions key=\{agentSilence\} k=\{agentSilence\} until=\{state\.silences\?\.\[agentSilence\]\}/);
-    expect(kanban).not.toContain("WaitBox");
-    expect(kanban).toContain("<HolderLine code={c.card.id} />");
+    expect(face).not.toContain("WaitBox");
+    expect(face).toContain("<HolderLine code={c.id} />");
   });
 });

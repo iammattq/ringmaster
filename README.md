@@ -11,11 +11,11 @@ It grew out of running a team of Claude sessions on a game, where the hard part 
 
 You start the PM in your project and open the board. The designer's attention is the scarce resource, so the board shows only what needs you: a **decide** (a question, with the PM's recommendation), a **look** (something to open and see, answered Good or Needs work) or a **run** (something only you can do on your machine). You give the PM work by telling it or by putting a card on the board; it proposes, waits for your go, writes a brief and opens a member. You answer on the board, and merges and releases happen on your word.
 
-![The board for a sample project: Your work along the top, then Ideas, Queued and In progress](docs/images/board.png)
-*The whole board on a sample project: Your work across the top, then Ideas, Queued and In progress with each member's card.*
+![The board for a sample project: Build and Deploy, a map with a station for each step from Queued to Prod, and the For you button at the bottom left](docs/images/board.png)
+*Build and Deploy on a sample project: each card at the station its work has reached, from Queued to Prod. **For you**, at the bottom left, opens what needs you.*
 
 ![A decide open over the board: the question, the PM's recommended option and the other, and a box for your own words](docs/images/decide.png)
-*A decide from Your work, open: the question, the PM's recommendation, and room to answer in your own words.*
+*A decide from For you, open: the question, the PM's recommendation, and room to answer in your own words.*
 
 ![A look's before and after on a slider](docs/images/look.png)
 *A look's before and after, on the slider: drag to compare, then answer Good or Needs work.*

@@ -567,18 +567,18 @@ describe("ringmaster init on a project set up before (T936)", () => {
   // no suite here: a repo that brings a command of its own is asked about first (T975), and these are about its .gitignore
   beforeEach(() => write(data("config.json"), { name: "proj", dataDir: ".ringmaster" }));
 
-  it("adds the kept file to its .gitignore once, and leaves the rest as it was", () => {
+  it("adds the files it lacks to its .gitignore once, and leaves the rest as it was", () => {
     const file = data(".gitignore"), old = "# ours\ndecisions.json\ninbox/";
     write(file, old);
     expect(ok(run("init")).out).toContain("kept-asks.json");
-    expect(fs.readFileSync(file, "utf8")).toBe(`${old}\nkept-asks.json\n`);
+    expect(fs.readFileSync(file, "utf8")).toBe(`${old}\nkept-asks.json\ncard-reads.json\nidea-joins.json\n`);
     ok(run("init"));
-    expect(fs.readFileSync(file, "utf8")).toBe(`${old}\nkept-asks.json\n`);
+    expect(fs.readFileSync(file, "utf8")).toBe(`${old}\nkept-asks.json\ncard-reads.json\nidea-joins.json\n`);
   });
 
   it("a new project's has it once", () => {
     ok(run("init"));
-    expect(fs.readFileSync(data(".gitignore"), "utf8").match(/^kept-asks\.json$/gm)).toHaveLength(1);
+    expect(fs.readFileSync(data(".gitignore"), "utf8").match(/^(kept-asks|card-reads|idea-joins)\.json$/gm)).toHaveLength(3);
   });
 });
 

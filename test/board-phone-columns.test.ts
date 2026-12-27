@@ -1,6 +1,6 @@
 // T212: sliding from a short or empty column to a long one never shows a blank column. levain's ColumnStrip mounts every
 // column, but clips each one but the settled column to the settled column's height until a swipe rests; the board lifts
-// that clip to the strip's own height (board.css). In a browser, frame by frame: board/e2e/t212-check.mjs, on the PC.
+// that clip to the strip's own height (board.css).
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 

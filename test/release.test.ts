@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-ignore
-import { askedFor, autoPlan, bump, releaseKind, cutCommit, cutPlan, cutRun, readyPlan, rootArg, goPlan, holdPlan, kindOf, latestTag, names, planInto, prepOf, releaseState, releaseWarning } from "../core/release.mjs";
+import { askedFor, autoPlan, bump, releaseKind, cutCommit, cutPlan, cutRun, rootArg, goPlan, holdPlan, kindOf, latestTag, names, planInto, prepOf, releaseState, releaseWarning } from "../core/release.mjs";
 
 const L = (text: string, extra: object = {}) => ({ text, release: null as string | null, by: "none", ...extra });
 
@@ -65,6 +65,11 @@ describe("the plan", () => {
     L("Old (T0)", { release: "v0.3.1" }),
   ];
   const tags = [{ tag: "v0.3.1" }];
+  // two versions planned by hand: T1 to T10, then T11 and T12
+  const two = [
+    { version: "v0.4.0", items: Array.from({ length: 10 }, (_, i) => `T${i + 1}`), status: "planned" },
+    { version: "v0.5.0", items: ["T11", "T12"], status: "planned" },
+  ];
   it("counts the unreleased lines, each with its kind, and the next version", () => {
     const s = releaseState(lines, tags, []);
     expect(s.count).toBe(12);
@@ -72,14 +77,14 @@ describe("the plan", () => {
     expect(s.next).toBe("v0.4.0");
     expect(s.lines.filter((l: any) => l.kind === "fix")).toHaveLength(3);
   });
-  it("plan with no items fills planned versions of 10, oldest first, numbered per D278", () => {
+  it("plan with no items puts them all in one planned version, oldest first, numbered per D278", () => {
     const p = autoPlan(lines, tags, []);
-    expect(p.map((v: any) => [v.version, v.items.length, v.status])).toEqual([["v0.4.0", 10, "planned"], ["v0.5.0", 2, "planned"]]);
+    expect(p.map((v: any) => [v.version, v.items.length, v.status])).toEqual([["v0.4.0", 12, "planned"]]);
     expect(p[0].items[0]).toBe("T1");
     // running it again changes nothing
     expect(autoPlan(lines, tags, p)).toEqual(p);
     const s = releaseState(lines, tags, p);
-    expect(s.versions[0].lines).toHaveLength(10);
+    expect(s.versions[0].lines).toHaveLength(12);
     expect(s.lines.every((l: any) => l.version)).toBe(true);
   });
   it("a fixes-only planned version is a patch; a task not done yet is forecast as a feature and shows as pending", () => {
@@ -92,8 +97,7 @@ describe("the plan", () => {
     expect(s.targets.T99).toBe("v0.4.0");
   });
   it("plan into a version moves the items out of another planned one, and won't touch a releasing or tagged one", () => {
-    const p = autoPlan(lines, tags, []);
-    const q = planInto(lines, tags, p, p[1].version, ["T1"], undefined);
+    const q = planInto(lines, tags, two, "v0.5.0", ["T1"], undefined);
     expect(q[0].items).not.toContain("T1");
     expect(q[1].items).toContain("T1");
     const go = q.map((v: any, i: number) => (i === 0 ? { ...v, status: "ready", go: "x" } : v));
@@ -102,7 +106,7 @@ describe("the plan", () => {
     expect(() => planInto(lines, tags, tagged, tagged[0].version, ["T1"], undefined)).toThrow(/v0\.4\.0 is tagged/);
   });
   it("a ready version takes landed items that keep its number, out of the planned ones (T286)", () => {
-    const p = planInto(lines, tags, autoPlan(lines, tags, []), "v0.5.0", ["T1"], undefined).map((v: any, i: number) => (i === 0 ? { ...v, status: "ready", at: "x" } : v));
+    const p = planInto(lines, tags, two, "v0.5.0", ["T1"], undefined).map((v: any, i: number) => (i === 0 ? { ...v, status: "ready", at: "x" } : v));
     expect(p[0].items).not.toContain("T1");
     const q = planInto(lines, tags, p, "v0.4.0", ["T1"], "new notes");
     expect(q[0]).toMatchObject({ version: "v0.4.0", status: "ready", notes: "new notes" });
@@ -116,12 +120,11 @@ describe("the plan", () => {
     expect(planInto(lines, tags, patch, "v0.3.2", ["T8"], undefined)[0].items).toEqual(["T4", "T8"]);
   });
   it("a ready version keeps its number; the planned ones after it count from it", () => {
-    const p = autoPlan(lines, tags, []).map((v: any, i: number) => (i === 0 ? { ...v, version: "v0.4.0", status: "ready" } : v));
+    const p = two.map((v, i) => (i === 0 ? { ...v, status: "ready" } : v));
     expect(autoPlan(lines, tags, p).map((v: any) => v.version)).toEqual(["v0.4.0", "v0.5.0"]);
   });
   it("the Cut item carries the notes by kind and the tag command, never run; with no commit naming it, on main", () => {
-    const p = autoPlan(lines, tags, []);
-    const r = cutRun(p[0], lines, "/x/proj");
+    const r = cutRun(two[0], lines, "/x/proj");
     expect(r.title).toBe("Cut v0.4.0");
     expect(r.note).toMatch(/^Features: .*\nFixes: thing 8 \(T8\); thing 4 \(T4\)$/);
     expect(r.commands[0]).toMatch(/^git -C '\/x\/proj' tag -a v0\.4\.0 main -m 'v0\.4\.0\n\nFeatures: .*' && if git -C '\/x\/proj' remote get-url origin >\/dev\/null 2>&1; then git -C '\/x\/proj' push origin v0\.4\.0; fi$/s);
@@ -145,43 +148,6 @@ describe("the plan", () => {
   });
 });
 
-describe("plan readies a landed version (T100)", () => {
-  const landed = [L("Fix: c (T12)"), L("b (T11)"), L("a (T10)")];
-  it("an auto-planned version (landed lines only) isn't readied until it's full", () => {
-    const p = autoPlan(landed, [], []);
-    expect(readyPlan(landed, p).ready).toBeNull();
-    const ten = Array.from({ length: 10 }, (_, i) => L(`F ${i} (T${i + 20})`));
-    const r = readyPlan(ten, autoPlan(ten, [], []), [], "2026-11-24T00:00:00Z");
-    expect(r.ready).toMatchObject({ version: "v0.1.0", status: "ready", at: "2026-11-24T00:00:00Z" });
-    expect(r.plan[0].status).toBe("ready");
-  });
-  it("a version planned ahead is marked waited, kept once set, and readied once its work has all landed", () => {
-    const plan = [{ version: "v0.1.0", items: ["T10", "T99"], status: "planned" }, { version: "v0.2.0", items: ["T11"], status: "planned" }];
-    const a = readyPlan(landed, plan);
-    expect(a.ready).toBeNull();
-    expect(a.plan.map((v: any) => v.waited)).toEqual([true, undefined]);
-    expect(plan[0]).not.toHaveProperty("waited"); // the plan given isn't touched
-    // T99 moved on: v0.1.0 holds only landed work now, still waited (not recomputed): readied
-    const moved = planInto(landed, [], a.plan, "v0.2.0", ["T99"], undefined);
-    expect(moved[0]).toMatchObject({ items: ["T10"], waited: true });
-    const b = readyPlan(landed, moved);
-    expect(b.ready).toMatchObject({ version: "v0.1.0", items: ["T10"] });
-    // only the first open version: v0.2.0 waits on T99 and isn't touched
-    expect(b.plan[1]).toMatchObject({ status: "planned", waited: true });
-  });
-  it("is idempotent: nothing when the first version is ready or its Cut item is posted; only the first open version", () => {
-    const ready = [{ version: "v0.1.0", items: ["T10"], status: "ready", at: "x" }, { version: "v0.2.0", items: ["T11"], status: "planned", waited: true }];
-    const r = readyPlan(landed, ready);
-    expect(r.ready).toBeNull();
-    expect(r.plan).toEqual(ready);
-    const planned = [{ version: "v0.1.0", items: ["T10"], status: "planned", waited: true }];
-    expect(readyPlan(landed, planned, [{ id: "R-cut-v0.1.0" }]).ready).toBeNull();
-    expect(readyPlan(landed, planned, [{ id: "R-cut-v0.1.0" }]).plan[0].status).toBe("planned");
-    // a tagged version is past: the next open one is first
-    expect(readyPlan(landed, [{ version: "v0.1.0", items: ["T1"], status: "tagged" }, ...planned]).ready?.version).toBe("v0.1.0");
-  });
-});
-
 describe("the release caution (D318, T635)", () => {
   const state = (count: number) => releaseState(Array.from({ length: count }, (_, i) => L(`F ${i} (T${i})`)), [], []);
   it("none at or under 10; past 10 its words, with nothing to dismiss: no id, tone, commands or Not now memory", () => {
@@ -199,7 +165,7 @@ describe("the release caution (D318, T635)", () => {
   it("names the planned version, or the ready one to cut", () => {
     const lines = Array.from({ length: 12 }, (_, i) => L(`F ${i} (T${i})`));
     const p = autoPlan(lines, [], []);
-    expect(releaseWarning(releaseState(lines, [], p))!.what).toMatch(/The PM plans v0\.1\.0 \(10 of them\)/);
+    expect(releaseWarning(releaseState(lines, [], p))!.what).toMatch(/The PM plans v0\.1\.0 \(12 of them\); it stays open until you press Release\.$/);
     const ready = p.map((v: any, i: number) => (i === 0 ? { ...v, status: "ready" } : v));
     expect(releaseWarning(releaseState(lines, [], ready))!.what).toMatch(/v0\.1\.0 is ready: Release… is your go/);
   });
@@ -208,8 +174,8 @@ describe("the release caution (D318, T635)", () => {
     expect(releaseWarning(state(23))).toMatchObject({ prep: { version: "v0.1.0", count: 23 } });
     const lines = Array.from({ length: 12 }, (_, i) => L(`F ${i} (T${i})`));
     const p = autoPlan(lines, [], []);
-    expect(prepOf(releaseState(lines, [], p))).toEqual({ version: "v0.1.0", count: 10 });
-    expect(releaseWarning(releaseState(lines, [], [{ ...p[0], status: "ready" }, p[1]]))!.prep).toBeUndefined();
+    expect(prepOf(releaseState(lines, [], p))).toEqual({ version: "v0.1.0", count: 12 });
+    expect(releaseWarning(releaseState(lines, [], [{ ...p[0], status: "ready" }]))!.prep).toBeUndefined();
   });
   it("the ask stands until a version is ready (T636: no Cut item) or the count or tag moves on (T61)", () => {
     const asked = { version: "v0.1.0", lines: 12, count: 12, latest: null, at: "t" };
@@ -218,7 +184,7 @@ describe("the release caution (D318, T635)", () => {
     const lines = Array.from({ length: 12 }, (_, i) => L(`F ${i} (T${i})`));
     const p = autoPlan(lines, [], []);
     expect(askedFor(releaseState(lines, [], p), { ...asked, count: 12 })).toEqual(asked);
-    expect(askedFor(releaseState(lines, [], [{ ...p[0], status: "ready" }, p[1]]), asked)).toBeNull();
+    expect(askedFor(releaseState(lines, [], [{ ...p[0], status: "ready" }]), asked)).toBeNull();
     expect(askedFor(state(13), asked)).toBeNull();
     expect(askedFor(state(12), { ...asked, latest: "v0.0.1" })).toBeNull();
     expect(askedFor(state(12), null)).toBeNull();
@@ -259,14 +225,14 @@ describe("ringmaster release", () => {
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  it("offers the eval on the ready cut (the Release dialog's, T636) in a project with frozen cards and no eval yet (T183), and not without cards", () => {
+  it("offers the eval on the cut, open or ready (the Release dialog's, T636, T1070), in a project with frozen cards and no eval yet (T183), and not without cards", () => {
     expect(run("plan").status).toBe(0);
     expect(run("ready", "v0.1.0").status).toBe(0);
     expect(cutNow()).not.toHaveProperty("eval");
     put(data("releases.json"), []);
     put(repo + "/eval/cards/T1/card.json", {});
     expect(run("plan").status).toBe(0);
-    expect(cutNow()).not.toHaveProperty("eval"); // planned, not ready: nothing offered yet
+    expect(cutNow()).toMatchObject({ status: "planned", eval: expect.stringContaining("No eval yet") }); // Release starts from here
     const r = run("ready", "v0.1.0");
     expect(r.status, r.stderr).toBe(0);
     expect(cutNow().eval).toContain("No eval yet: `ringmaster eval --version <v>`");
@@ -312,10 +278,10 @@ describe("ringmaster release", () => {
   });
 
   it("a version held open (T307): plan doesn't ready it, however landed; ready (Prep's answer) readies it, no longer held", () => {
-    put(data("releases.json"), [{ version: "v0.1.0", items: ["T1", "T2"], status: "planned", held: "h", waited: true }]);
+    put(data("releases.json"), [{ version: "v0.1.0", items: ["T1", "T2"], status: "planned", held: "h" }]);
     let r = run("plan");
     expect(r.status, r.stderr).toBe(0);
-    expect(read(data("releases.json"))).toEqual([{ version: "v0.1.0", items: ["T1", "T2", "T3"], status: "planned", held: "h", waited: true }]);
+    expect(read(data("releases.json"))).toEqual([{ version: "v0.1.0", items: ["T1", "T2", "T3"], status: "planned", held: "h" }]);
     expect(read(data("decisions.json")).run).toEqual([]);
     r = run("ready", "v0.1.0");
     expect(r.status, r.stderr).toBe(0);
@@ -334,7 +300,7 @@ describe("ringmaster release", () => {
     expect(read(data("releases.json")).map((v: any) => [v.version, v.items])).toEqual([["v0.1.0", ["T1", "T2"]], ["v0.2.0", ["T3"]]]);
     r = run("ready", "v0.1.0");
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("v0.1.0 ready: the board's release box reads v0.1.0 ready, and its Release… is the designer's go");
+    expect(r.stdout).toContain("v0.1.0 ready: the board's Release details read v0.1.0 ready, and its Release… is the designer's go");
     expect(read(data("decisions.json")).run).toEqual([]);
     expect(cutNow()).toMatchObject({ version: "v0.1.0", status: "ready" });
     expect(cutNow().command).toContain("Features: Oldest (T1)\nFixes: middle (T2)");
@@ -364,7 +330,7 @@ describe("ringmaster release", () => {
     put(data("decisions.json"), { decide: [], look: [], run: [{ id: "R-cut-v0.1.0", title: "Cut v0.1.0", what: "w", note: "Features: Oldest (T1)", commands: ["old"] }] });
     const r = run("plan", "v0.1.0", "T2");
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("v0.1.0 is ready, with the new notes and tag command: the board's release box reads v0.1.0 ready");
+    expect(r.stdout).toContain("v0.1.0 is ready, with the new notes and tag command: the board's Release details read v0.1.0 ready");
     expect(read(data("releases.json")).map((v: any) => [v.version, v.items, v.status])).toEqual([["v0.1.0", ["T1", "T2"], "ready"], ["v0.2.0", ["T3"], "planned"]]);
     expect(cutNow().command).toContain("Features: Oldest (T1)\nFixes: middle (T2)");
     expect(read(data("decisions.json")).run).toEqual([]);
@@ -455,22 +421,18 @@ describe("ringmaster release", () => {
     expect(sh.status, sh.stderr).toBe(0);
     expect(execFileSync("git", ["-C", bare, "tag"], { encoding: "utf8" }).trim()).toBe("v0.2.0");
   });
-  it("plan readies the version it planned ahead once its last item lands, once (T100)", () => {
+  it("a version planned ahead stays planned once its last item lands, and takes the loose lines too (T1070)", () => {
     let r = run("plan", "next", "T1", "T9");
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).not.toMatch(/ready/);
-    expect(read(data("releases.json"))[0]).toMatchObject({ version: "v0.1.0", status: "planned", waited: true });
+    expect(read(data("releases.json"))).toEqual([{ version: "v0.1.0", items: ["T1", "T9"], status: "planned" }]);
     expect(read(data("decisions.json")).run).toEqual([]);
     // T9 lands
     put(data("team-status.json"), { people: [], done: ["Last (T9)", "Newest (T3)", "Fix: middle (T2)", "Oldest (T1)"] });
     r = run("plan");
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toMatch(/v0\.1\.0 ready: all its work has landed; the board's release box reads v0\.1\.0 ready/);
-    // (plan with no items put the loose lines in it first, as it fills the last planned version)
-    expect(read(data("releases.json"))).toEqual([expect.objectContaining({ version: "v0.1.0", items: ["T1", "T9", "T2", "T3"], status: "ready" })]);
-    expect(read(data("decisions.json")).run).toEqual([]);
-    r = run("plan");
-    expect(r.stdout).not.toMatch(/all its work has landed/);
+    expect(r.stdout).toContain("v0.1.0 planned: 4 done");
+    expect(r.stdout).not.toMatch(/ready/);
+    expect(read(data("releases.json"))).toEqual([{ version: "v0.1.0", items: ["T1", "T9", "T2", "T3"], status: "planned" }]);
     expect(read(data("decisions.json")).run).toEqual([]);
   });
   it("tagged clears the Cut item's answer, and reads done entries shaped { at, text } (T100)", () => {
@@ -545,7 +507,7 @@ describe("the cut and Release (T87)", () => {
 describe("Keep adding: a ready version held open (T307, D-T307)", () => {
   const ten = Array.from({ length: 10 }, (_, i) => L(`F ${i} (T${i + 20})`));
   const items = ten.map((_, i) => `T${i + 20}`);
-  const ready = [{ version: "v0.1.0", items, status: "ready", at: "x", waited: true }];
+  const ready = [{ version: "v0.1.0", items, status: "ready", at: "x" }];
   it("back to planned, held; only the next version; a held one again changes nothing; never while releasing", () => {
     const h = holdPlan(ten, [], ready, "v0.1.0", "2026-11-28T00:00:00Z");
     expect(h).toMatchObject({ again: false, version: "v0.1.0", was: "v0.1.0" });
@@ -566,15 +528,13 @@ describe("Keep adding: a ready version held open (T307, D-T307)", () => {
     const p = autoPlan(more, [{ tag: "v0.3.1" }], h.plan);
     expect(p).toEqual([expect.objectContaining({ version: "v0.4.0", items: ["T1", "T2"], held: h.plan[0].held })]);
   });
-  it("new lines plan into it however full, and plan never readies it", () => {
+  it("new lines plan into it, and it stays planned and held", () => {
     const h = holdPlan(ten, [], ready, "v0.1.0").plan;
     const more = [L("Later (T40)"), L("Fix: later still (T41)"), ...ten];
     const p = autoPlan(more, [], h);
     expect(p).toHaveLength(1);
     expect(p[0].items).toEqual([...items, "T41", "T40"]);
-    const r = readyPlan(more, p);
-    expect(r.ready).toBeNull();
-    expect(r.plan[0]).toMatchObject({ status: "planned", held: expect.any(String) });
+    expect(p[0]).toMatchObject({ status: "planned", held: expect.any(String) });
   });
   it("Releases shows it as the next version, held, with its lines; Release from there works as today", () => {
     const more = [L("Later (T40)"), ...ten];

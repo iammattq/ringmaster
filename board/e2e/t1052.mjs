@@ -10,6 +10,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseDoc } from '../../core/knowledge-docs.mjs';
+import { details, pmPanel } from './flow-lib.mjs';
 
 const flag = f => process.argv.includes(f), only = process.argv.find(a => a.startsWith('--only='))?.slice(7).split(','), picked = n => !only || only.some(o => n.startsWith(o));
 const tmp = fs.mkdtempSync((process.env.TMPDIR ?? '/tmp') + '/t1052-'), out = process.env.HEAVY_OUT ?? tmp;
@@ -47,7 +48,8 @@ async function serve(state) {
   servers.push(server);
   return { url: String((await once(server.stdout, 'data'))[0]).match(/http:\S+/)[0], stop: () => server.kill() };
 }
-const DIALOG = '[role=dialog]:not(.fy-floating, [data-fab-content], [data-side-panel], [data-side-panel] *, [inert] *)', POP = '[data-popover]:visible';
+// the PM's panel is where some of them open from: it stays up under them
+const DIALOG = '[role=dialog]:not([data-pm-panel], :has([data-pm-panel]), .fy-floating, [data-fab-content], [data-side-panel], [data-side-panel] *, [inert] *)', POP = '[data-popover]:visible';
 async function open(width, state, query, { motion = false, mode = 'dark' } = {}) {
   const phone = width < 500, { url, stop } = await serve(state);
   const ctx = await browser.newContext({ viewport: { width, height: phone ? 874 : 900 }, deviceScaleFactor: motion ? 2 : 1, colorScheme: mode, reducedMotion: motion ? 'no-preference' : 'reduce', isMobile: phone, hasTouch: phone });
@@ -71,7 +73,6 @@ async function open(width, state, query, { motion = false, mode = 'dark' } = {})
   const sent = []; p.on('request', q => { if (q.method() === 'POST') sent.push(q.postData() ?? ''); });
   const s = { p, phone, sent, width, press, say: state => live.send(JSON.stringify({ type: 'state', state })), close: async () => { await ctx.close(); stop(); } };
   s.pill = async n => { if (phone) await press(p.locator(`[data-pill="${n}"]`)); };
-  s.kanban = async () => { const k = p.getByRole('tab', { name: 'Kanban' }); if (await k.count()) await press(k, 1000); };
   return s;
 }
 /** A press outside at a point: a finger's on the phone. */
@@ -87,7 +88,8 @@ const item = title => async s => {
   for (let i = 0; i < 12 && !(await front(s.p).innerText()).includes(title); i++) { await s.p.keyboard.press('ArrowDown'); await pause(350); }
   await s.press(front(s.p).getByText(title), 1000);
 };
-const card = (pill, words) => async s => { await s.kanban(); await s.pill(pill); await s.press(s.p.getByText(words), 900); };
+/** A card, from its station's details. */
+const card = (station, words) => async s => { await details(s.p, station); await s.press(s.p.locator('.flow-panel [data-row]', { hasText: words }), 900); };
 const inside = l => async s => { await s.press(s.p.locator(DIALOG).locator(l), 900); };
 const then = (...acts) => async s => { for (const a of acts) await a(s); };
 /** An item in "This idea", beside the chat (a page of its own on the phone). */
@@ -101,7 +103,7 @@ const pickRule = async s => {
 };
 const idea = (id, tab = 'idea') => `&tab=${tab}&idea=${id}`;
 
-const release = async s => { await s.kanban(); await s.pill('Done'); await s.press(s.p.locator('[data-release-open]'), 900); };
+const release = async s => { await details(s.p, 6); await s.press(s.p.locator('[data-release-open]'), 900); };
 const tagged = deploy => ({ ...stock, doneGroups: [], releases: { ...stock.releases, latest: 'v0.4.0', count: 0, lines: [], versions: [], targets: {}, cut: null, ...(deploy ? { deploy } : {}) } });
 
 // name: [kind, the board, its address, how it opens, more]
@@ -113,27 +115,27 @@ const WINDOWS = {
   release: ['responds', stock, '', release],
   shipped: ['informs', stock, '', async s => { await release(s); s.say(tagged()); await pause(1200); }],
   deploy: ['responds', stock, '', async s => { await release(s); s.say(tagged({ next: { version: 'v0.4.0', command: 'deploy --prod' }, versions: {} })); await pause(1200); }],
-  restart: ['responds', stock, '', async s => { await s.kanban(); await s.pill('In progress'); await s.press(s.p.getByRole('button', { name: /^Restart PM/ }), 900); }],
-  add: ['responds', stock, '', async s => { await s.kanban(); await s.press(s.p.locator('[data-fab-trigger]'), 900); }, { is: '[data-fab-trigger][aria-expanded=true]', box: '[data-fab-content]', swipe: true }],
+  restart: ['responds', stock, '', async s => { await pmPanel(s.p, s.press); await s.press(s.p.getByRole('button', { name: /^Restart PM/ }), 900); }],
+  add: ['responds', read('ideas-many'), '&tab=idea', async s => { await s.pill('Ideas'); await s.press(s.p.locator('[data-fab-trigger]'), 900); }, { is: '[data-fab-trigger][aria-expanded=true]', box: '[data-fab-content]', swipe: true }],
   approvals: ['responds', ideas, idea('Q925'), async s => {
     for (const t of ['Merge T41', 'Merge T42']) { await forYou(s); for (let i = 0; i < 4 && !(await front(s.p).innerText()).includes(t); i++) { await s.p.keyboard.press('ArrowDown'); await pause(400); } await s.press(front(s.p).locator('button.fy-more-opt[data-letter="a"]')); }
     for (let i = 0; i < 3 && await s.p.locator('.fy-floating').getAttribute('data-open') === 'true'; i++) { await s.p.keyboard.press('Escape'); await pause(700); }
     await s.press(s.p.locator('.tray-fab button'), 900);
   }, { is: '.tray[data-open=true]' }],
-  note: ['box', stock, '', then(item('How should the settings page grow'), inside('.ref-button'))], ticket: ['box', stock, '', card('Queued', 'Keyboard shortcuts for the search box'), { tab: true }],
-  member: ['box', stock, '', card('In progress', 'The settings page, grouped'), { tab: true }],
-  done: ['box', stock, '', card('Done', 'Empty states for search'), { tab: true }],
-  answer: ['box', stock, '', item('Which section should come first')], question: ['box', stock, '', then(card('Queued', 'Keyboard shortcuts for the search box'), inside('.ref-button'))],
-  document: ['informs', stock, '', async s => { await card('Queued', 'Keyboard shortcuts for the search box')(s); await inside('[data-text-chip] button')(s); }, { over: true }],
+  note: ['box', stock, '', then(item('How should the settings page grow'), inside('.ref-button'))], ticket: ['box', stock, '', card(0, 'Keyboard shortcuts for the search box'), { tab: true }],
+  member: ['box', stock, '', card(1, 'The settings page, grouped'), { tab: true }],
+  done: ['box', stock, '', card(6, 'Empty states for search'), { tab: true }],
+  answer: ['box', stock, '', item('Which section should come first')], question: ['box', stock, '', then(card(0, 'Keyboard shortcuts for the search box'), inside('.ref-button'))],
+  document: ['informs', stock, '', async s => { await card(0, 'Keyboard shortcuts for the search box')(s); await inside('[data-text-chip] button')(s); }, { over: true }],
   image: ['informs', stock, '', async s => { await item('Onboarding, second pass')(s); await s.press(s.p.locator(`${DIALOG} [data-thumb]`), 900); }, { is: '[data-image-viewer], [data-pair-viewer]', at: [6, 450] }],
   review: ['informs', ideas, idea('Q925'), about('reviews')],
   concept: ['informs', ideas, idea('Q925'), about('concept')],
   more: ['informs', ideas, idea('Q925'), async s => { await s.press(s.p.locator('[data-chat-more]')); }, { is: '[data-chat-jobs]' }],
   raise: ['responds', ideas, idea('Q924'), async s => { await s.press(s.p.locator('[data-chat-more]')); await s.press(s.p.locator('[data-job="raise"]')); }, { is: '[data-chat-raise]' }],
   metric: ['informs', stock, '&tab=metrics', async s => { await s.press(s.p.locator('[data-breakage]'), 900); }],
-  session: ['informs', stock, '', async s => { await s.kanban(); await s.pill('In progress'); await s.press(s.p.locator('[data-watch-button]'), 900); }],
-  'pm-harness': ['informs', stock, '', async s => { await s.kanban(); await s.pill('In progress'); await s.press(s.p.locator('[data-pm-harness-trigger]')); }, { is: POP }],
-  workers: ['informs', stock, '', async s => { await s.kanban(); await s.pill('In progress'); await s.press(s.p.getByRole('button', { name: /^Workers/ })); }, { is: '[data-pool-fields], [role=dialog][aria-label=Workers]' }],
+  session: ['informs', stock, '', async s => { await pmPanel(s.p, s.press); await s.press(s.p.locator('[data-watch-button]'), 900); }],
+  'pm-harness': ['informs', stock, '', async s => { await pmPanel(s.p, s.press); await s.press(s.p.locator('[data-pm-harness-trigger]')); }, { is: POP, at: [1000, 700], atPhone: [200, 14] }],
+  workers: ['informs', stock, '', async s => { await pmPanel(s.p, s.press); await s.press(s.p.getByRole('button', { name: /^Workers/ })); }, { is: '[data-pool-fields], [role=dialog][aria-label=Workers]' }],
   'model-effort': ['informs', stock, '', async s => { await s.press(s.p.locator('[data-fab-trigger]'), 900); await s.press(s.p.getByRole('radio', { name: 'Task' })); await s.press(s.p.locator('[data-task-pick-trigger]')); }, { is: '[data-task-pick-popover]' }],
   ideas: ['informs', ideas, idea('Q925'), async s => { await s.pill('Ideas'); await s.press(s.p.locator('[data-ideas] [data-row-more]')); }, { is: POP }],
   head: ['informs', stock, '', async s => { await s.press(s.p.locator('[data-notify] .pool-button')); }, { is: '[data-notify][data-open]', wide: true }],
@@ -178,7 +180,7 @@ async function check(name, w, say) {
       if (kind === 'responds') {
         const x = p.locator(is).first().locator('button[aria-label="Close"]');
         if (phone && await p.locator('[data-sheet-overlay]').count()) {
-          const b = await p.locator('[data-sheet-overlay] [role=dialog]').first().boundingBox(), c = await p.context().newCDPSession(p), y0 = b.y + 14;
+          const b = await p.locator('[data-sheet-overlay] [role=dialog]').last().boundingBox(), c = await p.context().newCDPSession(p), y0 = b.y + 14;
           const touch = (type, y) => c.send('Input.dispatchTouchEvent', { type, touchPoints: y === null ? [] : [{ x: 201, y }] });
           await touch('touchStart', y0); for (let i = 1; i <= 12; i++) { await touch('touchMove', y0 + i * 45); await pause(16); } await touch('touchEnd', null); await pause(1000);
           assert.ok(!(await shown()), 'pulled down, it closes'); return say(`${kind}: stays${typed ? ', words whole' : ''}${focus}; pulled down, it closes`);
@@ -212,14 +214,13 @@ const mark = (p, [x, y]) => p.evaluate(([x, y]) => { const d = document.createEl
 const story = w => async () => {
   const s = await open(w, stock, '', { motion: true }), { p } = s, spot = w < 500 ? [200, 60] : [60, 500];
   try {
-    await s.kanban();
     await clip(s, `outside-${w}-dark`, async () => {
       await item('primary button')(s);
       await p.locator(DIALOG).first().locator(BOX).first().pressSequentially('Could the blue be a little calmer?', { delay: 40 }); await pause(600);
       for (let i = 0; i < 2; i++) { await mark(p, spot); await at(s, spot); await pause(700); }
       await s.press(p.locator(`${DIALOG} button[aria-label="Close"]`), 1000);
       for (let i = 0; i < 2 && await p.locator('.fy-floating').getAttribute('data-open') === 'true'; i++) { await p.keyboard.press('Escape'); await pause(800); }
-      await card('Queued', 'Keyboard shortcuts for the search box')(s); await pause(900);
+      await card(0, 'Keyboard shortcuts for the search box')(s); await pause(900);
       await mark(p, spot); await at(s, spot); await pause(700);
     });
   } finally { await s.close(); }

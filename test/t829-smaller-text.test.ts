@@ -20,7 +20,7 @@ describe("the board's text, one step down (T829)", () => {
     expect(styles.indexOf("--type-size-2xs")).toBeGreaterThan(styles.indexOf("@levain/tokens"));
   });
   it("sets every size by hand on the scale", () => {
-    const files = ["src/ly1/board.css", "src/ly1/shape/kanban.css", "src/ly1/shape/shell.css", "src/ly1/shape/track.css", "src/metrics/month.css", "src/startup/startup.css"];
+    const files = ["src/ly1/board.css", "src/ly1/shape/card-face.css", "src/ly1/shape/shell.css", "src/ly1/shape/track.css", "src/metrics/month.css", "src/startup/startup.css"];
     const scale = new Set(sizes(levain, "type-size").map(([, v]) => v));
     const off = files.flatMap(f => [...bare(read(f)).matchAll(/([^{};]+)\{([^{}]*)\}/g)].flatMap(([, rule, body]) =>
       [...body!.matchAll(/font(?:-size)?:[^;]*?\b([\d.]+(?:px|rem))/g)].filter(m => !scale.has(px(m[1]!))).map(m => `${rule!.trim()} ${m[1]}`)));

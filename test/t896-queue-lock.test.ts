@@ -299,10 +299,10 @@ describe("a write made between another's read and its write", () => {
     expect(ids("next.json")).toEqual(["T2"]);
   }, T);
   it("the board's lines about the queue name their project", () => {
-    for (const a of [{ kind: "task", text: "new" }, { kind: "edit", id: "T3", text: "three, bigger" }, { kind: "queue", id: "T3" }, { kind: "start", id: "T4" }, { kind: "move", id: "T3", before: "T1" }, { kind: "unqueue", id: "T3" }])
+    for (const a of [{ kind: "task", text: "new" }, { kind: "edit", id: "T3", text: "three, bigger" }, { kind: "queue", id: "T3" }, { kind: "start", id: "T4" }, { kind: "unqueue", id: "T3" }])
       expect(node(press(a)), JSON.stringify(a)).toMatchObject({ code: 0, out: "" });
     const lines = fs.readFileSync(`${state}/bell.jsonl`, "utf8").trim().split("\n").map(l => JSON.parse(l) as { kind: string; project?: string });
-    expect(lines.map(l => l.kind)).toEqual(["next", "edit", "next", "start", "move", "cancel"]);
+    expect(lines.map(l => l.kind)).toEqual(["next", "edit", "next", "start", "cancel"]);
     expect(lines.map(l => l.project)).toEqual(lines.map(() => repo));
   }, T);
   it("a card named by its place, one of two with the same words and time: refused, and both get numbers to name it by", () => {
@@ -430,8 +430,6 @@ describe("every write of the three files is read and written under the lock", ()
     ["board: Start it next", () => press({ kind: "nudge", id: "T2" }), NEXT],
     ["board: a category, queued", () => press({ kind: "category", id: "T1", category: "feature" }), NEXT],
     ["board: a category, taken", () => press({ kind: "category", id: "T9", category: "feature" }), TAKEN],
-    ["board: Move in Queued", () => press({ kind: "move", id: "T2", before: "T1" }), NEXT],
-    ["board: Move in To do", () => press({ kind: "move", id: "T3", before: "T4" }), TODO],
     ["board: Make an idea", () => press({ kind: "question-idea", id: "Q1", text: "an idea" }), TODO, () => {
       write(data("questions.json"), [{ id: "Q1", at, text: "A question" }]);
       write(data("question-answers.json"), { Q1: { at, text: "yes" } });

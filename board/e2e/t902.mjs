@@ -1,7 +1,6 @@
-// T902: a stopped or blocked card says why, in a few words, and who it waits on: on the Flow map's hover card and on the kanban card.
+// T902: a stopped or blocked card says why, in a few words, and who it waits on: on the Flow map's hover card.
 // Run from board/ after pnpm build, on the PC (t902-pc.sh). `--before` (FIXTURE_BASE: main's tree, built) takes the before
 // frames, with main's own holder rule, and the same board, clock, size and steps. Frames, 1440 dark, each -{before,after}:
-//   kanban, kanban-end                              In progress, from its first cards, and scrolled to its last (T783, T784)
 //   hover-{question,designer,blocker,limit,unknown,resumed}   that card's preview on the Flow map
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
@@ -9,7 +8,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, centre, look, show } from './flow-lib.mjs';
+import { board, centre, look, mapUp } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
@@ -66,30 +65,11 @@ try {
   await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
   await p.goto(url + '/?mode=dark&tab=project', { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
+  await mapUp(p);
   const shot = name => p.screenshot({ path: `${out}/${name}-1440-dark-${tag}.png` });
   const redOf = e => e.evaluate(x => { const probe = document.createElement('i'); probe.style.color = 'var(--rm-red)'; x.append(probe); const red = getComputedStyle(probe).color; probe.remove();
     return [x, ...x.querySelectorAll('*')].some(y => y.textContent && getComputedStyle(y).color === red); });
 
-  await show(p, 'Kanban');
-  await p.waitForTimeout(1500);
-  await p.locator('.card[data-id="T781"]').first().evaluate(e => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
-  await p.waitForTimeout(500);
-  await shot('kanban');
-  await p.locator('.card[data-id="T784"]').first().evaluate(e => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
-  await p.waitForTimeout(500);
-  await shot('kanban-end');
-  console.log(tag, 'kanban-end scrolled to', await p.evaluate(() => [scrollY, ...[...document.querySelectorAll('.card[data-id="T783"], .card[data-id="T784"]')].map(e => Math.round(e.getBoundingClientRect().top))].join(' ')));
-  for (const c of cases) {
-    const card = p.locator(`.card[data-id="${c.id}"]`).first(), text = (await card.innerText()).replace(/\s+/g, ' ');
-    console.log(tag, 'kanban', c.name, '|', text);
-    if (before) continue;
-    assert.ok(text.includes(c.says), `kanban ${c.name}: no "${c.says}"`);
-    assert.equal(await redOf(card), c.red, `kanban ${c.name}: red`);
-    if (c.name !== 'resumed') assert.ok(!/Working/.test(text), `kanban ${c.name}: says Working`);
-  }
-
-  await show(p, 'Flow');
   await p.waitForSelector('.flow-map .stop');
   await p.waitForTimeout(3000);
   await look(p, 1, 2.9);

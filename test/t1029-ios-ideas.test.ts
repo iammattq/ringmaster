@@ -7,7 +7,8 @@ import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
-import { IdeasList, matches } from "../board/src/ly1/shape/IdeasList";
+import { IdeasList } from "../board/src/ly1/shape/IdeasList";
+import { find, searchable } from "../core/board/find.mjs";
 import { ideaNumber } from "../board/src/ly1/shape/PrototypeCard";
 import { useBoardModel } from "../board/src/model";
 
@@ -51,7 +52,7 @@ it("the web board's list is what the app is held to", async () => {
   expect(places).toEqual(expected.places);
 });
 
-it("its search finds them by the same words, a study's title and note among them", () => {
+it("its search finds them by the same words, those of a study and of a message among them", () => {
   const studies = [...state.studies, ...state.studiesArchived];
-  for (const { words: typed, ids } of expected.finds) expect(state.ideas.filter((i: Any) => matches(i, typed, studies)).map((i: Any) => i.id), typed).toEqual(ids);
+  for (const { words: typed, ids } of expected.finds) expect(state.ideas.filter((i: Any) => find(searchable({ ideas: state.ideas, questions: state.questions, studies }), typed).has(i.id)).map((i: Any) => i.id), typed).toEqual(ids);
 });

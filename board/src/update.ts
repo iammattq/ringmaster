@@ -13,12 +13,10 @@ const shown = (el: Element) => !el.closest('[aria-hidden="true"], [inert]');
 /** What the page is in the middle of, read from the page itself so every part counts without wiring. */
 export function busy() {
   const dialog = [...document.querySelectorAll('[role="dialog"]')].some(shown);
-  // a pointer drag turns off text selection; a keyboard drag marks the carried item
-  const drag = document.body.style.userSelect === 'none' || !!document.querySelector('[aria-grabbed="true"]');
   const unsent = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('textarea, input[type="text"], input:not([type])')].some(el => shown(el) && el.value.trim() !== '')
     // approvals waiting in the tray live only in this page (T1011), another project's too: a reload the designer didn't make would drop them
     || tray.waiting();
-  return { dialog, drag, unsent, inFlight: inFlight() };
+  return { dialog, unsent, inFlight: inFlight() };
 }
 
 /** Whether the page is in view (T292). */

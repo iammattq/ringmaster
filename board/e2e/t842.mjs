@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, details, show } from './flow-lib.mjs';
+import { board, details, mapUp } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
@@ -48,8 +48,7 @@ async function open(url, width, height, offline = false) {
   await p.route('**/api/flow*', r => offline ? r.fulfill({ status: 503, body: '' }) : r.fulfill({ json: { cards: {}, last: null } }));
   await p.goto(url + '/?mode=dark&tab=project', { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
-  await show(p, 'Flow');
+  await mapUp(p);
   await p.waitForSelector('.flow-map .stop');
   await p.mouse.move(5, 5);
   await p.waitForTimeout(2500);
@@ -90,7 +89,7 @@ try {
       }
       if (lines[name]) {
         await details(p, 4);
-        const said = p.locator('.flow-panel-body > p').first();
+        const said = p.locator('.flow-panel [data-landing] .pm-text');
         if (!before) {
           assert.equal(await said.textContent(), lines[name], at + ': the details');
           assert.ok(await said.evaluate(e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1), at + ': the details cut the line');

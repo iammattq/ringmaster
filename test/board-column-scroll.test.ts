@@ -1,5 +1,4 @@
 // T231: each phone column keeps its own scroll position, and paging never moves the page (board/src/ly1/columnScroll.ts).
-// The no-jump itself, frame by frame in a browser: board/e2e/t231-capture.mjs, on the PC.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import { Positions, floorFor, landing, maxOffset, offsetOf, restingPage, settleTo } from "../board/src/ly1/columnScroll";
@@ -80,7 +79,7 @@ describe("settling without levain's clip (T231 review)", () => {
 describe("the phone strip wires it around levain's ColumnStrip (T231)", () => {
   const shape = fs.readFileSync(new URL("../board/src/ly1/shape/Shape.tsx", import.meta.url), "utf8");
   it("each column's body carries the shift and floor, around the positioned page", () => {
-    expect(shape).toContain('<div ref={keep(c.title)}><div className="fab-room relative px-sm pt-sm pb-lg">{column({ body, ...c })}</div></div>');
+    expect(shape).toContain('<div ref={keepIdea(c.title)}><div className="fab-room relative px-sm pt-sm pb-lg">{column({ body, ...c })}</div></div>');
   });
 });
 
@@ -113,11 +112,10 @@ describe("a column that lands at its end (T537)", () => {
     expect(p.land("Chat", S0 + 50, S0, 1500, 600, true)).toBe(S0 + 900);
     expect(p.land("Ideas", S0 + 50, S0, 1500, 600)).toBe(S0);
   });
-  it("the hook: one per view, Chat at its end", () => {
+  it("the hook: Ideas' columns, Chat at its end", () => {
     const src = (f: string) => fs.readFileSync(new URL(`../board/src/ly1/${f}`, import.meta.url), "utf8");
     const shape = src("shape/Shape.tsx");
     expect(shape).toContain("useColumnScroll(ideaAt, narrow && shown === 'idea', { end: [CHAT] })");
-    expect(shape).toContain("useColumnScroll(projectAt, narrow && shown === 'project', {})");
     expect(src("Board.tsx")).not.toContain("useColumnScroll(");
   });
 });

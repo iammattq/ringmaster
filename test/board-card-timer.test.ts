@@ -62,7 +62,7 @@ describe("a member's card (D-T334)", () => {
   });
 });
 
-describe("its dialog counts from the take (D-T334; the kanban's card shows no time, T540)", () => {
+describe("its dialog counts from the take (D-T334)", () => {
   let host: HTMLDivElement, root: Root;
   beforeEach(() => {
     window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} })) as never;

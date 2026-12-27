@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { show } from './flow-lib.mjs';
+import { details, mapUp } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT, NOW = '2026-01-15T15:30:00.000Z';
 const load = f => JSON.parse(fs.readFileSync('e2e/fixture/' + f));
@@ -24,25 +24,19 @@ const pictures = !process.argv.includes('--check');
 const browser = await chromium.launch({ executablePath });
 
 const press = (p, l) => (p.phone ? l.tap() : l.click());
-const card = async (p, id) => {
-  const c = p.locator(`[data-id="${id}"][data-open-on-tap], [data-id="${id}"][role="button"]`).first();
-  if (p.phone) for (const pill of ['Queued', 'In progress']) {
-    const box = await c.boundingBox();
-    if (box && box.x >= 0 && box.x < 390) break;
-    await p.getByRole('button', { name: new RegExp('^' + pill) }).first().tap();
-    await p.waitForTimeout(900);
-  }
-  await c.evaluate(e => e.scrollIntoView({ block: 'center' }));
-  await (p.phone ? c.tap({ position: { x: 24, y: 16 } }) : c.click({ position: { x: 24, y: 16 } }));
+// a card's window, from its row in its station's details
+const card = async (p, station, id) => {
+  await details(p, station);
+  await p.locator(`.flow-panel [data-row="${id}"]`).evaluate(e => e.click());
   await p.getByRole('dialog').last().waitFor();
 };
 // [frame, address, steps, a picture?]
 const SCREENS = [
   ['project', '&tab=project', async () => {}, true],
   ['foryou', '&tab=project', p => press(p, p.locator('.fy-bar')), true],
-  ['card', '&tab=project', p => card(p, 'T6'), true],
+  ['card', '&tab=project', p => card(p, 0, 'T6'), true],
   ['thread', '&tab=project', async p => {
-    await card(p, 'B3');
+    await card(p, 1, 'B3');
     const chat = p.getByRole('dialog').last().locator('[data-card-chat-open]');
     if (p.phone && await chat.count()) { await chat.tap(); await p.waitForTimeout(900); }
     await p.getByRole('dialog').last().locator('[data-dialog-scroll]').first().evaluate(e => { e.scrollTop = e.scrollHeight; });
@@ -100,7 +94,7 @@ await Promise.all([1440, 390].map(async width => {
         await p.clock.setFixedTime(new Date(NOW));
         await p.goto(sides[side].url + '/?mode=dark' + query, { waitUntil: 'networkidle' });
         await p.waitForSelector('#rm-startup', { state: 'detached' });
-        await show(p, 'Kanban');
+        await mapUp(p);
         await p.evaluate(() => document.fonts.ready);
         await p.waitForTimeout(1500);
         await steps(p);

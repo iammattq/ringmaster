@@ -15,8 +15,9 @@ import { useMap } from './Arrange';
 import { layout } from './layout';
 import { elapsed } from './model';
 
-/** What the map needs of the PM (Board.tsx builds it): its vitals, whether its panel is open, and the stop's ref for focus */
-export interface FlowPm { vitals: PmVitals | null; open: boolean; onToggle: () => void; onClose: () => void; stop: RefObject<SVGGElement | null> }
+/** What the map needs of the PM (Board.tsx builds it): its vitals, whether its panel is open, and what opened it, for focus:
+ *  the stop, or the button a project with no task has in the map's place (T1060, shape/Shape.tsx) */
+export interface FlowPm { vitals: PmVitals | null; open: boolean; onToggle: () => void; onClose: () => void; stop: RefObject<SVGGElement | HTMLButtonElement | null> }
 
 const TONE = { working: 'good', waiting: 'late', down: 'idle', idle: 'idle' } as const;
 /** PmVitals' word for the state ("working", "waiting on you"), capitalised as a station's caption is */
@@ -33,7 +34,7 @@ export function PmStop({ pm, phone, radius }: { pm: FlowPm; phone: boolean; radi
   const [x, y, lx, ly, anchor] = layout(useMap(phone)).pm;
   const working = pmWorking(pm.vitals);
   const caption = pmCaption(pm.vitals);
-  return <g ref={pm.stop} className="stop pm-stop" data-pm-stop="" data-tone={pm.vitals ? TONE[pm.vitals.state] : 'idle'}
+  return <g ref={el => { pm.stop.current = el; }} className="stop pm-stop" data-pm-stop="" data-tone={pm.vitals ? TONE[pm.vitals.state] : 'idle'}
     data-working={working || undefined} role="button" tabIndex={0} aria-label={'PM, ' + caption}
     aria-expanded={pm.open} aria-controls={pm.open ? PM_PANEL_ID : undefined} onClick={pm.onToggle} onKeyDown={e => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); pm.onToggle(); }

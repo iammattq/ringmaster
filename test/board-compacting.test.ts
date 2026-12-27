@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T446: a member compacting its conversation (the watchdog's "compacting") reads "Compacting its conversation" on its
 // card, working, as a plain line: no Waiting for box. A real permission prompt still reads as one, waiting on you.
-// T541: the card is the kanban's (StartedFace with its member: MemberLine), the old shape's AgentFace gone.
+// The card is StartedFace with its member.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -31,7 +31,7 @@ describe("the card", () => {
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   });
   afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); });
-  const card = (a: ReturnType<typeof agentOf>, s: object) => createElement(StartedFace, { t: { id: "T269", text: "the bake" }, chip: null, state: s as never, member: { a } });
+  const card = (a: ReturnType<typeof agentOf>, s: object) => createElement(StartedFace, { t: { id: "T269", text: "the bake" }, chip: null, state: s as never, member: a });
   const render = async (el: ReturnType<typeof createElement>) => { await act(async () => { root.render(el); }); return host.textContent ?? ""; };
 
   it("compacting: a plain line, working, not waiting on you", async () => {

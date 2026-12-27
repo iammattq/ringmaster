@@ -64,13 +64,15 @@ struct DotTests {
         #expect(b.project == "Ledger" && b.projects.map(\.name) == ["Ledger", "Fieldnotes"])
         b.stop()
     }
-    @Test func anAnswerUntilItIsRead() {
+    @Test func anAnswerUntilSomethingIsDoneWithIt() {
         var s = quiet()
         var q = Question(id: "Q1", at: s.at, text: "How big?")
         s.questions = [q]
         #expect(!board(s).needsYou, "still being answered")
         q.answer = Answer(at: s.at, text: "4 MB"); s.questions = [q]
         #expect(board(s).needsYou)
+        q.opened = s.at; s.questions = [q]
+        #expect(board(s).needsYou, "opening it is nothing done (T1048)")
         q.read = s.at; s.questions = [q]
         #expect(!board(s).needsYou)
     }

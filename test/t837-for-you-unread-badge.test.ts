@@ -73,6 +73,24 @@ describe("T837 For you's badge", () => {
     expect(name()).toBe("For you, 3 items");
   });
 
+  it("counts an item again once what there is to read in it is another (T1048), its place and its open stack as they were", async () => {
+    let says = "D2:a1";
+    const show = () => act(async () => {
+      root.render(createElement(CardStack<string>, { variant: "floating", label: "For you", items: ["D1", "D2"], getKey: k => k, readKey: k => (k === "D2" ? says : k), titleOf: k => k, readScope: "t837", renderItem: k => createElement("div", null, k) }));
+    });
+    const edge = (k: string) => document.querySelector(`[data-stack-card="${k}"]`)!.parentElement!.hasAttribute("data-unread");
+    read("D1", "D2:a1");
+    await show();
+    expect([badge(), edge("D2")]).toEqual([null, false]);
+    await act(async () => bar().click());
+    says = "D2:a2";
+    await show();
+    expect([badge(), edge("D1"), edge("D2")]).toEqual(["1", false, true]);
+    await key("ArrowDown");
+    expect(badge()).toBeNull();
+    expect(JSON.parse(localStorage.getItem(unreadKey("t837"))!).sort()).toEqual(["D1", "D2:a2"]);
+  });
+
   it("comes back at 1, with the pulse, for an arrival among read items", async () => {
     read("D1", "D2");
     await draw(["D1", "D2"]);

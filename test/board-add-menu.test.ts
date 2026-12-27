@@ -79,8 +79,8 @@ for (const phone of [false, true]) {
       expect(form("task")).toContain("data-task-pick-trigger");
       expect(form("question")).not.toContain("data-task-pick-trigger");
     });
-    it("the columns keep room under their last card for it", () => {
-      expect((draw(phone).match(/class="[^"]*\bfab-room\b/g) ?? []).length).toBeGreaterThan(0);
+    it("Ideas keeps room under its last line for it", () => {
+      expect((draw(phone, "?tab=idea").match(/class="[^"]*\bfab-room\b/g) ?? []).length).toBeGreaterThan(0);
     });
     it("on Idea and Project, not on Metrics (T541: the old ?tab=done opens Project)", () => {
       expect(menu(draw(phone, "?tab=idea"))).not.toBe("");

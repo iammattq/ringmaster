@@ -67,6 +67,9 @@
 // - A suite or repeat job on the PC that prints nothing for 5 minutes is stopped there the same way (T769, silentLimit;
 //   machine config pcJobLimit.silentMin, 0 for never; `--limit none` drops it too): exit LIMIT, a "limit" card marked
 //   `silent`, and the test files still running by the runner's output (testProgress). It counts from the command's start.
+// - A discovery worker's job (T1042) goes with `--behind`: it gets a slot only when no other job waits for one. `--in <dir>`
+//   sends a folder that is in no commit along with the job, to the job's own temp folder on the PC (HEAVY_IN), gone with it.
+//   HEAVY_SENT names that folder on its way there; `--unsend <name>` takes it off the PC, for a caller who killed the job.
 // - Each job finds HEAVY_MACHINE (pc|laptop) in its environment; a bench with --out leaves <out>/machine.json.
 // - Each run's time goes in <state>/heavy-times.jsonl; the last line of output gives the other machine's last time.
 //   A line (T376): {at, machine, kind, label, cmd, secs, code, card, branch, commit, dirty, tree, waitSecs, quietSecs,
@@ -132,12 +135,15 @@ export function parseArgs(argv) {
     if (flag === "--resume") { o.resume = true; i--; continue; }
     if (flag === "--later") { o.later = true; i--; continue; }
     if (flag === "--close-pc") { o.closePc = true; i--; continue; }
-    if (!["--kind", "--on", "--out", "--limit", "--timing", "--card"].includes(flag)) break;
+    if (flag === "--behind") { o.behind = true; i--; continue; }
+    if (!["--kind", "--on", "--out", "--in", "--limit", "--timing", "--card"].includes(flag)) break;
     if (value === undefined) throw new Error(`ringmaster heavy: ${flag} needs a value`);
     o[flag.slice(2)] = value;
   }
   o.cmd = rest.slice(i);
   if (o.resume && (o.kind !== "capture" || !o.out)) throw new Error("ringmaster heavy: --resume needs --kind capture and --out <dir>");
+  if (o.in && o.on !== "pc") throw new Error("ringmaster heavy: --in goes with --on pc: that folder is sent there for the job");
+  if (o.behind && o.kind === "bench") throw new Error("ringmaster heavy: --behind isn't for a bench");
   if ((o.later || o.closePc) && o.kind !== "bench") throw new Error(`ringmaster heavy: ${o.later ? "--later" : "--close-pc"} is for a bench (--kind bench)`);
   if (o.later && o.closePc) throw new Error("ringmaster heavy: --later and --close-pc don't go together: a later bench waits for an empty PC, --close-pc closes it now");
   if (o.later && o.on === "laptop") throw new Error("ringmaster heavy: a --later bench runs on the PC (it waits for it, never the laptop)");
@@ -382,26 +388,28 @@ let ticketSeq = 0;
 /** Milliseconds on the monotonic clock: for elapsed times that gate behaviour (the wall clock can step back). */
 const mono = () => Number(process.hrtime.bigint() / 1000n) / 1000;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
-const ticketKey = (name) => name.split("-").map(Number);
+const ticketKey = (name) => name.replace(/^b/, "").split("-").map(Number);
 const byAge = (a, b) => { const x = ticketKey(a), y = ticketKey(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
 
-/** Takes a place at the end of the machine's line; returns the ticket's name. */
-export function takeTicket(machine) {
+/** Takes a place at the end of the machine's line; returns the ticket's name. `behind` (T1042, a discovery worker's job): in
+ *  the line behind it, whose first gets a slot only when nobody waits in the other. A tool that doesn't know that line
+ *  passes its tickets over. */
+export function takeTicket(machine, behind = false) {
   const dir = queueDir(machine);
   fs.mkdirSync(dir, { recursive: true });
   // CLOCK_MONOTONIC in µs: one clock for every process on the machine that never steps back, so the line stays in the
   // order the tickets were taken (a wall clock stepping back on a loaded machine put a later ticket first)
-  const name = `${Number(process.hrtime.bigint() / 1000n)}-${process.pid}-${ticketSeq++}`;
+  const name = `${behind ? "b" : ""}${Number(process.hrtime.bigint() / 1000n)}-${process.pid}-${ticketSeq++}`;
   fs.writeFileSync(path.join(dir, name), "");
   return name;
 }
 export const dropTicket = (machine, name) => rm(path.join(queueDir(machine), name));
 
-/** The live tickets, oldest first; those of dead pids are dropped on the way. */
-export function line(machine) {
+/** The live tickets, oldest first; those of dead pids are dropped on the way. `behind`: those of the line behind. */
+export function line(machine, behind = false) {
   let names = [];
   try { names = fs.readdirSync(queueDir(machine)); } catch { return []; }
-  names = names.filter((n) => /^\d+-\d+-\d+$/.test(n));
+  names = names.filter((n) => (behind ? /^b\d+-\d+-\d+$/ : /^\d+-\d+-\d+$/).test(n));
   const live = names.filter((n) => alive(ticketKey(n)[1]) || (dropTicket(machine, n), false));
   return live.sort(byAge);
 }
@@ -410,7 +418,7 @@ export function line(machine) {
 /** One free slot on the machine, without waiting; null if all are taken or a bench is at the gate. With a `ticket`, only
  *  the oldest waiting job gets a free slot. */
 export function trySlot(machine, slots, label, ticket) {
-  if (ticket && line(machine)[0] !== ticket) return null;
+  if (ticket && (ticket.startsWith("b") ? line(machine).length || line(machine, true)[0] !== ticket : line(machine)[0] !== ticket)) return null;
   const g = openLock(gateFiles(machine).lock);
   try {
     if (!flock(g, "-w", "1")) return null;
@@ -526,7 +534,7 @@ async function takeMachine(machine, slots, label, waitS, closePc = false, checkN
  * (takeMachine: `closePc` its --close-pc). HEAVY_WAIT=<seconds> caps the wait (default 1800), except a bench's wait for
  * an empty machine, which has none (T516). `once`: the wait is said once, not again as the line moves.
  */
-export async function acquire(machines, slotsOf, label, bench, { once = false, closePc = false, checkNight } = {}) {
+export async function acquire(machines, slotsOf, label, bench, { once = false, closePc = false, checkNight, behind = false } = {}) {
   const waitS = Number(process.env.HEAVY_WAIT || 1800);
   const deadline = Date.now() + waitS * 1000;
   if (bench) return { machine: machines[0], ...(await takeMachine(machines[0], slotsOf(machines[0]), label, waitS, closePc, checkNight)) };
@@ -536,9 +544,9 @@ export async function acquire(machines, slotsOf, label, bench, { once = false, c
   const onSignal = (code) => () => { dropAll(); notRun("heavy was stopped while it waited for a slot"); process.exit(code); };
   const sigint = onSignal(130), sigterm = onSignal(143), sighup = onSignal(129);
   process.on("exit", dropAll); process.on("SIGINT", sigint); process.on("SIGTERM", sigterm); process.on("SIGHUP", sighup);
-  const placeOf = (m) => line(m).indexOf(tickets.get(m)) + 1;
+  const placeOf = (m) => (behind ? line(m).length + line(m, true).indexOf(tickets.get(m)) : line(m).indexOf(tickets.get(m))) + 1;
   try {
-    for (const m of machines) tickets.set(m, takeTicket(m));
+    for (const m of machines) tickets.set(m, takeTicket(m, behind));
     let said = "";
     for (;;) {
       for (const m of machines) {
@@ -1185,7 +1193,7 @@ export const PC_SLOT_MARK = "ringmaster heavy: got a pc slot; running";
  *  pushed commit in the laptop slot's checkout, install if the lockfile changed, run the command. `shareThreads` (T357):
  *  the suite cap; the command gets TEST_WORKERS = the PC's threads (nproc) over it, at least 1, so the suites the cap
  *  lets run at once never ask for more threads than the PC has. */
-export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, label, job = "", live = [], r = repo(), install = CONFIG.heavy?.install, shareThreads = 0, limit = 0, token = "" }) {
+export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, label, job = "", live = [], r = repo(), install = CONFIG.heavy?.install, shareThreads = 0, limit = 0, token = "", sent = "" }) {
   const dir = slotDir(slot, r);
   // the dependencies: the config's command (at the root), else by the lockfile there is, in the root and in each folder
   // one level down that has its own (ringmaster's board/, T331); run when any of those lockfiles changed
@@ -1243,6 +1251,8 @@ export function remoteScript({ cwdRel, cmd, env, out, slot = 0, locks = {}, labe
       `echo ${q(out.captureId)} > .git/heavy-capture`,
     );
   }
+  // --in (T1042): the folder sent for this job, into the job's own temp folder, which goes with it
+  if (sent) lines.push('[ -n "$jobtmp" ] || { echo "ringmaster heavy: no temp folder for --in" >&2; exit 75; }', `mv ~/${q(sent)} "$jobtmp/in"`, 'export HEAVY_IN="$jobtmp/in"');
   lines.push(`cd ${q(cwdRel || ".")}`);
   lines.push(...loadWaitLines(locks.kind));
   lines.push("export " + Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" "));
@@ -1495,7 +1505,15 @@ export const dropOutLines = ({ remote, owner, dir = "", same = "" }) => [
 /** A PC job, and then its output folder there when that is in /tmp (T882): it goes once its files are here, or when a
  *  stopped job's aren't fetched. Kept when the fetch failed, or the link dropped (the job may still be ending, and its
  *  files are only there). The PC script can't remove it itself: the files are fetched after it has ended. */
+const SENT = /^\.heavy-seed-[0-9a-f]{24}$/;
 async function runPc(o, pc, top, slot, ...rest) {
+  // --in: named here, so a job that never came to move it leaves no copy behind on the PC
+  // (or by its caller, HEAVY_SENT, who can then take it off the PC after killing this one: --unsend)
+  if (o.in) o.sent = SENT.test(process.env.HEAVY_SENT ?? "") ? process.env.HEAVY_SENT : ".heavy-seed-" + endToken();
+  try { return await pcJob(o, pc, top, slot, ...rest); }
+  finally { if (o.sent) spawnSync(sshBin(), [...SSH_OPTS, host(), `rm -rf -- ~/${o.sent}`], { stdio: "ignore", timeout: 20_000 }); }
+}
+async function pcJob(o, pc, top, slot, ...rest) {
   const out = o.out ? outPaths(top, o.out, slotDir(slot)) : null;
   if (out && !out.inRepo && /^\/tmp\/./.test(out.remote)) out.owner = endToken();
   const code = await pcRun(o, out, pc, top, slot, ...rest);
@@ -1534,6 +1552,10 @@ async function pcRun(o, out, pc, top, slot, endCard, limit = null, snap = conten
       return rc;
     }
   }
+  if (o.sent) {
+    const rc = await run(rsync, ["-a", "--omit-dir-times", "--no-links", ...transport, path.resolve(o.in) + "/", `${host()}:${o.sent}/`]);
+    if (rc) { notRun("heavy couldn't send the job's folder to the PC"); console.error(`ringmaster heavy: couldn't send ${o.in} to the pc`); return rc; }
+  }
   async function bringBack(cut = false) {
     if (cut && !out?.captureId) return;
     // a link that leads out of the folder isn't made here: opened as a picture, it would read this machine's file (T985)
@@ -1570,7 +1592,7 @@ async function pcRun(o, out, pc, top, slot, endCard, limit = null, snap = conten
   // this job and the laptop's other live jobs, by "<host>:<pid>", so the PC can free a slot whose job is gone (T117)
   const me = `${os.hostname()}:${process.pid}`, live = jobs().filter((j) => j.pid !== process.pid && !endedCard(j)).map((j) => `${os.hostname()}:${j.pid}`);
   const token = endToken();
-  const script = remoteScript({ cwdRel: path.relative(top, process.cwd()), cmd: o.cmd, env, out, slot, locks, label: o.label, job: me, live, shareThreads, limit: limit?.secs ?? 0, token });
+  const script = remoteScript({ cwdRel: path.relative(top, process.cwd()), cmd: o.cmd, env, out, slot, locks, label: o.label, job: me, live, shareThreads, limit: limit?.secs ?? 0, token, sent: o.sent });
   // ssh's stdin: a pipe kept open and never written, so the PC sees it end when this process or its ssh does (guardLines);
   // ssh's own messages go to a log (-E), so a dropped link (T284) is told from a command that exits 255, then shown
   const sshLog = path.join(lockDir(), `heavy-ssh-${process.pid}.log`);
@@ -2395,6 +2417,11 @@ async function addedFor(o, lands, top) {
 }
 
 async function main() {
+  // what a killed job had sent to the PC (T1042), once the killed copy's other end there has seen it end
+  if (process.argv[2] === "--unsend") {
+    if (!SENT.test(process.argv[3] ?? "") || !host()) process.exit(2);
+    process.exit(spawnSync(sshBin(), [...SSH_OPTS, host(), `sleep 2; rm -rf -- ~/${process.argv[3]}`], { stdio: "ignore", timeout: 30_000 }).status ?? 1);
+  }
   let o;
   // HEAVY_RESULT (T530): written at every exit; an old one never stands for this run
   if (process.env.HEAVY_RESULT) { rm(process.env.HEAVY_RESULT); process.on("exit", writeResult); }
@@ -2479,7 +2506,7 @@ async function main() {
     ? laterNightCheck(process.env.HEAVY_LATER_CLOSES.split(",").map(Number), msg => process.send(msg)) : undefined;
   let got, limit, t0, snap = null, code, handlers = false;
   for (;;) {
-    got = await acquire(machines, slotsOf, o.label, o.kind === "bench", { closePc: !!o.closePc, checkNight }).catch((e) => {
+    got = await acquire(machines, slotsOf, o.label, o.kind === "bench", { closePc: !!o.closePc, checkNight, behind: !!o.behind }).catch((e) => {
       if (e.missed) { notRun(e.message); process.exit(75); }
       if (e.gaveUp) giveUp();
       throw e;

@@ -41,13 +41,13 @@ describe("questions, in memory (the preview)", () => {
 });
 
 describe("answered questions, in memory (T69)", () => {
-  it("Archive marks it archived; Unarchive clears it; Dismiss removes it", () => {
+  it("Archive marks it archived; Unarchive clears it; Dismiss keeps it, out of For you (T1048)", () => {
     const a = apply(base(), { kind: "question-archive", id: "Q1" }, "2026-11-23T12:00:00Z").state;
     expect(a.questions[0].archived).toBe("2026-11-23T12:00:00Z");
     const u = apply(a, { kind: "question-unarchive", id: "Q1" }, "2026-11-23T13:00:00Z").state.questions[0];
     expect(u.archived).toBeUndefined();
     expect(u.unarchived).toBe("2026-11-23T13:00:00Z"); // its answer stays out of Your work
-    expect(apply(base(), { kind: "question-dismiss", id: "Q1" }).state.questions).toEqual([]);
+    expect(apply(base(), { kind: "question-dismiss", id: "Q1" }, "2026-11-23T14:00:00Z").state.questions[0]).toMatchObject({ id: "Q1", read: "2026-11-23T14:00:00Z" });
   });
   it("Make an idea: a new idea from the text, linked to the question; the question archived, linked to the idea", () => {
     const s = apply(base(), { kind: "question-idea", id: "Q1", text: " Do it " }, "2026-11-23T12:00:00Z").state;

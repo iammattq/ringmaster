@@ -532,7 +532,7 @@ describe("the inbox index, read once per call (T421)", () => {
 
 // T575: one project's T336 was taken under a sentence (`next take T336 --as "Sliders snap to the grid"`), so
 // taken.json held { id: "Sliders snap to the grid", was: "T336" }; its decide D-T336sb1 ("T336 Sliders snap
-// to the grid: send back?") named both, and the kanban showed a codeless In review card beside a bare "T336".
+// to the grid: send back?") named both, and the board showed a codeless In review card beside a bare "T336".
 const sentenceTaken = () => {
   const f = base();
   f.next = [];

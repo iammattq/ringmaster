@@ -20,7 +20,7 @@ export const WINDOWS = {
   'gone-item': 'informs', 'alarm-cleared': 'informs', shipped: 'informs', review: 'informs', concept: 'informs', metric: 'informs', session: 'informs',
   document: 'informs', image: 'informs', clip: 'informs', preview: 'informs', pm: 'informs', 'pm-harness': 'informs', workers: 'informs',
   'model-effort': 'informs', ideas: 'informs', more: 'informs', head: 'informs', switcher: 'informs', 'phone-menu': 'informs',
-  'for-you': 'informs',
+  'for-you': 'informs', said: 'informs',
 } as const satisfies Record<string, WindowKind>;
 export type WindowName = keyof typeof WINDOWS;
 

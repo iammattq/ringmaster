@@ -4,8 +4,8 @@
 # (core/board/apns.mjs) and handed over by simctl, as nothing here has Apple's key. Each kind's buttons are pressed on the
 # Lock Screen (press/), and the stand-in board is read for the answer:
 #   ios/tools/mac.sh <label> <out> ios/tools/push.sh
-# With "drop" or "sign" after it, what drop.sh or sign.sh does instead, on the same signed-in app and against the real server:
-# Drop (T1029), or approvals signed with this phone's own key (T1013).
+# With "drop", "sign" or "studies" after it, what drop.sh, sign.sh or studies.sh does instead, on the same signed-in app and against the real server:
+# Drop (T1029), approvals signed with this phone's own key (T1013), or a study and a build guide answered (T1043).
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
@@ -14,6 +14,13 @@ mkdir "$at/press"
 sim() { xcrun simctl "$@" </dev/null; }
 trap 'echo end > "$at/press/$((n + 1)).do"; sleep 1; kill "${bg[@]}" 2>/dev/null; cp "$at"/press/*.png "$at"/*.log "$at"/press/*.txt "$HEAVY_OUT/" 2>/dev/null; rm -rf "$at"' EXIT
 until_() { for _ in $(seq "$2"); do eval "$3" && { echo "ok: $1"; return 0; }; sleep 0.25; done; echo "FAILED: $1"; ok=0; return 1; }
+# this computer's own ideas and previews: what runs here is made up, so nothing in either may be new or changed after it (T1043)
+own() { for d in ringmaster-ideas ringmaster-previews; do echo "$d: $(find "$HOME/.local/share/$d" 2>/dev/null | wc -l | tr -d ' ') files and folders"; find "$HOME/.local/share/$d" -ls 2>/dev/null | sort -k 11; done; }
+untouched() {
+  own > "$at/own-after"; echo "this computer's own, before:"; grep -E "^ringmaster-" "$at/own-before"; ls -l "$HOME/.local/share/ringmaster-ideas" 2>&1; echo "and after:"; grep -E "^ringmaster-" "$at/own-after"
+  if cmp -s "$at/own-before" "$at/own-after"; then echo "ok: nothing in either is new or changed"; else echo "FAILED: this computer's own changed"; diff "$at/own-before" "$at/own-after"; ok=0; fi
+}
+own > "$at/own-before"
 asked() { grep -Eq "$1" "$at/requests.log" 2>/dev/null; }
 shot() { press shot ios "$1.png"; } # simctl's own screenshot is of an older screen once the phone was locked
 # press <verb> <app|ios> <words>: what press/Press/Press.swift does
@@ -38,7 +45,7 @@ push() {
 }
 answered() { until_ "$1: the board has “$2”" 60 "node -e 'const a=JSON.parse(require(\"fs\").readFileSync(process.argv[1]))[process.argv[2]];process.exit((a?.text??a)===process.argv[3]?0:1)' '$at/Trailhead/.ringmaster/decisions-answers.json' '$1' '$2' 2>/dev/null"; }
 
-command -v flock > /dev/null || { mkdir "$at/bin"; export PATH="$at/bin:$PATH"; printf '#!/usr/bin/perl\nopen(F, "<&=3") or exit 1; alarm 20; exit(flock(F, 2) ? 0 : 1);\n' > "$at/bin/flock"; chmod +x "$at/bin/flock"; } # as in sign-in.sh
+command -v flock > /dev/null || { mkdir "$at/bin"; export PATH="$at/bin:$PATH"; printf '#!/usr/bin/perl\nuse Getopt::Std; getopts("w:E:", \\my %%o); $SIG{ALRM} = sub { exit($o{E} // 1) };\nopen(F, "<&=3") or exit 1; alarm($o{w} || 20); exit(flock(F, 2) ? 0 : 1);\n' > "$at/bin/flock"; chmod +x "$at/bin/flock"; } # as in sign-in.sh, and it gives up when it is told to
 xcodebuild build -project ios/Ringmaster.xcodeproj -scheme Ringmaster -destination "id=$IOS_UDID" -derivedDataPath "$HOME/ringmaster-heavy/ios-signed-dd" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= > "$at/build.log" 2>&1 & app=$!
 xcodebuild build-for-testing -project ios/tools/press/Press.xcodeproj -scheme Press -destination "id=$IOS_UDID" -derivedDataPath "$HOME/ringmaster-heavy/ios-press-dd" > "$at/press-build.log" 2>&1 & presser=$!
 ( cd "$at" && openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Stand-in" -keyout ca.key -out ca.pem -addext basicConstraints=critical,CA:TRUE &&
@@ -71,7 +78,7 @@ code=$(node -e 'import(process.cwd()+"/core/board/devices.mjs").then(m=>console.
 sim launch "$IOS_UDID" "$IOS_BUNDLE_ID" -scan "https://studio.localhost/pair#$code" > /dev/null
 until_ "the app is approved" 80 'asked "^200 POST /api/pair by=nothing origin=no"'
 sleep 2; press tap app "Open the board"
-[ "$mode" != push ] && { . "ios/tools/$mode.sh"; [ $ok = 1 ]; exit; }
+[ "$mode" != push ] && { . "ios/tools/$mode.sh"; untouched; [ $ok = 1 ]; exit; }
 press see app "Turn on"; sleep 1; shot ask-dark
 press tap app "Turn on"; press tap ios "Allow"
 sleep 2
@@ -122,4 +129,4 @@ mv "$at/etc/aside" "$at/etc/press-keys.json"
 if for _ in $(seq 120); do asked "^200 POST /api/app-push by=app" && break; sleep 0.25; done; asked "^200 POST /api/app-push by=app"; then echo "ok: the app gives the board its address"; else echo "not seen here: Apple gave the simulator no address, so the app had none to hand on (address.log)"; sim spawn "$IOS_UDID" log show --last 12m --style compact --predicate 'process == "apsd" AND (eventMessage CONTAINS "cert/nonce/sig" OR eventMessage CONTAINS "Disconnect token")' > "$at/address.log" 2>&1; fi
 sim launch --terminate-running-process "$IOS_UDID" "$IOS_BUNDLE_ID" -tab settings > /dev/null; sleep 4; press show app "on the Lock Screen of this phone"; press tree app settings.txt; shot settings-light
 sed -E 's/\?[^ ]*//' "$at/requests.log" | sort | uniq -c
-[ $ok = 1 ]
+untouched; [ $ok = 1 ]

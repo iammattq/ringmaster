@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CORE, ROOT, config, data, dir, env, read, repo, state, write } from "./helpers/harness";
 import { keyFile, passkey } from "./helpers/passkey";
 import { apply, setAskerStarter, touchOf } from "../core/board/actions.mjs";
@@ -98,7 +98,13 @@ describe("the board asks for a touch when a thread's Make names a worker", () =>
   beforeEach(() => write(data("questions.json"), [{ id: "Q-1", text: "Which map?", at: "2026-12-24T10:00:00Z" }, { id: "Q-2", text: "More?", followUp: "Q-1", at: "2026-12-24T10:01:00Z" }]));
   it("by its option's tag or the press's own pick, signed for the whole thread", () => {
     expect(make({ makeTask: "Q-2", option: "Task: draw it [worker: codex gpt-6.3-astra]" })).toEqual([{ task: true, words: taskFrom("Q-1"), pick: { agent: "codex", model: "gpt-6.3-astra" } }]);
-    expect(make({ makeStudy: "Q-1", option: "Study: flows [worker: codex]" })).toEqual([{ task: true, words: taskFrom("Q-1"), pick: { agent: "codex" } }]);
+    // a study a discovery worker makes has no build worker to sign for (T1042); a card's, with the chat's agent off, has
+    vi.stubEnv("RINGMASTER_ASKER", "");
+    expect(make({ makeStudy: "Q-1", option: "Study: flows [worker: codex]" })).toEqual([]);
+    vi.stubEnv("RINGMASTER_ASKER", "off");
+    const card = make({ makeStudy: "Q-1", option: "Study: flows [worker: codex]" });
+    vi.unstubAllEnvs();
+    expect(card).toEqual([{ task: true, words: taskFrom("Q-1"), pick: { agent: "codex" } }]);
     expect(make({ makeTask: "Q-1", agent: "codex" })).toMatchObject([{ pick: { agent: "codex" } }]);
   });
   it("and the signature is kept on the press's row, which the card it makes holds its worker by", () => {

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { answerWaits } from "../board/src/stack/waiting";
 let olderDropVerdict: typeof import("./older-drop").olderDropVerdict;
 
 let dir: string, root: string, data: string, previews: string;
@@ -67,6 +68,22 @@ beforeEach(() => {
   vi.stubEnv("RINGMASTER_ASKER", "");
 });
 afterEach(() => mod.setAskerStarter(null));
+
+describe("an asked question's answer, waiting in For you while its study's look is up (T1048)", () => {
+  // Q1 made the study T5, then they wrote again and it was answered
+  const waits = () => answerWaits((st.readState(root, { readOnly: true }) as any).questions.find((q: { id: string }) => q.id === "Q1"));
+  const asked = () => {
+    start();
+    put(file("questions.json"), [{ id: "Q1", at: ago(90), text: "A rail for ideas", study: "T5" }, { id: "Q2", at: ago(20), text: "And its ends?", followUp: "Q1" }]);
+    put(file("question-answers.json"), { Q1: { at: ago(89), text: "Here is how." }, Q2: { at: ago(19), text: "Rounded." } });
+  };
+  it.each([["park", false], ["approve", true]])("%s: as the idea's own Park takes it off, and an Approve is about the study alone", (how, still) => {
+    asked();
+    expect(waits()).toBe(true);
+    expect(verdict(how)).toBe("");
+    expect(waits()).toBe(still);
+  });
+});
 
 describe("an idea's prototype", () => {
   it("is the study its open look links: a Brainstorm's by its card, a loose study its own", () => {
@@ -228,7 +245,7 @@ describe("an idea and what came out of its study (T1026)", () => {
     put(path.join(previews, ".studies.json"), { ...read(path.join(previews, ".studies.json")), door: { project: "proj", card: "T7", at: ago(1) } });
     put(file("decisions.json"), { decide: [], run: [], look: [{ ...LOOK, id: "L-T7", title: "The door (T7)", link: "http://localhost:4790/door/" }] });
     expect(verdict("drop", { text: "no" }, "Q1", "L-T7")).toBe("");
-    expect(idea("Q1")).toMatchObject({ state: "active", badge: "Proceed: tasks being written", build });
+    expect(idea("Q1")).toMatchObject({ state: "active", badge: "Tasks being written", build });
     // the Proceed still standing is said beside the Drop
     expect(idea("Q1").events.map((e: { text: string }) => e.text)).toEqual(expect.arrayContaining(["Proceed", expect.stringMatching(/^Dropped the study .*: no$/)]));
   });
@@ -418,7 +435,7 @@ describe("idea-verdict", () => {
   it("a verdict on no idea and an unknown verdict are refused", () => {
     start();
     expect(verdict("proceed", {}, "Q9")).toBe("no idea Q9 on this board");
-    expect(verdict("maybe")).toBe("Proceed, Refine or Park");
+    expect(verdict("maybe")).toBe("Approve, Refine, Proceed or Park");
     expect(act({ kind: "idea-change", id: "Q1" })).toBe("Q1 has no verdict to change");
     expect(have("ideas.json", {})).toEqual({});
   });
@@ -527,7 +544,7 @@ describe("idea-change", () => {
     expect(verdict("refine", { text: "thinner" })).toBe("");
     const m = read(path.join(previews, ".studies.json"));
     put(path.join(previews, ".studies.json"), { ...m, rail: { ...m.rail, at: new Date(Date.now() + 1000).toISOString() } });
-    expect(act({ kind: "idea-change", id: "Q1" })).toBe("The PM has started: the next round is published");
+    expect(act({ kind: "idea-change", id: "Q1" })).toBe("The next round is published");
     put(path.join(previews, ".studies.json"), m);
     const q = have("decisions.json", {});
     put(file("decisions.json"), { ...q, look: [...q.look, { ...LOOK, id: "L-T5b", link: "http://localhost:4790/rail/", asked: new Date(Date.now() + 1000).toISOString() }] });
@@ -564,9 +581,9 @@ describe("what a verdict and its Change refuse", () => {
     expect(verdict("park")).toBe("");
     refused(() => act({ kind: "idea-change", id: "Q1" }, { designer: false }), /^Only the designer/);
   });
-  it.each([[["drop"]], [["proceed"]], [{ how: "proceed" }], [undefined]])("a verdict that isn't one of the four words: %j", (v) => {
+  it.each([[["drop"]], [["proceed"]], [{ how: "proceed" }], [undefined]])("a verdict that isn't one of the words: %j", (v) => {
     start();
-    refused(() => act({ kind: "idea-verdict", id: "Q1", look: "L-T5", verdict: v }), "Proceed, Refine or Park");
+    refused(() => act({ kind: "idea-verdict", id: "Q1", look: "L-T5", verdict: v }), "Approve, Refine, Proceed or Park");
   });
   it.each(["https://example.com/preview/rail/", "http://localhost:9999/rail/", "http://localhost:4790/rail/other/"])("a look on another page: %s", (link) => {
     start({ link });

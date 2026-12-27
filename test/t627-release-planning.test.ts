@@ -1,13 +1,13 @@
 // T627: release planning several versions ahead. A done line belongs to its own card, not every card its text mentions
 // (one project's T384 line, "as Ringmaster did in T515"); `release unplan` takes an item out of a planned version; a card
-// planned ahead keeps its version through its merge; the Done column lists every planned version oldest first by semver.
+// planned ahead keeps its version through its merge; the Release details list every planned version oldest first by semver.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-ignore
-import { autoPlan, cutCommit, cutPlan, names, placeByMerge, planInto, readyPlan, refOf, releaseState, unplanFrom } from "../core/release.mjs";
+import { autoPlan, cutCommit, cutPlan, names, placeByMerge, planInto, refOf, releaseState, unplanFrom } from "../core/release.mjs";
 // @ts-ignore
 import { ideasOf } from "../core/board/ideas.mjs";
 
@@ -68,8 +68,8 @@ describe("release unplan (fault 2)", () => {
     expect(p.map((v: { version: string; items: string[] }) => [v.version, v.items])).toEqual([["v0.51.0", ["T1"]], ["v0.52.0", ["T2", "T3"]]]);
     const q = unplanFrom(lines, tags, plan, "v0.52.0", ["T2"]);
     expect(releaseState(lines, tags, q).lines.find((l: { text: string }) => l.text === "Second (T2)").version).toBeNull();
-    // the next plan (a merge runs it) puts the line in the last planned version, as any new line
-    expect(autoPlan(lines, tags, q).at(-1).items).toEqual(["T3", "T2"]);
+    // the next plan (a merge runs it) puts the line in the next planned version, as any new line
+    expect(autoPlan(lines, tags, q).map((v: { items: string[] }) => v.items)).toEqual([["T1", "T515", "T2"], ["T3"]]);
   });
   it("a version left empty goes; the rest are renumbered", () => {
     const p = unplanFrom(lines, tags, plan, "v0.51.0", ["T1", "T515"]);
@@ -83,18 +83,18 @@ describe("release unplan (fault 2)", () => {
   });
 });
 
-describe("a card planned ahead keeps its version through its merge (fault 3)", () => {
-  // a project planned T365 into v0.52 before it merged; the merge's step 6 runs `release plan` (autoPlan, then readyPlan)
-  const plan = [{ version: "v0.51.0", items: ["T351", "T353"], status: "planned" }, { version: "v0.52.0", items: ["T359", "T365"], status: "planned" }];
+describe("a card planned ahead that lands early ships in the next release (T1072; was T627 fault 3)", () => {
+  // T365 planned into v0.52 before it merged; the merge's step 6 runs `release plan` (autoPlan) with v0.51 still open
+  const plan = [{ version: "v0.51.0", items: ["T351", "T353"], status: "planned" }, { version: "v0.52.0", items: ["T359", "T365", "T400"], status: "planned" }];
   const before = [L("Round 1 switches (T359, eng3)"), L("Both hands retired (T353)"), L("Skip clearing empty drawings (T351)")];
-  it("its line, even one mentioning a v0.51 card, lands in v0.52; v0.51 is still the cut", () => {
+  it("its line, even one mentioning a v0.51 card, is in v0.51, still the cut; a card not landed stays in v0.52", () => {
     for (const text of ["Optics 2, tap anywhere: merge (T365, D-T365-merge)", "Optics 2, after T351's drawings: merge (T365, D-T365-merge)"]) {
       const lines = [L(text), ...before];
-      const p = readyPlan(lines, autoPlan(lines, tags, plan)).plan;
-      expect(p.map((v: { version: string; items: string[] }) => [v.version, v.items])).toEqual([["v0.51.0", ["T351", "T353"]], ["v0.52.0", ["T359", "T365"]]]);
+      const p = autoPlan(lines, tags, plan);
+      expect(p.map((v: { version: string; items: string[] }) => [v.version, v.items])).toEqual([["v0.51.0", ["T351", "T353", "T359", "T365"]], ["v0.52.0", ["T400"]]]);
       const s = releaseState(lines, tags, p);
-      expect(s.versions.map((v: { version: string; lines: { text: string }[] }) => [v.version, v.lines.length])).toEqual([["v0.51.0", 2], ["v0.52.0", 2]]);
-      expect(s.lines.find((l: { text: string }) => l.text === text).version).toBe("v0.52.0");
+      expect(s.versions.map((v: { version: string; lines: { text: string }[] }) => [v.version, v.lines.length])).toEqual([["v0.51.0", 4], ["v0.52.0", 0]]);
+      expect(s.lines.find((l: { text: string }) => l.text === text).version).toBe("v0.51.0");
       expect(cutPlan(lines, tags, p).version).toBe("v0.51.0");
     }
   });

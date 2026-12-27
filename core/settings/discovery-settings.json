@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "deny": [
+      "Agent",
+      "NotebookEdit",
+      "WebFetch"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "RINGMASTER_HOOK=1 node \"$RINGMASTER_CODE/core/tool-guard.mjs\" || exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}

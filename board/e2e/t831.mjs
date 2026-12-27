@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, key, show } from './flow-lib.mjs';
+import { board, key, mapUp } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
@@ -125,17 +125,12 @@ async function run(name, engine, width) {
   await p.waitForSelector('#rm-startup', { state: 'detached' }).catch(async e => {
     throw new Error(`${e.message.split('\n')[0]}: ${await p.evaluate(() => document.getElementById('rm-startup')?.cloneNode().outerHTML + ' ' + document.getElementById('rm-startup')?.textContent.trim() + ' at ' + performance.now())}`);
   });
-  if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
+  await mapUp(p);
   await p.evaluate(inPage, phone);
   const wait = ms => p.waitForTimeout(ms);
   const heads = () => p.evaluate(() => ['header', '[data-view-switch]'].map(q => { const b = document.querySelector(q).getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }));
-  await show(p, 'Kanban');
-  const kanban = await p.evaluate(() => { scrollTo({ top: 240, behavior: 'instant' }); return scrollY; });
-  await wait(300);
-  const pinned = await heads();
-  await show(p, 'Flow');
-  await p.waitForSelector('.flow-map .stop');
   await wait(2500);
+  const pinned = await heads();
 
   const cdp = name === 'chromium' ? await context.newCDPSession(p) : null;
   const frame2 = () => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))));
@@ -378,11 +373,6 @@ async function run(name, engine, width) {
         assert.equal(await p.locator('.flow-panel').count(), 0, `${who}: a drag from a station opened it`);
       }
     }
-    // the kanban scrolls as before, and comes back where it was
-    await show(p, 'Kanban');
-    await wait(700);
-    const again = await p.evaluate(() => ({ at: scrollY, room: document.scrollingElement.scrollHeight - innerHeight, touch: getComputedStyle(document.querySelector('[data-shape]')).touchAction }));
-    assert.ok(Math.abs(again.at - kanban) <= 1 && again.room >= kanban && again.touch === 'auto', `${who}: the kanban was at ${kanban}, came back ${JSON.stringify(again)}`);
     assert.deepEqual(await heads(), pinned);
   }
   console.log(tag, who, 'ok');

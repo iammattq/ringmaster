@@ -3,22 +3,24 @@
 // board's default mode (dark). Run by t247-pc.sh:
 //   node e2e/t247-capture.mjs <out> <dist>
 // Into <out>:
-//   board-1440.png   the whole board at 1440 x 900;
-//   decide-1440.png  Your work's decide D12 open in its dialog, at 1440 wide and the first height from 900 where no line
+//   board-1440.png   Build and Deploy at 1440 x 900: For you, then the Flow map;
+//   decide-1440.png  For you's decide D12 open in its dialog, at 900 high and the first width down from 1440 where no line
 //                    of the board behind is cut by the dialog's top or bottom edge;
 //   look-1440.png    the look L7 open on its before/after slider: a pair made here (look-before.png, look-after.png: a
 //                    sign-up hero, same layout, restyled), centred so the divider splits the change;
-//   phone-402.png    the board at 402 x 874 (an iPhone's user agent, touch), Your work spread (Show all);
+//   phone-402.png    the board at 402 x 874 (an iPhone's user agent, touch): the same;
 //   launch/f000.png… the launch loop (index.html's startup page), one loop frame by frame at 25 fps: the loop pinned at
 //                    each frame's time (window.rmSuAt), starting with the ring drawn (START), so the last frame runs
 //                    into the first; framed close on the mark.
 // The fixture's state is patched in memory only (the files stay as the other checks read them): the watchdog's alarm
-// gone, so Your work leads with a decide; every queued card with a category; L7 on this script's pair.
+// gone, so For you leads with a decide; the PM at work; every queued card with a category; L7 on this script's pair; the
+// sentence over the map worked out from the rest, as the server does it. The map's history is served empty.
 // Each shot waits for the startup page to leave and the fonts to load; exits non-zero on a page error or a missing frame.
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { nowLine } from '../../core/board/now-line.mjs';
 import { accept } from '../../core/board/ws.mjs';
 
 const [outArg, distArg] = process.argv.slice(2);
@@ -36,12 +38,16 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 const moved = v => (typeof v === 'string' && ISO.test(v) ? new Date(Date.parse(v) + shift).toISOString() : Array.isArray(v) ? v.map(moved) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, moved(x)])) : v);
 const state = moved(raw);
 state.watch.runs = [];
+state.pm = { state: 'working', since: Date.now() - 4 * 60_000, tokens: null, cost: null };
 for (const c of state.next) if (!c.category) { c.category = 'feature'; state.categories.of[c.id] = 'feature'; }
 Object.assign(state.queue.look.find(l => l.id === 'L7'), {
   title: 'Sign-up hero, restyled',
   what: 'The sign-up hero restyled: the product name in teal, a deeper ground, and the button a teal pill. Same layout and copy. Drag the divider to compare.',
   screenshot: 'look-after.png', target: 'look-before.png',
 });
+
+state.watch.at = new Date().toISOString();
+state.nowLine = nowLine({ project: state.project.name, progress: state.progress, next: state.next, inReview: state.inReview, waiting: state.waiting, holders: state.holders, watch: state.watch, landing: state.landing, now: Date.now() });
 
 const server = http.createServer((req, res) => {
   const p = new URL(req.url, 'http://x');
@@ -52,6 +58,7 @@ const server = http.createServer((req, res) => {
     if (!f) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream' }); return fs.createReadStream(f).pipe(res);
   }
+  if (p.pathname === '/api/flow') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"cards":{},"last":null}'); }
   if (p.pathname.startsWith('/api/')) { res.writeHead(404); return res.end(); }
   const f = path.join(dist, decodeURIComponent(p.pathname).replace(/^\/$/, '/index.html'));
   if (!f.startsWith(dist) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
@@ -63,7 +70,7 @@ server.on('upgrade', (req, socket) => {
   c.send(JSON.stringify({ type: 'state', state }));
 });
 await new Promise(r => server.once('listening', r));
-const base = `http://127.0.0.1:${server.address().port}/?mode=dark`;
+const base = `http://127.0.0.1:${server.address().port}/?mode=dark&tab=project`;
 
 const exe = [process.env.CHROMIUM, '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => p && fs.existsSync(p));
 if (!exe) throw new Error('no Chromium found (set CHROMIUM)');
@@ -123,28 +130,33 @@ try {
     await p.goto(base, { waitUntil: 'networkidle' }); await ready(p);
     await shot(p, 'board-1440.png');
     await openItem(p, 'D12');
-    // a height where the dialog's top and bottom edges cut no line of text behind it (a sliver of a title reads as broken)
+    // a width where the dialog's top and bottom edges cut no line of text behind it, nor sit against one (a sliver of a
+    // title reads as broken)
     let fit = 0;
-    for (let h = 900; h <= 1200 && !fit; h += 10) {
-      await p.setViewportSize({ width: 1440, height: h }); await pause(700);
+    for (let w = 1440; w >= 1280 && !fit; w -= 20) {
+      await p.setViewportSize({ width: w, height: 900 }); await pause(700);
       const cut = await p.evaluate(() => {
-        const d = [...document.querySelectorAll('[role="dialog"]')].find(x => x.querySelector('[data-option], button, textarea'))?.getBoundingClientRect();
+        // the window itself: the widest box round its text field that isn't as wide as the page (+'s own is there too, folded)
+        let w = [...document.querySelectorAll('[role="dialog"] textarea')].sort((a, b) => b.offsetWidth - a.offsetWidth)[0];
+        while (w?.parentElement && w.parentElement.getBoundingClientRect().width < innerWidth * 0.9) w = w.parentElement;
+        const d = w?.getBoundingClientRect();
         if (!d) return ['no dialog'];
-        const hits = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        const ROOM = 12, hits = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
         for (let n = walk.nextNode(); n; n = walk.nextNode()) {
           if (!n.textContent.trim() || n.parentElement.closest('[role="dialog"]')) continue;
           const r = document.createRange(); r.selectNodeContents(n);
-          for (const q of r.getClientRects()) {
+          // the map's words are SVG, whose text a Range finds no box for
+          for (const q of n.parentElement instanceof SVGElement ? [n.parentElement.getBoundingClientRect()] : r.getClientRects()) {
             if (q.right <= d.left || q.left >= d.right) continue;
-            if ((q.top < d.top && q.bottom > d.top) || (q.top < d.bottom && q.bottom > d.bottom)) hits.push(n.textContent.trim().slice(0, 30));
+            if ((q.top < d.top && q.bottom > d.top - ROOM) || (q.top < d.bottom + ROOM && q.bottom > d.bottom)) hits.push(n.textContent.trim().slice(0, 30));
           }
         }
         return hits;
       });
-      if (!cut.length) fit = h; else console.log(`decide at ${h}: cut ${JSON.stringify(cut)}`);
+      if (!cut.length) fit = w; else console.log(`decide at ${w}: cut ${JSON.stringify(cut)}`);
     }
-    if (!fit) errors.push('decide: no height from 900 to 1200 leaves the dialog clear');
-    else console.log(`decide: clear at 1440 x ${fit}`);
+    if (!fit) errors.push('decide: no width from 1440 to 1280 leaves the dialog clear');
+    else console.log(`decide: clear at ${fit} x 900`);
     await shot(p, 'decide-1440.png');
     for (let i = 0; i < 3; i++) { await p.keyboard.press('Escape'); await pause(400); }
     await p.setViewportSize({ width: 1440, height: 900 }); await pause(700);
@@ -158,7 +170,6 @@ try {
   {
     const { ctx, p } = await page(402, 874, 'phone');
     await p.goto(base, { waitUntil: 'networkidle' }); await ready(p);
-    await p.getByRole('button', { name: /^Show all/ }).first().tap(); await pause(1500);
     await shot(p, 'phone-402.png');
     await ctx.close();
   }

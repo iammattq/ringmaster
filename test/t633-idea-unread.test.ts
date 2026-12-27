@@ -44,7 +44,7 @@ describe("the Ideas row's dot", () => {
   it("goes once the page has read it, ahead of the board's next state", () => {
     const s = stateOf();
     expect(unreadOf(s.ideas[0] as Any, s.questions)).toBe(true);
-    expect(unreadOf(s.ideas[0] as Any, [{ id: "Q1", read: AT }])).toBe(false);
+    expect(unreadOf(s.ideas[0] as Any, [question("Q1", { opened: AT })] as Any)).toBe(false);
     expect(unreadOf(s.ideas[1] as Any, s.questions)).toBe(false);
   });
 });

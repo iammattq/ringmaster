@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// T414: UI tests for PoolSettings/PoolInline Default harness option and AddMenu New task inheriting the worker default.
+// T414: UI tests for PoolRow Default harness option and AddMenu New task inheriting the worker default.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AddMenu, defaultTaskPick, pickTag, type TaskPick } from "../board/src/ly1/AddMenu";
-import { PoolInline } from "../board/src/ly1/PoolSettings";
+import { PoolRow } from "../board/src/ly1/PoolSettings";
 import type { Harnesses, PmConfig, PmVitals, WorkerHarness } from "../core/types";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -50,11 +50,12 @@ describe("defaultTaskPick (T414)", () => {
   });
 });
 
-describe("PoolInline Default harness option (T414)", () => {
+describe("PoolRow Default harness option (T414)", () => {
   it("renders Match PM / Claude / Gemini / Codex, disables unavailable harnesses, and saves on click", async () => {
     const saved: WorkerHarness[] = [];
     await act(async () => {
-      root.render(createElement(PoolInline, {
+      root.render(createElement(PoolRow, {
+        narrow: true,
         pool: 4,
         onSave: () => {},
         workerHarness: "pm",
@@ -63,6 +64,7 @@ describe("PoolInline Default harness option (T414)", () => {
         pmHarness: "claude",
       }));
     });
+    await press(host.querySelector<HTMLButtonElement>('[data-pool-row]')!);
     const pmBtn = host.querySelector<HTMLButtonElement>('[data-worker-harness="pm"]')!;
     const claudeBtn = host.querySelector<HTMLButtonElement>('[data-worker-harness="claude"]')!;
     const agyBtn = host.querySelector<HTMLButtonElement>('[data-worker-harness="agy"]')!;
@@ -80,11 +82,13 @@ describe("PoolInline Default harness option (T414)", () => {
   it("T645: Codex, when installed, saves as the default harness and says so", async () => {
     const saved: WorkerHarness[] = [];
     await act(async () => {
-      root.render(createElement(PoolInline, {
+      root.render(createElement(PoolRow, {
+        narrow: true,
         pool: 4, onSave: () => {}, workerHarness: "codex", onSaveHarness: h => saved.push(h),
         harnesses: { claude: true, agy: true, codex: true }, pmHarness: "claude",
       }));
     });
+    await press(host.querySelector<HTMLButtonElement>('[data-pool-row]')!);
     const codexBtn = host.querySelector<HTMLButtonElement>('[data-worker-harness="codex"]')!;
     expect(codexBtn.getAttribute("aria-pressed")).toBe("true");
     expect(host.textContent).toContain("New workers use Codex unless a card picks another.");

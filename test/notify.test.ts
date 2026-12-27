@@ -51,7 +51,7 @@ describe("Your work's items", () => {
 });
 
 describe("Your work's answers in a thread (T105)", () => {
-  it("a response's answer is open while its thread's first question is; a Make an idea or Make a task (T251) reply never is, nor a Summarize turn's concept draft (T508)", () => {
+  it("a response's answer stands for its thread, as in For you (T1048); a Make an idea or Make a task (T251) reply never is, nor a Summarize turn's concept draft (T508)", () => {
     put(data("decisions.json"), { decide: [], look: [], run: [] });
     put(data("watch.json"), { runs: [] });
     fs.rmSync(`${dir}/state/${name}/context-warning.json`, { force: true });
@@ -59,7 +59,7 @@ describe("Your work's answers in a thread (T105)", () => {
       { id: "Q6", at: "t", text: "Put away", archived: "t" }, { id: "Q7", at: "t", text: "Its response", followUp: "Q6" }]);
     put(data("question-answers.json"), { Q3: { at: "t", text: "Because" }, Q4: { at: "t", text: "More" }, Q5: { at: "t", text: "An idea" }, Q6: { at: "t", text: "x" }, Q7: { at: "t", text: "y" }, Q8: { at: "t", text: "A task" }, Q9: { at: "t", text: "---\ntype: tool\n---\n\n# A concept" } });
     const p = { ...projectPaths(repo), questions: data("questions.json"), questionAnswers: data("question-answers.json") };
-    expect(workItems(p).map((i: any) => i.id)).toEqual(["Q3", "Q4"]);
+    expect(workItems(p).map((i: any) => i.id)).toEqual(["Q4"]);
   });
 });
 

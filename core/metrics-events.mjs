@@ -157,6 +157,7 @@ export const REFUSAL_RULES = {
   "ask-off-topic": "an /ask answer that turns to other news",
   // the tool check (core/tool-guard.mjs): role pm or member, by whose session
   "asker-tools": "the asker reaching past its read-only tools",
+  "discovery-worker": "a discovery worker reaching past its own folder",
   "ask-background": "a background sub-agent on an /ask turn",
   "feedback-read": "the PM or a member reaching into the feedback intake, other projects' reports in their own words (T817)",
   "agent-not-read-only": "the PM starting a sub-agent that edits",
@@ -349,7 +350,7 @@ export const alarmType = (id, member = false) => (member ? "member" : String(id)
  * { since, type } } }), `active` the alarms on now ([{ id, type }]), `bell` the bell's lines. An alarm ends when its id
  * leaves `active` (`bell` may be a function returning them, read only when one ended): `acted` when a board action named it while it was up (a bell line with its id other than a dismiss;
  * a release cut for the release warning), else `not-now` when the designer dismissed it, else `cleared`. The release
- * warning (W-release) is no alarm since T635 (it's the Done column's amber release count): its past alarm-end events keep
+ * warning (W-release) is no alarm since T635 (it's the map's amber Release count): its past alarm-end events keep
  * type `release` and read as before; a spell still open at the upgrade ends once, and no new ones start. The first
  * reading (no `open` kept) only seeds: alarms already up have no known start. Returns { ends: [{ id, type, outcome,
  * since }], keep }.

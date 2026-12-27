@@ -84,7 +84,7 @@ describe("adding one", () => {
 
   it("adds what init adds in the terminal, and only that", async () => {
     const one = repo("one"), two = repo("two");
-    expect(await add("one")).toEqual({ ok: true, root: one, ...old("one") });
+    expect(await add("one")).toEqual({ ok: true, root: one, github: true, ...old("one") });
     execFileSync("node", [ROOT + "/core/init.mjs"], { cwd: two, env: env() });
     const files = (r: string) => git(r, "status", "--porcelain", "-uall", "--ignored").split("\n").sort();
     expect(files(one)).toEqual(files(two));
@@ -105,7 +105,7 @@ describe("adding one", () => {
   it("goes by its folder, whatever project the server's own settings name", async () => {
     const other = repo("other"), one = repo("one");
     const r = await addProject("one", [], { home, env: { ...env(), RINGMASTER_PROJECT: other, GIT_DIR: other + "/.git", RINGMASTER_PROJECT_CONFIG: dir + "/x.json", RINGMASTER_PROJECT_CONFIG_ROOT: other }, log() {} });
-    expect(r).toEqual({ ok: true, root: one, ...old("one") });
+    expect(r).toEqual({ ok: true, root: one, github: true, ...old("one") });
     expect(fs.existsSync(other + "/.ringmaster")).toBe(false);
   });
 
@@ -173,7 +173,7 @@ describe("adding one", () => {
   it("says when a Git check didn't go in", async () => {
     put(repo("tally") + "/.git/config.lock", "");
     const log: string[] = [], r = await add("tally", [], log);
-    expect(r).toEqual({ ok: true, root: at("tally"), warning: "tally is set up, but two Git checks aren’t on. Push check, which keeps private data from being pushed: it couldn’t be installed. Rule check, which keeps a Knowledge rule from changing until you approve it: it couldn’t be installed." });
+    expect(r).toEqual({ ok: true, root: at("tally"), github: true, warning: "tally is set up, but two Git checks aren’t on. Push check, which keeps private data from being pushed: it couldn’t be installed. Rule check, which keeps a Knowledge rule from changing until you approve it: it couldn’t be installed." });
     expect(log.join()).toContain("WARNING");
   });
 });
@@ -219,7 +219,7 @@ describe("on the board server", () => {
     repo("tally");
     await serve();
     expect((await send("GET", "/api/repos")).json).toEqual({ ok: true, computer: os.hostname().split(".")[0], where: "~/Projects", ask: expect.stringMatching(/^[a-z ]+$/), who: ["name", "email"], repos: [{ folder: "tally", project: null }], folders: [] });
-    expect(await add("tally")).toEqual({ status: 200, json: { ok: true, project: "tally", ...old("tally") } });
+    expect(await add("tally")).toEqual({ status: 200, json: { ok: true, project: "tally", github: true, ...old("tally") } });
     expect((await send("GET", "/api/state?project=tally")).json.project.name).toBe("tally");
     expect((await send("GET", "/api/repos")).json.repos).toEqual([{ folder: "tally", project: "tally" }]);
   });
@@ -232,7 +232,7 @@ describe("on the board server", () => {
     expect(fs.existsSync(at("tally") + "/.ringmaster")).toBe(false);
     const p = await page("kept");
     try {
-      expect((await add("tally", { "x-board-key": p.key })).json).toEqual({ ok: true, project: "tally", ...old("tally") });
+      expect((await add("tally", { "x-board-key": p.key })).json).toEqual({ ok: true, project: "tally", github: true, ...old("tally") });
       expect((await send("GET", "/api/state?project=kept")).json.projects.map((x: any) => x.name)).toEqual(["kept", "tally"]);
       expect(await add("tally", { "x-board-key": p.key })).toEqual({ status: 400, json: { ok: false, error: "tally is already set up" } });
     } finally { p.end(); }

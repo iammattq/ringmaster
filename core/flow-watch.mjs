@@ -21,6 +21,16 @@ export function jobClass({ kind, label } = {}) {
   return `${k}: ${words.replace(/\S*\b[a-z]{1,4}\d+[a-z]?\b\S*/gi, "#").replace(/#(?: #)+/g, "#")}`;
 }
 
+/** How many of a label's past runs runEnd reads. */
+export const END_RUNS = 5;
+/** When a running PC job should end (T1066): its start plus the median of its last END_RUNS finished PC runs of exactly
+ *  its label, as { at, runs } (`at` in ms). Null when there are none, or it's past that already: never a guess. */
+export function runEnd(job, runs = [], now = Date.now()) {
+  const secs = runs.filter(r => r?.machine === "pc" && r.kind === job.kind && r.label === job.label && r.code === 0 && Number.isFinite(r.secs)).slice(-END_RUNS).map(r => r.secs);
+  const at = secs.length ? Date.parse(job.since) + percentile(secs, 50) * 1000 : NaN;
+  return at > now ? { at, runs: secs.length } : null;
+}
+
 const mins = (ms) => Math.floor(ms / 60_000);
 /** A p90 in words: whole minutes, rounded up. */
 const within = (secs) => `${Math.max(1, Math.ceil(secs / 60))} min`;

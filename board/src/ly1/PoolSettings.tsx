@@ -1,18 +1,11 @@
-// The worker count (MP1, D-T46-settings): a small settings button at the right end of the In progress head opens a
-// popover with the number of members the PM keeps (the pool, eng1…eng<n>, 1–10). A change is saved through the server
-// (the `pool` action writes `pool` into the project's .ringmaster/config.json); the PM's next `ringmaster team pick`
-// reads it.
-//
-// The popover is HeadPopover.tsx, anchored to the button's right edge, since the button ends the column's head, on
-// the phone too (T109).
-//
-// The PM's panel has them too (T856, PoolRow): a "Workers 7 · Claude" row under the PM's head.
+// The worker count (MP1, D-T46-settings) and the harness new workers get (T414), in the PM's panel (T856): a "Workers 7 ·
+// Claude" row under the PM's head opens them. A change is saved through the server (the `pool` action writes `pool` into
+// the project's .ringmaster/config.json); the PM's next `ringmaster team pick` reads it.
 import { Popover, Slider } from '@levain/ui-react';
-import { ChevronDown, Settings2 } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ComponentPropsWithRef } from 'react';
 import type { Harnesses, PmHarness, WorkerHarness } from '../../../core/types';
 import { defaultTaskPick } from './AddMenu';
-import { HeadPopover } from './HeadPopover';
 import { closes } from '../windows';
 
 const HARNESS_OPTIONS: readonly { id: WorkerHarness; label: string }[] = [
@@ -109,26 +102,9 @@ function PoolFields({ value, change, workerHarness = 'pm', onSaveHarness, harnes
   );
 }
 
-/** The phone's: the same fields, in place in the More menu (the pill row has no room for another button beside
- *  In progress's marks); a pending value is saved when the menu closes. */
-export function PoolInline({ pool, onSave, ...harnessProps }: { pool: number; onSave: (n: number) => void } & PoolHarnessProps) {
-  const { value, change, flush } = usePool(pool, onSave);
-  useEffect(() => flush, []);
-  return <div data-pool-inline className="flex flex-col gap-2xs"><PoolFields value={value} change={change} {...harnessProps} /></div>;
-}
-
-export function PoolSettings({ pool, onSave, ...harnessProps }: { pool: number; onSave: (n: number) => void } & PoolHarnessProps) {
-  const { value, change, flush } = usePool(pool, onSave);
-  return (
-    <HeadPopover icon={<Settings2 aria-hidden size={16} />} label="Workers" title="Workers" onClose={flush}>
-      <PoolFields value={value} change={change} {...harnessProps} />
-    </HeadPopover>
-  );
-}
-
 /** The PM panel's row (T856): the count and the harness new workers get (Match PM reads as the one it matches), a button
  *  for the same fields. On a computer they open in levain's Popover, as the PM's harness picker above it does (over the
- *  panel, which would clip HeadPopover's); in the phone's sheet they open in place, under the row. */
+ *  panel); in the phone's sheet they open in place, under the row. */
 export function PoolRow({ pool, onSave, narrow, ...harnessProps }: { pool: number; onSave: (n: number) => void; narrow: boolean } & PoolHarnessProps) {
   const { value, change, flush } = usePool(pool, onSave);
   // the panel closing on a pending value saves it

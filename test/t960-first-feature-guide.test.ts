@@ -7,18 +7,20 @@ import path from "node:path";
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { guideOf as readGuide } from "../core/board/guide.mjs";
 import { askedGuide, guideAt, guideOf, hasTask, keptGuide, openingView } from "../board/src/guide";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const read = (f: string) => JSON.parse(fs.readFileSync(path.join(import.meta.dirname, `../board/e2e/fixture/${f}.json`), "utf8"));
 const empty = read("ideas-empty"), busy = read("ideas");
 const AT = "2026-12-07T14:50:00.000Z";
-const OFFER = "Here is a plan.\n\nOptions:\na. Task: Add a search box\nb. Keep talking";
-const feature = (id: string, answer?: string, more: Any = {}) => ({ id, at: AT, text: "A search box", brainstorm: true, ...(answer ? { answer: { at: AT, text: answer } } : {}), ...more });
+const OFFER = "Here is a plan.\n\nBuild guide: Add a search box\n\n**Goal**: find things.";
+const { guide: GUIDE } = readGuide(OFFER) as Any;
+const feature = (id: string, answer?: string, more: Any = {}) => ({ id, at: AT, text: "A search box", brainstorm: true, ...(answer ? { answer: { at: AT, text: answer, ...(answer === OFFER ? { guide: GUIDE } : {}) } } : {}), ...more });
 /** The empty project with these features, and maybe a card queued from one. */
 const withFeatures = (questions: Any[], next: Any[] = [], cardIdea: Any = {}) => ({
   ...structuredClone(empty), questions, next, cardIdea,
-  ideas: questions.map(q => ({ id: q.id, title: q.text, state: "active", from: "brainstorm", at: q.at, activity: q.at, events: [], track: [], reviews: [], concepts: [] })),
+  ideas: questions.map(q => ({ id: q.id, title: q.text, state: "active", from: "brainstorm", at: q.at, activity: q.at, cards: [], messages: 1, events: [], track: {}, reviews: [], concepts: [] })),
 });
 const card = { id: "T1", at: AT, text: "Add a search box" };
 const FIRST = { first: true, before: [] };
@@ -49,6 +51,9 @@ describe("what the board's state says", () => {
     expect(at([feature("Q1")])).toEqual({ step: 2, feature: "Q1", waiting: true });
     expect(at([feature("Q1", "Where should it go?")])).toEqual({ step: 2, feature: "Q1", waiting: false });
     expect(at([feature("Q1", OFFER)])).toEqual({ step: 3, feature: "Q1", waiting: false });
+    // queued, its tasks not written yet; a Task: option makes nothing in a feature's chat (T1030), so it is still talk
+    expect(at([feature("Q1", undefined, { answer: { at: AT, text: OFFER, guide: { ...GUIDE, queued: AT } } })])).toEqual({ step: 3, feature: "Q1", waiting: true });
+    expect(at([feature("Q1", "A plan.\n\nOptions:\na. Task: Add a search box")])).toMatchObject({ step: 2 });
     // a reply after the offer: back to talking
     expect(at([feature("Q1", OFFER, { thread: [{ id: "Q2", at: AT, text: "Smaller?" }] })])).toMatchObject({ step: 2, waiting: true });
     expect(at([feature("Q1", OFFER, { writingTask: AT })])).toMatchObject({ step: 3, waiting: true });
@@ -109,9 +114,9 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
     await load(empty);
     expect([view(), step(), !!$("[data-guide-link]")]).toEqual(["idea", "1", false]);
     await go("Build and Deploy", "project");
-    expect([!!$(".flow-map"), !!$("[data-flow-switch]")]).toEqual([false, false]);
+    expect($(".flow-map")).toBeNull();
     await render(withFeatures([], [card]));
-    expect([!!$(".flow-map"), !!$("[data-flow-switch]"), step()]).toEqual([true, true, "4"]);
+    expect([!!$(".flow-map"), step()]).toEqual([true, "4"]);
   });
   it("a board with work opens as before, with the link alone; pressed, the guide starts", async () => {
     await load(busy);
@@ -126,7 +131,7 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
     expect(words()).not.toContain("Claude plan");
     for (const [n, state, plan] of [["2", withFeatures([feature("Q1", "Where should it go?")]), false], ["3", withFeatures([feature("Q1", OFFER)]), true], ["4", withFeatures([feature("Q1", OFFER)], [card], { T1: "Q1" }), false]] as const) {
       await render(state);
-      expect([step(), words().includes("queue it. The PM then starts an agent on it, which uses your Claude plan")]).toEqual([n, plan]);
+      expect([step(), words().includes("press Queue. The PM then writes its tasks and starts agents on them, which use your Claude plan")]).toEqual([n, plan]);
     }
     // a reload keeps the last step until Done; then it stays closed
     await load(withFeatures([feature("Q1", OFFER)], [card], { T1: "Q1" }));

@@ -65,19 +65,7 @@ try {
     });
     await p.goto(url + '/?mode=dark', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    const toggle = p.locator('[data-flow-switch]'), to = name => p.getByRole('tab', { name, exact: true }).click();
     const shot = name => p.screenshot({ path: out + '/' + name + '-' + width + '-after.png' });
-    if (process.argv.includes("--before")) {
-      await p.waitForSelector("[data-view-switch]");
-      await p.screenshot({path:out+"/switch-"+width+"-before.png"});
-      await p.close();
-      continue;
-    }
-    await toggle.waitFor();
-    await to('Kanban');
-    await shot('switch');
-    const switchTop = (await toggle.boundingBox()).y;
-    await to('Flow');
     await p.waitForSelector('.train');
     await p.waitForTimeout(950);
     assert.equal(feed.cards.T779.backs[0].why,'designer');
@@ -97,7 +85,6 @@ try {
     assert.equal(await p.locator('.flow-landing, .flow-corner').count(),0,'a notice over the map');
     await checkBar(phone ? '[data-station="2"] .ring, [data-station="2"] .caption, .rail.branch'
       : '.stop .ring, .rail, [data-station="7"] .caption');
-    assert.ok(Math.abs((await toggle.boundingBox()).y-switchTop)<2,'switch moved');
     await shot("send-back");
     await p.waitForTimeout(950);
     await shot("moving");
@@ -167,7 +154,7 @@ try {
       await details(p,1);
       if (phone) await checkBar();
       await shot('details');
-      assert.equal(await p.locator('.flow-panel article').count(),4);
+      assert.equal(await p.locator('.flow-panel [data-row]').count(),4);
       await press('-',1);
       await press('-',0);
       await shut();
@@ -286,15 +273,6 @@ try {
       await p.waitForSelector('.flow-map[data-level="0"]');
       await shut();
     }
-    await press('+',1);
-    await to('Kanban');
-    assert.equal(await p.locator('.rm-flow').isVisible(), false);
-    if (phone) {
-      assert.equal(await p.evaluate(() => scrollY),0);
-      await shot('return');
-    }
-    await to('Flow');
-    await level(1);
     await p.close();
   }
 } finally {

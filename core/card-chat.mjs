@@ -35,8 +35,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { CLAUDE_PROJECTS, PROJECT, projectPaths, stateFor } from "./paths.mjs";
-import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { isMain, readJson, withQueueLock, writeJson } from "./queue-lib.mjs";
 import { namesCode } from "./board/progress.mjs";
+import { cardNews } from "./board/unread.mjs";
+import { holds, snippet, tokensOf } from "./board/find.mjs";
 import { droppedAs } from "./previews.mjs";
 import { tail } from "./transcript.mjs";
 import { addedLine, openAsks, withLock, WAIT_MS } from "./asker.mjs";
@@ -129,21 +131,90 @@ export function settle(p, id, extra = {}, at = new Date().toISOString()) {
   return wrote;
 }
 
-/** Every card's chat in brief, for the board's state: { [id]: { n, lastAt, waiting } }; waiting while the designer's
- *  last line has no host line after it. */
+/** When the designer last opened each card's chat (T1031), by card id. */
+export const readsFile = (p) => path.join(p.data, "card-reads.json");
+const readsOf = (p) => { const r = readJson(readsFile(p), {}); return r && typeof r === "object" && !Array.isArray(r) ? r : {}; };
+/** The designer opened card `id`'s chat: what is in it now is read, on every device. Returns "" or why it couldn't be. */
+export function cardRead(p, id, at = new Date().toISOString()) {
+  if (!CARD_ID.test(id)) return `${JSON.stringify(id)} isn't a card`;
+  return withQueueLock(p.data, () => {
+    const reads = readsOf(p), news = idsOf(p, id).filter(c => cardNews(thread(p, c), reads[c]));
+    if (news.length) writeJson(readsFile(p), { ...reads, ...Object.fromEntries(news.map(c => [c, at])) });
+    return "";
+  });
+}
+
+/** The number each renamed card has now, by the one its chat may still be under (idsOf). */
+const renamed = (p) => new Map(list(path.join(p.data, "taken.json")).filter(x => x?.was && x.was !== x.id && CARD_ID.test(x.id ?? "") && CARD_ID.test(x.was)).map(x => [x.was, x.id]));
+/** Of card `id`, had as `was` before: its whole chat's lines and the answer in it that is new, if one is. */
+const newOn = (p, id, was, reads) => {
+  const ids = was ? [id, was] : [id], lines = threadOf(p, id, ids);
+  return { lines, news: cardNews(lines, ids.map(c => reads[c]).filter(Boolean).sort().at(-1)) };
+};
+
+/** The answers in cards' chats the designer hasn't opened (T1031): [{ id, at, text }], the newest of each. */
+export function cardAnswers(p) {
+  const reads = readsOf(p);
+  let files = [];
+  try { files = fs.readdirSync(chatsDir(p)).filter(f => f.endsWith(".jsonl") && CARD_ID.test(f.slice(0, -6))); } catch {}
+  const now = renamed(p), was = new Map([...now].map(([old, id]) => [id, old]));
+  return [...new Set(files.map(f => f.slice(0, -6)).map(c => now.get(c) ?? c))].flatMap(id => { const l = newOn(p, id, was.get(id), reads).news; return l ? [{ id, at: l.at, text: String(l.text ?? "") }] : []; });
+}
+
+/** What a card's row in the unread list says (T1031): the card's first line, and the answer's. */
+const unreadOn = (p, id, news) => {
+  const line = (s) => String(s ?? "").trim().split("\n")[0].slice(0, 200);
+  return news ? { unread: true, title: line(placeOf(p, id)?.item.text) || line(briefOf(p, id)?.text).replace(/^#+\s*/, "") || id, said: line(news.text) } : {};
+};
+
+/** Every card's chat in brief, for the board's state: { [id]: { n, lastAt, waiting, unread?, title?, said? } }; waiting while the designer's
+ *  last line has no host line after it, unread while an answer in it is newer than their last look (unread.mjs). */
 export function cardChats(p) {
   let files = [];
   try { files = fs.readdirSync(chatsDir(p)).filter(f => f.endsWith(".jsonl")); } catch {}
   const out = {};
   // the host asking the PM (T444): a card turn's open ask carries the card's id
-  const asking = new Set(files.length && p.data ? openAsks(p).map(a => a.id) : []);
+  const asking = new Set(files.length && p.data ? openAsks(p).map(a => a.id) : []), reads = readsOf(p);
+  const now = files.length ? renamed(p) : new Map(), was = new Map([...now].map(([old, id]) => [id, old]));
   for (const f of files) {
     const id = f.slice(0, -6), lines = jsonLines(path.join(chatsDir(p), f));
     if (!CARD_ID.test(id) || !lines.length) continue;
     const last = lines.at(-1);
-    out[id] = { n: lines.length, lastAt: last.at, waiting: waits(lines), ...(asking.has(id) ? { asking: true } : {}) };
+    out[id] = { n: lines.length, lastAt: last.at, waiting: waits(lines), ...(now.has(id) || was.has(id) ? {} : unreadOn(p, id, cardNews(lines, reads[id]))), ...(asking.has(id) ? { asking: true } : {}) };
+  }
+  // a renamed card's chat is one, under the number that opens it
+  for (const [old, id] of now) if (out[old] || out[id]) {
+    const { lines, news } = newOn(p, id, old, reads);
+    if (news) out[id] = { ...(out[id] ?? { n: lines.length, waiting: false }), lastAt: lines.at(-1).at, ...unreadOn(p, id, news) };
   }
   return out;
+}
+
+/** The most a search lists of each. */
+const FOUND_MAX = 50;
+/** What a search finds on the cards (T1031), whose words aren't on the board's state: the ones whose own text or number has every
+ *  word typed, and the chats with a line that does, at the newest such line. The newest cards first (FindCardsReply). */
+export function cardsSaying(p, query) {
+  const words = tokensOf(query), tasks = new Map(), chats = [];
+  if (!words.length) return { tasks: [], chats };
+  const line = (s) => String(s ?? "").trim().split("\n")[0].slice(0, 200), plain = (s) => String(s ?? "").replace(/[*`]+/g, "");
+  const items = ["todo.json", "next.json", "taken.json"].flatMap(f => list(path.join(p.data, f))).filter(x => CARD_ID.test(x?.id ?? ""));
+  const cards = new Map(items.map(x => [x.id, String(x.text ?? "")])), was = new Map(items.filter(x => x.was && x.was !== x.id && CARD_ID.test(x.was)).map(x => [x.id, x.was]));
+  const now = new Map([...was].map(([id, old]) => [old, id]));
+  for (const [id, text] of cards) if (holds(`${id} ${text}`.toLowerCase(), words)) tasks.set(id, { id, title: line(text) });
+  let files = [];
+  try { files = fs.readdirSync(chatsDir(p)).filter(f => f.endsWith(".jsonl")); } catch {}
+  // a chat under a card's old number is in that card's (threadOf); one with no card on the board can't be opened
+  for (const id of new Set(files.map(f => f.slice(0, -6)).map(c => now.get(c) ?? c))) {
+    if (!cards.has(id)) continue;
+    const lines = threadOf(p, id, was.has(id) ? [id, was.get(id)] : [id]), n = lines.findLastIndex(l => holds(plain(l.text).toLowerCase(), words));
+    if (n >= 0) chats.push({ id, title: line(cards.get(id)) || id, n, who: lines[n].from === "note" ? "you" : lines[n].from, at: lines[n].at, ...snippet(plain(lines[n].text), words) });
+  }
+  const num = (id) => Number(id.replace(/\D/g, ""));
+  return {
+    tasks: [...tasks.values()].sort((a, b) => num(b.id) - num(a.id)).slice(0, FOUND_MAX),
+    chats: chats.sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, FOUND_MAX).map(({ at: _at, ...c }) => c),
+  };
 }
 
 /** Whether `id` is a card on the board: in To do, Queued or taken, or with a brief. */
@@ -306,7 +377,7 @@ export function idsOf(p, id) {
   return typeof was === "string" && was && was !== id && CARD_ID.test(was) ? [id, was] : [id];
 }
 /** Whether a board item's id belongs to one of the card's ids: D-T503chat, L-T498, D-T493m (decided.md's rule). */
-const itemOf = (itemId, ids) => ids.some(c => new RegExp(String.raw`^[A-Z]+-${c}(?![0-9])[a-z0-9]*$`).test(String(itemId ?? "")));
+export const itemOf = (itemId, ids) => ids.some(c => new RegExp(String.raw`^[A-Z]+-${c}(?![0-9])[a-z0-9]*$`).test(String(itemId ?? "")));
 /** Whether a member's inbox line is about the card: by its branch when it has one, else by the first card code in its
  *  words ("T7 round 2: …", "T7 started", "harness: T7 rebased"), so a line naming the card in passing isn't its. */
 const aboutCard = (l, ids) => {
@@ -346,7 +417,8 @@ export function conversationLines(p, qid) {
   const root = qs.find(x => x?.id === qid && !x.followUp && rootOf(x) === x.id);
   if (!root) return [];
   const out = [];
-  for (const q of [root, ...qs.filter(x => x?.followUp === qid)]) {
+  // (by time: another chat's messages may have been joined to these, T1031)
+  for (const q of [root, ...qs.filter(x => x?.followUp === qid)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
     if (typeof q.text !== "string") continue;
     out.push(entry(q.at, "talk", q.text, { who: "you", id: qid }));
     const a = answers[q.id];
@@ -421,8 +493,7 @@ export function cardHistory(p, id) {
   return out.map((e, i) => [e, i]).sort(([a, i], [b, j]) => lead(a) - lead(b) || (a.kind === "talk" && b.kind === "talk" ? i - j : time(a).localeCompare(time(b)) || i - j)).map(([e]) => e);
 }
 /** The card's thread under every id it has had (idsOf), oldest first: a renamed card keeps its old chat. */
-export function threadOf(p, id) {
-  const ids = idsOf(p, id);
+export function threadOf(p, id, ids = idsOf(p, id)) {
   if (ids.length === 1) return thread(p, id);
   // the old id's lines are marked `was`: the board shows them, never opens a draft or a Wake from them
   return ids.flatMap(c => c === id ? thread(p, c) : thread(p, c).map(l => ({ ...l, was: c }))).map((l, i) => [l, i]).sort(([a, i], [b, j]) => String(a.at).localeCompare(String(b.at)) || i - j).map(([l]) => l);

@@ -176,6 +176,7 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
     await load("?tab=idea");
     const input = () => $<HTMLInputElement>("[data-ideas-search] input")!;
     await type(input(), "zebra");
+    await settle(() => !!$("[data-ideas-nomatch]")); // once the cards have been asked too (T1031)
     expect($("[data-ideas-nomatch]")!.textContent).toBe("Nothing matches “zebra”.");
     await render({ ...structuredClone(fixture), project: { ...fixture.project, name: "another" } });
     await settle(() => input()?.value === "");
@@ -294,6 +295,7 @@ describe("the list", () => {
     expect(groups()).toEqual({ "Active · 1": ["Q2"], "Done · 1": ["Q5"] });
     await search("zebra");
     expect(groups()).toEqual({});
+    await settle(() => !!$("[data-ideas-nomatch]")); // once the cards have been asked too (T1031)
     expect($("[data-ideas-nomatch]")!.textContent).toBe("Nothing matches “zebra”.");
     const input = $<HTMLInputElement>("[data-ideas-search] input")!;
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });

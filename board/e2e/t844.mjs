@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, ringOf, show } from './flow-lib.mjs';
+import { board, mapUp, ringOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT, before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
 const file = `${out}/t844-${tag}.json`;
@@ -29,7 +29,7 @@ async function run(name, browser, width) {
   await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
   await p.goto(url + '/?mode=dark&tab=project', { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  await show(p, 'Flow');
+  await mapUp(p);
   await p.waitForSelector('.flow-map .stop');
   await p.waitForTimeout(2500);
 

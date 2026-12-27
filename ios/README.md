@@ -15,12 +15,13 @@ ios/tools/mac.sh ios-clips out/clips ios/tools/clips.sh   # clips.txt, recorded
 ios/tools/mac.sh ios-all out/all ios/tools/all.sh        # all three
 ios/tools/mac.sh ios-drop out/drop ios/tools/push.sh drop # Drop against the real server, and the swipes' pictures and clip
 ios/tools/mac.sh ios-sign out/sign ios/tools/push.sh sign # this phone's key added, saved and signing, against the real server
+ios/tools/mac.sh ios-studies out/studies ios/tools/push.sh studies # studies and a build guide answered, unread and Rename, against the real server
 ```
 
 `ONLY=<regex> HEAVY_ENV=ONLY` takes some of the frames. A debug build opens any screen by launch arguments
 (`App/Launch.swift`): `-board sample`, `-tab`, `-page`, `-menu yes`, `-sheet`, `-connect start|checks|failed|approve`, `-look`,
 `-demo`, `-idea <id>` (its chat; `new` is an empty one), `-ask yes` (the keyboard up, in a new chat if there is no `-idea`),
-`-search <words>`, `-open done,line` and `-scroll end|done` (the list), `-drop <id>` (its confirm, on the list or over `-idea`), `-scroll top` (a chat), `-item <id>` with `-sheet foryou`, `-fill note|box`,
+`-search <words>`, `-open done,line` and `-scroll end|done` (the list), `-drop <id>` (its confirm, on the list or over `-idea`), `-scroll top` (a chat), `-line <id>` (a chat opened at that line), `-list open` (what there is to answer on it), `-refine <study>|guide` (its box open), `-rename <id>`, `-unread yes` (that list), `-study look` (a study in For you), `-item <id>` with `-sheet foryou`, `-fill note|box`,
 `-press <n>` (an answer of the card), `-touch yes` (the board wants the key), `-key waiting|saved|changed` (this phone's own key: with `saved` such a press waits with the approvals), `-approve <codes>` (each one's first choice waits; `-changed <code>` puts another question under one, `-pair <look>,<decide>` answers a look “Good” with a picture and its merge “Not yet”, `-send yes` sends them), `-report <id>`, and `-add feature|task|ask` (New's
 window on that tab, with `-keys yes` for the keyboard, `-fill` for words, `-send yes` to send them and `-fail yes` for a board
 that can't be reached). `SETTLE=5 HEAVY_ENV=ONLY,SETTLE`
@@ -82,6 +83,13 @@ with `board.send`.
   what can be done with it, which the row, its swipes, its long-press menu and the chat's bar all read. The web's are in
   `board/src/ly1/shape/IdeasList.tsx`. `RingmasterTests/idea-places.json` holds the two together: a test on each side reads it, so change
   it with them. A board is offered only what it takes, told by what it sends (`ideaItems`: Done and Park; `dropped`: Drop).
+- **An idea's studies, guide and work (T1043):** `Ideas/IdeaArtifacts.swift` has the board's rules (a study's row and its buttons, the
+  guide, what is being made, what is new to read, the search; which answers wait in For you is in `Data/Waiting.swift`: opening one only makes it
+  no longer new, T1048) and `Ideas/StudyAnswers.swift` draws them, in the chat and in For you.
+  The web's are in `board/src/` and `core/board/unread.mjs`, `find.mjs`. `RingmasterTests/idea-artifacts.json` holds the two together: `test/t1043-ios-artifacts.test.ts`
+  makes it from the web's side (`IDEA_ARTIFACTS_OUT=<file>` writes it anew). What a board takes is told by what it sends: a guide's `digest`
+  (Queue, Discard), `joined` (an answer by a study's name, Rename, the unread list), `work` (Stop).
+  `ios/tools/beside.sh` takes the board's own page at 390, on the app's sample, to lay beside.
 - **Drop (T1029):** `Ideas/DropConfirm.swift`. It asks `GET /api/idea-drop` what goes, says that in the system's alert and sends the
   key it came with; when the board says the list changed, it asks again. Never send a Drop without a key someone was shown.
 - **New (T1022):** the web's + window, `Product/AddWindow.swift`, over everything by `RootView`; `Nav.adding` says it

@@ -31,6 +31,8 @@ export const register: Register = on => {
   let paths: Paths | null = null
   // one timer for the session's life, should session.start be heard again
   let ticking = false
+  // the last poll's error logged: one that comes back every second is logged once, until its text changes or a poll works
+  let logged = ''
   setPaused(restarting)
   on('session.start', async ($, e, next) => {
     const p = await findPaths($)
@@ -60,7 +62,11 @@ export const register: Register = on => {
           void beat($, p)
           void tickRestart($, p)
           // the bell, board questions and their re-rings (T49) all go out through pollBell: none while restarting
-          if (!restarting()) void pollBell($, p)
+          if (!restarting()) void pollBell($, p).then(() => { logged = '' }, (err: unknown) => {
+            const msg = err instanceof Error ? err.message : String(err)
+            if (msg !== logged) $.ui.log(`doorbell: ${msg}`)
+            logged = msg
+          })
         })
       }
     }

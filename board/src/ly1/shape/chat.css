@@ -21,6 +21,8 @@
   font-size: var(--rm-xs); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
 
 .rmb .chat-body { position: relative; display: flex; min-height: 0; flex: 1; flex-direction: column; }
+/* under a list at the top (T1030) it keeps some height, or its hairlines would run through the foot */
+.rmb .chat-pane:not([data-phone]) > .answer-list + .chat-body { min-height: 6rem; }
 .rmb .chat-scroll { display: flex; min-height: 0; flex: 1; flex-direction: column; padding: var(--spacing-sm) var(--spacing-xs); }
 .rmb .chat-pane:not([data-phone]) .chat-scroll { overflow-y: auto; overscroll-behavior: contain; border-block: 1px solid transparent; }
 /* once it scrolls: a hairline under the head and over the composer (DialogBody's data-scrolls look) */
@@ -66,6 +68,8 @@
 /* one capsule under both pills: nothing of the thread shows between them */
 .rmb .chat-jumps { position: absolute; bottom: var(--spacing-xs); left: 50%; z-index: 2; display: flex; gap: 2px; padding: 2px; transform: translateX(-50%); white-space: nowrap;
   border-radius: 999px; background: var(--color-surface-elevated); box-shadow: 0 1px 4px rgb(0 0 0 / 0.14); animation: rm-fade var(--rm-quick) var(--rm-ease-out) both; }
+/* never on an answer's button (T1030): gone while one is under it */
+.rmb .chat-jumps[data-over] { visibility: hidden; }
 .rmb .chat-jump { display: inline-flex; align-items: center; gap: 0.25rem;
   padding: 0.25rem 0.625rem; border: 1px solid var(--color-border-default); border-radius: 999px; background: var(--color-surface-elevated);
   color: var(--color-text-default); font: inherit; font-size: var(--rm-2xs); cursor: pointer;
@@ -76,21 +80,40 @@
 /* the phone's idea chat: over its pinned foot */
 .rmb .chat-foot[data-phone] > .chat-jumps { bottom: calc(100% + var(--spacing-xs)); }
 
+/* ---- the idea a where-is question was answered with (T1031) ---- */
+.rmb .chat-found { margin: var(--spacing-2xs) 0 0; }
+.rmb .chat-found a { color: var(--color-text-link, var(--color-text-default)); text-decoration: underline; text-underline-offset: 0.2em; overflow-wrap: anywhere; }
+
 /* ---- an event: one boxed line, never a bubble, never a grey log line ---- */
 .rmb .chat-event { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-xs);
   padding: var(--spacing-2xs) var(--spacing-sm); border: 1px dashed var(--color-border-emphasis); border-radius: var(--radius-lg, 0.5rem); color: var(--color-text-default); }
 /* long words wrap under themselves; Open keeps its place at the right */
 .rmb .chat-event-text { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; gap: var(--spacing-2xs); overflow-wrap: anywhere; }
-.rmb .chat-event-text > svg { flex-shrink: 0; }
+.rmb .chat-event-text > svg, .rmb .chat-event > :not(.chat-event-text) { flex-shrink: 0; }
 /* waiting on the designer (D-amber): the edge and the glyph in the board's amber, no fill; the words keep their colour */
 .rmb .chat-event[data-you] { border-style: solid; border-color: var(--rm-amber); }
 .rmb .chat-open { position: relative; flex-shrink: 0; }
+
+/* what was said about the idea elsewhere (T1030): the event line's dashed edge round a run of lines, where it was over them */
+.rmb .chat-said { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2xs); padding: var(--spacing-2xs) var(--spacing-sm);
+  border: 1px dashed var(--color-border-emphasis); border-radius: var(--radius-lg, 0.5rem); color: var(--color-text-default); overflow-wrap: anywhere; }
+.rmb .said-head { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: var(--spacing-xs); color: var(--color-text-muted); }
+.rmb .said-line { min-width: 0; max-width: 100%; }
 
 /* the look or decide the badge counts (T982), over the reply box: the event line's amber edge and glyph */
 .rmb .chat-needs { display: flex; align-items: center; gap: var(--spacing-xs); margin-bottom: var(--spacing-xs); padding: var(--spacing-2xs) var(--spacing-sm);
   border: 1px solid var(--rm-amber); border-radius: var(--radius-lg, 0.5rem); color: var(--color-text-default); }
 .rmb .chat-needs > :is(svg, button) { flex-shrink: 0; }
 .rmb .chat-needs-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; color: var(--color-text-muted); }
+
+/* what a discovery worker is making (T1042, Making.tsx), over the reply box */
+.rmb .chat-makings { display: flex; flex-direction: column; gap: var(--spacing-2xs); max-height: 40vh; margin: 0 0 var(--spacing-xs); padding: 0; overflow-y: auto; list-style: none; }
+.rmb .chat-making { display: flex; align-items: center; gap: var(--spacing-xs); padding: var(--spacing-2xs) var(--spacing-sm); border: 1px solid var(--color-border-default); border-radius: var(--radius-lg, 0.5rem); color: var(--color-text-default); }
+.rmb .chat-making > :not(div) { flex-shrink: 0; }
+.rmb .making-since { margin-left: var(--spacing-xs); color: var(--color-text-muted); }
+.rmb .making-title { margin: 0; color: var(--color-text-muted); overflow-wrap: anywhere; }
+.rmb .making-ended { min-width: 0; overflow-wrap: anywhere; }
+.rmb .making-why { display: block; color: var(--color-text-muted); }
 
 /* ---- the foot: the composer and its tools, or a read-only idea's bar ---- */
 .rmb .chat-foot { flex-shrink: 0; padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-3xs); }
@@ -129,6 +152,14 @@
 .rmb .chat-job:hover:not(:disabled), .rmb .chat-job:focus-visible { background: var(--color-state-hover); outline: none; }
 .rmb .chat-job:disabled { color: var(--color-text-faint); cursor: default; }
 .rmb .chat-ask { display: flex; max-width: 17rem; flex-direction: column; gap: var(--spacing-xs); padding: var(--spacing-2xs); }
+/* Join to another idea (T1031): its ideas are the menu's own rows, the number at the right */
+.rmb .chat-join { width: 17rem; }
+/* how many more there are, for a screen reader to hear change: no gap round it while it says nothing */
+.rmb .chat-join > [role=status]:empty { position: absolute; }
+.rmb .chat-join-list { display: flex; margin: 0; padding: 0; flex-direction: column; list-style: none; }
+.rmb .chat-join-list .chat-job { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: var(--spacing-xs); }
+.rmb .chat-join-list .chat-job > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rmb .chat-join-id { flex: none; color: var(--color-text-muted); }
 
 /* ---- the phone: the page scrolls; the foot is pinned to the screen and moves with its column ---- */
 /* above the home indicator, and above the keyboard while it's up (--rm-keyboard: dialog.tsx's watcher, the sheets'
@@ -140,9 +171,9 @@
    column runs on under the composer to the page's end (the + is hidden while Chat is in view, so its room below the column
    goes: no band of the page above the composer, T558) */
 .rmb .chat-pane[data-phone] { padding-bottom: calc(var(--chat-foot-h, 7.5rem) + var(--rm-stack, 0px)); }
-/* a prototype's card is last in the thread: its verdict buttons clear the "Top of reply" pill over the foot (T982) */
-.rmb .chat-scroll:has(> [data-prototype-card] [data-verdict]) { padding-bottom: 3.5rem; }
-.rmb .chat-pane[data-phone] .chat-scroll:has(> [data-prototype-card] [data-verdict]) { padding-bottom: max(0px, 3.5rem - var(--rm-stack, 0px)); }
+/* a study's buttons last in the thread clear the "Top of reply" pill over the foot (T982) */
+.rmb .chat-scroll:has(> .chat-transcript [data-prototype-card]) { padding-bottom: 3.5rem; }
+.rmb .chat-pane[data-phone] .chat-scroll:has(> .chat-transcript [data-prototype-card]) { padding-bottom: max(0px, 3.5rem - var(--rm-stack, 0px)); }
 .rmb .fab-room:has(.chat-pane[data-phone]) { padding-bottom: 0; }
 /* the + gives way while Chat is the column in view (the chat's own box takes its place) */
 :root[data-chat-in-view] .rmb [data-fab-menu]:not([data-open="true"]) { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity var(--rm-quick) var(--rm-ease-out), visibility 0s var(--rm-quick); }
@@ -153,10 +184,10 @@
   .rmb .chat-tools { margin-block: -6px; padding-block: 6px; }
   /* the controls in a chat and beside a message box (T1021): each one's reach is 44 px from its middle, or its own size
      where that's more */
-  .rmb :is(.chat-head, .chat-tools, .chat-rest, .chat-needs, .chat-fold-foot, .side-acts, [data-rule-box] > :first-child, [data-question-actions],
+  .rmb :is(.chat-head, .chat-tools, .chat-rest, .chat-needs, .chat-making, .chat-fold-foot, .side-acts, [data-rule-box] > :first-child, [data-question-actions],
     [data-reply-letters], [data-card-chat-member], [data-stop-step], [data-draft-note], .chat-ask, [data-message='concept']) button,
   .rmb :is([data-fab-content], [data-response-input], .chat-composer, [data-refine]) [data-image-field] > div button,
-  .rmb :is([data-task-pick-trigger], [data-feature-pick-trigger], [data-model-picker], [data-send-chips], [data-study-drop], [data-verdict], [data-verdict-change], [data-refine-send], [data-concept-link]:not([data-concept-dialog] *), .chat-jump, .proto-link),
+  .rmb :is([data-task-pick-trigger], [data-feature-pick-trigger], [data-model-picker], [data-send-chips], [data-verdict], [data-verdict-change], [data-refine-send], [data-concept-link]:not([data-concept-dialog] *), [data-unread-only], [data-join-undo], .chat-jump, .proto-link),
   .rmb :is([role='dialog'], aside):has([data-card-chat-foot], [data-card-chat-open], [data-question-foot], .side-foot) :is(button[aria-label='Close'], button.cat) {
     position: relative; overflow: visible;
     /* (levain's filled Button clips what's outside it, the reach too: its hover and press layers keep its corners instead) */
@@ -189,6 +220,8 @@
   .rmb [data-event] > details > summary { min-height: 2.75rem; align-items: center; }
   .rmb .chat-open::after { position: absolute; inset: -16px -12px; content: ''; }
   .rmb .chat-job { min-height: 2.75rem; }
+  /* the link's own line: drawn at 44, so it takes no room from the words over it or the tools under it (T1031) */
+  .rmb .chat-found a { display: flex; width: fit-content; min-width: 2.75rem; min-height: 2.75rem; align-items: center; }
   /* every message box's send button is thumb-sized to look at too (T1021), over the idea chat's size with a mouse */
   .rmb textarea + div > span > button { width: 2.75rem; height: 2.75rem; }
   .rmb textarea + div > span > button svg { width: 1.5rem; height: 1.5rem; }

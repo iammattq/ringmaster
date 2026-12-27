@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, centre, key, ringOf, show, viewOf } from './flow-lib.mjs';
+import { board, centre, key, mapUp, ringOf, viewOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT, before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
 const none = board([['building', 'eng1'], ['building', 'eng2'], ['review', 'eng5'], ['checks', 'eng7']]);
@@ -65,8 +65,7 @@ async function view([name, width, theme, engine = 'chromium', frames = true]) {
   await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
   await p.goto(`${servers[name].url}/?mode=${theme}&tab=project`, { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
-  await show(p, 'Flow');
+  await mapUp(p);
   await p.waitForSelector('.flow-map .stop');
   if (phone) await p.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await p.waitForTimeout(2500);

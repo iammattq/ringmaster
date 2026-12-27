@@ -28,8 +28,9 @@ private struct Cards: View {
     @State var at: String?
     /// Where the open card stood, so that the one after it is next.
     @State private var place = 0
-    /// The answers opened here: they are read once the sheet closes, not while it is open, or they would go from under the eye.
-    @State private var opened: Set<String> = []
+    /// The answers opened here, each question's with the message it answers: they are read once the sheet closes. One that came
+    /// since, to a reply, wasn't opened.
+    @State private var opened: [String: String] = [:]
     @FocusState private var typing: Bool
 
     private var desk: Desk { session.nav.desk }
@@ -48,6 +49,7 @@ private struct Cards: View {
             foot(now)
         }
         .background(Color.section)
+        .confirmsDrop(session.nav.drop, on: board, here: session.nav.sheet == .foryou) // a study's Discard
         .onAppear { if let i = items.firstIndex(where: { $0.id == at }) { place = i }; see(now) }
         #if DEBUG
         .task { await Played.stack(desk, board, on: { at }, press: press) }
@@ -73,7 +75,7 @@ private struct Cards: View {
         guard let item else { return }
         switch item.ask {
         case let .look(look, decide): desk.opened(look: look.id, in: board.project); desk.shown([look.id] + (decide.map { [$0.id] } ?? []), board)
-        case let .answer(q): opened.insert(q.id)
+        case let .answer(q): opened[q.id] = q.last.on
         default: desk.shown([item.id], board)
         }
     }
@@ -206,6 +208,8 @@ struct ItemCard: View {
     let press: (ForYouItem.Choice) -> Void
     let now: (Press, String) -> Void
     @State private var releasing = false
+    /// A study's Refine box has the keyboard.
+    @State private var writing: String?
 
     private var draft: Draft { session.nav.desk.draft(item.id, in: board.project) }
     private var busy: Bool { session.nav.desk.asking != nil }
@@ -279,21 +283,24 @@ struct ItemCard: View {
     private func workNote(_ id: String, _ d: Decision?) -> some View {
         Text(!written(id) ? "Write what needs work first." : d == nil ? "Your words go with either." : "Needs work goes alone. The decision comes back with the next look.").font(.inter(13)).foregroundStyle(Color.muted)
     }
-    @ViewBuilder private func seen(_ l: Look) -> some View {
+    /// `linked`: with its own link. A study's is its Open.
+    @ViewBuilder private func seen(_ l: Look, linked: Bool = true) -> some View {
         let shots = Shot.of(l)
         if l.title != nil { MarkdownText(l.what) }
         if !shots.isEmpty { Shots(shots: shots, item: l.id) }
         if let none = l.noBefore, !none.isEmpty { Text("No before: \(none)").font(.inter(13)).foregroundStyle(Color.muted) }
-        links(l.links, l.link, study: l.study == true, target: Shot.path(l.target) == nil ? l.target : nil, reference: l.reference == true)
+        links(l.links, linked ? l.link : nil, study: l.study == true, target: Shot.path(l.target) == nil ? l.target : nil, reference: l.reference == true)
         if let at = l.verifiedAt { Text("Checked\(l.branch.map { " on \($0)" } ?? "") at \(at.prefix(7))").font(.inter(13)).foregroundStyle(Color.muted) }
     }
+    /// A study's own answers, as in its chat: they go at once, and Change in the chat takes one back.
     @ViewBuilder private func prototype(_ l: Look, _ idea: Idea) -> some View {
-        seen(l)
-        Text("This is a prototype of “\(idea.name ?? idea.title)”. Its answer has choices of its own, on the board’s page.").font(.inter(14)).foregroundStyle(Color.muted)
-        VStack(spacing: 10) {
-            Button("Answer it on the board") { openURL(board.page(l.id)) }.buttonStyle(BrandButton(wide: true))
-            Button("Open the idea") { session.nav.open(idea: idea.id) }.buttonStyle(BrandButton(kind: .outline, wide: true))
-        }
+        let row = board.state?.study(shownBy: l.id)?.row
+        seen(l, linked: row.flatMap { board.link($0.url) } == nil)
+        if let row {
+            StudyAnswer(idea: idea, row: row, place: "foryou-" + l.id, writing: $writing, titled: false)
+            if let dropping = session.nav.drop.stands(idea.id, in: board.state) { DropLine(id: idea.id, says: dropping, on: board, drop: session.nav.drop) { now($0, "Keep") } }
+        } else { Button("Answer it on the board") { openURL(board.page(l.id)) }.buttonStyle(BrandButton(wide: true)) }
+        Button("Open “\(idea.called)”") { session.nav.open(idea: idea.id) }.font(.inter(14, .medium)).foregroundStyle(Color.link).buttonStyle(.plain).multilineTextAlignment(.leading).frame(minHeight: 44, alignment: .leading).contentShape(.rect)
     }
 
     // MARK: run and alarm
@@ -336,7 +343,7 @@ struct ItemCard: View {
 
     // MARK: parts
 
-    private func ready(_ id: String) -> Bool { let d = session.nav.desk.draft(id, in: board.project); return !busy && d.isReady && d.words.count <= 4000 }
+    private func ready(_ id: String) -> Bool { let d = session.nav.desk.draft(id, in: board.project); return !busy && d.isReady && d.words.utf16.count <= 4000 }
     private func written(_ id: String) -> Bool { !session.nav.desk.draft(id, in: board.project).words.isEmpty }
     @ViewBuilder private func recommends(_ rec: String?, _ choices: [ForYouItem.Choice]) -> some View {
         if let more = ForYouItem.more(rec, choices) { Text("PM recommends: \(more)").font(.inter(14)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true) }

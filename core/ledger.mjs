@@ -57,7 +57,7 @@ export function answerOption(answer, options) {
   return options.map(o => ({ o, n: norm(o) })).filter(x => x.n && (a === x.n || a.startsWith(x.n + ":") || a.startsWith(x.n + " ("))).sort((a, b) => b.n.length - a.n.length)[0]?.o ?? null;
 }
 /** An option that stands for the designer's own words ("Different: I will say", "Other"). */
-const ownWords = o => /^(different|other|something else)\b/i.test(String(o).trim());
+export const ownWords = o => /^(different|other|something else)\b/i.test(String(o).trim());
 
 /** How an answer stood to the PM's recommendation: "with" (the option the rec names), "against" (another listed option)
  *  or "own" (anything else: typed words, an option standing for them, and whenever the rec names no option); null when there was no rec. Options left out are the
@@ -72,6 +72,9 @@ export function bucketOf(rec, options, answer) {
 
 /** The rec as it goes in a ledger line: one line, no square brackets to confuse the parse. */
 export const recText = rec => String(rec ?? "").replace(/\s+/g, " ").replace(/\[/g, "(").replace(/\]/g, ")").trim();
+
+/** The designer's words in a ledger line, with nothing its parser reads as a mark of its own ("[look]", "[rec: …]"). */
+export const lineWords = s => String(s ?? "").replace(/\s+/g, " ").trim().replace(/\[/g, "(").replace(/\]/g, ")").replace(/\((superseded by \S+)\)$/, "$1");
 
 /** A look's Needs-work line (T195). */
 export const needsWork = e => /^needs work\b/i.test(String(e.answer ?? ""));
@@ -103,10 +106,10 @@ export function notesFor(item, file = LEDGER) {
   }
   return out;
 }
-/** Marks the lines `ids` superseded by `by` (a look that answered them, approved). The ids it marked. */
-export function supersede(ids, by, file = LEDGER) {
+/** Marks the lines `ids` superseded by `by` (a look that answered them, approved), of those `which` keeps. The ids it marked. */
+export function supersede(ids, by, file = LEDGER, which = (_e) => true) {
   const sections = readLedger(file), done = [];
-  for (const s of sections) for (const e of s.entries) if (ids.includes(e.id) && !e.supersededBy) { e.supersededBy = by; done.push(e.id); }
+  for (const s of sections) for (const e of s.entries) if (ids.includes(e.id) && !e.supersededBy && which(e)) { e.supersededBy = by; done.push(e.id); }
   if (done.length) writeLedger(sections, file);
   return done;
 }

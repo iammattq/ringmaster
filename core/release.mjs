@@ -12,25 +12,27 @@
 // `plan` renumbers the planned ones from their items; `ready` freezes one.
 //
 //   ringmaster release status                    the unreleased lines, the plan, the warning
-//   ringmaster release plan                      put every unplanned unreleased line in a planned version (about 10 each);
-//                                                 after any plan, the first version readies itself once its work has
-//                                                 all landed and it's full or was planned ahead (readyPlan)
+//   ringmaster release plan                      put every unplanned unreleased line in the open planned version, however
+//                                                 many it holds; a new one only when none is planned (T1070), and move
+//                                                 landed work out of the versions after it: the next tag holds it, so
+//                                                 it ships there (T1072). Work not landed stays where it's planned. No plan
+//                                                 readies a version: it stays open until the designer's Release, or `ready`
 //   ringmaster release plan <v> <item…> [--notes "<text>"]   put items in planned version <v> (a new one at the end if
 //                                                 there's none by that name), out of any other planned one; a ready
 //                                                 <v> (not releasing) takes landed items that keep its number, with
-//                                                 new notes and tag command (T286)
+//                                                 new notes and tag command (T286). A landed item put in a later
+//                                                 version is back in the next one at the next plain `plan` (T1072)
 //   ringmaster release unplan <v> <item…>        take items out of planned version <v> (T627): a landed one is unplanned
-//                                                 until the next plan puts it in the last planned version
-//   ringmaster release ready <v>                 freeze <v> (a held-open one too: no longer held); the board's release box
-//                                                 reads it ready, and its Release… is the designer's go (T636: no "Cut <v>"
+//                                                 until the next plan puts it in the next planned version
+//   ringmaster release ready <v>                 freeze <v> (a held-open one too: no longer held); the board's Release
+//                                                 details read it ready, and its Release… is the designer's go (T636: no "Cut <v>"
 //                                                 item in Your work). In a project with a public copy whose commit holds
 //                                                 mac-install.yml (T511), ready waits on a Mac run on the dev repo first
 //                                                 (postCut); the check-in says when that run passes or fails
 //   ringmaster release tagged <v>                once the tag exists: mark <v> tagged, write its metrics snapshot (T181), add its release line to done,
 //                                                 take any "Cut <v>" left from before T636 and its answer off Your work; its notes go in the
 //                                                 knowledge base (T536, writeNotes: knowledge/releases/<v>.md and the
-//                                                 index; a second run rewrites the same file); then the landing queue
-//                                                 starts again for the cards that waited for a release (T658)
+//                                                 index; a second run rewrites the same file)
 //   ringmaster release notes <v> [<project>]     <v>'s notes file written again from the record (after a done line was reworded)
 //   ringmaster release notes --backfill [<project>]   a notes file for each tagged version in the plan that has none,
 //                                                 then the index; prints what it wrote, and the versions with no lines
@@ -58,8 +60,8 @@
 // on): goPlan readies it with `go` and the PM is rung to tag. Nothing here tags or pushes on its own: the designer says go
 // (D319), and the tag command the go carries runs `release publish` (T304) for a project with a public repository.
 // Keep adding on the dialog (T307, D-T307: holdPlan) holds the next version open: back to planned with `held` (when),
-// no longer ready; new lines plan into it however full, and plan never readies it: the designer's Release does,
-// or `release ready` (Prep next release asks the PM for that).
+// no longer ready; new lines plan into it, and like any planned version it stays open until the designer's Release, or
+// `release ready` (Prep next release asks the PM for that).
 import { withAnswerLock } from "./answer-lock.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -79,12 +81,8 @@ import { tidy } from "./status.mjs";
 import { evalOffer } from "./eval/score.mjs";
 import { indexOf as notesIndex, notesOf as notesText } from "./release-notes.mjs";
 import { notedVersions, saveNotes } from "./knowledge.mjs";
-// the version gate (T658): its own module, so the landing queue reads it without release.mjs's imports
-export { waitsFor } from "./version-gate.mjs";
 
-/** How many features and fixes fill a planned version (D318). */
-export const FILL = 10;
-/** Past SOFT unreleased lines the Done column's release count turns amber with a caution (T635; once Your work's
+/** Past SOFT unreleased lines the map's Release count turns amber with a caution (T635; once Your work's
  *  W-release warning, T44/T197). */
 export const SOFT = 10;
 
@@ -325,20 +323,48 @@ function pendingMatcher(lines) {
   return (v, l) => v.items.some(i => names(i, l) && (i === refOf(l) || i === l.id || !primary.has(i)));
 }
 
-/** `plan` with no items: every unreleased line no open version names goes into the last planned version, a new one
- *  when that is full (FILL), oldest first; while a version is held open (holdPlan) they all go into it, however full.
- *  Then the planned ones are renumbered. */
-export function autoPlan(lines, tags, plan) {
+/** The version landed work goes into: the one held open (holdPlan), else the first planned (the next to be released). */
+const nextPlanned = (p) => p.find(v => v.status === "planned" && v.held) ?? p.find(v => v.status === "planned");
+
+/** The plan with every landed item in the version whose tag will hold it (T1072): one in a planned version after the
+ *  next (nextPlanned) moves into the next, as an unplanned line does; one whose line an earlier version already lists
+ *  goes, so no line is in two. Items with no line yet stay where they were planned, and a version left empty goes. Ready,
+ *  releasing and tagged versions are never touched. */
+function settle(lines, tags, plan) {
   const p = structuredClone(dropShipped(plan, lines));
+  const next = nextPlanned(p), covers = pendingMatcher(lines);
+  if (!next) return p;
+  const landed = lines.filter(l => l.release === null && !notWork(l.text));
+  const open = p.filter(v => v.status !== "tagged");
+  open.forEach((v, at) => {
+    if (v.status !== "planned") return;
+    const before = open.slice(0, at).filter(u => u !== next), later = at > open.indexOf(next);
+    v.items = v.items.filter(i => {
+      const mine = landed.filter(l => covers({ items: [i] }, l));
+      if (!mine.length) return true;
+      if (mine.every(l => before.some(u => covers(u, l)))) return false;
+      if (later && !next.items.includes(i)) next.items.push(i);
+      return !later;
+    });
+  });
+  return renumber(p.filter(v => v.status !== "planned" || v.items.length), lines, tags);
+}
+
+/** `plan` with no items (each merge runs it): landed items settled (settle), then every unreleased line no open version
+ *  names into the next planned version (nextPlanned), oldest first and however many it holds; a new version only when
+ *  none is planned (T1070). Then the planned ones are renumbered. It never readies one: the designer's Release does, or
+ *  `ready`. */
+export function autoPlan(lines, tags, plan) {
+  const p = settle(lines, tags, plan);
   const open = p.filter(v => v.status !== "tagged");
   const covers = pendingMatcher(lines);
   const loose = lines.filter(l => l.release === null && !notWork(l.text) && !open.some(v => covers(v, l))).reverse();
   for (const l of loose) {
     const ref = refOf(l);
     if (!ref) continue;
-    let last = p.find(v => v.status === "planned" && v.held) ?? p.filter(v => v.status === "planned").at(-1);
-    if (!last || (!last.held && last.items.length >= FILL)) { last = { version: "", items: [], status: "planned" }; p.push(last); }
-    last.items.push(ref);
+    let next = nextPlanned(p);
+    if (!next) { next = { version: "", items: [], status: "planned" }; p.push(next); }
+    next.items.push(ref);
   }
   return renumber(p, lines, tags);
 }
@@ -374,7 +400,7 @@ export function planInto(lines, tags, plan, version, items, notes, config) {
 
 /** `unplan <v> <items…>` (T627): the items out of planned version `v`, back to unplanned (a planned version left empty
  *  goes; the rest renumbered). A landed item's line is loose again, so the next `release plan` (each merge runs it) puts
- *  it in the last planned version, as any new line; one still to land is simply off the plan. Throws for a version not
+ *  it in the next planned version, as any new line; one still to land is simply off the plan. Throws for a version not
  *  in the plan, one that isn't planned (a ready or tagged one's number is frozen), or an item it doesn't hold. */
 export function unplanFrom(lines, tags, plan, version, items) {
   const p = structuredClone(dropShipped(plan, lines));
@@ -387,27 +413,6 @@ export function unplanFrom(lines, tags, plan, version, items) {
   if (missing.length) throw new Error(`${v0} doesn't hold ${missing.join(", ")} (it holds ${v.items.join(", ") || "nothing"})`);
   v.items = v.items.filter(i => !items.includes(i));
   return renumber(p.filter(x => x.status !== "planned" || x.items.length), lines, tags);
-}
-
-/**
- * What `release plan` does after planning (T100): a planned version with an item still to land is marked `waited`
- * (the PM planned it ahead; kept once set, not recomputed), and the first open version is readied by itself when it is
- * planned, every item has landed, and it is full (FILL) or `waited`: auto-planned versions hold landed lines only, so
- * without that rule each merge would make its own release. Nothing when the first open version is already ready, or
- * a "Cut" item from before T636 is still in Your work (`runs`). Returns the plan to write and the version readied, or null.
- */
-export function readyPlan(lines, plan, runs = [], at = new Date().toISOString()) {
-  const p = structuredClone(dropShipped(plan, lines));
-  const unreleased = lines.filter(l => l.release === null && !notWork(l.text));
-  const landed = (i) => unreleased.some(l => names(i, l));
-  for (const v of p) if (v.status === "planned" && v.items.some(i => !landed(i))) v.waited = true;
-  const first = p.find(v => v.status !== "tagged");
-  const posted = (runs ?? []).some(r => r?.id === `R-cut-${first?.version}`);
-  // a version held open (Keep adding, T307) waits for the designer: plan never readies it
-  if (!first || first.status !== "planned" || first.held || posted || !first.items.length || !first.items.every(landed)) return { plan: p, ready: null };
-  if (first.items.length < FILL && !first.waited) return { plan: p, ready: null };
-  first.status = "ready"; first.at = at;
-  return { plan: p, ready: first };
 }
 
 /**
@@ -444,7 +449,7 @@ export function holdPlan(lines, tags, plan, version, at = new Date().toISOString
   if (first.go) throw new Error(`${v0} is releasing (you said go): ${releasingWords(first)}`);
   if (first.status === "planned" && first.held) return { plan, again: true, version: v0, was: v0 };
   first.status = "planned"; first.held = at;
-  delete first.at; delete first.waited;
+  delete first.at;
   const out = renumber(p, lines, tags);
   return { plan: out, again: false, version: first.version, was: v0 };
 }
@@ -691,16 +696,16 @@ export function prepOf(state) {
 }
 /** The designer's standing ask (release-prep.json: { version, lines, count, latest, at }: the version asked
  *  for and its lines, at that unreleased count and latest tag), or null once it's answered: a version is ready (T636:
- *  the box reads ready, no Cut item in Your work; any version, since a planned number is a forecast the PM's
+ *  the map's Release details read ready, no Cut item in Your work; any version, since a planned number is a forecast the PM's
  *  `release plan` may change), or the unreleased count or the latest tag has moved on. */
 export function askedFor(state, asked) {
   if (!asked || (asked.latest ?? null) !== state.latest || asked.count !== state.count) return null;
   return state.versions.some(v => v.status === "ready") ? null : asked;
 }
 
-/** The release caution (T635), or null: past SOFT unreleased lines, the Done column's release count turns amber with a
+/** The release caution (T635), or null: past SOFT unreleased lines, the map's Release count turns amber with a
  *  caution icon whose tooltip reads `what` (no Not now: it holds until a release brings the count under SOFT). `asked`:
- *  the standing "Prep next release" ask (askedFor). `prep` is what the release box's Prep next release asks for (none
+ *  the standing "Prep next release" ask (askedFor). `prep` is what a Prep next release asks for (none
  *  while a version is ready), with `asked` (when) once it's been pressed. */
 export function releaseWarning(state, asked = null) {
   const { count, latest } = state;
@@ -710,7 +715,7 @@ export function releaseWarning(state, asked = null) {
   const since = latest ? `since ${latest}` : "since the last release";
   return {
     title: `${count} features and fixes ${since}`,
-    what: `${count} done lines haven't shipped${latest ? ` since ${latest}` : " (no release yet)"}. ${planned?.status === "ready" && planned.mac?.state === "running" ? `${planned.version} is waiting on its Mac check (a new Mac user's install, on GitHub's Mac): ${planned.go ? "the PM tags it when that passes." : `it reads ready here when that passes, and Release… is your go.`}` : planned?.status === "ready" && (planned.mac?.state === "failed" || planned.mac?.state === "lost") ? `${planned.version}'s Mac check ${planned.mac.state === "failed" ? "failed" : "was lost"}: the PM fixes it and runs it again before any tag.` : planned?.go ? `${planned.version} is releasing: the PM is tagging it.` : planned?.status === "ready" ? `${planned.version} is ready: Release… is your go, and the PM tags it.` : planned?.held ? `You're keeping ${planned.version} open (${planned.lines.length} of them): new work joins it; release it from Releases when you choose.` : `${planned ? `The PM plans ${planned.version} (${planned.lines.length} of them)` : `The next would be ${state.next}`}; it asks you to cut it when it's ready.`}`,
+    what: `${count} done lines haven't shipped${latest ? ` since ${latest}` : " (no release yet)"}. ${planned?.status === "ready" && planned.mac?.state === "running" ? `${planned.version} is waiting on its Mac check (a new Mac user's install, on GitHub's Mac): ${planned.go ? "the PM tags it when that passes." : `it reads ready here when that passes, and Release… is your go.`}` : planned?.status === "ready" && (planned.mac?.state === "failed" || planned.mac?.state === "lost") ? `${planned.version}'s Mac check ${planned.mac.state === "failed" ? "failed" : "was lost"}: the PM fixes it and runs it again before any tag.` : planned?.go ? `${planned.version} is releasing: the PM is tagging it.` : planned?.status === "ready" ? `${planned.version} is ready: Release… is your go, and the PM tags it.` : planned?.held ? `You're keeping ${planned.version} open (${planned.lines.length} of them): new work joins it; release it from Releases when you choose.` : `${planned ? `The PM plans ${planned.version} (${planned.lines.length} of them)` : `The next would be ${state.next}`}; it stays open until you press Release.`}`,
     ...(prep ? { prep: asked ? { version: asked.version, count: asked.lines ?? prep.count, asked: asked.at } : prep } : {}),
   };
 }
@@ -723,18 +728,26 @@ export const readAsked = (state) => readJson(prepFile(state), null);
 /** Records the ask: `prep` (prepOf) at the unreleased count and latest tag of release state `s`. */
 export const askPrep = (state, s, prep) => writeState(state, "release-prep.json", { version: prep.version, lines: prep.count, count: s.count, latest: s.latest, at: new Date().toISOString() });
 
-export const readPlan = (file) => { const p = readJson(file, []); return Array.isArray(p) ? p : []; };
+/** The plan in `file`. A `waited` mark from before T1070 (plan once readied a version by it) is dropped as it is read, so
+ *  the next write leaves it out. */
+export const readPlan = (file) => {
+  const p = readJson(file, []);
+  if (!Array.isArray(p)) return [];
+  for (const v of p) delete v?.waited;
+  return p;
+};
 /** A project's plan file (paths from projectPaths). */
 export const planFile = (p) => p.data + "/releases.json";
-/** A project's release state, from its Completed lines (computed when not given). A ready cut carries the eval offer
- *  when it's due (`cut.eval`, T183): the Cut item's words until T636, the Release dialog's now. */
+/** A project's release state, from its Completed lines (computed when not given). The cut carries the eval offer, ready
+ *  or still open (T1070: Release starts from an open one), when it's due (`cut.eval`, T183): the Cut item's words
+ *  until T636, the Release dialog's now. */
 export function releasesFor(p, git = gitFor(p.project), lines = completedFor(p, git, readJson(p.ids, {}).done ?? {}).lines) {
   const log = git.mainLog?.() ?? [];
   const tags = git.tags(), plan = readPlan(planFile(p));
   // A run left in the plan must not keep the board waiting after the gate is disabled.
   if (p.config?.macCheck === false) for (const v of plan) delete v.mac;
   const s = releaseState(placedLines(lines, git, log), tags, plan, p.project, log);
-  const o = s.cut?.status === "ready" ? evalOffer(p.project, `${p.data}/metrics`) : null;
+  const o = s.cut ? evalOffer(p.project, `${p.data}/metrics`) : null;
   return { ...s, ...(o ? { cut: { ...s.cut, eval: o } } : {}), deploy: deployOf(p.config?.deploy, tags, plan) };
 }
 /** `lines` placed by their merges too (placeByMerge), from `git` (gitFor's). A commit no tag contains is asked again
@@ -792,7 +805,7 @@ export function macCheck({ p, v, lines, log = [], state, replace = false, join =
   v.mac = { state: "running", sha, url: rec.url || "", at: rec.at };
   return { mac: runs[v.version] };
 }
-/** Version `v` readied (T636: no "Cut <v>" item in Your work; the Done column's release box reads ready and its
+/** Version `v` readied (T636: no "Cut <v>" item in Your work; the map's Release details read ready and their
  *  Release… is the go), at the commit its Mac run passed, or held for one (macCheck, the same options). A version the
  *  designer already said go on (T511 r2): its tag command, for the PM. Returns { ready: true }, { tag: command } or
  *  { mac: record }; throws as macCheck does. */
@@ -803,7 +816,7 @@ export function postCut(o) {
   return { tag: withEval(cutRun(o.v, o.lines, o.p.project, o.log ?? [], undefined, m.sha ?? undefined), o.p).commands[0] };
 }
 /** What postCut did, in a line. */
-const postedWords = (v, r) => r.ready ? `the board's release box reads ${v.version} ready, and its Release… is the designer's go`
+const postedWords = (v, r) => r.ready ? `the board's Release details read ${v.version} ready, and its Release… is the designer's go`
   : r.tag ? `the designer already said go: tag it now: ${r.tag}; then ringmaster release tagged ${v.version}`
   : `its Mac run on ${r.mac.repo} started (${r.mac.url || `${r.mac.branch}; the check-in finds its link`}): the check-in ${v.go ? "rings the tag command" : `says when ${v.version} is ready on the board`} when it passes, and tells you if it fails`;
 /** The warning when no commit on main names version `v`'s items (r3 follow-up): the Mac run tested main's head, and the
@@ -844,15 +857,12 @@ async function main() {
     const notes = at >= 0 ? rest.splice(at, 2)[1] ?? "" : undefined;
     const [version, ...items] = rest;
     plan = version ? planInto(c.lines, tags, plan, version, items, notes, p.config) : autoPlan(c.lines, tags, plan);
-    const r = readyPlan(c.lines, plan, readJson(p.queue, {})?.run);
-    plan = r.plan;
     writeJson(file, plan);
     show();
     // into a ready version (T286): its Mac run starts again at the new commit; a "Cut" item left in Your work from
     // before T636 goes, its notes and tag command now old
     const into = version && plan.find(x => x.version === (vname(version) ?? version) && x.status === "ready");
-    // one readyPlan readied just now is r.ready's below: never two runs (CodeRabbit on #137)
-    if (into && into !== r.ready) {
+    if (into) {
       withAnswerLock(p.queue, () => {
         const q = readJson(p.queue, null), id = `R-cut-${into.version}`;
         if (q?.run?.some(x => x.id === id)) { q.run = q.run.filter(x => x.id !== id); writeJson(p.queue, q); }
@@ -862,21 +872,6 @@ async function main() {
       writeJson(file, plan);
       console.log(`${into.version} is ready, with the new notes and tag command: ${postedWords(into, done)}`);
       if (!cutCommit(into, c.lines, log)) console.log(headWords(into));
-    }
-    if (r.ready) {
-      const log = git.mainLog();
-      let done;
-      // a Mac run that can't start leaves the version planned: the next plan, or release ready, tries again. Said, not
-      // thrown: a merge runs this plan, and the merge goes on (sync, holds, close; CodeRabbit on #137)
-      try { done = postCut({ p, v: r.ready, lines: c.lines, log, state: STATE }); writeJson(file, plan); }
-      catch (e) {
-        const back = readPlan(file).map(x => x.version === r.ready.version ? (({ at, ...rest }) => ({ ...rest, status: "planned" }))(x) : x);
-        writeJson(file, back);
-        console.log(`${r.ready.version} could be ready, but stays planned: ${e instanceof Error ? e.message : e}`);
-        return;
-      }
-      console.log(`${r.ready.version} ready: all its work has landed; ${postedWords(r.ready, done)}`);
-      if (!cutCommit(r.ready, c.lines, log)) console.log(headWords(r.ready));
     }
     return;
   }
@@ -971,9 +966,6 @@ async function main() {
     try { snap = await (await import("./metrics.mjs")).writeSnapshot(p, v.version); } catch (e) { console.error(`metrics: no snapshot for ${v.version} (${e instanceof Error ? e.message : e})`); }
     console.log(`${v.version} tagged${snap ? `; metrics/${v.version}.json written (ringmaster metrics show ${v.version})` : ""}`);
     for (const l of said) console.log(l);
-    // the version gate (T658): cards queued for a later version waited for this tag; the landing queue goes again now
-    // (a runner already going takes them at its next round or the check-in's)
-    try { if ((await import("./suite.mjs")).kickLanding()) console.log("landing: the queue starts again (cards planned for later versions waited for this tag)"); } catch (e) { console.error(`landing: the queue wasn't started (${e instanceof Error ? e.message : e}); the next check-in starts it`); }
     return;
   }
   if (cmd === "notes") {

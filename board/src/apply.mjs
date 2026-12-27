@@ -5,13 +5,20 @@ import { actionOf, letterOf, parseOptions, pickedIn, settles } from '../../core/
 import { releasingWords } from '../../core/board/release-words.mjs';
 import { doneWord, parkRefusal } from '../../core/board/park-rule.mjs';
 import { DROP_ASKS } from '../../core/board/drop-words.mjs';
-import { buildWords, dropSide, keepLine, openSide, ownWords, saySide, stillWords, unkeepLine, VERDICTS } from '../../core/board/idea-extras.mjs';
+import { newestGuide, withoutGuide } from '../../core/board/guide.mjs';
+import { chatUnread, turnsOf, workNews } from '../../core/board/unread.mjs';
+import { buildWords, dropSide, giveTitle, keepLine, openSide, ownWords, saySide, stillWords, unkeepLine, VERDICTS } from '../../core/board/idea-extras.mjs';
 /** The turn at which an Ask thread becomes a brainstorm (T406 step 3): as core/board/questions.mjs BRAINSTORM_TURN. */
 export const BRAINSTORM_TURN = 3;
 /** What was sent from a Knowledge document's rule keeps it (T873): `{doc, rule}`; the server adds the rule's words. */
 const fromRule = (a) => (a.passage ? { passage: a.passage } : {});
+/** `s` with card `id`'s chat read (T1031, card-chat.mjs cardRead): none of what its unread row said. */
+export const readCard = (s, id) => {
+  const { unread: _u, title: _t, said: _s, ...c } = s.cardChats?.[id] ?? {};
+  return s.cardChats?.[id] ? { ...s, cardChats: { ...s.cardChats, [id]: c } } : s;
+};
 /** A thread's last question (T105): its last response, or the question itself. */
-export const lastOf = (q) => q.thread?.at(-1) ?? q;
+export const lastOf = (q) => turnsOf(q).at(-1);
 
 const talking = (i) => (i.build ? buildWords(i.build) : 'Talking');
 /** Whether a message in idea `i` wakes it, as actions.mjs sleeps: an Active one too, over a Park or Drop. */
@@ -36,9 +43,12 @@ function answered(s, id, text, now) {
   const it = [...(s.queue?.look ?? []), ...(s.queue?.decide ?? [])].find(x => x.id === id);
   if (ownWords(it, String(text ?? '').trim())) goesOn(s, (s.ideas ?? []).find(i => i.id === s.ideaItems?.[id]), now);
 }
+/** Question `id`'s answer acted on (T1048), as questions.mjs actedOn: out of For you. */
+const acted = (s, id, now) => { const q = (s.questions ?? []).find(x => x.id === id); if (q && !q.brainstorm) q.read = now; };
 /** Idea `i` as the designer's Done leaves it (T1027), as actions.mjs ideaDone: what still goes on is said on its row. */
 function ended(s, i, now) {
   if (i.state === 'done' && !i.aside) return i;
+  acted(s, i.id, now);
   const { badge: _b, you: _y, needs: _n, unread: _u, build: _w, dropped: _d, held: _h, reason: _r, aside: _a, ...rest } = i;
   const queued = i.cards.filter(c => (s.next ?? []).some(t => t.id === c)).length, still = stillWords({ build: (i.track?.Build?.length ?? 0) + (i.track?.['In review']?.length ?? 0), queued });
   return { ...rest, state: 'done', at: now, ...(still ? { still } : {}), events: [...i.events, { at: now, text: 'Done' }] };
@@ -83,7 +93,6 @@ export function pmAnswer(state, id, text, now = new Date().toISOString()) {
 export function apply(state, a, now = new Date().toISOString()) {
   const s = structuredClone(state);
   const take = (list, id) => { const i = list.findIndex(t => t.id === id); return i < 0 ? null : list.splice(i, 1)[0]; };
-  const place = (list, t, before) => { const i = before ? list.findIndex(x => x.id === before) : -1; list.splice(i < 0 ? list.length : i, 0, t); };
   switch (a.kind) {
     case 'answer': if (a.text?.trim().length > 4000) return { error: 'This answer is too long (4,000 characters at most)' }; answered(s, a.id, a.text, now); if (a.text) s.answers[a.id] = a.text; else delete s.answers[a.id]; break;
     case 'answers': {
@@ -130,7 +139,7 @@ export function apply(state, a, now = new Date().toISOString()) {
     }
     case 'drop': if (!take(s.todo, a.id)) return { error: 'no such to-do' }; break;
     case 'start': if (!take(s.todo, a.id)) return { error: 'no such to-do' }; break; // the PM takes it from here
-    case 'queue': { const t = take(s.todo, a.id); if (!t) return { error: 'no such to-do' }; place(s.next, t, a.before); break; }
+    case 'queue': { const t = take(s.todo, a.id); if (!t) return { error: 'no such to-do' }; s.next.push(t); break; }
     case 'unqueue': { const t = take(s.next, a.id); if (!t) return { error: 'no such queued line' }; delete t.hold; delete t.agent; delete t.model; delete t.effort; s.todo.push(t); break; }
     case 'nudge': { const t = take(s.next, a.id); if (!t) return { error: 'no such queued line' }; delete t.hold; s.next.unshift(t); break; }
     case 'category': {
@@ -142,11 +151,6 @@ export function apply(state, a, now = new Date().toISOString()) {
       else if ((c.open ?? []).includes(a.id)) c.of[a.id] = name;
       else return { error: `no Queued or In progress card ${a.id}` };
       break;
-    }
-    case 'move': {
-      // To do as shown is newest first (todo reversed): `before` names a line in that order
-      if (s.todo.some(t => t.id === a.id)) { const shown = s.todo.reverse(), t = take(shown, a.id); place(shown, t, a.before); s.todo = shown.reverse(); break; }
-      const t = take(s.next, a.id); if (!t) return { error: 'no such line' }; place(s.next, t, a.before); break;
     }
     case 'edit': {
       const t = s.todo.find(x => x.id === a.id), text = String(a.text ?? '').trim();
@@ -165,10 +169,10 @@ export function apply(state, a, now = new Date().toISOString()) {
       break;
     }
     case 'release-prep': {
-      // "Prep next release" on the release box (T61, T635): the box says it asked; a second press changes nothing
+      // "Prep next release" (T61, T635): the count says it asked; a second press changes nothing
       const r = s.releases?.warning;
       if (!r) return { error: 'nothing to prep: the release count is under its caution' };
-      if (!r.prep) return { error: 'a version is ready: Release… on its box is your go' };
+      if (!r.prep) return { error: 'a version is ready: Release… in its details is your go' };
       r.prep.asked ??= now;
       break;
     }
@@ -309,9 +313,11 @@ export function apply(state, a, now = new Date().toISOString()) {
         // (never a Park, Drop or Decided one, T858: only its press does that)
         const picked = root.brainstorm ? pickedIn(parseOptions(lastOf(root).answer.text).options, text) : null;
         s.ids.last.Q++;
+        // a chat that only asked where something is (T1031) says something more: its row is back until the answer
+        if (root.brainstorm) s.ideas = s.ideas?.map(i => { if (i.id !== root.id || i.aside !== 'question') return i; const { aside: _a, ...rest } = i; return rest; });
         root.thread = [...(root.thread ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...(images.length ? { images } : {}), followUp: root.id, ...(root.chatModel ? { model: root.chatModel } : {}) }];
         if (picked && !settles(actionOf(picked.option).kind)) root.conclusion = { text: picked.line, at: now, from: 'Q' + s.ids.last.Q };
-        delete root.done; delete root.unarchived; delete root.read;
+        delete root.done; delete root.unarchived; const seen = [root.read, root.opened].filter(Boolean).sort().at(-1); if (seen) root.seen = seen; delete root.read; delete root.opened;
         if (talks && sleeps(talks)) wake(s, talks, now);
         break;
       }
@@ -329,12 +335,13 @@ export function apply(state, a, now = new Date().toISOString()) {
       break;
     }
     case 'question-read': {
-      // an Ask answer opened (T406 step 3), or an idea's chat (T633), as questions.mjs questionRead
+      // an answer opened (T406 step 3), or an idea's chat (T633), as questions.mjs questionRead: still in For you (T1048)
+      if (s.cardChats?.[a.id]) { Object.assign(s, readCard(s, a.id)); break; } // a card's chat (T1031)
       // a follow-up's id reads its thread (its first question), as on the server
       const q = (s.questions ?? []).find(x => x.id === a.id || (x.thread ?? []).some(f => f.id === a.id));
       if (!q) return { error: 'no such question' };
-      if (!lastOf(q).answer) return { error: `${q.id}'s thread is waiting on its answer` };
-      q.read ??= now;
+      if (!lastOf(q).answer && !workNews(q)) return { error: `${q.id}'s thread is waiting on its answer` };
+      if (!(q.opened || q.read) || chatUnread(q)) q.opened = now;
       break;
     }
     case 'question-done': {
@@ -445,6 +452,7 @@ export function apply(state, a, now = new Date().toISOString()) {
       const refused = parkRefusal({ id: i.id, state: i.state, dropped: !!i.dropped, done, aside: !!i.aside }, a.how);
       if (refused) return { error: refused };
       if (opt) opt.q.picks = [...(opt.q.picks ?? []), opt.pick];
+      acted(s, i.id, now);
       const { badge: _b, you: _y, needs: _n, unread: _u, dropped: _d, build: _w, reason: _r, aside: _a, held: _h, ...rest } = i;
       const queued = (s.next ?? []).filter(t => t.id && i.cards.includes(t.id));
       s.next = (s.next ?? []).filter(t => !queued.includes(t));
@@ -474,6 +482,56 @@ export function apply(state, a, now = new Date().toISOString()) {
       const { prototype, prototypes = [], badge, you, needs, ...rest } = i, left = [...prototypes, ...(prototype ? [prototype] : [])].filter(x => x.study !== one.name), lead = left.findLast(x => x.look) ?? left.at(-1), others = left.filter(x => x !== lead);
       s.ideas = s.ideas.map(x => (x !== i ? x : { ...rest, ...(looks.includes(needs?.id) ? { badge: talking(i) } : { badge, ...(you ? { you } : {}), ...(needs ? { needs } : {}) }), at: now, cards: i.cards.filter(c => !cards.includes(c)),
         studies: i.studies.filter(x => x !== one), ...(lead ? { prototype: lead } : {}), ...(others.length ? { prototypes: others } : {}) }));
+      break;
+    }
+    // the designer's title for a chat (T1031); emptied, the agent's last name for it is back
+    case 'idea-rename': {
+      const i = (s.ideas ?? []).find(x => x.id === a.id && x.from !== 'todo'), q = (s.questions ?? []).find(x => x.id === a.id);
+      if (!i) return { error: `no chat ${a.id} on this board` };
+      const r = giveTitle({}, a.title, now);
+      if (r.error) return { error: r.error };
+      const name = r.mark.title?.text ?? (q ? turnsOf(q) : []).findLast(t => t.answer?.name && t.answer.stand)?.answer.name;
+      if (name) i.name = name; else delete i.name;
+      if (r.mark.title) i.renamed = true; else delete i.renamed;
+      break;
+    }
+    // two ideas as one (T1031), as core/board/idea-join.mjs joins them, and back; a decide's join is the board's to show.
+    // `held` is what the undo puts back here: the board's own state has none, and brings the two back itself
+    case 'idea-join': {
+      const ideas = s.ideas ?? [], at = (id) => ideas.find(x => x.id === id), rank = (i) => (i.from === 'todo' ? 2 : i.from === 'study' ? 1 : 0);
+      let from = at(a.id), into = at(a.into);
+      if (!into || a.id === a.into) return { error: into ? 'That is one and the same idea' : `no idea ${a.into} on this board` };
+      if (!from) break;
+      if (rank(from) < rank(into)) [from, into] = [into, from];
+      if (from.dropped || into.dropped) return { error: `${(from.dropped ? from : into).id} is dropped: nothing can be joined to it` };
+      const qs = s.questions ?? [], q = qs.find(x => x.id === from.id), on = qs.find(x => x.id === into.id), time = (l) => [...l].sort((x, y) => Date.parse(x.at) - Date.parse(y.at));
+      const both = (k) => { const l = [...new Set([...(into[k] ?? []), ...(from[k] ?? [])])]; return l.length || into[k] ? { [k]: l } : {}; }, name = from.name ?? from.title.split('\n')[0];
+      const { undo: _u, ...before } = into.joins?.at(-1) ?? {}, joins = [...(into.joins ?? []).slice(0, -1), ...(before.id ? [before] : []), ...(from.joins ?? []).map(({ undo: _, ...j }) => j)];
+      const active = [into, from].find(i => i.state === 'active'), parked = [into, from].find(i => i.state === 'parked'), stands = into.state === 'active' ? into : active ?? parked ?? into;
+      const { state, badge, you, needs, reason, aside } = stands, { state: _s, badge: _b, you: _y, needs: _n, reason: _r, aside: _a, ...rest } = into;
+      const one = {
+        ...rest, ...Object.fromEntries(Object.entries({ state, badge, you, needs, reason, aside }).filter(([, v]) => v !== undefined)), at: now, ...both('cards'), ...both('tasks'), ...both('studies'), ...both('kept'),
+        messages: (into.messages ?? 0) + (from.messages ?? 0), ...(into.unread || from.unread ? { unread: true } : {}),
+        joins: [...joins, { id: from.id, kind: ['chat', 'study', 'note'][rank(from)], at: now, by: 'designer', name, undo: true, held: { ideas: [from, into], questions: [q, on].filter(Boolean), joined: s.joined } }],
+        events: [...time([...into.events, ...from.events]), { at: now, join: from.id, text: `You joined “${name}” (${from.id.replace(/^study:/, '')}) to this` }],
+      };
+      s.ideas = ideas.filter(x => x !== from).map(x => (x === into ? one : x));
+      if (q && on) {
+        const { thread = [], sides = [], work = [], reviews = [], concepts = [], ...first } = q, more = (k, l) => (l.length ? { [k]: time([...(on[k] ?? []), ...l]) } : {});
+        s.questions = qs.filter(x => x !== q).map(x => (x !== on ? x : { ...on, thread: time([...(on.thread ?? []), { ...first, followUp: on.id }, ...thread]), ...more('sides', sides), ...more('work', work), ...more('reviews', reviews), ...more('concepts', concepts) }));
+      }
+      s.joined = { ...Object.fromEntries(Object.entries(s.joined ?? {}).map(([k, v]) => [k, v === from.id ? into.id : v])), [from.id]: into.id };
+      break;
+    }
+    case 'idea-unjoin': {
+      const i = (s.ideas ?? []).find(x => x.id === a.id), last = i?.joins?.at(-1);
+      if (!last?.undo) return { error: `nothing was joined to ${a.id}, or something new was said since` };
+      delete last.undo;
+      if (!last.held) break;
+      const { ideas: [from, into], questions, joined } = last.held;
+      s.ideas = s.ideas.flatMap(x => (x === i ? [into, from] : [x]));
+      s.questions = (s.questions ?? []).flatMap(x => (x.id === into.id && questions.length > 1 ? [questions[1], questions[0]] : [x]));
+      s.joined = joined ?? {};
       break;
     }
     // the model picked in an idea's chat (T900), as actions.mjs idea-model
@@ -527,44 +585,88 @@ export function apply(state, a, now = new Date().toISOString()) {
     // the state (`verdictWas`), for a board with no server: with one, Change shows when the server has it
     case 'idea-verdict': {
       const i = (s.ideas ?? []).find(x => x.id === a.id), how = Object.hasOwn(VERDICTS, a.verdict) ? a.verdict : '', aside = how === 'park';
-      if (!how) return { error: 'Proceed, Refine or Park' };
+      if (!how) return { error: 'Approve, Refine, Proceed or Park' };
       if (how === 'drop') return { error: DROP_ASKS };
       if (!i) return { error: `no idea ${a.id} on this board` };
       const look = s.queue.look.find(l => l.id === a.look);
       // two studies of one idea can each have an open look (T1028): the one the press names
-      const protos = [...(i.prototypes ?? []), ...(i.prototype ? [i.prototype] : [])], proto = protos.find(x => x.look && x.look === a.look);
-      if (!proto || !look) return { error: `${a.look || 'That look'} isn't ${i.id}'s open prototype: look again` };
+      const protos = [...(i.prototypes ?? []), ...(i.prototype ? [i.prototype] : [])];
+      // or a study with no look up, by its name (T1030): an approved one too for Refine, which opens it again
+      const named = x => x.name === a.study && (s.studyIdeas?.[x.name] ?? `study:${x.name}`) === i.id;
+      const shut = !a.look && how === 'refine' && (s.studiesDecided ?? []).find(x => named(x) && x.decided?.how === 'go');
+      const open = !a.look && ['approve', 'refine'].includes(how) && ((s.studies ?? []).find(named) || shut);
+      const bare = open && !protos.some(x => x.study === open.name && x.look) ? { study: open.name, title: open.title, url: open.url } : null;
+      const proto = bare ?? protos.find(x => x.look && x.look === a.look);
+      if (!proto || (!bare && !look)) return { error: `${a.look || 'That look'} isn't ${i.id}'s open prototype: look again` };
       const words = aside ? String(a.text ?? '').replace(/\s+/g, ' ').trim() : String(a.text ?? '').trim();
       if (how === 'refine' && !words) return { error: 'Say what to change' };
       if (aside && words.length > 200) return { error: `A reason is one line of at most 200 characters (this one is ${words.length})` };
       const { study, title, url } = proto;
       s.verdictWas = { ...s.verdictWas, [i.id]: structuredClone({ ideas: i, queue: s.queue, next: s.next, studies: s.studies, studiesDecided: s.studiesDecided }) };
       s.queue.look = s.queue.look.filter(l => l !== look);
-      if (look.for) s.queue.decide = s.queue.decide.filter(d => d.id !== look.for);
+      if (look?.for) s.queue.decide = s.queue.decide.filter(d => d.id !== look.for);
+      if (shut && open === shut) {
+        const { decided: _dd, ...again } = shut;
+        s.studiesDecided = s.studiesDecided.filter(x => x !== shut);
+        s.studies = [again, ...(s.studies ?? [])];
+      }
       const st = (s.studies ?? []).find(x => x.name === study);
       if (st && how === 'refine') st.round = (st.round ?? 1) + 1;
-      if (st && how === 'proceed') {
+      // a page a discovery worker made (T1042): it makes the next round, being made at once
+      const chat = how === 'refine' ? (s.questions ?? []).find(q => q.work?.some(r => r.name === study)) : null, made = chat?.work.findLast(r => r.name === study);
+      if (made && ['waiting', 'running'].includes(made.state)) return { error: 'Its next round is being made already: stop it first, or wait for it' };
+      if (made) chat.work = [...chat.work, { id: 'W' + (1 + Math.max(...s.questions.flatMap(q => (q.work ?? []).map(r => Number(r.id.slice(1)) || 0)))), ask: `R-${study}-${now}`, kind: made.kind, title: made.title, name: study, round: made.round + 1, state: 'waiting', at: now, ...(made.url ? { url: made.url } : {}) }];
+      if (st && ['approve', 'proceed'].includes(how)) {
         s.studies = s.studies.filter(x => x !== st);
         s.studiesDecided = [{ ...st, decided: { how: 'go', at: now, ...(words ? { words } : {}) } }, ...(s.studiesDecided ?? [])];
       }
       const queued = aside ? (s.next ?? []).filter(t => t.id && i.cards.includes(t.id)) : [];
       if (queued.length) s.next = s.next.filter(t => !queued.includes(t));
-      // Proceed and Refine go on with an idea put aside: what its Park took out of Queued is back there (T1027)
-      const back = !aside && (i.held || i.dropped) ? i.shelved ?? [] : [];
+      // Refine and Proceed go on with an idea put aside: what its Park took out of Queued is back there (T1027). Approve starts
+      // nothing (T1030): the idea stays where it was put
+      const rests = how === 'approve' && !!(i.held || i.dropped), back = !aside && !rests && (i.held || i.dropped) ? i.shelved ?? [] : [];
       s.next = [...(s.next ?? []), ...back.map(c => ({ ...c, at: now }))];
       const shelved = back.length ? [] : [...(i.shelved ?? []), ...queued.map(t => ({ id: t.id, text: t.text }))];
       const given = { study, title, url, verdict: { how, at: now, ...(words ? { words } : {}) } };
-      const all = protos.map(x => (x === proto ? given : x)), lead = all.findLast(x => x.look) ?? given, others = all.filter(x => x !== lead);
-      const { badge: _b, you: _y, dropped: _d, held: _h, shelved: _sh, reason: was, prototypes: _p, build: _w, ...rest } = i;
-      const reason = aside ? words : i.from === 'study' ? was : '', { needs: _n, aside: _a, still: _s, ...left } = rest;
+      const all = bare ? [...protos.filter(x => x.study !== bare.study), given] : protos.map(x => (x === proto ? given : x)), lead = all.findLast(x => x.look) ?? given, others = all.filter(x => x !== lead);
+      const { badge: _b, you: _y, dropped: over, held, shelved: _sh, reason: was, prototypes: _p, build: _w, ...rest } = i;
+      const reason = aside ? words : rests || i.from === 'study' ? was : '', { needs: _n, aside: _a, still, ...left } = rest;
       // a Proceed keeps it Active while it's built (T909): its queued cards so far, with those of a build nobody has Reviewed,
       // which any other verdict leaves as it is but for the cards it took out of Queued
       const its = [...new Set([...(i.build?.cards ?? []), ...(how === 'proceed' ? i.cards.filter(c => (s.next ?? []).some(t => t.id === c)) : [])])].filter(c => !queued.some(t => t.id === c));
       const count = { landed: i.build?.landed ?? 0, total: its.length, cards: its };
       const build = how === 'proceed' || its.length ? count : null;
-      s.ideas = s.ideas.map(x => (x !== i ? x : { ...left, state: how === 'park' ? 'parked' : 'active',
-        ...(how === 'park' ? { held: true } : { ...(build ? { build } : {}), badge: how === 'refine' ? `Round ${st?.round ?? 2} being made` : build ? buildWords(build) : 'Talking' }),
-        ...(reason && !(build && how !== 'park') ? { reason } : {}), at: now, ...(shelved.length ? { shelved } : {}), prototype: lead, ...(others.length ? { prototypes: others } : {}) }));
+      s.ideas = s.ideas.map(x => (x !== i ? x : { ...left, state: how === 'park' || (rests && held) ? 'parked' : rests ? 'done' : 'active',
+        ...(how === 'park' ? { held: true } : rests ? { ...(held ? { held } : {}), ...(over ? { dropped: over } : {}), ...(still ? { still } : {}), ...(build ? { build } : {}) } : { ...(build ? { build } : {}), badge: how === 'refine' ? `Round ${made ? made.round + 1 : st?.round ?? 2} being made` : build ? buildWords(build) : 'Talking' }),
+        ...(reason && !(build && how !== 'park' && !rests) ? { reason } : {}), at: now, ...(shelved.length ? { shelved } : {}), prototype: lead, ...(others.length ? { prototypes: others } : {}) }));
+      if (aside) acted(s, i.id, now);
+      break;
+    }
+    // Stop on what a discovery worker is making (T1042)
+    case 'discovery-stop': {
+      const w = (s.questions ?? []).flatMap(q => q.work ?? []).find(x => x.id === a.id);
+      if (!w) return { error: `nothing called ${a.id} is being made` };
+      if (w.state === 'waiting' || w.state === 'running') { Object.assign(w, { state: 'stopped', endedAt: now, why: 'You stopped it.' }); delete w.full; }
+      break;
+    }
+    // Queue and Discard on a build guide (T1030), as the server's guideQueue and guideDiscard
+    case 'guide-queue': case 'guide-discard': {
+      const q = (s.questions ?? []).find(x => x.id === a.id), t = q && [q, ...(q.thread ?? [])].find(x => x.id === a.on), g = t?.answer?.guide, i = (s.ideas ?? []).find(x => x.id === a.id);
+      if (!g || !i) return { error: `no build guide at ${a.on || 'that message'} in ${a.id || 'that idea'}` };
+      if (g.discarded) return { error: 'This build guide was discarded' };
+      if (!a.digest || g.digest !== a.digest) return { error: 'This build guide has changed since your page showed it: read it again' };
+      if (a.kind === 'guide-discard') {
+        if (g.queued) return { error: "This build guide is queued, so it can't be discarded" };
+        t.answer = withoutGuide(t.answer, now);
+        break;
+      }
+      if (g.queued) break;
+      if (i.dropped && i.state === 'done') return { error: `${i.id} is dropped: nothing is queued from it` };
+      if (newestGuide(q)?.on !== a.on) return { error: 'There is a newer build guide in this chat: queue that one' };
+      if (sleeps(i)) wake(s, i, now);
+      g.queued = now;
+      const none = { landed: 0, total: 0, cards: [] };
+      s.ideas = s.ideas.map(x => (x.id !== i.id ? x : { ...x, at: now, guideBuild: x.guideBuild ?? none, ...(x.build ? {} : { build: none, ...(x.you ? {} : { badge: buildWords(none) }) }), events: [...x.events, { at: now, text: x.guideBuild ? 'Changed build guide queued' : 'Build guide queued' }] }));
       break;
     }
     // Done (T1027), as the server's ideaDone; Reviewed is what an app or tab from before it sends
@@ -612,6 +714,20 @@ export function apply(state, a, now = new Date().toISOString()) {
         s.ideas = s.ideas.map(x => (x !== i ? x : { id, title: i.title, state: 'active', from: 'brainstorm', at: now, badge: 'Talking', note: i.id, cards: [], messages: 1, track: {}, events: [{ at: now, text: 'Picked up' }] }));
         break;
       }
+      // the first message on a study with no chat starts one, and all it has is that chat's (T1030), as actions.mjs studyChat
+      if (i.from === 'study' && (String(a.text ?? '').trim() || a.images?.length)) {
+        const said = String(a.text ?? '').trim(), text = [i.title, said].filter(Boolean).join('\n\n');
+        if (i.dropped) return { error: `${i.title} is dropped: it takes no messages` };
+        if (text.length > 2000) return { error: 'This message is too long (2,000 characters at most)' };
+        s.ids.last.Q++;
+        if (sleeps(i)) wake(s, i, now);
+        const id = 'Q' + s.ids.last.Q, { aside: _a, ...rest } = i.aside ? awake(i, now) : s.ideas.find(x => x.id === i.id);
+        const there = map => Object.fromEntries(Object.entries(map ?? {}).map(([k, on]) => [k, on === i.id ? id : on]));
+        s.questions = [...(s.questions ?? []), { id, at: now, text, ...(a.images?.length ? { images: a.images } : {}), brainstorm: true, onStudy: i.id.slice(6) }];
+        s.ideas = s.ideas.map(x => (x.id !== i.id ? x : { ...rest, id, from: 'brainstorm', at: now, note: i.id, messages: 1 }));
+        Object.assign(s, { studyIdeas: { ...there(s.studyIdeas), [i.id.slice(6)]: id }, cardIdea: there(s.cardIdea), itemIdea: there(s.itemIdea), ideaItems: there(s.ideaItems) });
+        break;
+      }
       const fresh = i.state !== 'active' || !!i.dropped;
       if (!fresh && !want.length) return { error: `${i.id} is Active already` };
       const back = (i.shelved ?? []).filter(c => want.includes(c.id)), left = (i.shelved ?? []).filter(c => !want.includes(c.id));
@@ -636,11 +752,11 @@ export function apply(state, a, now = new Date().toISOString()) {
       break;
     }
     case 'question-archive': case 'question-unarchive': case 'question-dismiss': case 'question-idea': {
-      // an answered question (T69): archived, back, dismissed (gone), or made into an idea (the question archived)
+      // an answered question (T69): archived, back, dismissed (out of For you, its thread kept: T1048), or made into an idea (the question archived)
       const q = (s.questions ?? []).find(x => x.id === a.id);
       if (!q) return { error: 'no such question' };
       if (!q.answer) return { error: 'no answer yet' };
-      if (a.kind === 'question-dismiss') { s.questions = s.questions.filter(x => x !== q); break; }
+      if (a.kind === 'question-dismiss') { q.read = now; break; }
       if (a.kind === 'question-unarchive' && q.closed) return { error: `${q.id} is closed: its conclusion is in decided.md` };
       if (a.kind === 'question-unarchive') { delete q.archived; q.unarchived = now; break; }
       if (a.kind === 'question-idea') {

@@ -38,6 +38,7 @@ struct StationSheet: View {
 }
 
 private struct Holds: View {
+    @Environment(Board.self) private var board
     let station: Int, state: BoardState, held: StationCards, feed: FlowFeed?, noHistory: Bool
     let release: () -> Void
     let open: (String) -> Void
@@ -47,8 +48,10 @@ private struct Holds: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             if station != 8 || plan.live != nil { Text(VersionPlan.cards(rows.count)).font(.inter(14)).foregroundStyle(Color.muted).padding(.bottom, -12) }
-            if noHistory { Quiet("History unavailable") }
+            // the queue's cards have no history here: each one's own sheet has it
+            if noHistory, station != 0 { Quiet("History unavailable") }
             switch station {
+            case 0: if rows.isEmpty { Quiet("No cards here.") } else { QueuedList(cards: rows.map { QueuedCard($0, in: state, now: board.now) }, open: open) }
             case 5:
                 if rows.isEmpty, plan.later.isEmpty { Quiet("No cards here.") }
                 list(nil)

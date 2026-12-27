@@ -57,7 +57,7 @@ async function load(search: string, state: Any = fixture) {
 const view = () => $("[data-shape]")!.dataset.view;
 const top = () => $$('[data-top-tabs] [role="tab"]');
 const lit = () => top().filter(b => b.getAttribute("aria-selected") === "true").map(b => b.textContent);
-const names = () => $$('[data-view-switch] [role="tab"]').filter(t => !t.closest("[data-flow-switch]")).map(t => t.textContent);
+const names = () => $$('[data-view-switch] [role="tab"]').map(t => t.textContent);
 /** To a screen, from the top on a computer and from the menu on a phone. */
 const go = async (name: string, menuRow: string, to: string) => {
   if (phone) await press("[data-menu-button]");

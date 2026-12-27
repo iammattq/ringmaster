@@ -49,7 +49,6 @@ try {
     });
     await p.goto(servers[name].url + '/?mode=dark', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    await p.getByRole('tab', { name: 'Flow', exact: true }).click();
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(2500);
     // a rerun (--resume) keeps the frames already taken; FRAMES: only these, "today-stations-390 sample-prod-1440"
@@ -65,7 +64,7 @@ try {
       await key(p, 'Home');
       await level(0);
     };
-    // the four stations: on the phone, the end of its column. T831: no page to scroll, there the map is swiped
+    // the four stations: on the phone, the end of the page. T831: no page to scroll, there the map is swiped
     const end = async (i = 7) => {
       await p.evaluate(phone => scrollTo(0, phone ? document.body.scrollHeight : 0), phone);
       if (phone && !before) await centre(p, p.locator(`[data-station="${i}"] .ring`));

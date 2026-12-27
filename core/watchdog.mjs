@@ -619,7 +619,7 @@ if (!dry && SEES) {
 }
 
 // What happened to each alarm (T376, D-T375b): the alarms up now (this tick's items and the context warnings; the
-// release warning is no alarm since T635: it's the Done column's release count); each one gone since the last tick
+// release warning is no alarm since T635: it's the map's Release count); each one gone since the last tick
 // logs one alarm-end event with its outcome, from the bell's dismisses and actions on it. Kept in alarms.json; never in the way of the tick. Not blind
 // (T432): an alarm it carried without showing would read as ended.
 if (!dry && SEES) {

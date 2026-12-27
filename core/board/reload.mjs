@@ -1,10 +1,10 @@
 // When an open board page reloads onto a new harness version (UP1). The page calls this on every state it gets and on
 // a timer; it is pure, so the page and the tests share it.
 //
-//   reloadAction({ loaded, current, dialog, drag, unsent, inFlight, lastInputAt, now })
+//   reloadAction({ loaded, current, dialog, unsent, inFlight, lastInputAt, now })
 //     loaded       the version the page was loaded under (state.version at its first load)
 //     current      state.version now
-//     dialog, drag, unsent   whether a dialog is open, a drag is in progress, a text field holds unsent text
+//     dialog, unsent   whether a dialog is open, a text field holds unsent text
 //     inFlight     whether an action or an upload is on its way to the server (its reply would land in a page that's gone)
 //     lastInputAt  when the designer last pressed, typed or moved something (ms); now: the clock (ms)
 //     visible, visibleSince   whether the page is in view, and since when (ms). T292: a page in view may be being read
@@ -21,9 +21,9 @@ export const QUIET_MS = 2000;
 /** T292: how long a page in view goes untouched before it counts as left alone, not read: 10 minutes. */
 export const READ_MS = 10 * 60_000;
 
-export function reloadAction({ loaded, current, dialog = false, drag = false, unsent = false, inFlight = false, lastInputAt = 0, now = Date.now(), quietMs = QUIET_MS, visible = false, visibleSince = 0, readMs = READ_MS }) {
+export function reloadAction({ loaded, current, dialog = false, unsent = false, inFlight = false, lastInputAt = 0, now = Date.now(), quietMs = QUIET_MS, visible = false, visibleSince = 0, readMs = READ_MS }) {
   if (!loaded || !current || loaded === current) return "none";
-  if (dialog || drag || unsent || inFlight) return "note";
+  if (dialog || unsent || inFlight) return "note";
   if (now - lastInputAt < quietMs) return "wait";
   if (!visible) return "reload";
   // in view: just come back (nothing touched since, and nothing read yet), or left alone long enough

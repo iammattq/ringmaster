@@ -1,4 +1,4 @@
-// T825: Release… pressed on the kanban's Done and on the Flow map's Release station, at 1440 and 390: the release dialog
+// T825: Release… pressed on the map's Release station, at 1440 and 390: the release dialog
 // opens for that version, and closes again. The dialog's own Release is never pressed. Run from board/ on the PC
 // (t825-pc.sh). Boards: `sample` (the ideas fixture, its ready version behind `next`, as in the report) and, when
 // T825_LIVE_B64 holds this project's state, `today`. `--before` (FIXTURE_DIST: the base's build) shows the fault: the
@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { centre, key, show } from './flow-lib.mjs';
+import { centre, key, mapUp } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
@@ -65,13 +65,7 @@ try {
 
     await p.goto(servers[name].url + '/?mode=dark', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    await show(p, 'Kanban');
-    if (phone) await press(p.locator('[data-pills] nav button').filter({ hasText: 'Done' }).first());
-    await p.waitForTimeout(900);
-    await check('kanban', `[data-release="${version}"]`);
-
-    await press(p.getByRole('tab', { name: 'Flow', exact: true }));
-    await p.waitForSelector('.flow-map .stop');
+    await mapUp(p);
     await p.waitForTimeout(2500);
     if (phone) await centre(p, p.locator('[data-station="6"] .ring')); // T831: the map is dragged, there is no page to scroll
     await p.waitForTimeout(300);

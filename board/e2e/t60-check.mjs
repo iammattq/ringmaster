@@ -2,7 +2,7 @@
 // T60: no text box on the phone is under 16 px, so focusing one never zooms the page (iOS Safari zooms into a focused
 // box under 16 px). On the sample preview with ?questions, AFTER this branch's build, BEFORE main's. Every text box
 // reachable on the board: the + window's Task and Ask tabs, each stack card's dialog (the decides, the look, the run: their
-// notes and comment boxes), the Workers popover. At 402 (touch: pointer coarse) each must compute to 16 px or more and
+// notes and comment boxes), the Workers' settings in the PM's panel. At 402 (touch: pointer coarse) each must compute to 16 px or more and
 // keep its height (± 2 px) against main; at 1440 (mouse) each must compute exactly as main's (desktop unchanged).
 // Range, checkbox, file and button inputs never zoom and are listed, not sized. PASS/FAIL per check; captures of Add task,
 // the D12 decide and Ask at 402, dark and light, after and before, into <out>/<dialog>-<mode>-<after|before>.png.
@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd, closeAdd } from './add-menu.mjs';
-import { show } from './flow-lib.mjs';
+import { mapUp, pmPanel } from './flow-lib.mjs';
 
 const [outArg, afterDir, beforeDir] = process.argv.slice(2);
 if (!beforeDir) { console.error('usage: t60-check.mjs <out> <after dist> <before dist>'); process.exit(2); }
@@ -39,7 +39,7 @@ const STACK = ['D12', 'D13', 'L7', 'R4'];
 const CAPTURE = new Set(['Add task', 'D12', 'Ask a question']);
 // T541: the startup page (#rm-startup, T185) covers the board for up to ~5 s; a tap by position before then lands on it
 // (T611: the + was tapped there, so the Task tab never showed)
-const startup = page => page.waitForSelector('#rm-startup', { state: 'detached', timeout: 15_000 }).catch(() => {}).then(() => show(page, 'Kanban')); // T848: the board opens on the Flow map
+const startup = page => page.waitForSelector('#rm-startup', { state: 'detached', timeout: 15_000 }).catch(() => {}).then(() => mapUp(page));
 
 // every input, textarea and select in scope: its type, whether it can zoom (a text box), its computed size and height
 const measure = scope => scope.evaluate(root => [...root.querySelectorAll('input, textarea, select')].map(e => {
@@ -86,12 +86,10 @@ try {
           await tap(card.locator('[data-card-title]').first()); await pause(1200);
           await record(id, dialog); await close();
         }
-        // the Workers popover: its button ends In progress's head (T149); on the phone that column shows once its pill is
-        // picked (T611: the phone's Project view shows one column at a time, [data-pill])
-        if (phone) { const pill = p.locator('[data-pill]', { hasText: 'In progress' }); if (await pill.count()) { await tap(pill.first()); await pause(900); } }
-        const workers = p.locator('section[aria-label="In progress"] > header button[aria-label="Workers"]');
-        if (await workers.count()) { await tap(workers.first()); await pause(900); await record('Workers', p.getByRole('dialog', { name: 'Workers' })); await p.keyboard.press('Escape'); await pause(500); }
-        else results.push(`FAIL ${label} ${mode}: the Workers button is missing from In progress's head`);
+        // the Workers' settings, in the PM's panel (T1060): a popover on a computer, in the panel itself on the phone
+        await pmPanel(p, tap);
+        await tap(p.locator('[data-pm-panel] [data-pool-row]')); await pause(900);
+        await record('Workers', p.locator('[data-pool-fields]')); await p.keyboard.press('Escape'); await pause(500);
         if (kind === 'after') results.push(`${errors.length ? 'FAIL' : 'PASS'} ${label} ${mode}: no page errors${errors.length ? ' (' + errors.join('; ').slice(0, 200) + ')' : ''}`);
         await ctx.close();
       }

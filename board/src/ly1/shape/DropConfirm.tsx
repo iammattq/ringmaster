@@ -30,8 +30,10 @@ export function useDropAsk(target: DropTarget | null, close: () => void) {
     if (now.current !== of) return;
     setRefused(r.ok ? went.error?.trim() || FAILED : ''); setSending(false);
   };
-  const title = list?.title ?? (asked ? 'It can’t be dropped' : 'Drop it?');
-  return { title, lines: list?.lines ?? [], error: asked && !asked.ok ? asked.error : refused, loading: !asked, can: !!list, sending, drop };
+  const title = list?.title ?? (target?.study ? (asked ? 'It can’t be discarded' : 'Discard it?') : asked ? 'It can’t be dropped' : 'Drop it?');
+  // the board's own word for it: an idea's only study goes with its idea, so that one is a Drop
+  const word = list?.button ?? (target?.study ? 'Discard' : 'Drop');
+  return { title, word, lines: list?.lines ?? [], error: asked && !asked.ok ? asked.error : refused, loading: !asked, can: !!list, sending, drop };
 }
 
 /** The ask's words: a row draws its own buttons under them. */
@@ -60,7 +62,7 @@ export function DropConfirm({ target, close }: { target: DropTarget; close: () =
       onKeyDown={e => { if (e.key === 'Escape' && !ask.sending) { e.preventDefault(); e.stopPropagation(); close(); } }}>
       <DropWords ask={ask} id={words} />
       <div className="drop-acts">
-        {(ask.can || ask.loading) && <Button size="sm" variant="danger" disabled={!ask.can || ask.sending} onClick={() => void ask.drop()} data-drop-yes>{ask.sending ? 'Dropping…' : 'Drop'}</Button>}
+        {(ask.can || ask.loading) && <Button size="sm" variant="danger" disabled={!ask.can || ask.sending} onClick={() => void ask.drop()} data-drop-yes>{ask.sending ? (ask.word === 'Drop' ? 'Dropping…' : 'Discarding…') : ask.word}</Button>}
         <Button size="sm" variant="ghost" disabled={ask.sending} onClick={close} data-drop-no>{ask.can || ask.loading ? 'Keep' : 'Close'}</Button>
       </div>
     </div>
@@ -73,7 +75,7 @@ export const dropFailed = (why: string) => `Nothing was dropped. ${why.replace(/
 /** What a Drop still going on says: the one study it is of, or the idea. */
 export function dropGoing(state: BoardState, id: string): string {
   const study = state.drops?.[id]?.study, title = study && state.ideas?.find(i => i.id === id)?.studies?.find(s => s.name === study)?.title;
-  return title ? `Dropping the study “${title}”…` : study ? 'Dropping a study…' : 'Dropping…';
+  return title ? `Discarding the study “${title}”…` : study ? 'Discarding a study…' : 'Dropping…';
 }
 
 /** A Drop the board is still at, or one that failed with nothing deleted (`state.drops`): said until it is tried again or kept. */
@@ -84,7 +86,7 @@ export function DropState({ id, again }: { id: string; again: (t: DropTarget) =>
     <div className="drop-ask" role="status" data-drop-state={d.why ? 'failed' : 'going'}>
       <p className="type-body-sm drop-line">{d.why ? dropFailed(d.why) : dropGoing(state, id)}</p>
       {d.why && <div className="drop-acts">
-        <Button size="sm" variant="outline" onClick={() => again({ id, ...(d.study ? { study: d.study } : {}) })} data-drop-again>Drop again</Button>
+        <Button size="sm" variant="outline" onClick={() => again({ id, ...(d.study ? { study: d.study } : {}) })} data-drop-again>{d.study ? 'Discard again' : 'Drop again'}</Button>
         <Button size="sm" variant="ghost" onClick={() => void m.keepIdea(id)} data-drop-keep>Keep</Button>
       </div>}
     </div>

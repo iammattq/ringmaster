@@ -12,7 +12,7 @@ const bash = (command: string, extra: Record<string, string> = {}) => {
 };
 const browsers = [
   "sh board/e2e/sample.sh out/t336",
-  "bash board/e2e/t58.sh out/t58",
+  "bash board/e2e/t60.sh out/t60",
   "board/e2e/sample.sh out/t336",
   "node board/e2e/capture.mjs out",
   'sh -c "cd board && node e2e/capture.mjs out"',

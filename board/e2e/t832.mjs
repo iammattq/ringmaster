@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 
 const out = process.env.HEAVY_OUT;
-const LOOK = `The Flow map now runs to the **bottom of the window**, and For you and + float over it, as on the kanban.
+const LOOK = `The Flow map now runs to the **bottom of the window**, and For you and + float over it.
 
 When For you has nothing waiting and slides away, the map eases down into that space. What moved:
 

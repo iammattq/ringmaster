@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, key, show, viewOf } from './flow-lib.mjs';
+import { board, key, mapUp, viewOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
@@ -76,7 +76,7 @@ async function run(name, engine, width, scale) {
   await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
   await p.goto(url + '/?mode=dark&tab=project', { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  await show(p, 'Flow');
+  await mapUp(p);
   await p.waitForSelector('.flow-map .stop');
   const wait = ms => p.waitForTimeout(ms);
   await wait(6000); // Building's trains have arrived

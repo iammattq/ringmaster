@@ -136,7 +136,7 @@ describe("how an Active one stands", () => {
     expect(one({ ...f, queue: { decide: [{ id: "D-Q1rail", q: "Which side?", asked: at(1) }] } })).toMatchObject({ badge: "Needs you: a decide", you: true });
     expect(one(f).badge).toBe("Round 1 being made");
     expect(one({ ...f, studies: [page({ round: 3 })], marks: { Q1: { verdict: verdict("refine", 1) } } }).badge).toBe("Round 3 being made");
-    expect(one({ ...f, questions: [chat({ studies: ["T5"] })], marks: { Q1: { verdict: verdict("proceed", 1) } } }).badge).toBe("Proceed: tasks being written");
+    expect(one({ ...f, questions: [chat({ studies: ["T5"] })], marks: { Q1: { verdict: verdict("proceed", 1) } } }).badge).toBe("Tasks being written");
     expect(one({ ...f, taken: [...f.taken, queued("T1", 2)], progress: building("T1"), marks: { Q1: { verdict: verdict("proceed", 1) } } }).badge).toBe("Building 0 of 1");
   });
 });

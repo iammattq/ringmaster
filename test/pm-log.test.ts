@@ -1,4 +1,4 @@
-// T137: the PM's log, the strip at the top of In progress. The helper (core/pm-log.mjs): newest first, at most 30 (D-T808log), a line
+// T137: the PM's log, in the PM's panel. The helper (core/pm-log.mjs): newest first, at most 30 (D-T808log), a line
 // set again replaces its older copy, a status line's kind read from its words. And each command that already runs adds
 // its line with its own kind (status: the PM's now; merge: merged; reply --back: back; next take: started; ask:
 // waiting; release tagged: released), run as the CLI runs them against a scratch project and its git repo.

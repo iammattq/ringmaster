@@ -43,7 +43,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { DATA, MACHINE, NAME, projectPaths } from "./paths.mjs";
+import { DATA, MACHINE, NAME, PROJECT, projectPaths } from "./paths.mjs";
 import { isMain } from "./queue-lib.mjs";
 
 const TYPES = {
@@ -134,7 +134,7 @@ const projectStudyCopy = Symbol("project study copy");
  * naming why not: a bad name, no index.html in the folder, or a folder that holds the previews folder. Links and dotfiles
  * aren't copied; the new copy goes in beside under a dot name (never served) and is renamed into place.
  */
-export function publishPreview(name, folder, { card, study, [projectStudyCopy]: fromProject, dir = previewsDir(), remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) {
+export function publishPreview(name, folder, { card, study, idea = "", [projectStudyCopy]: fromProject, dir = previewsDir(), remoteHost = MACHINE.remoteHost ?? "", port = previewsPort() } = {}) {
   const bad = nameProblem(name);
   if (bad) throw new Error(bad);
   let src;
@@ -148,7 +148,8 @@ export function publishPreview(name, folder, { card, study, [projectStudyCopy]: 
   const dest = path.join(root, name), tmp = path.join(root, `.${name}.new-${process.pid}`), old = path.join(root, `.${name}.old-${process.pid}`);
   fs.rmSync(tmp, { recursive: true, force: true });
   let rounds = !fromProject && (study === true || readManifest(root)[name]?.study === true || fs.existsSync(path.join(dest, ROUNDS_MARK)));
-  if (!fromProject && !builtApp(src)) {
+  // an idea's page (T1042) has no card, and like a study's no limit on its pictures
+  if (!fromProject && !idea && !builtApp(src)) {
     const policy = captureLimit(card);
     if (!card) console.error("ringmaster previews publish: no card found: default limit");
     if (policy.study) rounds = true;
@@ -188,13 +189,13 @@ const noteProblem = (note) => (note.length > NOTE_MAX ? `a note is one line of a
 /** Records `name`'s publish in the folder's manifest (T399): its project and card when known, and when. A note (T400)
  *  replaces the one there; without one, an earlier note stays (a republish keeps what the study found). `source` marks
  *  a project study's copy (T400): the folder it was copied from. */
-export function recordPublish(name, { project = "", card = "", note, source = "", study, at = new Date().toISOString(), dir = previewsDir() } = {}) {
+export function recordPublish(name, { project = "", card = "", idea = "", research = false, decide = "", note, source = "", study, at = new Date().toISOString(), dir = previewsDir() } = {}) {
   const m = readManifest(dir), had = m[name] && typeof m[name] === "object" ? m[name] : {};
   const n = note === undefined ? (typeof had.note === "string" ? had.note : "") : noteOf(note);
   const bad = noteProblem(n);
   if (bad) throw new Error(bad);
   const isStudy = study === undefined ? had.study === true : study === true;
-  m[name] = { ...(project ? { project } : {}), ...(card ? { card } : {}), ...(n ? { note: n } : {}), ...(source ? { source } : {}), ...(isStudy ? { study: true } : {}), at };
+  m[name] = { ...(project ? { project } : {}), ...(card ? { card } : {}), ...(idea || had.idea ? { idea: idea || had.idea } : {}), ...(research || had.research ? { research: true } : {}), ...(decide || had.decide ? { decide: decide || had.decide } : {}), ...(n ? { note: n } : {}), ...(source ? { source } : {}), ...(isStudy ? { study: true } : {}), at };
   writeManifest(dir, m);
 }
 
@@ -268,7 +269,8 @@ export function studiesIndex({ dir = previewsDir(), looks = [], known = [], proj
     const at = rec && !Number.isNaN(Date.parse(rec.at)) ? new Date(rec.at).toISOString() : new Date(st.mtimeMs).toISOString();
     out.push({
       name, title: lookTitle[name] || headTitle(index, st.mtimeMs) || name, ...noteIn(rec),
-      ...(typeof rec?.project === "string" && rec.project ? { project: rec.project } : {}), ...(typeof rec?.card === "string" && rec.card ? { card: rec.card } : {}),
+      ...(typeof rec?.project === "string" && rec.project ? { project: rec.project } : {}), ...(typeof rec?.card === "string" && rec.card ? { card: rec.card } : {}), ...(typeof rec?.decide === "string" && rec.decide ? { decide: rec.decide } : {}),
+      ...(typeof rec?.idea === "string" && rec.idea ? { idea: rec.idea } : {}), ...(rec?.research === true ? { research: true } : {}),
       at, path: index, url: previewUrl(name, { remoteHost, port }),
     });
   }
@@ -501,9 +503,9 @@ const writeOutcomes = (data, m) => {
   fs.renameSync(tmp, file);
 };
 /** Needs work on study `name` (T406): one more round sent back. Returns the round it goes back for (2 the first time). */
-export function studyRound(data, name) {
-  const m = readOutcomes(data), o = m[name] ?? {};
-  m[name] = { ...o, rounds: (o.rounds ?? 0) + 1 };
+export function studyRound(data, name, { reopen = false } = {}) {
+  const m = readOutcomes(data), { decided, ...o } = m[name] ?? {};
+  m[name] = { ...o, ...(decided && !reopen ? { decided } : {}), rounds: (o.rounds ?? 0) + 1 };
   writeOutcomes(data, m);
   return m[name].rounds + 1;
 }
@@ -739,11 +741,12 @@ const flag = (args, name) => { const at = args.indexOf(name); return at >= 0 ? a
 if (isMain(import.meta.url) && process.argv[2] === "publish") {
   const args = process.argv.slice(3);
   const si = args.indexOf("--study"), study = si >= 0 ? (args.splice(si, 1), true) : undefined;
-  const card = flag(args, "--card"), note = flag(args, "--note");
+  const card = flag(args, "--card"), decide = flag(args, "--decide"), note = flag(args, "--note");
   const [name, folder, ...extra] = args;
-  if (!name || !folder || extra.length || card === null || note === null || (card !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(card))) { console.error("usage: ringmaster previews publish <name> <folder> [--card <id>] [--study] [--note \"<what it found>\"]   (the folder holds index.html)"); process.exit(2); }
+  if (!name || !folder || extra.length || card === null || decide === null || note === null || (card !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(card))) { console.error("usage: ringmaster previews publish <name> <folder> [--card <id>] [--decide <D-id>] [--study] [--note \"<what it found>\"]   (the folder holds index.html)"); process.exit(2); }
   if (note !== undefined && noteProblem(noteOf(note))) { console.error(`ringmaster previews publish: ${noteProblem(noteOf(note))}`); process.exit(2); }
-  try {
+  // never awaited here: followed.mjs reads this file, so an await at its top level would wait for itself
+  void (async () => { try {
     let top, branch;
     try {
       [top, branch] = execFileSync("git", ["rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"],
@@ -752,11 +755,18 @@ if (isMain(import.meta.url) && process.argv[2] === "publish") {
     const id = captureCard({ card, branch, top });
     if (DATA && id && droppedAs(DATA, id)) throw new Error(`the designer dropped ${id}: nothing more is published for it`);
     if (DATA && droppedAs(DATA, `study:${name}`)) throw new Error(`the designer dropped a study named ${name}: nothing more is published at it; give another study another name`);
+    // the decide it followed (T1030): refused before anything is copied; its idea is started once the page is up
+    if (decide && !DATA) throw new Error("--decide needs a project: run it in the project the decide was asked in");
+    const { followed, ideaOf, onIdea } = decide ? await import("./board/followed.mjs") : {}, p = decide ? projectPaths(PROJECT) : null;
+    const from = decide ? followed(p, decide) : null;
+    if (from?.error) throw new Error(from.error);
     const url = publishPreview(name, folder, { card: id, study });
-    try { recordPublish(name, { project: NAME ?? "", card: id ?? "", note, study }); } catch (e) { console.error(`ringmaster previews publish: published, but not recorded in ${STUDIES_FILE}: ${e.message}`); }
+    if (from) try { const idea = ideaOf(p, from); onIdea(p, from.id, idea); if (idea && !from.idea) console.error(`Started the idea ${idea} from the designer's answer to ${from.id}`); }
+    catch (e) { console.error(`ringmaster previews publish: published, but not put on the idea of ${from.id}: ${e.message}`); }
+    try { recordPublish(name, { project: NAME ?? "", card: id ?? "", decide: from?.id ?? "", note, study }); } catch (e) { console.error(`ringmaster previews publish: published, but not recorded in ${STUDIES_FILE}: ${e.message}`); }
     console.log(url);
   }
-  catch (e) { console.error(`ringmaster previews publish: ${e.message}`); process.exit(1); }
+  catch (e) { console.error(`ringmaster previews publish: ${e.message}`); process.exit(1); } })();
 } else if (isMain(import.meta.url) && process.argv[2] === "related") {
   // `previews related <data folder> <card id>` with the brief on stdin (core/team.sh, T400): a study card's index for its
   // member's start prompt; nothing for any other card. Never fails the start: a problem prints nothing.

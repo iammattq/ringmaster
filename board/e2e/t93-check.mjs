@@ -12,7 +12,7 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { show } from './flow-lib.mjs';
+import { details, mapUp, pmPanel } from './flow-lib.mjs';
 
 const out = path.resolve(process.argv[2] ?? 't93-out'), dist = path.resolve(process.argv[3] ?? 'dist-sample'), before = process.argv[4] === 'before';
 fs.mkdirSync(out, { recursive: true });
@@ -53,7 +53,6 @@ const toTop = async (p, id) => {
     await touch('touchStart', bb.x + bb.width / 2); for (let k = 1; k <= 8; k++) { await touch('touchMove', bb.x + bb.width / 2 - k * 28); await pause(16); } await touch('touchEnd', 0); await pause(900);
   }
 };
-const page = async (p, phone, name) => { if (phone) { await p.evaluate(() => scrollTo(0, 0)); await p.getByRole('button', { name: new RegExp('^' + name) }).first().tap(); await pause(900); } };
 const press = async (p, phone, l, position) => { await l.scrollIntoViewIfNeeded(); await (phone ? l.tap({ position }) : l.click({ position })); };
 const stackCard = async (p, phone, id) => {
   if (phone) await toTop(p, id);
@@ -72,14 +71,13 @@ const CASES = [
   ['answer', 'questions=t69', (p, phone) => stackCard(p, phone, 'answer-Q67')],
   // (add-idea and ask went with T259: New idea and New question are forms in the add menu's panel, levain's FabMenu, not dialogs;
   // T541: the to-do's and the Questions section's dialogs went with the old shape: an idea opens its chat in Idea view)
-  ['ticket', '', async (p, phone) => { await page(p, phone, 'Queued'); await press(p, phone, p.getByRole('region', { name: 'Queued', exact: true }).locator('[data-card-title]').first()); }],
-  ['agent', '', async (p, phone) => { await page(p, phone, 'In progress'); await press(p, phone, p.getByRole('region', { name: 'In progress', exact: true }).locator('article', { hasText: 'eng1' }).first(), { x: 40, y: 24 }); }],
+  ['ticket', '', async (p, phone) => { await details(p, 0); await press(p, phone, p.locator('.flow-panel button[data-row]').first()); }],
+  ['agent', '', async (p, phone) => { await details(p, 1); await press(p, phone, p.locator('.flow-panel [data-row]').first()); }],
   // T87's release dialog (changed here by the pin alone) and a long decide (T91)
   ['release', 'unreleased=15&release', async () => {}],
   ['long', 'long', (p, phone) => stackCard(p, phone, 'D90')],
   ['restart', 'pm=red', async (p, phone) => {
-    // T541: Restart PM is in the PM's strip, atop In progress (T137), on both
-    await page(p, phone, 'In progress');
+    await pmPanel(p, l => press(p, phone, l));
     await press(p, phone, p.getByRole('button', { name: 'Restart PM' }).first());
   }],
 ];
@@ -94,7 +92,7 @@ try {
         const ctx = await b.newContext(opts);
         const p = await ctx.newPage(); p.setDefaultTimeout(10_000); p.on('pageerror', e => errors.push(`${tag}: ${e.message}`));
         try {
-          await p.goto(base + `?mode=${mode}${query ? '&' + query : ''}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1200);
+          await p.goto(base + `?mode=${mode}${query ? '&' + query : ''}`, { waitUntil: 'networkidle' }); await mapUp(p); await pause(1200);
           await open(p, phone); await pause(1300); await settled(p);
           const m = await measure(p);
           await p.screenshot({ path: `${out}/${name}-${label}-${mode}.png` });
@@ -120,7 +118,7 @@ try {
       const ctx = await b.newContext(phoneCtx(w));
       const p = await ctx.newPage(); p.setDefaultTimeout(10_000); p.on('pageerror', e => errors.push(`${tag}: ${e.message}`));
       try {
-        await p.goto(base + `?mode=${mode}&pair`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1200);
+        await p.goto(base + `?mode=${mode}&pair`, { waitUntil: 'networkidle' }); await mapUp(p); await pause(1200);
         await toTop(p, 'L8');
         await press(p, true, p.locator('[data-stack-card="L8"] .pair > .card.compact [data-card-title]').first()); await pause(1400); await settled(p);
         const s = await p.evaluate(() => [...document.querySelectorAll('[data-sheet]')].map(d => { const r = d.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, front: d.getAttribute('role') === 'dialog', label: d.getAttribute('aria-label') }; }));
@@ -150,9 +148,9 @@ try {
       const ctx = await b.newContext(phoneCtx(402));
       const p = await ctx.newPage(); p.setDefaultTimeout(10_000); p.on('pageerror', e => errors.push(`frames ${mode}: ${e.message}`));
       try {
-        await p.goto(base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(1200);
-        await page(p, true, 'Queued'); // T541: a Queued card's sheet (the Ideas column went with the old shape)
-        const card = p.getByRole('region', { name: 'Queued', exact: true }).locator('[data-card-title]').first();
+        await p.goto(base + `?mode=${mode}`, { waitUntil: 'networkidle' }); await mapUp(p); await pause(1200);
+        await details(p, 0); // a queued card's sheet
+        const card = p.locator('.flow-panel button[data-row]').first();
         await card.tap();
         for (let i = 0; i < 10; i++) { await p.screenshot({ path: `${out}/frames-open-${mode}-${String(i).padStart(2, '0')}.png` }); await pause(45); }
         await settled(p);

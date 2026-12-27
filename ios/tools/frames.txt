@@ -28,6 +28,17 @@ station-prod -board sample -page build -sheet station:Prod
 release -board sample -page build -sheet station:Release -release yes
 release-confirm -board sample -page build -sheet station:Release -release yes -confirm yes
 deploy-confirm -board sample -page build -sheet station:Deploy -confirm yes
+now-none -board sample -page build -only none
+now-one -board sample -page build -only D-14
+now-long -board sample -page build -demo now-long
+# the board is offline 3 s after it drops: SETTLE=5
+now-old -board sample -page build -only none -demo now-old
+now-server -board sample -page build -demo now-server
+now-text -board sample -page build -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
+now-long-text -board sample -page build -demo now-long -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
+queued-waits -board sample -page build -sheet station:Queued -demo queue
+queued-server -board sample -page build -sheet station:Queued -demo now-server
+queued-text -board sample -page build -sheet station:Queued -demo queue -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
 map-busy -board sample -page build -map busy
 map-stopped -board sample -page build -map stopped
 map-fold -board sample -page build -map fold -zoom 1.8 -station 2
@@ -62,6 +73,7 @@ ideas-box -board sample -idea new -fill box
 ideas-chat -board sample -idea Q14
 ideas-chat-top -board sample -idea Q14 -scroll top
 ideas-chat-typing -board sample -idea Q14 -ask yes
+ideas-chat-guide -board sample -idea Q9
 ideas-summary -board sample -idea Q11
 ideas-chat-shipped -board sample -idea Q8
 ideas-chat-parked -board sample -idea Q7
@@ -81,6 +93,22 @@ stack-text -board sample -page build -stack yes -UIPreferredContentSizeCategoryN
 sheet-one -board sample -page build -sheet foryou -only D-14 -item D-14
 sheet-two -board sample -page build -sheet foryou -only D-14,L-T39 -item L-T39
 sheet-six -board sample -page build -sheet foryou
+answers-shut -board sample -idea Q9
+answers-list -board sample -idea Q9 -list open
+answers-refine -board sample -idea Q9 -list open -refine report-photo
+guide-queue -board sample -idea Q9 -scroll top -line Q21-answer
+guide-refine -board sample -idea Q9 -refine guide
+guide-cards -board sample -idea Q11 -list open
+made-now -board sample -idea Q14
+unread -board sample -unread yes
+search-message -board sample -search battery
+search-opened -board sample -idea Q14 -line Q14-answer
+rename -board sample -idea Q14 -rename Q14
+rename-row -board sample -rename Q9
+foryou-study -board sample -study look -stack yes -front L-21
+foryou-study-sheet -board sample -study look -sheet foryou -item L-21
+foryou-study-refine -board sample -study look -stack yes -front L-21 -tap refine
+study-chatless -board sample -idea study:map-colours
 foryou-decide -board sample -sheet foryou -item D-12
 foryou-look -board sample -sheet foryou -item L-T39
 foryou-note -board sample -sheet foryou -item L-T39 -fill box
@@ -97,6 +125,8 @@ approvals-not-sent -board sample -page build -touch yes -key saved -approve D-14
 approvals-text -board sample -page build -sheet approvals -touch yes -key saved -approve D-14,L-T39 -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
 foryou-run -board sample -sheet foryou -item R-7
 foryou-answer -board sample -sheet foryou -item Q16
+stays-start -board sample -stack yes -only Q16 -front Q16
+stays-closed -board sample -stack yes -only Q16 -front Q16 -play stays
 add-feature -board sample -page build -add feature
 add-task -board sample -page build -add task
 add-ask -board sample -page build -add ask

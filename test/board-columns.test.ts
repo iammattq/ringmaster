@@ -1,6 +1,6 @@
 // T115: the board's columns are levain's Column (D-levainColumn, no look change): its section, head and body, with the
-// board's glyph, title, Count, marks and action in its slots; board.css keeps only what levain doesn't draw (the
-// counts' faint and amber). The look before and after: board/e2e/t115-check.mjs, on the PC.
+// board's glyph, title and Count in its slots; board.css keeps only what levain doesn't draw (the
+// counts' faint and amber).
 import fs from "node:fs";
 import path from "node:path";
 import { createElement } from "../board/node_modules/react";
@@ -36,11 +36,5 @@ describe("the board's columns are levain's Column (T115)", () => {
     expect(head(render({ title: "Ideas", glyph: "todo", count: 0, you: true }))).not.toMatch(/\bcount you\b/);
     expect(css).toMatch(/\[data-column-head\] \.count\.you[^{]*\{[^}]*var\(--rm-amber\)/);
     expect(css).toMatch(/\[data-column-head\] \.count \{[^}]*font-weight: 400; color: var\(--color-text-faint\)/);
-  });
-  it("In progress keeps N / X, then its marks, then its action at the right end", () => {
-    const marks = createElement("span", { className: "marks" }, "1 waiting");
-    const action = createElement("button", { "aria-label": "Workers" });
-    const hd = head(render({ title: "In progress", glyph: "idle", count: 3, pool: 8, marks, action }));
-    expect(hd).toMatch(/<span class="count "><span aria-hidden="true"><span data-count-badge=""[^>]*>3<\/span><span class="of"> \/ 8<\/span><\/span><span class="sr-only">[^<]+<\/span><\/span><span class="marks">1 waiting<\/span><span class="ml-auto[^"]*"><button aria-label="Workers"><\/button><\/span>$/);
   });
 });

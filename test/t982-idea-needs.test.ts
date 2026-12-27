@@ -82,7 +82,7 @@ describe("the opened idea", () => {
     await act(async () => bar()!.querySelector("button")!.click());
     undo();
     // a prototype's verdict is given on its card only; any other item is answered in its own dialog
-    if (name === "a study look, its page listed") { expect(card).toHaveBeenCalledOnce(); expect(open).not.toHaveBeenCalled(); expect(document.querySelectorAll("[data-prototype-card] [data-verdict]")).toHaveLength(4); }
+    if (name === "a study look, its page listed") { expect(card).toHaveBeenCalledOnce(); expect(open).not.toHaveBeenCalled(); expect(document.querySelectorAll("[data-answer-list] [data-verdict]")).toHaveLength(3); }
     else { expect(open).toHaveBeenCalledWith({ kind, id }, true); expect(card).not.toHaveBeenCalled(); }
   });
   it("no bar with nothing waiting, nor for an item just answered, which Your work no longer has", async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// T856: the PM's panel has the worker settings: a "Workers 7 · Claude" row under the PM's head, on the whole board. The
-// same count and harness as In progress's button, saved by the same `pool` and `worker-harness` actions.
+// T856: the PM's panel has the worker settings: a "Workers 7 · Claude" row under the PM's head, on the whole board. Saved
+// by the `pool` and `worker-harness` actions.
 import fs from "node:fs";
 import path from "node:path";
 import { act, createElement, useState } from "../board/node_modules/react";
@@ -55,7 +55,7 @@ async function board({ phone = false, ...change }: State & { phone?: boolean } =
 }
 
 describe("the PM's panel has the worker settings (T856)", () => {
-  it("a computer: the row reads the count and harness, under the PM's head and over its lines; not in In progress's strip", async () => {
+  it("a computer: the row reads the count and harness, under the PM's head and over its lines", async () => {
     await board({ pmLog: [{ at: "2026-01-15T14:00:00Z", text: "Reviewing", kind: "reviewing" }] });
     expect(row().textContent).toBe("Workers 7 · Claude");
     // the sample has no PM running, so Start the PM (T954) comes first under the head
@@ -72,7 +72,7 @@ describe("the PM's panel has the worker settings (T856)", () => {
     }
   });
 
-  it("a computer: its popover changes both, and In progress's settings show them", async () => {
+  it("a computer: its popover changes both", async () => {
     const sent = await board();
     await click(row());
     expect($("[data-pm-panel]")!.contains(fields())).toBe(false); // over the panel, which scrolls and clips
@@ -89,16 +89,6 @@ describe("the PM's panel has the worker settings (T856)", () => {
     await wait(300);
     expect(fields()).toBeNull();
     expect($("[data-pm-panel]")).not.toBeNull();
-    // In progress's button, its popover reading the same
-    await click($('.pool-button[aria-label="Workers"]')!);
-    const menu = $("[data-pool-menu]:has([data-worker-harness])")!;
-    expect($<HTMLInputElement>("input[type=range]", menu)!.value).toBe("9");
-    expect($('[data-worker-harness="agy"]', menu)!.getAttribute("aria-pressed")).toBe("true");
-    // and the reverse
-    await slide($<HTMLInputElement>("input[type=range]", menu)!, 3);
-    await wait(450);
-    expect(sent[2]).toEqual({ kind: "pool", size: 3 });
-    expect(row().textContent).toBe("Workers 3 · Gemini");
   });
 
   it("the popover shut before the slider rests saves the count at once", async () => {

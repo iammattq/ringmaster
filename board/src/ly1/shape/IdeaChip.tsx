@@ -16,11 +16,11 @@ export function IdeaChip({ id, idea }: { id?: string; idea?: string }) {
   const of = idea ?? (id ? state.cardIdea?.[id] ?? state.itemIdea?.[id] : undefined);
   const i = of ? (state.ideas ?? []).find(x => x.id === of) : undefined;
   if (!i) return <span className="idea-none text-[var(--color-text-muted)]">quick task</span>;
-  const name = `${i.id}: ${i.title}`;
+  const title = i.name ?? i.title, name = `${i.id}: ${title}`; // the name its row and its chat have (T1031)
   return (
     <button type="button" className="cat" data-idea={i.id} title={name} aria-label={name}
       onClick={e => { e.stopPropagation(); pickIdea(i.id, true); }}>
-      <Lightbulb aria-hidden size={11} strokeWidth={2} style={{ display: 'inline', verticalAlign: '-1px', marginRight: 3 }} />{cut(i.title)}
+      <Lightbulb aria-hidden size={11} strokeWidth={2} style={{ display: 'inline', verticalAlign: '-1px', marginRight: 3 }} />{cut(title)}
     </button>
   );
 }

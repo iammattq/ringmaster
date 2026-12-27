@@ -2,10 +2,10 @@
 // The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionReply, AddRefusal, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, ComputersReply, DevicesReply, DoneLine, DropAsk, FeedbackQuote, FeedbackReply, FeedbackReport, Hello, JoinLineReply, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, Sign, StoryReply, UploadReply } from '../../core/types';
+import type { ActionReply, AddRefusal, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, ComputersReply, DevicesReply, DoneLine, DropAsk, FeedbackQuote, FeedbackReply, FeedbackReport, FindCardsReply, FoundChat, Hello, JoinLineReply, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, SaidElsewhere, SaidElsewhereReply, Sign, StoryReply, UploadReply } from '../../core/types';
 /** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan. */
 type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases };
-import type { Added, AddFolder, BrowseReply, FoldersReply } from '../../core/setup/folders';
+import type { Added, AddFolder, BrowseReply, FoldersReply, GitHubDone, GitHubLook, GitHubPress, GitHubRefusal, Saved, SaveList, SavePress, SaveRefusal } from '../../core/setup/folders';
 import { apply, pmAnswer } from './apply.mjs';
 import { shiftToNow } from './shift';
 import { localDay, sampleMonth, shiftMonth } from './metrics/month-data';
@@ -56,7 +56,7 @@ async function sampleState(name: string): Promise<BoardState> {
     const pair = (await import('../e2e/fixture/pair.json')).default as unknown as Pick<BoardState['queue'], 'decide' | 'look'>;
     s.queue = { ...s.queue, decide: [...s.queue.decide, ...pair.decide], look: [...s.queue.look, ...pair.look] };
   }
-  // the release plan (T44, e2e/fixture/releases.mjs); ?unreleased=12, 22 or 23: more lines landed, and Done's caution (T635);
+  // the release plan (T44, e2e/fixture/releases.mjs); ?unreleased=12, 22 or 23: more lines landed, and the release count's caution (T635);
   // ?unreleased=15: the designer's T87 screenshot, fifteen long lines in v0.4.0, ready (its box reads ready; no Cut item in Your work since T636)
   if (name !== 'sample-site') {
     const fx = (await import('../e2e/fixture/releases.json')).default as unknown as { base: Releases } & Record<'12' | '15' | '22' | '23', ReleaseSample>;
@@ -70,8 +70,8 @@ async function sampleState(name: string): Promise<BoardState> {
       s.ids = { ...s.ids, done: { ...s.ids.done, ...x.ids } };
       s.completed = { ...s.completed, lines: [...x.lines, ...s.completed.lines], stats: { ...s.completed.stats, unreleased: s.completed.stats.unreleased + x.lines.length, total: s.completed.stats.total + x.lines.length } };
     }
-    // Done's groups (T541; the server's are core/board/ideas.mjs ideasOf's): the first planned version and the lines no
-    // version holds, from the sample's plan, so the preview's Done column isn't empty
+    // the release groups (T541; the server's are core/board/ideas.mjs ideasOf's): the first planned version and the lines no
+    // version holds, from the sample's plan, so the preview's map has cards there
     const planned = s.releases.versions[0], loose = s.releases.lines.filter(l => !l.version);
     const group = (version: string | null, status: 'planned' | 'none', ls: Releases['lines']) => ({ version, status, cards: ls.map(l => ({ text: l.text })), count: ls.length });
     s.doneGroups = [...(planned ? [group(planned.version, 'planned', planned.lines)] : []), ...(loose.length ? [group(null, 'none', loose)] : [])];
@@ -124,7 +124,7 @@ async function sampleState(name: string): Promise<BoardState> {
   // answer times, as the newest release a backfill can't give)
   // T576: renamed and dated as the sample's own tags (sample-data.ts), so Shipping and Latest release name one release
   if (name !== 'sample-site') s.metrics = sampleMetrics((await import('../e2e/fixture/metrics.json')).default as unknown as NonNullable<BoardState['metrics']>, s.completed.releases);
-  // ?bare: Ideas, Queued and In progress empty (T67: each column's empty line under its head)
+  // ?bare: no ideas and no cards (the lists' and the map's empty states)
   if (name !== 'sample-site' && new URLSearchParams(location.search).has('bare')) {
     s.todo = []; s.next = []; s.work = { ...s.work, people: [] }; if (s.progress) s.progress = { ...s.progress, started: [] };
   }
@@ -160,7 +160,7 @@ async function sampleState(name: string): Promise<BoardState> {
   }
   // ?notices=<doorbell version>: the bell's notices (T75): the PM on an older doorbell (that version, so a check can
   // change it), the harness sync failing, the PM silent for 2 hours, so four with the preview's own (3 and "+1 more",
-  // T77); and 7 builds running (no card: a line in In progress)
+  // T77); and 7 builds running (no card)
   const notices = new URLSearchParams(location.search).get('notices');
   if (notices !== null) {
     s.doorbell = { version: 'old-' + (notices || '1'), current: 'new', behind: true };
@@ -168,7 +168,7 @@ async function sampleState(name: string): Promise<BoardState> {
     s.watch = { runs: [], ...s.watch, builds: 7 };
     s.work = { ...s.work, updated: new Date(Date.now() - 2 * 3600_000).toISOString() };
   }
-  // the sample's ideas (T576, sample-data.ts): the Ideas pane isn't empty; none under ?bare (the empty columns)
+  // the sample's ideas (T576, sample-data.ts): the Ideas pane isn't empty; none under ?bare
   if (name !== 'sample-site' && !new URLSearchParams(location.search).has('bare')) {
     const x = moved(sampleIdeas()) as ReturnType<typeof sampleIdeas>;
     s.ideas = [...x.ideas, ...(s.ideas ?? [])];
@@ -181,8 +181,8 @@ async function sampleState(name: string): Promise<BoardState> {
   return oneCard(s) as BoardState;
 }
 
-/** The sample project's live pulse (the preview has no server): each member's worktree and session, so the In progress
- *  cards show what a live board does. */
+/** The sample project's live pulse (the preview has no server): each member's worktree and session, so the map
+ *  shows what a live board does. */
 function sampleLive(name: string): Live {
   const now = Math.round(Date.now() / 1000), m = 60;
   if (name === 'sample-site') return { at: now, trees: {}, pm: samplePm({ state: 'idle', since: Date.now() - 23 * 60_000, tokens: 96_000, cost: 1.12 }), sessions: { PM: { tokens: 96_000, at: now - 40 }, web1: { tokens: 58_000, at: now - 15 * m }, web2: { tokens: 22_000, at: now - 6 } } };
@@ -302,6 +302,14 @@ const addPress = (at: string, body: object, ms: number) => {
   const key = liveKeys[shown];
   return fetch(at, { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { 'x-board-key': key } : {}) }, body: JSON.stringify(body), signal: timeout(ms) });
 };
+/** One about a project just added (T1069). The first one's page was the welcome, which gets its key a moment after there is a
+ *  project; and a page that slept, or whose board restarted, has an old one until it's back. Refused until then, and nothing done, so it's sent again with the new key. */
+const addedPress = async (at: string, body: object) => {
+  const had = liveKeys[shown], r = await addPress(at, body, SAVE_TIMEOUT_MS);
+  if (r.status !== 403) return r;
+  await newKey(shown, had);
+  return addPress(at, body, SAVE_TIMEOUT_MS);
+};
 /** The folders in `at` (T1058; left out: where projects are kept), or why they can't be shown. */
 export async function askFolders(at?: string): Promise<BrowseReply | { ok: false; error: string }> {
   try {
@@ -326,9 +334,27 @@ export async function addProject(ask: AddFolder): Promise<Added | AddRefusal> {
   try {
     const r = await addPress('/api/add-project', ask, ADD_TIMEOUT_MS);
     const v = await r.json() as Partial<Omit<Added, 'ok'> & Omit<AddRefusal, 'ok'>> & { ok: boolean } | null;
-    return v?.ok && typeof v.project === 'string' ? { ok: true, project: v.project, warning: v.warning, commit: v.commit, files: v.files }
+    return v?.ok && typeof v.project === 'string' ? { ok: true, project: v.project, warning: v.warning, commit: v.commit, files: v.files, github: v.github }
       : { ok: false, error: v?.error || `${folder} couldn’t be added`, ...(v?.agree && v.commands?.length && { commands: v.commands, agree: v.agree }) };
   } catch { return { ok: false, error: `No reply from the board server. Check whether ${folder} is set up now, and try again if it isn’t` }; }
+  finally { flying--; }
+}
+/** What is in an added project's folder and not saved in Git (T1069), or with that list's `seen`, saves it. */
+export async function saveFiles(ask: SavePress): Promise<SaveList | Saved | SaveRefusal> {
+  flying++;
+  try {
+    const v = await (await addedPress('/api/save-files', ask)).json() as SaveList | Saved | SaveRefusal | null;
+    return v?.ok ? v : { ok: false, error: v?.error || 'The board couldn’t do that. Try again', ...(v?.command && { command: v.command }) };
+  } catch { return { ok: false, error: ask.seen === undefined ? 'The board server isn’t answering' : 'No reply from the board server, so your files may be saved. Try again: only what isn’t saved goes in' }; }
+  finally { flying--; }
+}
+/** What putting an added project on GitHub would do (T1069), or with the repo's name and what that showed, does it. */
+export async function putOnGitHub(ask: GitHubPress): Promise<GitHubLook | GitHubDone | GitHubRefusal> {
+  flying++;
+  try {
+    const v = await (await addedPress('/api/github', ask)).json() as GitHubLook | GitHubDone | GitHubRefusal | null;
+    return v?.ok ? v : { ...v, ok: false, error: v?.error || 'The board couldn’t do that. Try again' };
+  } catch { return { ok: false, error: ask.head === undefined ? 'The board server isn’t answering' : 'No reply from the board server, so it may be on GitHub. Try again: it won’t be put there twice' }; }
   finally { flying--; }
 }
 /** The phones approved to open this board (T957), or why they can't be had; with `remove`, once that one is removed. */
@@ -373,6 +399,8 @@ async function leaveIfRemoved() {
 }
 /** Longer than the server gives an add: up to eleven commands, one after another, 60 s each (core/setup/projects.mjs). */
 const ADD_TIMEOUT_MS = 670_000;
+/** Longer than the server gives a save, or an upload to GitHub (core/setup/save.mjs). */
+const SAVE_TIMEOUT_MS = 16 * 60_000;
 /** The first load's rejection while there's no board yet but the server answers: asked again, and no error. */
 const NOT_YET = 'no board yet';
 /** The server's refusal of a project it doesn't have (core/board/server.mjs, after its `pick`). */
@@ -1069,6 +1097,25 @@ export async function cardChat(id: string): Promise<CardThread> {
   const reply = (await r.json()) as CardChatReply;
   if (!reply.ok) throw new Error(reply.error);
   return { lines: Array.isArray(reply.lines) ? reply.lines : [], history: Array.isArray(reply.history) ? reply.history : [] };
+}
+/** What was said about an idea outside its chat (T1030, GET /api/said-elsewhere), oldest first. Rejects on a refusal or a lost
+ *  link. The preview has none. */
+export async function saidOn(id: string): Promise<SaidElsewhere[]> {
+  if (DEMO) return [];
+  const p = project();
+  const r = await fetch(`/api/said-elsewhere?${p ? `project=${encodeURIComponent(p)}&` : ''}id=${encodeURIComponent(id)}`, { signal: timeout(LOAD_TIMEOUT_MS) });
+  const reply = (await r.json()) as SaidElsewhereReply;
+  if (!reply.ok) throw new Error(reply.error);
+  return Array.isArray(reply.rows) ? reply.rows : [];
+}
+/** The cards and cards' chats a search finds (T1031, GET /api/find-cards): their words aren't on the board's state. */
+export async function cardsSaid(query: string): Promise<{ tasks: { id: string; title: string }[]; chats: FoundChat[] }> {
+  if (DEMO) return { tasks: [], chats: [] };
+  const p = project();
+  const r = await fetch(`/api/find-cards?${p ? `project=${encodeURIComponent(p)}&` : ''}q=${encodeURIComponent(query)}`, { signal: timeout(LOAD_TIMEOUT_MS) });
+  const reply = (await r.json()) as FindCardsReply;
+  if (!reply.ok) throw new Error(reply.error);
+  return { tasks: reply.tasks ?? [], chats: reply.chats ?? [] };
 }
 /** A card's story (T570, GET /api/story, core/board/holder.mjs cardStory): its lines, newest first. Rejects on a
  *  refusal or a lost link (Watch says so and keeps what it had). The preview has none. */

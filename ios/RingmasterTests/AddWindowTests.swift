@@ -3,7 +3,7 @@ import Testing
 @testable import Ringmaster
 
 /// The sample board, with each press noted, held for a moment, and refused when asked to be.
-private actor Spy: AnswerSource {
+actor Spy: AnswerSource {
     private let sample = SampleSource()
     private(set) var pressed: [Press] = []
     let error: BoardError?

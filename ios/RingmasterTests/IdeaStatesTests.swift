@@ -37,13 +37,13 @@ private struct Expected: Decodable {
         #expect(IdeaPlace.allCases.flatMap { groups[$0] }.count == Expected.state.ideas?.count, "every idea is in one of them")
     }
     @Test func theSearchFindsWhatTheWebsDoes() {
-        let s = Expected.state
+        let s = Expected.state, index = IdeaIndex(s)
         for find in Expected.all.finds {
-            let groups = IdeaGroups(s.ideas ?? [], studies: s.everyStudy, find.words)
+            let groups = IdeaGroups(s.ideas ?? [], hits: index.find(find.words), find.words)
             #expect(Set(IdeaPlace.allCases.flatMap { groups[$0] }.map(\.id)) == Set(find.ids), "\(find.words)")
             #expect((groups.none != nil) == find.ids.isEmpty, "\(find.words)")
         }
-        #expect(IdeaGroups(s.ideas ?? [], studies: s.everyStudy, " nothing like it ").none == "Nothing matches “nothing like it”.")
+        #expect(IdeaGroups(s.ideas ?? [], hits: index.find(" nothing like it "), " nothing like it ").none == "Nothing matches “nothing like it”.")
     }
     @Test func whatAnEmptyListSays() {
         let done = Idea(id: "Q1", title: "Friends", state: "done", at: "")
@@ -64,6 +64,17 @@ private struct Expected: Decodable {
         let i = idea("Q7", "parked") { $0.shelved = [.init(id: "T9")] }
         #expect(i.press(.pickUp) == .pickUp("Q7", cards: ["T9"]) && i.press(.done) == .done("Q7") && i.press(.park) == .park("Q7"))
         #expect(i.press(.start) == .mark(.start, "Q7") && i.press(.offToDo) == .mark(.drop, "Q7") && i.press(.drop) == nil, "a Drop asks first")
+    }
+    /// A build guide is queued on the board's page: the link is under the newest one that wasn't taken out (T1030).
+    @Test func theNewestGuideHasTheLinkToTheBoard() throws {
+        var q = try #require(Expected.state.questions?.first { $0.id == "Q9" })
+        #expect(q.thread?.last?.answer?.guide?.title == "Trail reports that fade" && IdeaThread(q).guide == "Q21")
+        q.answer?.guide = .init(title: "The first one", queued: q.at)
+        #expect(IdeaThread(q).guide == "Q21")
+        q.thread?[0].answer?.guide?.discarded = q.at
+        #expect(IdeaThread(q).guide == "Q9")
+        q.answer?.guide = nil
+        #expect(IdeaThread(q).guide == nil)
     }
     @Test func whatAChatSaysOfOnePutAway() {
         #expect(IdeaChat.resting(idea("Q1", "active")) == nil && IdeaChat.resting(idea("Q1", "done") { $0.aside = "question" }) == nil)
@@ -86,6 +97,12 @@ private struct Expected: Decodable {
         #expect(press("Park: wait", idea("Q1", "active")) == .settle(idea: "Q1", on: "Q1", option: "Park: wait"))
         #expect(press("Park: wait", idea("Q1", "parked")) == .reply(to: "Q1", text: "a. Park: wait", images: []))
         #expect(press("Drop: no", idea("Q1", "done")) == .reply(to: "Q1", text: "a. Drop: no", images: []))
+    }
+    @Test func aTaskOptionIsAReplyInAnIdeasChat() {
+        func press(_ option: String, brainstorm: Bool?) -> Press { OptionButtons.press(0, option, of: Question(id: "Q1", at: "", text: "Friends", brainstorm: brainstorm), canMake: true, idea: nil) }
+        #expect(press("Task: badges", brainstorm: true) == .reply(to: "Q1", text: "a. Task: badges", images: []))
+        #expect(press("Study: badges", brainstorm: true) == .make(.study, from: "Q1", option: "Study: badges"))
+        #expect(press("Task: badges", brainstorm: nil) == .make(.task, from: "Q1", option: "Task: badges"))
     }
     private func idea(_ id: String, _ state: String, _ change: (inout Idea) -> Void = { _ in }) -> Idea { var i = Idea(id: id, title: "Idea \(id)", state: state, at: ""); change(&i); return i }
     @Test func aRowThatLeavesItsGroupSaysWhereItWent() {

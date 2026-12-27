@@ -7,12 +7,12 @@
 // and Project, as the address keeps `idea` and `project`.
 // Desktop: the bar (Product | Knowledge | Metrics), the switch Features | Project (T634: the phone's, in a row of its own), then one grid:
 // the Ideas list (Features view alone, its width the designer's: IdeasEdge, ideaColumns.tsx) and beside it the idea's
-// chat, or the kanban at the full width (Project). In Idea view the panes share one height, measured: the window less the
+// chat, or the Flow map at the full width (Project), under its own Guard. In Idea view the panes share one height, measured: the window less the
 // header, switch and paddings (--rm-pane-h, shell.css); each scrolls inside itself.
 // Phone: the bar as today's (menu, project, usage, bell; Product, Knowledge and Metrics are rows in the menu), then the
-// switch Idea | Project (levain's compact Tabs, T838) right above the column pills, the two pinned together under the bar,
-// and levain's ColumnStrip: Ideas and Chat (Idea) or the kanban's four (Project), one useColumnScroll each, so
-// each view keeps its column and each column its scroll.
+// switch Idea | Project (levain's compact Tabs, T838), pinned under the bar, and under it the map (Project) or levain's
+// ColumnStrip, Ideas and Chat (Idea), its pills pinned with the switch; useColumnScroll keeps its column and each
+// column's scroll.
 // The wipe is ProjectWipe's, three deep: a project switch (everything under the bar, Board's), a switch to or from
 // Knowledge or Metrics (the same box), and Features <-> Project (the grid below the switch).
 // T820: In-market (InMarket.tsx) is the switch's third view, on a board whose state has `feedback`; it wipes as the other two.
@@ -21,18 +21,19 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { motion as motionFor } from '@levain/tokens';
-import { Button, ColumnStrip, Tabs, Tooltip } from '@levain/ui-react';
+import { Button, ColumnStrip, EmptyState, Tabs } from '@levain/ui-react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Inbox, Route, SquareKanban, type LucideIcon } from 'lucide-react';
+import { Inbox } from 'lucide-react';
 import type { BoardState, Idea, IdeaOpen } from '../../../../core/types';
 import type { useBoardModel } from '../../model';
-import { Guard } from '../../boundary';
+import { Guard, GuardMessage } from '../../boundary';
 import { Flow } from '../../flow/Flow';
-import type { FlowPm } from '../../flow/PmStop';
+import { pmCaption, type FlowPm } from '../../flow/PmStop';
+import { PM_PANEL_ID } from '../PmPanel';
 import { InMarket } from '../../InMarket';
 import { Knowledge } from '../../Knowledge';
 import { Metrics } from '../../metrics/Metrics';
-import { Column, ColumnGlyph, Count, pill, type ColumnSpec } from '../columns';
+import { Column, Count, pill, type ColumnSpec } from '../columns';
 import { useColumnScroll } from '../columnScroll';
 import { viewOf, PRODUCT, viewTitle, VIEW_NAMES } from '../pageTitle';
 import { PhoneBrand, PhoneMenu, Spot, useSpot } from '../PhoneMenu';
@@ -46,10 +47,10 @@ import { GuideBar, GuideLink } from './GuideBar';
 import { ruleIn, useRuleRequests } from '../../passage';
 import { showsIdea } from './arriving';
 import { DroppedStudies } from '../../markdown';
-import { ShapeContext, type ShapeValue, type ShapeView, type Started } from './context';
+import { ShapeContext, type ShapeValue, type ShapeView, type Started, pickedIdea } from './context';
+export { pickedIdea };
 import { draftId } from './IdeaChat';
 import { CHAT, IdeasEdge, ideaColumns, ideasTrack, useIdeasWidth } from './ideaColumns';
-import { kanbanColumns } from './Kanban';
 import { ThisIdea } from './IdeaSide';
 import { slideTo } from './slideTo';
 import { WentToIdea } from '../../stack/CardStack';
@@ -78,15 +79,11 @@ export interface ShapeProps {
   heading: string
   /** what opens today's dialogs: a card (queued, or its member's), one of Your work's items by its id, a Brainstorm's
    *  thread, the release, a review or a concept (T539) */
-  openers: { card: (id: string) => (() => void) | undefined; item: (id: string) => void; thread: (id: string) => void; release: () => void; doc: (t: IdeaOpen) => void
+  openers: { card: (id: string, line?: string, version?: string | null) => (() => void) | undefined; item: (id: string) => void; thread: (id: string) => void; release: () => void; doc: (t: IdeaOpen) => void
     /** the + window's Task tab with `text` added to its draft (T541: a study's New task) */ task: (text: string) => void
     /** whether a target has anything to open; `plain`: the next open is from the chat, no item to grow from */
     opens: (t: IdeaOpen) => boolean; plain: (on: boolean) => void }
 }
-
-/** The idea a pick names: its own id, or the To do note it was picked up from (T858), so a note's chat stays on screen as
- *  the note becomes an idea. */
-export const pickedIdea = (picked: string | null, ideas: Idea[] = []) => (picked ? ideas.find(i => i.id === picked) ?? ideas.find(i => i.note === picked) : undefined);
 
 /** The least height Idea view's panes share (the brief: never under 480 px). */
 export const PANE_MIN = 480;
@@ -116,25 +113,8 @@ export function BarTabs({ view, last, setView }: { view: ShapeView; last: BoardV
   );
 }
 
-/** Build and Deploy's own pair (T845): Kanban or the Flow map, icons alone in levain's compact Tabs, at the right end of the
- *  switch's row. Each is named for a screen reader, and by levain's Tooltip under a mouse. The tooltip is on the tab's
- *  label, which fills the tab (shell.css): levain's Tabs doesn't hand out the tab itself; so keyboard focus shows no tooltip. */
-export function FlowTabs({ flow, onToggle }: { flow: boolean; onToggle: () => void }) {
-  const tab = (value: string, name: string, Icon: LucideIcon) => ({
-    value,
-    label: <Tooltip content={name} align="end"><span className="rm-flow-tab"><Icon aria-hidden className="size-3.5" /><span className="sr-only">{name}</span></span></Tooltip>,
-  });
-  return (
-    <div data-flow-switch="" className="rm-flow-tabs ml-auto flex shrink-0">
-      <Tabs label="Build and Deploy view" size="compact" value={flow ? 'flow' : 'kanban'} onChange={v => { if ((v === 'flow') !== flow) onToggle(); }}
-        tabs={[tab('kanban', 'Kanban', SquareKanban), tab('flow', 'Flow', Route)]} />
-    </div>
-  );
-}
-
 /** In-market's tab (T820): its name and how many reports are held or new, amber while one is held (the lit tab's own colour
- *  on it). On the phone an icon stands for the name, as the pills do: the words don't fit beside Kanban | Flow at 390 px.
- *  Under 380 px even that doesn't, so the tab shows only while it is the view (.rm-market-tab, styles.css) and the menu's row is the way in. */
+ *  on it). On the phone an icon stands for the name, as the pills do. */
 export function MarketTab({ held, fresh, icon, lit }: { held: number; fresh: number; icon: boolean; lit: boolean }) {
   const n = held + fresh;
   return (
@@ -158,26 +138,10 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   const view = asked === 'market' && !state.feedback ? 'project' : asked;
   // T960: a project with no task yet opens on Ideas, and Build and Deploy has no map until it has one
   const tasks = hasTask(state);
-  // Build and Deploy opens on the Flow map (T848). The tab picked holds until a reload, which opens Flow again
-  const [flow, setFlow] = useState(true);
-  // The kanban stays mounted behind the map. Keep its page position separate from
-  // the map's, inheriting the current position on first entry.
-  const scroll = useRef<{ map?: number; kanban?: number }>({});
-  const restore = useRef<number | undefined>(undefined);
-  const toggleFlow = () => {
-    scroll.current[flow ? 'map' : 'kanban'] = window.scrollY;
-    restore.current = scroll.current[flow ? 'kanban' : 'map'];
-    setFlow(!flow);
-  };
-  useLayoutEffect(() => {
-    if (restore.current === undefined) return;
-    window.scrollTo({ top: restore.current, behavior: 'instant' });
-    restore.current = undefined;
-  }, [flow]);
   const last = useLastBoardView(view);
   const vw = useViewWipe(view, wipe.phase !== 'idle');
   const shown = vw.shown;
-  const mapping = shown === 'project' && flow && tasks;
+  const mapped = shown === 'project' && tasks;
   // a wipe to or from Knowledge or Metrics is everything under the bar's; Idea <-> Project is the panes' alone. Held for the whole
   // wipe, so a wipe-out over the page isn't answered by a wipe-in over the panes
   const page = useRef(false);
@@ -185,8 +149,8 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   else if (wholePage(shown) || wholePage(view)) page.current = true;
   // the idea picked: its row, the address's ?idea. None (T866): the chat is a new idea's, as it opens and as New asks
   const [picked, setPicked] = useState<string | null>(() => new URLSearchParams(location.search).get('idea') || null);
-  // the phone's column in view, one for each view: Idea opens on Chat (D-T853phone), Project on Queued (D-T268start)
-  const [ideaAt, setIdeaAt] = useState(CHAT), [projectAt, setProjectAt] = useState('Queued');
+  // the phone's column in view on Ideas, which opens on Chat (D-T853phone)
+  const [ideaAt, setIdeaAt] = useState(CHAT);
   const [menu, setMenu] = useState(false);
   // Knowledge's open document, and how far down it you were (T871)
   const [doc, setDoc] = useState<string | null>(() => ruleIn(location.search)?.doc ?? null), docAt = useRef(0);
@@ -204,8 +168,9 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   const [ideasW, setIdeasW] = useIdeasWidth();
   // the bar's usage ring and bell, rendered once and moved into the menu while it's open (T237: Spot, PhoneMenu.tsx)
   const usageSpot = useSpot(), bellSpot = useSpot();
+  const [arrangeAt, setArrangeAt] = useState<HTMLElement | null>(null);
   const fresh = !picked;
-  const idea = pickedIdea(picked, state.ideas);
+  const idea = pickedIdea(picked, state.ideas, state.joined);
   const [about, setAbout] = useState(false), [newAsked, setNewAsked] = useState(0);
   const [started, setStarted] = useState<Started | null>(null);
   // another project's board, drawn by the same Shape: its own box, never the last one's idea (T866)
@@ -224,10 +189,9 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
     return () => { on.removeProperty('--rm-guide'); on.removeProperty('--rm-top'); };
   }, [guideH]);
   const bar = useRef<HTMLElement>(null), grid = useRef<HTMLElement>(null), panes = useRef<HTMLDivElement>(null), switchRow = useRef<HTMLDivElement>(null), said = useRef<HTMLDivElement>(null), hiding = useRef<HTMLDivElement>(null);
-  // the phone: one keeper per view, so each view comes back on its column, each column at its place; Chat lands at its
-  // end the first time (its newest message)
+  // the phone: Ideas comes back on its column, each column at its place; Chat lands at its end the first time (its newest
+  // message)
   const keepIdea = useColumnScroll(ideaAt, narrow && shown === 'idea', { end: [CHAT] });
-  const keepProject = useColumnScroll(projectAt, narrow && shown === 'project', {});
   // T953: the phone's way to Chat: the column asked for, and the slide there followed until it arrives (slideTo.ts), each
   // time it is asked for, `ideaAt` saying Chat already or not
   const [slides, setSlides] = useState(0);
@@ -242,11 +206,10 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   // New was answered: coming back to Ideas later opens it without the focus
   useEffect(() => { if (view !== 'idea') setNewAsked(0); }, [view]);
 
-  // Keep the panes above the floating controls as the header or window changes size. Behind the map they have no place to
-  // measure (T848: a load starts there), so it waits until they show.
+  // Keep the panes above the floating controls as the header or window changes size.
   useLayoutEffect(() => {
     const el = grid.current;
-    if (!el || narrow || mapping) return;
+    if (!el || narrow) return;
     const set = () => {
       const css = getComputedStyle(el), of = (side: string) => parseFloat(side) || 0;
       // (Ideas counts the space over its panes too, so the page has nothing to scroll: a scrollbar there moved the + and the
@@ -261,7 +224,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
     for (const { current } of [switchRow, ...(shown === 'idea' ? [said, hiding] : [])]) if (current) seen.observe(current);
     window.addEventListener('resize', set);
     return () => { seen.disconnect(); window.removeEventListener('resize', set); };
-  }, [narrow, shown, mapping, guideH]);
+  }, [narrow, shown, mapped, guideH]);
 
   // the first-feature guide (T960): kept as it starts by itself, so it is still there once the task is
   const [guideRaw, keepGuide] = useDraft(state.project.name, 'guide');
@@ -287,9 +250,9 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
       keepIdea.forget(CHAT); setPicked(null); setAbout(false); setNewAsked(n => n + 1); setView('idea'); toChat();
     },
     newTask: openers.task,
-    open: (t: IdeaOpen, plain?: boolean) => {
+    open: (t: IdeaOpen & { line?: string; version?: string | null }, plain?: boolean) => {
       openers.plain(!!plain);
-      if (t.kind === 'card') openers.card(t.id)?.();
+      if (t.kind === 'card') openers.card(t.id, t.line, t.version)?.();
       else if (t.kind === 'look' || t.kind === 'decide') openers.item(t.id);
       else if (t.kind === 'release') { if (openers.opens(t)) openers.release(); }
       else openers.doc(t); // a review, a concept: each in its own dialog (T539)
@@ -304,44 +267,43 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   // the Ideas pane's head: its glyph, its name and New; the counts are its groups' (the phone's pill keeps Active's)
   const [listCol, chatCol] = ideaColumns(state, idea);
   const ideasPane = { ...listCol, hideCount: true, action: <Button size="sm" variant="outline" data-new-idea onClick={() => value.newIdea()}>New</Button> };
-  const kanban = kanbanColumns(state);
-  const stripCols = shown === 'project' ? kanban : [ideasPane, chatCol];
-  const at = shown === 'project' ? projectAt : ideaAt, setAt = shown === 'project' ? setProjectAt : setIdeaAt;
-  const keep = shown === 'project' ? keepProject : keepIdea;
   const metrics = <Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} completed={state.completed} evals={state.evals} /></Guard>;
   const market = shown === 'market' && <Guard where={VIEW_NAMES.market} reset={state}><InMarket state={state} act={m.feedback} phone={narrow} /></Guard>;
   // a pane that throws shows the board's Guard line in its place, under its own head; the other panes stay
   const column = ({ body, ...c }: ColumnSpec & { body: ReactNode }) => <Column key={c.title} {...c}><Guard where={c.title} reset={state}>{body}</Guard></Column>;
-  // the part a Features <-> Project wipe is laid on: the grid (the Features list with Features' panes, or the kanban),
-  // from its top edge (or the bar's, once it has scrolled under it) to the window's bottom
-  const panesBox = (): Box | null => {
+  // the part a wipe between Product's views is laid on: the panes, from their top edge (or the bar's, once they have
+  // scrolled under it) to the window's bottom; nothing while the map shows, which no wipe crosses
+  const panesBox = (): Box => {
     const r = panes.current?.getBoundingClientRect();
-    if (!r) return null;
-    const top = Math.max(r.top, bar.current?.getBoundingClientRect().bottom ?? 0);
-    return { top, left: r.left, width: r.width, height: Math.max(1, window.innerHeight - top) };
+    const top = Math.max(r?.top ?? 0, bar.current?.getBoundingClientRect().bottom ?? 0);
+    return { top, left: r?.left ?? 0, width: r?.width ?? 0, height: Math.max(1, window.innerHeight - top) };
   };
   // The phone wipes the strip and pills below the pinned switch. The floating stack stays put.
-  const stripBox = (): Box | null => {
-    const r = panes.current?.getBoundingClientRect();
-    if (!r) return null;
-    const top = Math.max(r.top, switchRow.current?.getBoundingClientRect().bottom ?? 0, bar.current?.getBoundingClientRect().bottom ?? 0);
+  const stripBox = (): Box => {
+    const top = Math.max(panes.current?.getBoundingClientRect().top ?? 0, switchRow.current?.getBoundingClientRect().bottom ?? 0, bar.current?.getBoundingClientRect().bottom ?? 0);
     return { top, left: 0, width: document.documentElement.clientWidth, height: Math.max(1, window.innerHeight - top) };
   };
   // Features | Project, levain's compact Tabs (T838). The phone's: right above the pills and pinned with them. The desktop's
   // (T634): a row
   // below the header, not pinned. Not on Knowledge or Metrics (T653): the way back is Product, the bar's tab or the menu's row.
-  // On Build and Deploy, Kanban | Flow at the row's right end (T845)
   const marketTab = state.feedback ? [{ value: 'market', label: <MarketTab held={state.feedback.held} fresh={state.feedback.new} icon={narrow} lit={view === 'market'} /> }] : [];
   const viewSwitch = (
     <div ref={switchRow} data-view-switch="" className={narrow ? 'rm-switch sticky top-[calc(var(--rm-top)+var(--rm-bar))] z-[26] flex items-center bg-[var(--color-surface-canvas)] px-sm' : 'flex items-center px-lg pt-md'}>
       <Tabs label="View" size="compact" value={wholePage(view) ? '' : view} onChange={v => setView(v as ShapeView)}
         tabs={[{ value: 'idea', label: VIEW_NAMES.idea }, { value: 'project', label: VIEW_NAMES.project }, ...marketTab]} />
-      {shown === 'project' && tasks && <FlowTabs flow={mapping} onToggle={toggleFlow} />}
       {shown === 'idea' && !guide && <GuideLink onStart={() => keepGuide(JSON.stringify(askedGuide(state)))} />}
+      {/* T1064: the map's Arrange button (Flow.tsx) */}
+      {mapped && !narrow && <span ref={setArrangeAt} className="ml-auto inline-flex" />}
     </div>
   );
-  const flowMap = shown === 'project' && tasks &&
-    <Flow key={state.project.name} state={state} phone={narrow} visible={mapping} pm={pmStop} />;
+  const flowMap = mapped && (
+    <Guard where={VIEW_NAMES.project} reset={state} fallback={e => <div className={narrow ? 'px-sm pt-xs' : 'px-lg pt-md'}><GuardMessage where={VIEW_NAMES.project} error={e} /></div>}>
+      <Flow key={state.project.name} state={state} phone={narrow} pm={pmStop} arrangeAt={arrangeAt} />
+    </Guard>
+  );
+  // T960: no map until there is a task. The PM's stop is on the map, so what opens their panel (Start the PM, the workers) is here
+  const noTasks = shown === 'project' && !tasks && <div data-no-tasks=""><EmptyState minHeight={160} message="No tasks yet. Once there is one, a map here shows where each task is, from the queue to production."
+    action={pmStop && <Button size="sm" variant="outline" data-pm-open="" ref={el => { pmStop.stop.current = el; }} aria-expanded={pmStop.open} aria-controls={pmStop.open ? PM_PANEL_ID : undefined} onClick={pmStop.onToggle}>PM · {pmCaption(pmStop.vitals)}</Button>} /></div>;
   const contentIn = motionFor('contentIn', reduce);
 
   return (
@@ -402,28 +364,27 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
                   <>
                     {viewSwitch}
                     {flowMap}
-                    {/* the wipe's part: the strip, its pills with it (Idea's two, Project's four). The strip is
-                        the view's own (keyed): it arrives on the view's column, the page where that column was */}
-                    <ProjectWipe phase={page.current ? 'idle' : vw.phase} ended={vw.ended} area={stripBox} className="flex flex-1 flex-col">
-                      <div ref={panes} hidden={mapping} className="flex flex-1 flex-col">
-                        {market ? <div className="fab-room relative px-sm pb-lg pt-xs">{market}</div> : <ColumnStrip key={shown} label="Columns" className="flex flex-1 flex-col" current={at} onCurrentChange={setAt}
+                    {/* the wipe's part: Ideas' strip, its pills with it. Mounted under the map too, empty, so a wipe to
+                        or from the map runs to its end */}
+                    <ProjectWipe phase={page.current ? 'idle' : vw.phase} ended={vw.ended} area={stripBox} className={mapped ? undefined : 'flex flex-1 flex-col'}>
+                      {!mapped && <div ref={panes} className="flex flex-1 flex-col">
+                        {market || noTasks ? <div className="fab-room relative px-sm pb-lg pt-xs">{market || noTasks}</div> : <ColumnStrip label="Columns" className="flex flex-1 flex-col" current={ideaAt} onCurrentChange={setIdeaAt}
                           pillsClassName="sticky top-[calc(var(--rm-top)+var(--rm-bar)+var(--rm-switch))] z-20 border-b border-[var(--color-border-subtle)] px-sm pb-sm pt-[10px]"
-                          columns={stripCols.map(({ body, ...c }) => ({
-                            // Idea's two are by name (T866), a new idea's chat with nothing to count
-                            key: c.title, ...pill(c), ...(shown === 'idea' && { label: <span className="inline-flex items-baseline gap-2xs"><span className="inline-flex self-center"><ColumnGlyph status={c.glyph} title={c.title} /></span>{c.title}</span> }), ...(c.title === CHAT && !idea && { count: undefined }),
-                            content: <div ref={keep(c.title)}><div className="fab-room relative px-sm pt-sm pb-lg">{column({ body, ...c })}</div></div>,
+                          columns={[ideasPane, chatCol].map(({ body, ...c }) => ({
+                            // each by name (T866), a new idea's chat with nothing to count
+                            key: c.title, ...pill(c), ...(c.title === CHAT && !idea && { count: undefined }),
+                            content: <div ref={keepIdea(c.title)}><div className="fab-room relative px-sm pt-sm pb-lg">{column({ body, ...c })}</div></div>,
                           }))} />}
-                      </div>
+                      </div>}
                     </ProjectWipe>
                     {shown === 'idea' && <ThisIdea />}
                   </>
                 ) : (
-                  <main ref={grid} hidden={mapping} className="rm-shell fab-room px-lg pb-lg pt-md" data-shell={shown}>
-                    {/* the wipe's part: the whole grid. The Features list is Features view's alone (T634: Project is the
-                        kanban, full width), so it wipes with the panes beside it */}
-                    <ProjectWipe phase={page.current ? 'idle' : vw.phase} ended={vw.ended} area={panesBox} className="grid min-w-0">
-                      {shown === 'project' ? (
-                        <div ref={panes} className="grid items-start gap-sm" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>{kanban.map(column)}</div>
+                  // the wipe's part: the panes, the Features list with them. Mounted under the map too, empty, as the phone's
+                  <ProjectWipe phase={page.current ? 'idle' : vw.phase} ended={vw.ended} area={panesBox} className="grid min-w-0">
+                    {!mapped && <main ref={grid} className="rm-shell fab-room px-lg pb-lg pt-md" data-shell={shown}>
+                      {noTasks ? (
+                        <div ref={panes} className="min-w-0">{noTasks}</div>
                       ) : market ? (
                         <div ref={panes} className="min-w-0">{market}</div>
                       ) : (
@@ -440,8 +401,8 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
                           </div>
                         </div>
                       )}
-                    </ProjectWipe>
-                  </main>
+                    </main>}
+                  </ProjectWipe>
                 )}
               </>
             )}

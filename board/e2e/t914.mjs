@@ -1,9 +1,9 @@
 // T914: a card a team rule holds (four harness cards at once, or the same files as a running card) reads as a rule, in
-// the hold's blue, on the kanban, in its dialog and on the Flow map; a hold on another card's work stays red on Flow
+// the hold's blue, in its dialog and on the Flow map; a hold on another card's work stays red on Flow
 // (T847) and a blocked member stays red everywhere.
 // Run from board/ after pnpm build, on the PC (t914-pc.sh). `--before` (FIXTURE_DIST: main's build) prints the same
 // paint without checking it; `--state=<file>` only writes the board, for the designer's preview; `--frames=` takes only the pictures it names (flow-dark-390, or one side of the pair: flow-dark-390-before), none when empty. Frames, each
-// -{dark,light}-{1440,390}-{before,after}: board (the kanban's Queued), dialog (the card at the limit), dialog-same-file (the
+// -{dark,light}-{1440,390}-{before,after}: queued (Queued's details), dialog (the card at the limit), dialog-same-file (the
 // card held for the same file), flow (Queued, zoomed), held and ready (T1038: one Queued card, the one held for the same
 // file and the one that can start since the card it shares a file with is done).
 import { chromium } from 'playwright-core';
@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { holderOf } from '../../core/board/holder.mjs';
-import { board, centre, key, look, show } from './flow-lib.mjs';
+import { board, centre, details, key, look, mapUp } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), only = process.argv.find(a => a.startsWith('--frames='))?.slice(9).split(',');
@@ -85,17 +85,14 @@ try {
     const shot = (frame, of = p) => { const name = `${frame}-${mode}-${width}`; return (!only || only.includes(name) || only.includes(`${name}-${tag}`)) && of.screenshot({ path: `${out}/${name}-${tag}.png` }); };
     const say = (what, said) => console.log(where, what, JSON.stringify(said));
 
-    await show(p, 'Kanban');
+    await mapUp(p);
     /** Its painted text is this, in this colour; printed on the build before. */
     const is = (what, said, want) => { say(what, said); if (!before) assert.deepEqual(said, want, `${where} ${what}`); };
-    const card = id => p.locator(`.card[data-id="${id}"]`).first();
+    await details(p, 0);
+    const card = id => p.locator(`.flow-panel [data-row="${id}"]`);
     await card('T841').waitFor();
     await p.waitForTimeout(800);
-    for (const id of Object.keys(HOLDS)) {
-      is(id + ' card', await runs(card(id).locator('.status-lead')), RULES[id] ? HOLDS[id] : [['plain', HOLDS[id].map(x => x[1]).join('')]]);
-    }
-    if (!phone) { const said = await painted(card('T818')); say('T818 card', said); assert(said.some(([c]) => c === 'red'), `${where}: blocked is not red`); }
-    await shot('board');
+    await shot('queued');
     for (const [frame, id] of [['held', 'T842'], ['ready', 'T845']]) await shot(frame, card(id));
     for (const id of Object.keys(HOLDS)) {
       await card(id).click();
@@ -109,7 +106,8 @@ try {
       await dialog.waitFor({ state: 'detached' });
     }
 
-    await show(p, 'Flow');
+    await p.keyboard.press('Escape');
+    await p.locator('.flow-panel').waitFor({ state: 'detached' });
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(3000);
     await look(p, 0, 2.9);

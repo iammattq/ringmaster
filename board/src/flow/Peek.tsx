@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { anchorPopup, Tooltip, type Anchored, type TooltipProps } from '@levain/ui-react';
-import { KanbanCard, kanbanCardOf } from '../ly1/shape/Kanban';
+import { CardFace, cardOf } from '../ly1/shape/CardFace';
 import { useShapeContext } from '../ly1/shape/context';
 import { TrackOpenContext } from '../ly1/shape/Track';
 import { holderWords } from '../../../core/board/holder.mjs';
@@ -16,18 +16,18 @@ function face(state: BoardState, id: string, reason?: string) {
   const h = state.holders?.[id], same = !!reason && reason === h?.lead, whole = !same && !!h && !!reason?.startsWith(h.who + ' blocked · ');
   const rule = !!reason && reason === ruleHold(state.next.find(t => t.id === id)?.hold)?.text;
   const age = whole ? holderWords(h)!.age : rule && statusLine({ code: id }, state)?.age;
-  return <div inert className="flow-peek-card" data-reason={reason ? rule ? 'rule' : whole ? 'whole' : 'also' : undefined}><KanbanCard id={id} />
+  return <div inert className="flow-peek-card" data-reason={reason ? rule ? 'rule' : whole ? 'whole' : 'also' : undefined}><CardFace id={id} />
     {reason && !same && <p className="flow-reason" data-rule={rule || undefined}>{reason}{age && ` · ${age}`}</p>}</div>;
 }
 
-/** T797: a card's kanban face over its chip or row, beside it and kept on screen. None while the map moves or a
- *  card is held open (T827), and none for a number no kanban column holds (a release line, the 10-member example).
+/** T797: a card's face over its chip or row, beside it and kept on screen. None while the map moves or a
+ *  card is held open (T827), and none for a number the board has no card for (a release line, the 10-member example).
  *  T836: the mouse goes through it: where a narrow window leaves no room beside the chip it covers it, and would close
  *  under the pointer and open again. */
 export function Peek({ id, on, reason, placement, children }: { id: string; on: boolean; reason?: string; placement: TooltipProps['placement']; children: ReactElement }) {
   const { state } = useShapeContext();
   const { pinned } = useContext(CardsContext);
-  const card = on && !pinned && kanbanCardOf(state, id) ? face(state, id, reason) : null;
+  const card = on && !pinned && cardOf(state, id) ? face(state, id, reason) : null;
   return <Tooltip content={card} placement={placement} sideOffset={8} data-flow-peek={id} className={look + ' pointer-events-none'}>{children}</Tooltip>;
 }
 
@@ -37,7 +37,7 @@ export interface Cards {
   /** The card whose face is held open. */
   pinned?: string;
   unpin: () => void;
-  /** Holds a card's face open, or puts it away when it is already. False for a number no kanban column holds, which
+  /** Holds a card's face open, or puts it away when it is already. False for a number the board has no card for, which
    *  opens nothing. */
   show: (id: string, event: Event) => boolean;
   /** A chip's handlers, only where chips show (`on`); a drag's release never gets here (camera.ts tapped). */
@@ -65,12 +65,12 @@ export function useCards(): Cards {
     return () => { document.removeEventListener('click', click, true); document.removeEventListener('keydown', key, true); };
   }, [pinned]);
   const show = (id: string, event: Event) => {
-    if (!kanbanCardOf(state, id)) return false;
+    if (!cardOf(state, id)) return false;
     const was = closing.current?.event === event ? closing.current.id : pinned;
     setPinned(was === id ? undefined : id);
     return true;
   };
-  return { pinned, unpin, show, chip: (id, on) => !on || !kanbanCardOf(state, id) ? {} : {
+  return { pinned, unpin, show, chip: (id, on) => !on || !cardOf(state, id) ? {} : {
     onClick: e => { e.stopPropagation(); show(id, e.nativeEvent); },
     onKeyDown: e => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -80,7 +80,7 @@ export function useCards(): Cards {
   } };
 }
 
-/** T827, T828: a card's kanban face held open by a tap, under `at` (its car or chip), itself the button for the card's
+/** T827, T828: a card's face held open by a tap, under `at` (its car or chip), itself the button for the card's
  *  details where the board has any. A drag, a pinch or a wheel on it is the map's (`grab`, camera.ts). It goes once its
  *  card has another `place` on the map. */
 export function Pinned({ id, reason, place, at, grab }: { id: string; reason?: string; place: string; at: () => Element | undefined; grab: (face: HTMLElement) => void }) {
@@ -112,7 +112,7 @@ export function Pinned({ id, reason, place, at, grab }: { id: string; reason?: s
   useEffect(() => { if (seen && at()?.matches(':focus-visible')) box.current!.focus({ preventScroll: true }); }, [seen]);
   const details = opens({ kind: 'card', id }) ? () => { unpin(); open({ kind: 'card', id }, true); } : undefined;
   const button = details && {
-    role: 'button', tabIndex: 0, 'aria-label': `${id}: ${kanbanCardOf(state, id)?.card.text}.${reason ? ` ${reason}.` : ''} Open its details`,
+    role: 'button', tabIndex: 0, 'aria-label': `${id}: ${cardOf(state, id)?.card.text}.${reason ? ` ${reason}.` : ''} Open its details`,
     onClick: details,
     onKeyDown: (e: KeyboardEvent) => { if (!e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); details(); } },
   };

@@ -62,7 +62,7 @@ describe('the Flow map\'s grid', () => {
     // the computer's map is fitted in the middle of its canvas: there's canvas above and beside it
     box = phone ? new DOMRect(0, 60, 390, 784) : new DOMRect(0, 100, 1440, 800);
     lens = phone ? { a: 1, e: 0, f: 60 } : { a: .9, e: 18, f: 221 };
-    await act(async () => root.render(createElement(ShapeContext.Provider, { value: { state, m: {}, open: () => {} } as unknown as ShapeValue }, createElement(Flow, { state, phone, visible: true }))));
+    await act(async () => root.render(createElement(ShapeContext.Provider, { value: { state, m: {}, open: () => {} } as unknown as ShapeValue }, createElement(Flow, { state, phone }))));
   }
   const svg = () => host.querySelector('.flow-map > svg')!;
   const numbers = (text: string | null) => text!.match(/-?[\d.]+(?:e-?\d+)?/g)!.map(Number);

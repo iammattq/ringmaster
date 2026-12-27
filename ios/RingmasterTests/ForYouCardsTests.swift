@@ -226,16 +226,35 @@ struct ForYouCardsTests {
         let from = Date(timeIntervalSinceReferenceDate: 800_000_000.3), held = Desk.Held(item: "D-14", label: "Merge", press: .mark(.dismiss, "x"), project: "Trailhead", from: from, at: from + 5)
         #expect((0...6).map { held.left(at: from + Double($0)) } == [5, 4, 3, 2, 1, 1, 1])
     }
-    @Test func anAnswerReadInTheSheetLeavesTheStackAtOnce() async throws {
+    /// The sheet opened and closed (T1048): the answer is no longer new, and its card keeps its place.
+    @Test func anAnswerReadInTheSheetStaysInTheStack() async throws {
+        let board = try await live(), desk = Desk(), before = desk.cards(board).map(\.code)
+        #expect(before.contains("Q16"))
+        let on = try #require(board.state?.questions?.first { $0.id == "Q16" }).last.on
+        CardWire.sent = []; desk.read(["Q16": on], on: board)
+        #expect(desk.cards(board).map(\.code) == before)
+        for _ in 0..<200 where CardWire.sent.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(CardWire.sent.count == 1)
+        #expect(desk.cards(board).map(\.code) == before)
+        var s = try #require(board.state)
+        let i = try #require(s.questions?.firstIndex { $0.id == "Q16" })
+        s.questions?[i].opened = "2099-01-01T00:00:00.000Z"; board.take(s, board.project)
+        CardWire.sent = []; desk.read(["Q16": on], on: board); try await Task.sleep(for: .milliseconds(50))
+        #expect(CardWire.sent.isEmpty, "opened already: nothing to say")
+        #expect(desk.cards(board).map(\.code) == before)
+    }
+    /// Opened, replied to, and answered again with the sheet still open on another card (T1048): the new answer wasn't opened.
+    @Test func anAnswerThatCameWhileTheSheetWasOpenStaysNew() async throws {
         let board = try await live(), desk = Desk()
-        #expect(desk.cards(board).contains { $0.code == "Q16" })
-        desk.read(["Q16"], on: board)
-        #expect(!desk.cards(board).contains { $0.code == "Q16" }, "so no press on it is dropped as answered elsewhere")
+        CardWire.sent = []; desk.read(["Q16": "Q15"], on: board); try await Task.sleep(for: .milliseconds(50))
+        #expect(CardWire.sent.isEmpty)
+        #expect(board.state?.questions?.first { $0.id == "Q16" }?.isNew == true)
+        #expect(desk.cards(board).map(\.code).contains("Q16"))
     }
     @Test func aPressedAnswerIsNotMarkedReadUnderneath() async throws {
-        let board = try await live(), desk = Desk(), q = try item("Q16", board)
+        let board = try await live(), desk = Desk(), q = try item("Q16", board), on = try #require(board.state?.questions?.first { $0.id == "Q16" }).last.on
         _ = await desk.press(.mark(.archive, "Q16"), item: q.id, label: "Archive", on: board)
-        CardWire.sent = []; desk.read(["Q16"], on: board); try await Task.sleep(for: .milliseconds(50))
+        CardWire.sent = []; desk.read(["Q16": on], on: board); try await Task.sleep(for: .milliseconds(50))
         #expect(CardWire.sent.isEmpty); #expect(desk.held?.item == q.id)
     }
 

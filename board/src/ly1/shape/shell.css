@@ -18,7 +18,9 @@
 .rmb .rm-ideas { display: flex; flex-direction: column; gap: var(--spacing-xs); min-width: 0; }
 .rmb .rm-shell .rm-pane[data-pane='ideas'] > .column > :last-child { display: flex; flex-direction: column; }
 .rmb .rm-shell .rm-ideas { flex: 1 1 0; min-height: 0; }
-.rmb .rm-ideas-search { flex: none; }
+.rmb .rm-ideas-search { display: flex; flex: none; align-items: center; gap: var(--spacing-2xs); }
+.rmb .rm-ideas-search > :first-child { flex: 1 1 0; min-width: 0; }
+.rmb .rm-ideas-search > button { flex: none; white-space: nowrap; }
 .rmb .rm-ideas-groups { display: flex; flex-direction: column; gap: var(--spacing-sm); min-width: 0; }
 .rmb .rm-shell .rm-ideas-groups { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .rmb .rm-ideas-group { display: flex; flex-direction: column; gap: var(--spacing-2xs); min-width: 0; }
@@ -46,6 +48,8 @@
 .rmb .rm-idea-badge[data-you] .ic { flex: none; width: 0.75rem; height: 0.75rem; }
 /* why it is parked or how it ended, and its doc: two lines at most, its whole words its tooltip */
 .rmb .rm-idea-quiet { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; min-width: 0; margin: 0; overflow: hidden; overflow-wrap: anywhere; color: var(--color-text-muted); }
+/* the words a search matched (T1031): in the text's own colour, not a highlighter's */
+.rmb .rm-idea-quiet mark { background: none; color: var(--color-text-default); font-weight: 600; }
 /* T1027: a row's "…", over the card's own top line; the title keeps clear of it */
 .rmb .rm-idea[data-has-menu] { position: relative; }
 .rmb .rm-idea-menu { position: absolute; top: 2px; right: 2px; }
@@ -72,6 +76,13 @@
   .rmb .rm-idea-more .archive-link { display: inline-flex; align-items: center; min-height: 2.75rem; }
 }
 
+/* ---- a pane's head ---- */
+/* one line at every width: a title too long is cut with an ellipsis, never wrapped, and its count stays whole */
+.rmb [data-shape] [data-column-head] h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rmb [data-shape] [data-column-head] .count { flex: none; white-space: nowrap; }
+@media (min-width: 641px) and (max-width: 1279px) { [data-shape] [data-column-head] { gap: 0.25rem; } }
+@media (min-width: 641px) and (max-width: 1099px) { [data-shape] [data-column-head], [data-shape] [data-column-head] h2 { font-size: var(--rm-2xs); } }
+
 /* ---- the phone's switch ---- */
 /* Idea | Project, right above the pills; the two are pinned together under the bar: the switch at the bar's bottom,
    the pills (Shape's pillsClassName) one --rm-switch lower. T838: levain's compact tabs (32 px with their tray) in a 44 px row, each tab's hit area the row's height */
@@ -79,15 +90,6 @@
 .rmb .rm-switch { height: var(--rm-switch); }
 .rmb .rm-switch [role='tab'] { position: relative; }
 .rmb .rm-switch [role='tab']::after { content: ''; position: absolute; inset: -10px 0; }
-
-/* Kanban | Flow (T845): icon tabs. The label fills its tab, so the tooltip opens anywhere on it (over the phone's hit area
-   too); on the phone the hit areas reach out to the screen's edge and toward the switch */
-.rmb .rm-flow-tabs [role='tab'] { padding: 0; }
-.rmb .rm-flow-tab { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 24px; }
-.rmb .rm-switch .rm-flow-tabs [role='tab']:first-child::after { inset: -10px -1px -10px -8px; }
-.rmb .rm-switch .rm-flow-tabs [role='tab']:last-child::after { inset: -10px -20px -10px -1px; }
-/* a 320 px screen: square tabs, so both pairs fit on the line at their own text size */
-@media (max-width: 340px) { .rmb .rm-flow-tab { width: 24px; } }
 
 /* ---- the Features list's edge (T634, the desktop) ---- */
 /* levain has no splitter: a 12 px grab strip centred in the grid's gap, its 2 px line drawn on hover, focus and drag */

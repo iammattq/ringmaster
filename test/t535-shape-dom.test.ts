@@ -11,7 +11,7 @@ import { IdeaChip, cut } from "../board/src/ly1/shape/IdeaChip";
 import { DONE_SHOWN, IdeasList, needsYouFirst, quietLine } from "../board/src/ly1/shape/IdeasList";
 import { chatLines } from "../board/src/ly1/shape/IdeaChat";
 import { ThisIdea } from "../board/src/ly1/shape/IdeaSide";
-import { building, kanbanColumns } from "../board/src/ly1/shape/Kanban";
+import { building } from "../board/src/ly1/shape/CardFace";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root;
@@ -146,12 +146,7 @@ describe("the bare panes' data", () => {
     await act(async () => (document.querySelector('[data-idea-part="cards"] [data-you]') as HTMLButtonElement).click());
     expect(opened).toEqual([{ kind: "look", id: "L-T520" }]);
   });
-  it("the kanban: four columns with their counts; In progress leaves out the cards in review (their bodies: test/t540-kanban-dom.test.ts)", () => {
+  it("the cards being built leave out the cards in review", () => {
     expect(building(state as never).map(c => `${c.id} ${c.who}`)).toEqual(["T522 eng1"]);
-    const cols = kanbanColumns({ ...state, pool: 4, work: { people: [] } } as never);
-    // Done counts what is merged and not released yet (T540): the planned version's one card, not the shipped six
-    expect(cols.map(c => `${c.title} ${c.count}`)).toEqual(["Queued 1", "In progress 1", "In review 1", "Done 1"]);
-    expect(cols[1]).toMatchObject({ pool: 4, glyph: "idle" });
-    expect(cols[2]).toMatchObject({ you: true, glyph: "you" });
   });
 });

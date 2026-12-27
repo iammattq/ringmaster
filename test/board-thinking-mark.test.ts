@@ -69,16 +69,15 @@ describe("where the board waits on the PM (T140)", () => {
     expect(marks(actions({ writing: "t" }))).toBe(1);
     expect(marks(actions({}))).toBe(0);
   });
-  it("Release: Releasing… (the dialog's, and Done's planned group's pill, T541) has the mark; Release and Released don't", () => {
+  it("Release: Releasing… (the dialog's, and the planned version's on the map, T541) has the mark; Release and Released don't", () => {
     const v = releaseView((fx as any)["15"].releases)!;
     const actions = (phase: string) => render(ReleaseActions, { v, phase, onRelease: async () => true });
     expect(actions("releasing")).toMatch(/<svg class="ic think"[\s\S]*?<\/svg>Releasing v0\.4\.0… the PM is tagging it\./);
     expect(actions("releasing")).not.toContain("release-spinner");
     for (const p of ["ready", "released"]) expect(marks(actions(p))).toBe(0);
-    // Done's pill (T636: pillOf): releasing is busy, and a busy pill draws the mark before its label (as Mac check does)
-    const kanban = read("ly1/shape/Kanban.tsx");
-    expect(kanban).toContain("if (releasing) return { status: 'releasing', label: 'releasing', busy: true };");
-    expect(kanban).toContain("{pill.busy && <ThinkingMark />}{pill.label}");
+    // The planned version's pill (T636: pillOf): releasing is busy, and a busy pill draws the mark before its label (as Mac check does)
+    expect(read("flow/ReleaseCount.tsx")).toContain("if (releasing) return { status: 'releasing', label: 'releasing', busy: true };");
+    expect(read("flow/Flow.tsx")).toContain("{pill.busy && <ThinkingMark />}{pill.label}");
   });
   it("the waiting question's dialog says Waiting for the PM, or Asking the PM (T444), beside the mark", () => {
     // the thread's chat draws it (T230: QuestionThread), for the first question and a response alike

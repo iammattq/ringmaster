@@ -4,7 +4,7 @@
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot } from '../board/node_modules/react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Queued, waitOf } from '../board/src/flow/Queued';
+import { StopList, waitOf } from '../board/src/flow/StopList';
 import type { Card } from '../board/src/flow/model';
 import { ShapeContext, type ShapeValue } from '../board/src/ly1/shape/context';
 import { TrackOpenContext } from '../board/src/ly1/shape/Track';
@@ -97,7 +97,7 @@ describe('the list', () => {
     const root = createRoot(host);
     await act(async () => root.render(createElement(TrackOpenContext.Provider, { value: { opened: null, keyOf: () => undefined, opens: () => true } },
       createElement(ShapeContext.Provider, { value: { state: queued, open() {} } as unknown as ShapeValue },
-        createElement(Queued, { state: queued, cards: Object.keys(waits).map(id => ({ id, title: id, age: 180 }) as unknown as Card), onClose() {} })))));
+        createElement(StopList, { state: queued, station: 0, cards: Object.keys(waits).map(id => ({ id, title: id, age: 180 }) as unknown as Card) })))));
     const rows = [...host.querySelectorAll<HTMLElement>('button[data-row]')];
     expect(rows.map(r => r.getAttribute('aria-label'))).toEqual([
       'T20, Sample T20. Waits for T1, not started; T3, being built; T4, in review; T7, landing', 'T21, Sample T21. Starts next', 'T22, Sample T22. Waits for you']);

@@ -642,6 +642,14 @@ describe("the board server (step 5)", () => {
     expect((await get("/api/card-chat?id=T8")).json).toEqual({ ok: true, id: "T8", lines: [], history: [] });
     expect((await get("/api/card-chat?id=..%2Fx")).status).toBe(400);
   });
+  it("GET /api/said-elsewhere returns what was said about an idea outside its chat (T1030); one the board hasn't got has none", async () => {
+    expect((await get("/api/said-elsewhere?id=Q404")).json).toEqual({ ok: true, id: "Q404", rows: [] });
+  });
+  it("GET /api/find-cards finds a card and its chat by a word in them (T1031)", async () => {
+    expect((await get("/api/find-cards?q=far")).json).toEqual({ ok: true, tasks: [], chats: [{ id: "T7", title: "the rim", n: 0, who: "you", before: "how ", match: "far", after: "?" }] });
+    expect((await get("/api/find-cards?q=rim")).json.tasks).toEqual([{ id: "T7", title: "the rim" }]);
+    expect((await get("/api/find-cards")).json).toEqual({ ok: true, tasks: [], chats: [] });
+  });
   it("the state carries only each chat's brief; a streamed reply goes out as card-chat-delta; a saved line pushes a state", async () => {
     // the server reads the real clock: a "you" line at the fixed NOW reads as a dead job's once WAIT_MS has passed
     // since (waits), so the line is stamped now

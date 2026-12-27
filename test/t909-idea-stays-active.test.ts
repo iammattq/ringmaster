@@ -11,6 +11,7 @@ let olderDropVerdict: typeof import("./older-drop").olderDropVerdict;
 
 let dir: string, root: string, data: string, previews: string;
 let mod: typeof import("../core/board/actions.mjs");
+let setWorkStarter: typeof import("../core/discovery.mjs").setWorkStarter;
 let st: typeof import("../core/board/state.mjs");
 let ledger: typeof import("../core/ledger.mjs");
 let DONE_FROM: string; // ideas.mjs reads the paths as it loads: only after beforeAll sets them
@@ -58,6 +59,7 @@ beforeAll(async () => {
   vi.stubEnv("RINGMASTER_CONFIG", path.join(dir, "machine.json"));
   vi.stubEnv("RINGMASTER_STATE_ROOT", path.join(dir, "states"));
   mod = await import("../core/board/actions.mjs");
+  ({ setWorkStarter } = await import("../core/discovery.mjs"));
   ({ olderDrop, olderDropVerdict } = await import("./older-drop"));
   st = await import("../core/board/state.mjs");
   ledger = await import("../core/ledger.mjs");
@@ -66,6 +68,7 @@ beforeAll(async () => {
 });
 afterAll(() => { vi.unstubAllEnvs(); fs.rmSync(dir, { recursive: true, force: true }); });
 beforeEach(() => {
+  setWorkStarter({ spawn: () => ({ on() {}, unref() {} }), problem: () => "" } as never); // no discovery worker (T1042) is run
   root = fs.mkdtempSync(path.join(dir, "proj-"));
   data = path.join(root, ".ringmaster");
   put(path.join(data, "config.json"), { name: "proj" });
@@ -73,13 +76,13 @@ beforeEach(() => {
   mod.setAskerStarter(() => {});
   vi.stubEnv("RINGMASTER_ASKER", "");
 });
-afterEach(() => mod.setAskerStarter(null));
+afterEach(() => { mod.setAskerStarter(null); setWorkStarter(null); });
 
 describe("an idea after Proceed", () => {
   it("stays in Ideas from the press, and counts its cards as they are queued, started and landed", () => {
     start();
     expect(proceed()).toBe("");
-    expect(idea()).toMatchObject({ state: "active", badge: "Proceed: tasks being written", build: { landed: 0, total: 0 } });
+    expect(idea()).toMatchObject({ state: "active", badge: "Tasks being written", build: { landed: 0, total: 0 } });
     link("T10", "T11", "T12"); queue("T10", "T11", "T12");
     expect(idea()).toMatchObject({ state: "active", badge: "Building 0 of 3" });
     queue("T12"); taken(landed("T10"), { id: "T11" });
@@ -324,7 +327,7 @@ describe("Active over a Park, for a look asked after it (T1027)", () => {
   it.each<[string, () => unknown, string]>([
     ["a message in a side thread", () => act({ kind: "idea-side", id: "Q1", on: "Q1", line: "Here is how", text: "how wide?" }), "wrote in"],
     ["a Make", () => act({ kind: "question", makeTask: "Q1" }), "asked for a task from"],
-    ["an option that makes a card", () => {
+    ["an option that has a study made", () => {
       put(file("question-answers.json"), { Q1: { at: at(-89), text: "What next?\n\nOptions:\na. Study: the rail\nb. Leave it" } });
       return act({ kind: "question", makeStudy: "Q1", option: "Study: the rail" });
     }, "asked for a study from"],
@@ -510,7 +513,7 @@ describe("a verdict on a later look, the idea not Done yet", () => {
     expect(verdict("park", "Not this month")).toBe("");
     expect(idea().state).toBe("parked");
     expect(act({ kind: "idea-pickup", id: "Q1" })).toBe("");
-    expect(idea()).toMatchObject({ state: "active", badge: "Proceed: tasks being written" });
+    expect(idea()).toMatchObject({ state: "active", badge: "Tasks being written" });
     expect(change()).toBe("");
     expect(have("ideas.json", {}).Q1.cards).toMatchObject([{ id: "T12" }]);
   });
@@ -556,14 +559,14 @@ describe("a study's own idea, Proceeded on, with no card", () => {
   const on = () => idea("study:rail");
   it.each(["idea-done", "idea-reviewed"])("is done by %s, and picked up again", (kind) => {
     lone();
-    expect(on()).toMatchObject({ state: "active", badge: "Proceed: tasks being written" });
+    expect(on()).toMatchObject({ state: "active", badge: "Tasks being written" });
     expect(act({ kind, id: "study:rail" })).toBe("");
     expect(on().state).toBe("done");
     expect(act({ kind: "idea-pickup", id: "study:rail" })).toBe("");
-    expect(on()).toMatchObject({ state: "active", badge: "Proceed: tasks being written" });
+    expect(on()).toMatchObject({ state: "active", badge: "Tasks being written" });
   });
 });
 
 it("a build's words", () => {
-  expect([[2, 5], [5, 5], [0, 0]].map(([landed, total]) => extras.buildWords({ landed: landed!, total: total! }))).toEqual(["Building 2 of 5", "Shipped, 5 tasks", "Proceed: tasks being written"]);
+  expect([[2, 5], [5, 5], [0, 0]].map(([landed, total]) => extras.buildWords({ landed: landed!, total: total! }))).toEqual(["Building 2 of 5", "Shipped, 5 tasks", "Tasks being written"]);
 });

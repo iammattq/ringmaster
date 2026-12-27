@@ -78,7 +78,7 @@ final class Desk {
         return press(for: Options.with(notes: box.draft.words, choice.sends), in: box, of: item, on: board)
     }
     func press(for text: String, in box: AnswerBox, of item: ForYouItem, on board: Board) -> Press? {
-        guard box.draft.isReady, box.draft.words.count <= 4000 else { return nil }
+        guard box.draft.isReady, box.draft.words.utf16.count <= 4000 else { return nil }
         return answer(text, to: box.id, of: item, images: box.draft.images, on: board)
     }
 
@@ -107,18 +107,18 @@ final class Desk {
     private func waiting(_ board: Board, but away: [Held]) -> [ForYouItem] {
         let away = away.filter { $0.project == board.project }.map(\.item)
         guard let s = board.state else { return [] }
-        return s.forYou.filter { !away.contains($0.id) && !approvals.holds($0.id, in: s) && !reading.contains(board.project + "\n" + $0.id) }
+        return s.forYou.filter { !away.contains($0.id) && !approvals.holds($0.id, in: s) }
     }
 
-    /// Answers read in the sheet, on their way to being marked so: out of the stack at once, so none is pressed as it goes.
-    private var reading: Set<String> = []
-    func read(_ questions: Set<String>, on board: Board) {
+    /// Answers opened in the sheet (a question's id, and that of the message answered): no longer new, and still in the stack
+    /// until something is done with them (T1048). A question whose last answer is another by now is still new.
+    func read(_ answers: [String: String], on board: Board) {
         let project = board.project
-        for id in questions where board.state?.questions?.first(where: { $0.id == id })?.answerWaits == true {
-            let item = "answer-" + id, key = project + "\n" + item
+        for (id, on) in answers {
+            guard let q = board.state?.questions?.first(where: { $0.id == id }), q.isNew, q.last.on == on else { continue }
+            let item = "answer-" + id
             guard held?.item != item, checking?.item != item else { continue } // a press on it settles it
-            reading.insert(key)
-            Task { _ = try? await board.press(.mark(.read, id), project: project); reading.remove(key) }
+            Task { _ = try? await board.press(.mark(.read, id), project: project) }
         }
     }
 

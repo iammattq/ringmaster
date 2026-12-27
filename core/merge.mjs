@@ -139,7 +139,7 @@ import { branchTier, briefOf, commentOnlyAt, diffOf, fixCodes, notSmall, refresh
 import { inferArea } from "./fix-area.mjs";
 import { checkSecurityReview } from "./security-review.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
-import { cardCodes, chain, codesOf, dropHeld, fingerprint, gateOf, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld, readLanding, uncodedWords } from "./suite.mjs";
+import { cardCodes, chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld, readLanding } from "./suite.mjs";
 import { AREAS, AREA_WORDS, WATCH_DAYS, append, areaWrong, readEvents, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
 import { CONCEPT_BRANCH, conceptDiff, markNotesSaved, markSaved, NOTES_BRANCH, notesAt, notesDiff, readSaves, saveAt, titleOf } from "./knowledge.mjs";
 import { mergeChanges } from "./concepts.mjs";
@@ -147,7 +147,6 @@ import { branchRules, landRules, treeRules } from "./knowledge-docs.mjs";
 import { bell } from "./board/actions.mjs";
 import { readLedger } from "./ledger.mjs";
 import { closeAsks } from "./pool.mjs";
-import { waitsWords } from "./version-gate.mjs";
 import { drawnIn, pageFiles } from "./looks.mjs";
 /** The Knowledge documents' step (T865), said. A queue landing's output goes to a log or nowhere, so there the lines the PM
  *  acts on (a file to commit, a warning not given before, an answer's notes) go on the bell too. */
@@ -594,23 +593,17 @@ export function merge(argv, say = console.log, carriedHead = null) {
           throw new Stop(`guard: ${branch} moved from its queued approved head`);
       } else if (second !== String(sha)) throw new Stop(`guard: --landed ${landedAt} doesn't merge ${branch}'s approved commit ${String(sha).slice(0, 10)} (its second parent is ${second ? second.slice(0, 10) : "none"}): nothing is answered, done or closed`);
     }
-    // the version gate (T658, D-versiongate2): planned in a version after one still untagged, it waits for that release.
-    // Queued, it waits in the queue and lands by itself after `ringmaster release tagged`; with landing off there's no
-    // queue to wait in, so it's refused. The designer's --direct lands it as ever
-    // its codes (T884): the branch's and title's, else its decide's or look's, else its brief's, kept on its entry; an S
-    // merge's are the ones its review kept
-    const look = [pairId].filter(Boolean), own = !id && codes?.length ? codes : cardCodes({ branch, id: id ?? null, names: look }, codes?.length ? codes : undefined);
-    const card = { branch, id: id ?? null, codes: own, names: [...look, ...(codes ?? []).filter(c => !own.includes(c))] };
-    const gated = mode === "check" || mode === "landed" || direct ? [] : gateOf(card);
     if (mode !== "queue" && mode !== "direct") return null;
-    const ok = id ? answered() : null, entry = heldArgs(ok), uncoded = uncodedWords({ ...card, item: entry.item, args: entry.args });
-    if (uncoded) say(`${mode === "queue" ? "queue" : "merge"}: warning: ${uncoded}`);
-    if (gated.length && mode === "direct") throw new Stop(`guard: ${branch} ${waitsWords(gated)}: merge again after ringmaster release tagged ${gated.at(-1)}. Nothing was merged`);
-    if (mode !== "queue") return null;
-    const l = holdMerge({ ...entry, codes: own, names: card.names, sha });
+    // the answer read once more, last thing before the card queues or merges: one changed during the checks stops it
+    const ok = id ? answered() : null;
+    if (mode === "direct") return null;
+    // its codes (T884), kept on its entry: the branch's and title's, else its decide's or look's, else its brief's; an S
+    // merge's are the ones its review kept
+    const names = [pairId].filter(Boolean), own = !id && codes?.length ? codes : cardCodes({ branch, id: id ?? null, names }, codes?.length ? codes : undefined);
+    const entry = heldArgs(ok);
+    const l = holdMerge({ ...entry, codes: own, names, sha });
     const started = kickLanding();
-    if (gated.length) say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting) and ${waitsWords(gated)}: it lands by itself once ringmaster release tagged ${gated.at(-1)} has run, with no new answer. Nothing was merged now`);
-    else say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting): it lands on main with the cards beside it once the whole suite passes on them together${started ? "" : readLanding().paused ? ` (landing is paused: ${readLanding().paused.why}; it lands after ringmaster suite resume)` : " (the queue's runner is going)"}. Nothing was merged now`);
+    say(`queue: ${words}; ${branch} joins the landing queue (${l.length} waiting): it lands on main with the cards beside it once the whole suite passes on them together${started ? "" : readLanding().paused ? ` (landing is paused: ${readLanding().paused.why}; it lands after ringmaster suite resume)` : " (the queue's runner is going)"}. Nothing was merged now`);
     // the items it waits on stay on the queue (T684): the landing clears them, and answer refuses them meanwhile
     const items = [...new Set([...Object.keys(entry.answers), ...(ok?.pair?.id && !ok.pair.gone ? [ok.pair.id] : [])])];
     if (id) say(`queue: don't clear ${items.join(" or ")} with ringmaster answer: the landing clears ${items.length > 1 ? "them" : "it"} when ${branch} lands`);
@@ -626,7 +619,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
   const baseHeld = base && readHeld().find(h => h.branch === base);
   // A reviewed fix loses its sent-back label before its PR is green. Keep the stack behind it until
   // the runner admits the base to a round (or it lands).
-  const waitingFix = mode === "check" && baseHeld?.fixing && ["checks", "reviewer", "guard", "card", "conflict", "release"].includes(baseHeld.waiting?.on);
+  const waitingFix = mode === "check" && baseHeld?.fixing && ["checks", "reviewer", "guard", "card", "conflict"].includes(baseHeld.waiting?.on);
   const baseQueued = baseHeld && !baseHeld.back && !waitingFix;
   const merges = (mode !== "landed" && !carriedHead) || (!id && (CONCEPT_BRANCH.test(branch) || NOTES_BRANCH.test(branch)));
   if (stack?.state === "deleted") { if (merges) throw new Stop(`guard: ${stack.why}. ${stack.fix}. ${NO_KIND}`); }
@@ -1013,10 +1006,8 @@ function after({ branch, member, board, merged, id, say }) {
   // the new done line into a planned version (D318)
   const rp = spawnSync("node", [`${here}/release.mjs`, "plan"], { encoding: "utf8", env: process.env });
   if (rp.status !== 0) throw new Stop(`release: ringmaster release plan failed: ${(rp.stderr || rp.stdout).trim().split("\n")[0]} (the merge, answer and done line stand)`);
-  // the plan's first line, and the version it readied by itself, if any (T100; T636: its Done box then reads ready), or
-  // couldn't ready because its Mac run didn't start (T511)
-  const out = rp.stdout.trim().split("\n").map(l => l.trim()), readied = out.find(l => / all its work has landed| could be ready, but stays planned/.test(l));
-  say(`release: ${out.find(Boolean) ?? "planned"}${readied ? `; ${readied}` : ""}`);
+  // the plan's first line
+  say(`release: ${rp.stdout.trim().split("\n")[0].trim() || "planned"}`);
 
   // 6. sync
   const source = process.env.RINGMASTER_SOURCE || MACHINE.source || "";
@@ -1125,7 +1116,7 @@ const heldNameOf = (h) => `${codesOf(h).join(", ")}${h.id ? ` (${h.id})` : ""}`;
 export function landDirect(argv, say = console.log) {
   const [code, ...rest] = argv;
   if (!code || rest.length !== 1 || rest[0] !== "--direct") throw new Stop("usage: ringmaster land <ID> --direct   (the designer's: a queued card merges now, without the whole suite)");
-  // a name two queued cards share names neither (T884): it skips the suite and the gate
+  // a name two queued cards share names neither (T884): it skips the suite
   const found = readHeld().filter(x => x.branch === code || x.id === code || codesOf(x).includes(code));
   if (found.length > 1) throw new Stop(`guard: ${code} is ${found.length} queued cards: ${found.map(x => `${heldNameOf(x)} on ${x.branch}`).join("; ")}. Name its branch: ringmaster land <branch> --direct. Nothing was merged`);
   const h = found[0];

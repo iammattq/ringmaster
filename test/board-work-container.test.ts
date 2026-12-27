@@ -10,9 +10,7 @@ const root = path.join(import.meta.dirname, "..");
 const read = (f: string) => fs.readFileSync(path.join(root, f), "utf8");
 const css = read("board/src/ly1/board.css");
 const board = read("board/src/ly1/Board.tsx");
-// T541: the board is the shape (Shape.tsx); its empty lines are the kanban's (Kanban.tsx)
 const shape = read("board/src/ly1/shape/Shape.tsx");
-const kanban = read("board/src/ly1/shape/Kanban.tsx");
 const classes = (h: string, re: RegExp) => h.match(re)![1]!.split(/\s+/);
 const column = renderToStaticMarkup(createElement(Column, { title: "Ideas", glyph: "todo", count: 1 } as never, createElement("p", null, "a card")));
 const head = classes(column, /<header data-column-head="" class="([^"]*)"/);
@@ -33,9 +31,7 @@ describe("heads on the cards' edges (T135, over D-T67margin's heads)", () => {
     expect(head).toContain("px-md");
     expect(css).toContain(".rmb [data-column-head] { padding-inline: 0; }");
   });
-  it("the empty lines and the hidden line carry no inset of their own (T541: the Questions head went with the rail)", () => {
-    expect(kanban).toMatch(/const Empty = [^\n]*<p data-empty-line="" className="(?![^"]*\bpx-)[^"]*"/);
-    for (const line of ["Nothing queued.", "Nobody's on anything."]) expect(kanban).toContain(line);
+  it("the hidden line carries no inset of its own", () => {
     const at = board.indexOf("Hidden until");
     expect(at).toBeGreaterThan(0);
     expect(board.slice(board.lastIndexOf("<p ", at), at)).not.toMatch(/\bpx-/);

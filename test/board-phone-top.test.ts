@@ -1,6 +1,6 @@
 // T83: the phone's top: the bar's row, the pinned pills and the strip over the clock start at --rm-top, and nothing of
 // ours blurs the header (T232: --rm-top is the safe area alone, test/board-top-inset.test.ts). (T83's Ideas head of its own is now every column's desktop head, T109.) Both are checked in a browser on the PC
-// (board/e2e/t83-check.mjs); this guards the rule and where it's used.
+// (board/e2e/t232-capture.mjs); this guards the rule and where it's used.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 
@@ -24,12 +24,10 @@ describe("the phone's top in the installed app (T83)", () => {
 });
 
 describe("the phone's column heads (T109, folding in T83's Ideas head)", () => {
-  it("every phone column is desktop's Column, its head included (icon, name, count, its chevron or pool gear)", () => {
+  it("every phone column is desktop's Column, its head included (icon, name, count)", () => {
     // the shape's columns (T541): every pane on both, the board's Column with its head, its body under the Guard
     expect(shape).toContain("const column = ({ body, ...c }: ColumnSpec & { body: ReactNode }) => <Column key={c.title} {...c}><Guard where={c.title} reset={state}>{body}</Guard></Column>;");
     expect(phone).toContain("{column({ body, ...c })}");
     expect(board).not.toContain("LEFT_TITLE");
-    const kanban = fs.readFileSync(new URL("../board/src/ly1/shape/Kanban.tsx", import.meta.url), "utf8");
-    expect(kanban).toMatch(/\{ title: 'In progress', [^}]*action: <Pool \/>,/);
   });
 });

@@ -7,7 +7,7 @@
 //      dropped, the bar says why, and the server keeps "Keep it"
 //   4. b. Two pressed on D3's card with the page's socket gone quiet, then D3 answered "One" on another screen: the page
 //      hasn't heard, so the press is dropped by the check just before it goes, and the server keeps "One"
-//   5. Dismiss pressed on Q1's card, then the stack closed: questions.json marks Q1 dismissed at once, and once
+//   5. Dismiss pressed on Q1's card, then the stack closed: questions.json marks Q1 done with (`read`: off For you, its thread kept, T1048) at once, and once
 // No pictures (t804-capture.mjs has the frames); it prints what was pressed and what the server saved.
 //   node board/e2e/t804-live.mjs <this tree's built board/dist>   (board/e2e/t804-live-pc.sh builds it)
 import { chromium } from 'playwright-core';
@@ -119,12 +119,12 @@ try {
   check('Q1\'s card is at the front', (await frontKey()) === 'answer-Q1', await frontKey());
   await front.getByRole('button', { name: 'Dismiss' }).click();
   await pause(500);
-  check('Q1 not dismissed while the press waits', !readJson(data('questions.json'))?.[0]?.dismissed, readJson(data('questions.json')));
+  check('Q1 not dismissed while the press waits', !readJson(data('questions.json'))?.[0]?.read, readJson(data('questions.json')));
   await p.keyboard.press('Escape');
   await pause(1000);
   const q1 = readJson(data('questions.json'))?.find(q => q.id === 'Q1');
   console.log('questions.json Q1:', JSON.stringify(q1));
-  check('closing the stack sent the Dismiss at once: Q1 dismissed', !!q1?.dismissed, q1);
+  check('closing the stack sent the Dismiss at once: Q1 dismissed', !!q1?.read && !q1.dismissed, q1);
   await pause(5500);
   console.log('posted:', JSON.stringify(posts));
   check('each press posted once', JSON.stringify(posts) === '[["answer","D1","Ink"],["question-dismiss","Q1",null]]', posts);

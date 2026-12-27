@@ -11,7 +11,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 import { holderOf } from '../../core/board/holder.mjs';
-import { board, look, pan, ringOf, show } from './flow-lib.mjs';
+import { board, look, mapUp, pan, ringOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT, only = process.argv.slice(3);
 /** cards: [stage, minutes there, who, holder, step, steps]. */
@@ -52,7 +52,7 @@ async function open(name, state, phase, width, still) {
   await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
   await p.goto(url + '/?mode=dark&tab=project', { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  await show(p, 'Flow');
+  await mapUp(p);
   await p.waitForSelector('.flow-map .stop');
   await p.waitForTimeout(3500); // the trains are in
   return { p, push: (id, stage) => fetch(url + '/__fixture/stage', { method: 'POST', body: JSON.stringify({ id, stage }) }) };

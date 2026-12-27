@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // T87's checks (with T91): every dialog fits the screen (header and actions on screen, only the body scrolls), the
 // release dialog (layout A, lines whole), Release asking first (Cancel writes nothing), its states, and Release… on
-// the planned group in the Project view's Done column (T541; it was Releases' Upcoming). On the sample preview at 1440×900 (mouse) and 402×874 (touch), dark and light:
+// the planned release in Release's details on the map (T541; it was Releases' Upcoming). On the sample preview at 1440×900 (mouse) and 402×874 (touch), dark and light:
 //   ?unreleased=15&release   the designer's screenshot's case, the release dialog open on load
-//   ?unreleased=15           its "Cut" item in Your work; Done's planned group
+//   ?unreleased=15           its "Cut" item in Your work; Release's planned group
 //   ?long                    a long decide (D90), a long run (R90), a long look-and-decide pair (L91 for D91, T54's stack)
 //   (base)                   v0.4.0 planned with B3 and T6 not landed: the cut moves them on
 // At 402 the phone's insets are stood in for (--rm-top 99 px: a 59 px inset and T83's 40 px band; --rm-bottom 34 px),
@@ -13,6 +13,7 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { details } from './flow-lib.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname), dist = path.join(here, '..', 'dist-sample');
 const out = path.resolve(process.argv[2] ?? 't87-out');
@@ -114,21 +115,16 @@ try {
       await close();
       check('…and the Cut item has left Your work', (await card('R-cut-v0.4.0').count()) === 0);
 
-      // 2. Done's planned group (T541: the Releases page went; its Upcoming is the Project view's Done column, T540):
-      // its Release… opens the same dialog. Release… only on the planned group is t540-kanban-dom's.
-      const completed = async () => {
-        // the board opens in Project view (T541): only the phone pages to Done
-        if (phone) { await tap(p.getByRole('navigation', { name: 'Columns' }).getByRole('button', { name: /^Done/ })); await pause(700); }
-      };
-      await go('unreleased=15'); // fresh: the Cut item's release above already took v0.4.0 off Done
-      await completed();
-      await p.screenshot({ path: `${out}/${tag}-done-planned.png` });
+      // 2. the Release station's details: the next version's Release… opens the same dialog.
+      await go('unreleased=15'); // fresh: the Cut item's release above already took v0.4.0 off the station
+      await details(p, 6);
+      await p.screenshot({ path: `${out}/${tag}-station-planned.png` });
       await tap(p.locator('[data-release-open]')); await pause(1200);
-      check('Done\'s Release… opens the same release dialog for v0.4.0', (await dialog.innerText()).includes('Release v0.4.0') && (await dialog.locator('[data-release-line]').count()) === 15);
+      check('The station\'s Release… opens the same release dialog for v0.4.0', (await dialog.innerText()).includes('Release v0.4.0') && (await dialog.locator('[data-release-line]').count()) === 15);
       await close();
       // the base sample: v0.4.0 planned, B3 and T6 not landed
       await go('');
-      await completed();
+      await details(p, 6);
       await tap(p.locator('[data-release-open]')); await pause(1200);
       const moved = await dialog.locator('[data-release-moved]').innerText().catch(() => '');
       check('a planned version is cut at what has landed: 2 lines, B3 and T6 move on to v0.5.0', (await dialog.locator('[data-release-line]').count()) === 2 && /moving on to v0\.5\.0: B3, T6\./.test(moved), moved);

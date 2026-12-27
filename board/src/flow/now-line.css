@@ -1,0 +1,9 @@
+/* T1062: the sentence over the map. The board's own text: a card title's size, on the phone its supporting one, where two
+   lines are always kept, so the map never moves when the sentence gets shorter. It starts where the tabs over it do; the
+   phone's row is no higher than its lines, so a small phone's third station stays clear of the For you bar. */
+.now-line { flex:none; margin:0; padding:8px var(--spacing-lg); font-size:var(--rm-sm); line-height:20px; color:var(--color-text-muted) }
+.now-line[data-phone] { min-height:40px; padding:0 var(--spacing-sm) 4px; font-size:var(--rm-xs); line-height:18px }
+/* what needs the designer: one weight up, and its press. The padding is room for a finger; it moves nothing */
+.now-needs { position:relative; z-index:1; padding-block:12px; font-weight:500; color:var(--color-text-default); cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent }
+@media (hover:hover) { .now-needs:hover { text-decoration:underline; text-underline-offset:3px } }
+.now-needs:focus-visible { outline:2px solid var(--ink); outline-offset:-8px; border-radius:4px }

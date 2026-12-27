@@ -23,7 +23,7 @@ import { readBoard } from "./normalize.mjs";
 /** Git, for one project; the tests pass their own. */
 export function gitFor(root) {
   const git = (...a) => { try { return execFileSync("git", ["-C", root, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return null; } };
-  const firstTag = new Map(), commits = new Set(), had = marked();
+  const bases = new Map(), firstTag = new Map(), commits = new Set(), had = marked();
   // asked again only once a ref here moved (T880); the mark is read before git, so a move meanwhile is asked again
   const ask = (key, fn) => had(key, refStamp(root), fn);
   // a run's lines; undefined when git failed, so it isn't kept
@@ -52,6 +52,16 @@ export function gitFor(root) {
       const t = ask(`tag ${h}`, () => { const l = lines(git("tag", "--contains", h, "--sort=v:refname", "--list", "v*")); return l && (l[0] ?? null); }) ?? null;
       if (t) firstTag.set(h, t);
       return t;
+    },
+    /** Whether commit `a` is in `b`'s history. Kept once git has both: neither's history changes. */
+    isBase: (a, b) => {
+      const key = `${a} ${b}`;
+      if (!bases.has(key)) {
+        const at = git("merge-base", a, b);
+        if (at === null) return false;
+        bases.set(key, at === a);
+      }
+      return bases.get(key);
     },
   };
 }

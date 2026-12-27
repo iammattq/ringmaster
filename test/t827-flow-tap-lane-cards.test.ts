@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Flow } from '../board/src/flow/Flow';
 import { layout } from '../board/src/flow/layout';
 import { cardAt } from '../board/src/flow/Trains';
-import { KanbanPartsContext, type KanbanParts } from '../board/src/ly1/shape/Kanban';
+import { AgentsContext } from '../board/src/ly1/shape/CardFace';
 import { ShapeContext, type ShapeValue } from '../board/src/ly1/shape/context';
 import { TrackOpenContext } from '../board/src/ly1/shape/Track';
 import type { BoardState } from '../core/types';
@@ -46,7 +46,7 @@ const wait = (ms: number) => act(async () => { await new Promise(r => setTimeout
 async function show(phone = true, state = board) {
   const m = { deployGo: () => {}, cut: null } as unknown as ShapeValue['m'];
   await act(async () => root.render(createElement(TrackOpenContext.Provider, { value: { opened: null, keyOf: () => undefined, opens: t => dialogs.includes(t.id) } },
-    createElement(ShapeContext.Provider, { value: { state, m, open } as unknown as ShapeValue }, createElement(KanbanPartsContext.Provider, { value: { agents: [], target: () => undefined } as unknown as KanbanParts }, createElement(Flow, { state, phone, visible: true }))))));
+    createElement(ShapeContext.Provider, { value: { state, m, open } as unknown as ShapeValue }, createElement(AgentsContext.Provider, { value: [] }, createElement(Flow, { state, phone }))))));
   await wait(20);
 }
 const svg = () => host.querySelector<SVGSVGElement>('.flow-map > svg')!;
@@ -140,7 +140,7 @@ describe('a tap on a lane', () => {
     await show(true, why('the PC is down'));
     expect(face().querySelector('.flow-reason')).toBeNull();
     expect(face().getAttribute('data-reason')).toBe('also');
-    expect(face().querySelector('.kb-holder')?.textContent).toContain('eng2 blocked · the PC is down');
+    expect(face().querySelector('.face-holder')?.textContent).toContain('eng2 blocked · the PC is down');
   });
 
   it('puts the card away when it changes place, not on any other push, and when a key opens a station', async () => {

@@ -3,22 +3,32 @@
 // it stands, its cards landed among it; shipped, it stays there with Done on its row, for only the designer's Done ends an
 // idea. One that needs the designer comes first in Active, in the board's amber: the stack is the one place to act, so there
 // is no "Needs you" group. Done is folded, the dropped ones in it. At the foot, one closed line holds what no group does: the questions
-// nothing was made from and the old studies' pages (`aside`). The search opens both. A row's "…" is its other moves; a row
+// nothing was made from and the old studies' pages (`aside`). The search opens both, looks through the messages too (T1031,
+// core/board/find.mjs), and says what a row was found by. A row's "…" is its other moves; a row
 // that leaves a group leaves a line there that says where it went (ideaMoves.ts).
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { ChevronDown, Ellipsis } from 'lucide-react';
 import { Button, Popover, StatusCard, TextInput } from '@levain/ui-react';
-import type { Idea, Study } from '../../../../core/types';
+import type { BoardQuestion, FindHit, FindWords, FoundChat, Idea } from '../../../../core/types';
+import { find, searchable } from '../../../../core/board/find.mjs';
 import { isBuilt } from '../../../../core/board/idea-extras.mjs';
+import { chatUnread, unreadChats } from '../../../../core/board/unread.mjs';
+import { cardsSaid } from '../../api';
 import { maybeThrow } from '../../boundary';
+import { plainText } from '../../mdBlocks';
+import { openCardAt } from '../CardChat';
 import { StatusIcon } from '../status';
 import { ThinkingMarkView } from '../ThinkingMark';
 import { useShapeContext } from './context';
 import { dropFailed, dropGoing, DropWords, useDropAsk } from './DropConfirm';
 import { OLD_ONES, placeOf, useMoves, type Move, type Place } from './ideaMoves';
+import { openAt } from './Highlights';
+import { canJoin, JoinPicker } from './JoinPicker';
 import { ideaNumber, studyName } from './PrototypeCard';
+import { TrackOpenContext } from './Track';
 import { closes } from '../../windows';
+import { openAsked } from '../../notifications';
 import './float.css';
 
 /** The most rows Done and the closed line show at first; the rest are behind Show all. */
@@ -31,25 +41,40 @@ export const quietLine = (i: Idea) => [
   !studyName(i.id) && i.doc?.split('/').pop(), // a study's doc is its page's address: the bar links it
 ].filter(Boolean).join(' · ');
 
-/** Whether an idea's row shows the unread dot (T633): the board says its last answer is unread, and the page hasn't
- *  just opened it (its question's `read`, set at once as its chat opens, ahead of the board's next state). */
-export const unreadOf = (i: Idea, questions: { id: string; read?: string }[] = []) =>
-  !!i.unread && !questions.find(q => q.id === i.id)?.read;
+/** Whether an idea's row shows the unread dot (T633): the one rule (unread.mjs), asked of its chat as the page has it, where
+ *  `opened` is set at once as the chat opens, ahead of the board's next state. */
+export const unreadOf = (i: Idea, questions: BoardQuestion[] = []) =>
+  chatUnread(questions.find(q => q.id === i.id), i.state !== 'active' && i.aside !== 'question');
 
 /** Active's order: the ones waiting on the designer first, each group as the board gives it. */
 export const needsYouFirst = (ideas: Idea[]) => [...ideas.filter(i => i.you), ...ideas.filter(i => !i.you)];
 
-/** The search (T866): an idea whose name, line, first words and reason, and its study pages' titles and notes (T1026: a
- *  study made from it has no row of its own to find), together hold every word typed, in any case. Nothing typed: every idea. */
-export const matches = (i: Pick<Idea, 'title' | 'reason' | 'name' | 'stand' | 'cards'>, query: string, studies: Pick<Study, 'title' | 'note' | 'card'>[] = []) => {
-  if (!query.trim()) return true;
-  const text = [i.name, i.stand, i.title, i.reason, ...studies.filter(s => s.card && i.cards.includes(s.card)).flatMap(s => [s.title, s.note])].filter(Boolean).join(' ').toLowerCase();
-  return query.toLowerCase().split(/\s+/).every(word => text.includes(word));
-};
+/** The words a search matched, in what is round them (T1031). */
+const Words = ({ before, match, after }: FindWords) => <>{before}<mark>{match}</mark>{after}</>;
+/** What a row was found by, when its own words don't say (T1031). */
+const Matched = ({ hit }: { hit: FindHit }) => (
+  <p className="rm-idea-quiet type-caption" data-matched={hit.kind}>
+    {hit.kind === 'task' ? `Task ${hit.id}${hit.title ? ` · ${hit.title}` : ''}` : hit.kind === 'study' ? `Study · ${hit.title}` : <>{hit.who === 'you' ? 'You' : 'Answer'}: <Words {...hit} /></>}
+  </p>
+);
+const NO_CARDS: Awaited<ReturnType<typeof cardsSaid>> = { tasks: [], chats: [] };
+/** What the cards and their chats have of `query` (T1031): asked of the board once the typing rests, since their words aren't
+ *  on the page. Until it answers the rows are the page's own; `failed` when it couldn't. */
+function useCardsSaid(query: string, stamp: unknown) {
+  const [got, setGot] = useState<{ query: string; failed?: boolean } & typeof NO_CARDS>({ query: '', ...NO_CARDS });
+  useEffect(() => {
+    if (!query) return;
+    let gone = false;
+    const t = setTimeout(() => cardsSaid(query).then(r => { if (!gone) setGot({ query, ...r }); }, () => { if (!gone) setGot({ query, failed: true, ...NO_CARDS }); }), 150);
+    return () => { gone = true; clearTimeout(t); };
+  }, [query, stamp]);
+  const here = got.query === query;
+  return { ...(here ? got : NO_CARDS), failed: here && !!got.failed, waiting: !here };
+}
 
 /** A group: its caption head ("Active · 4") over the line the last row to leave it left, and its cards; none at all when
  *  it has neither. One with `fold` opens from its head; `dot`: something in it is unread. */
-function Group({ id, name, n, fold, dot, moved, children }: { id: Place; name: string; n: number; fold?: { open: boolean; toggle: () => void }; dot?: boolean; moved?: ReactNode; children: ReactNode }) {
+function Group({ id, name, n, fold, dot, moved, children }: { id: Place | 'tasks'; name: string; n: number; fold?: { open: boolean; toggle: () => void }; dot?: boolean; moved?: ReactNode; children: ReactNode }) {
   const rows = useId();
   if (!n && !moved) return null;
   const head = <>{dot && <span className="rm-idea-unread"><StatusIcon status="stack" label="Unread answer" /></span>}{name} · {n}</>;
@@ -64,22 +89,29 @@ function Group({ id, name, n, fold, dot, moved, children }: { id: Place; name: s
   );
 }
 
-/** A row's "…" (T1027): the moves that aren't on the row itself. */
-function RowMenu({ name, moves }: { name: string; moves: { how: string; label: string; go: () => void; danger?: boolean }[] }) {
-  const [open, setOpen] = useState(false);
+/** A row's "…" (T1027): the moves that aren't on the row itself. Join to another idea (T1031) asks in the menu's place. */
+function RowMenu({ idea, moves }: { idea: Idea; moves: { how: string; label: string; go: () => void; danger?: boolean }[] }) {
+  const { state } = useShapeContext(), name = idea.name ?? idea.title;
+  const [open, setOpen] = useState(false), [joining, setJoining] = useState(false), change = (on: boolean) => { setOpen(on); if (!on) setJoining(false); };
   return (
-    <Popover label="More" open={open} onOpenChange={closes('ideas', setOpen)} role="menu" placement="bottom" align="end" sideOffset={6} className="chat-jobs"
+    <Popover label="More" open={open} onOpenChange={closes('ideas', change)} role={joining ? 'dialog' : 'menu'} placement="bottom" align="end" sideOffset={6} className="chat-jobs"
       trigger={p => <Button {...p} size="sm" variant="ghost" aria-label={`More for ${name}`} data-row-more><Ellipsis size={16} aria-hidden /></Button>}>
-      {moves.map(x => <button key={x.how} type="button" role="menuitem" className={'chat-job' + (x.danger ? ' rm-idea-danger' : '')} data-move={x.how} onClick={() => { setOpen(false); x.go(); }}>{x.label}</button>)}
+      {joining ? <JoinPicker idea={idea} done={() => change(false)} /> : <>
+        {canJoin(idea, state.drops) && <button type="button" role="menuitem" className="chat-job" onClick={() => setJoining(true)} data-join>Join to another idea</button>}
+        {moves.map(x => <button key={x.how} type="button" role="menuitem" className={'chat-job' + (x.danger ? ' rm-idea-danger' : '')} data-move={x.how} onClick={() => { change(false); x.go(); }}>{x.label}</button>)}
+      </>}
     </Popover>
   );
 }
 
 export function IdeasList() {
-  const { state, m, idea, view, pickIdea } = useShapeContext();
+  const { state, m, idea, view, pickIdea, open: openThing } = useShapeContext(), { opens } = useContext(TrackOpenContext);
   const reduce = useReducedMotion();
   maybeThrow('Ideas'); // ?throw=Ideas: the captures' way to show the pane's error state
   const [typed, setTyped] = useState('');
+  // only what has something new to read (T1031): every chat in one list, whatever group it is in. The chat being read keeps
+  // its row while it is in view
+  const [onlyNew, setOnlyNew] = useState(false), news = unreadChats(state);
   // the folded groups that are open, and those showing every row (Show all), by the search it was pressed in: another starts short again
   const [opened, setOpened] = useState<Partial<Record<Place, boolean>>>({});
   const [all, setAll] = useState<Partial<Record<Place, string>>>({});
@@ -87,9 +119,23 @@ export function IdeasList() {
   const [dropping, setDropping] = useState<string | null>(null);
   // an idea's Drop asks in its row (T1028), with what goes; a To do note's own is off To do only
   const [asked, setAsked] = useState<string | null>(null), ask = useDropAsk(asked ? { id: asked } : null, () => setAsked(null));
+  const readHere = useRef<(typeof news)[number] | null>(null);
+  useEffect(() => { const n = onlyNew && view === 'idea' && news.find(x => x.id === idea?.id); if (n) readHere.current = n; });
   const ideas = state.ideas ?? [], query = typed.trim();
   const studies = [...(state.studies ?? []), ...(state.studiesDecided ?? []), ...(state.studiesArchived ?? [])];
-  const found = ideas.filter(i => matches(i, query, studies));
+  // every message of every chat, read once for each board state and only while something is typed (T1031)
+  const searching = !!query, index = useMemo(() => (searching ? searchable({ ideas, questions: state.questions, studies }, plainText) : []), [searching, state]); // eslint-disable-line react-hooks/exhaustive-deps
+  const said = useCardsSaid(query, state.cardChats), hits = useMemo(() => find(index, query, said.tasks), [index, query, said.tasks]);
+  const found = searching ? ideas.filter(i => hits.has(i.id)) : ideas;
+  // a card no idea has, and a card's chat with the words in it: rows of their own
+  const cardRows = [...said.chats.map(c => ({ ...c, chat: c as FoundChat | undefined })), ...said.tasks.filter(t => !said.chats.some(c => c.id === t.id) && !ideas.some(i => i.id === t.id || i.cards.includes(t.id))).map(t => ({ ...t, chat: undefined }))]
+    .filter(c => opens({ kind: 'card', id: c.id }));
+  /** Opens a row: at what the search matched, when that is a message. */
+  const openRow = (i: Idea) => {
+    const hit = query ? hits.get(i.id) : null;
+    pickIdea(i.id);
+    if (hit?.kind === 'message') openAt(i.id, { key: hit.key, text: hit.near ?? hit.match, whole: !hit.near });
+  };
   const at = (p: Place) => found.filter(i => placeOf(i) === p);
   const active = needsYouFirst(at('active')), parked = at('parked');
   const { lines, last, clear } = useMoves(state);
@@ -123,14 +169,15 @@ export function IdeasList() {
     const unread = unreadOf(i, state.questions);
     return (
       <li key={i.id} data-id={i.id} data-state={i.state} data-unread={unread || undefined} aria-current={current ? 'true' : undefined} data-has-menu={menu ? '' : undefined} className="rm-idea">
-        <StatusCard id={'idea-list-' + i.id} number={ideaNumber(i.id)} onOpen={() => pickIdea(i.id)} actions={actions} className="rm-idea-card" caption={line && <span title={line} data-stand>{line}</span>}
+        <StatusCard id={'idea-list-' + i.id} number={ideaNumber(i.id)} onOpen={() => openRow(i)} actions={actions} className="rm-idea-card" caption={line && <span title={line} data-stand>{line}</span>}
           // T633: Your work's dot for an unread answer, leading the title it belongs to
           title={<span className="rm-idea-title">{unread && <span className="rm-idea-unread"><StatusIcon status="stack" label="Unread answer" /></span>}{i.name ? <span className="font-semibold" title={i.title}>{i.name}</span> : i.title}</span>}>
           {under}
+          {query && hits.get(i.id) && <Matched hit={hits.get(i.id)!} />}
           {/* what goes on under a Parked or a Done one (T1027) */}
           {i.still && <p className="rm-idea-quiet type-caption" data-still>{i.still}</p>}
         </StatusCard>
-        {menu && <div className="rm-idea-menu"><RowMenu name={i.name ?? i.title} moves={menu} /></div>}
+        {menu && <div className="rm-idea-menu"><RowMenu idea={i} moves={menu} /></div>}
       </li>
     );
   };
@@ -171,15 +218,40 @@ export function IdeasList() {
     );
   };
 
-  if (ideas.length === 0) return <p data-pane="ideas" data-ideas-none className="type-caption m-0 px-xs py-xs text-[var(--color-text-muted)]">No features yet. New starts one.</p>;
-  const nothing = query ? !found.length : !active.length && !parked.length;
+  /** The unread list's rows, the newest first: an idea or a question as it is in its group, a card by its first line and its answer's. */
+  const newRows = () => {
+    const here = readHere.current, reading = view === 'idea' && here && here.id === idea?.id && !news.some(n => n.id === here.id) ? [here] : [];
+    return [...news, ...reading].sort((a, b) => (a.at < b.at ? 1 : -1)).map(n => {
+      const i = ideas.find(x => x.id === n.id), c = state.cardChats?.[n.id], q = (state.questions ?? []).find(x => x.id === n.id);
+      const where = i && (i.aside ? OLD_ONES : i.state === 'parked' ? 'Parked' : i.state === 'done' ? 'Done' : i.badge);
+      if (i) return row(i, where && <p className="rm-idea-quiet type-caption" data-where>{where}</p>, undefined, i.stand);
+      const card = n.kind === 'card', can = !card || opens({ kind: 'card', id: n.id });
+      return (
+        <li key={n.id} data-id={n.id} data-state="active" data-unread className="rm-idea">
+          <StatusCard id={'idea-list-' + n.id} number={n.id} className="rm-idea-card" onOpen={() => (card ? (can ? openThing({ kind: 'card', id: n.id }, true) : void m.markRead(n.id)) : openAsked(n.id))}
+            title={<span className="rm-idea-title"><span className="rm-idea-unread"><StatusIcon status="stack" label="Unread answer" /></span>{card ? c?.title : q?.text.split('\n')[0]}</span>}>
+            {card && c?.said && <p className="rm-idea-quiet type-caption" title={c.said}>{c.said}</p>}
+          </StatusCard>
+        </li>
+      );
+    });
+  };
+
+  if (ideas.length === 0 && !news.length) return <p data-pane="ideas" data-ideas-none className="type-caption m-0 px-xs py-xs text-[var(--color-text-muted)]">No features yet. New starts one.</p>;
+  const nothing = query ? !found.length && !cardRows.length && !said.waiting : !active.length && !parked.length;
   return (
     <div data-pane="ideas" className="rm-ideas" ref={host}>
       <div data-ideas-search className="rm-ideas-search">
         <TextInput size="sm" label="Search features" hideLabel placeholder="Search, done and old ones too" role="searchbox" enterKeyHint="search" autoComplete="off" value={typed} onChange={e => setTyped(e.target.value)}
           onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Escape' && typed) { e.preventDefault(); e.stopPropagation(); setTyped(''); } }} />
+        {(news.length > 0 || onlyNew) && <Button size="sm" variant={onlyNew ? 'secondary' : 'ghost'} aria-pressed={onlyNew} onClick={() => { readHere.current = null; setOnlyNew(!onlyNew); }} data-unread-only>Unread · {news.length}</Button>}
       </div>
-      <div className="rm-ideas-groups" data-ideas-scroll>
+      {onlyNew && !query ? (
+        <div className="rm-ideas-groups" data-ideas-scroll>
+          <section aria-label="Unread" data-ideas="unread" className="rm-ideas-group"><ul className="rm-ideas-rows">{newRows()}</ul></section>
+          <p role="status" className="rm-ideas-note type-caption" data-unread-none={news.length ? undefined : ''}>{news.length ? '' : 'Nothing new to read.'}</p>
+        </div>
+      ) : <div className="rm-ideas-groups" data-ideas-scroll>
         <Group id="active" name="Active" n={active.length} moved={movedLine('active')}>
           {active.map(i => dropped(i) ?? row(i, (
             // T870: "Talking" says less than where the idea stands, so its line takes that badge's place
@@ -213,10 +285,20 @@ export function IdeasList() {
         {/* a dropped one is in Done too, and stays dropped (T1028 deletes it) */}
         {folded('done', 'Done', i => quiet(i, !i.dropped && pickUp(i)))}
         {folded('line', OLD_ONES, i => quiet(i))}
+        {query && <Group id="tasks" name="Tasks" n={cardRows.length}>
+          {cardRows.map(c => (
+            <li key={c.id} data-id={c.id} data-state="active" className="rm-idea">
+              <StatusCard id={'idea-list-' + c.id} number={c.id} className="rm-idea-card" title={<span className="rm-idea-title">{c.title}</span>} onOpen={() => { if (c.chat) openCardAt(c.id, c.chat.n); openThing({ kind: 'card', id: c.id }, true); }}>
+                {c.chat && <p className="rm-idea-quiet type-caption" data-matched="message">{c.chat.who === 'you' ? 'You' : 'Answer'}: <Words {...c.chat} /></p>}
+              </StatusCard>
+            </li>
+          ))}
+        </Group>}
+        {query && said.failed && <p role="status" data-search-failed className="rm-ideas-note type-caption">The tasks’ chats couldn’t be searched. Type again to try.</p>}
         {/* there before it has words, so a screen reader hears them come */}
         <p role="status" className="sr-only" data-moved-said>{last ? `${last.name}: ${last.words}` : ''}</p>
         <p role="status" data-ideas-nomatch={nothing && query ? '' : undefined} className="rm-ideas-note type-caption">{nothing && query ? `Nothing matches “${query}”.` : ''}</p>
-      </div>
+      </div>}
     </div>
   );
 }

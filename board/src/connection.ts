@@ -66,6 +66,9 @@ function what(a: BoardAction): { it: string; typed: boolean } {
       if ('makeStudy' in a) return { it: `Make a study from ${a.makeStudy}`, typed: false };
       return { it: 'Your question', typed: true };
     case 'idea-model': return { it: `Your change of model on ${a.id}`, typed: false };
+    case 'idea-join': return { it: `Joining ${a.id} to ${a.into}`, typed: false };
+    case 'idea-unjoin': return { it: `Undoing the join of ${a.id}`, typed: false };
+    case 'idea-rename': return { it: `The title of ${a.id}`, typed: true };
     default: return { it: 'That change', typed: false };
   }
 }

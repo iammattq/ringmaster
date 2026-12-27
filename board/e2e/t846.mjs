@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { board, ringOf, show, viewOf } from './flow-lib.mjs';
+import { board, mapUp, ringOf, viewOf } from './flow-lib.mjs';
 
 const [, , dist, flag] = process.argv, out = process.env.HEAVY_OUT, only = flag?.match(/^--only=(.+)/)?.[1].split(','), pictures = name => only ? only.includes(name) : flag !== '--check';
 const state = board([['building', 'eng1'], ['building', 'eng2'], ['building', 'eng3'], ['building', 'eng4'], ['review', 'eng5'], ['review', undefined, 'pm'],
@@ -37,7 +37,7 @@ const check = async (what, fn) => { try { await fn(); console.log('ok ' + what);
 
 async function ready(p) {
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  await show(p, 'Flow');
+  await mapUp(p);
   await p.evaluate(() => document.fonts.ready);
   await p.waitForTimeout(1500);
 }

@@ -22,7 +22,11 @@ struct ProductView: View {
                 Kept(all: Page.allCases, selected: nav.page) { page in
                     switch page {
                     case .ideas: IdeaList()
-                    case .build: FlowMap(state: state, now: board.now, onCard: nav.openCard, onStation: nav.openStation)
+                    case .build:
+                        VStack(spacing: 0) {
+                            NowSentence(state: state)
+                            FlowMap(state: state, now: board.now, onCard: nav.openCard, onStation: nav.openStation)
+                        }
                     case .market: MarketPage()
                     }
                 }

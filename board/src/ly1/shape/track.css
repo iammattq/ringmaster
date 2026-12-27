@@ -17,7 +17,9 @@ html.dark .rmb .rm-this-idea { background: var(--color-surface-section); }
 .rmb .about-words { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; margin: 0; white-space: pre-line; overflow-wrap: anywhere; color: var(--color-text-secondary); }
 
 /* an item: one line, its words at the left (cut), its live line at the right (whole, muted, smaller) */
-.rmb .track-item { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; min-width: 0; font: inherit; font-size: 0.75rem; line-height: 1.5;
+/* .ask-row, whose block display comes later (board.css), is named too */
+.rmb .ask-row.track-item { display: flex; }
+.rmb .track-item { align-items: baseline; justify-content: space-between; gap: 0.5rem; min-width: 0; font: inherit; font-size: 0.75rem; line-height: 1.5;
   white-space: nowrap; -webkit-touch-callout: none;
   animation: rm-rise var(--rm-arrival) var(--rm-ease-spring) both, rm-fade var(--rm-travel) var(--rm-ease-out) both; animation-delay: calc(var(--i, 0) * var(--rm-stagger)); }
 .rmb .track-item .track-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

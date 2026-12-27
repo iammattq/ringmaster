@@ -73,7 +73,7 @@ describe("T868: the … menu", () => {
     const more = $("[data-chat-more]")!;
     expect(more.getAttribute("aria-label") ?? more.textContent).toBe("More");
     await click(more);
-    expect(items().slice(2).map(b => b.textContent)).toEqual(["Park", "Drop"]);
+    expect(items().slice(2).map(b => b.textContent)).toEqual(["Rename", "Join to another idea", "Park", "Drop"]);
     expect(items()[0].textContent).toMatch(/Fable review.*\$/);
     expect(items()[1].textContent).toContain("Summarize to doc");
     await click(items()[1]);
@@ -89,7 +89,7 @@ describe("T868: the … menu", () => {
   it("a parked idea's has Done alone (T1027): Pick up comes first", async () => {
     await draw(value(chat, "Q910"));
     await click($("[data-chat-more]"));
-    expect(items().map(b => b.textContent)).toEqual(["Done"]);
+    expect(items().map(b => b.textContent)).toEqual(["Rename", "Join to another idea", "Done"]);
   });
 });
 

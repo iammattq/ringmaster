@@ -12,6 +12,11 @@ struct IdeaChat: View {
     @State private var me = UUID()
     /// Whether the open idea had an answer not read when it opened: reading it doesn't fold it away.
     @State private var fresh = false
+    /// The Refine box that has the keyboard: the reply box makes way for it.
+    @State private var writing: String?
+    /// How tall the page is, with the keyboard's part taken off.
+    @State private var tall: CGFloat = 0
+    @State private var naming: Idea?
 
     /// Whose chat it is: an idea's, or "new".
     struct Key: Hashable { let project: String, id: String }
@@ -22,6 +27,8 @@ struct IdeaChat: View {
         var notes: [Key: String] = [:]
         /// The ideas whose whole chat is shown, over their summary.
         var whole: Set<Key> = []
+        /// The list of what there is to answer: open or shut, once it was pressed.
+        var lists: [Key: Bool] = [:]
         /// A To do note picked up while its words were on their way has a new number by the time their fate is known. The note's
         /// own number goes with it, so its words, whether they are being sent and what was said of them stay together.
         static func key(_ idea: Idea?, in project: String) -> Key { Key(project: project, id: idea?.note ?? idea?.id ?? "new") }
@@ -37,7 +44,7 @@ struct IdeaChat: View {
     static func find(_ id: String?, in state: BoardState?) -> (idea: Idea, chat: Question?)? {
         guard let id, let state else { return nil }
         let asked = state.questions?.first { $0.id == id }
-        guard let idea = state.ideas?.first(where: { $0.id == id || $0.note == id }) ?? asked.map({ Idea(id: $0.id, title: $0.text, state: "active", at: $0.at, from: "brainstorm") }) else { return nil }
+        guard let idea = state.idea(id) ?? asked.map({ Idea(id: $0.id, title: $0.text, state: "active", at: $0.at, from: "brainstorm") }) else { return nil }
         return (idea, ["brainstorm", "question"].contains(idea.from ?? "brainstorm") ? state.questions?.first { $0.id == idea.id } : nil)
     }
 
@@ -47,21 +54,24 @@ struct IdeaChat: View {
         VStack(spacing: 0) {
             OfflineLine().frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
             if let open { chat(open.idea, open.chat) } else { home }
-            VStack(spacing: 10) {
+            if writing == nil { VStack(spacing: 10) {
                 if let note = talk.notes[key] { Text(note).font(.inter(13)).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading) }
                 if let idea = open?.idea { bar(idea) }
+                if let q = open?.chat, let work = q.work?.filter(\.isLive), !work.isEmpty { MakingRows(idea: q.id, work: work) }
                 if let idea = open?.idea, let dropping = nav.drop.stands(idea.id, in: board.state) { DropLine(id: idea.id, says: dropping, on: board, drop: nav.drop) { act($0, "Keep", idea) }.disabled(sending) }
-                if open.map({ ($0.chat != nil && !isGone($0.idea)) || canTalk($0.idea) }) ?? true {
+                if open.map({ ($0.chat != nil && !isGone($0.idea)) || Self.canTalk($0.idea, on: board.state) }) ?? true {
                     let waits = open?.chat.flatMap { $0.isWaiting ? $0.answerer : nil }
                     Composer(draft: draft, prompt: open == nil ? "What’s on your mind?" : waits.map { "Waiting for \($0)…" } ?? "Respond…", most: open == nil ? 2000 : 4000, busy: sending || waits != nil, alone: open != nil, send: { send(open?.idea, open?.chat, draft) }, typing: $typing)
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 10)
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 10) }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 }
         #if DEBUG
         .task { if !Launch.text("fill").isEmpty, nav.sheet == nil { await Played.fill(draft, "Show where the snow starts on every route.", files: Launch.text("fill") == "box", board) } }
         #endif
         .background { Color.canvas.ignoresSafeArea() }
+        .renames($naming, on: board)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) { Text(title).font(.inter(16, .medium)).foregroundStyle(Color.ink).lineLimit(1).accessibilityAddTraits(.isHeader) }
@@ -69,8 +79,10 @@ struct IdeaChat: View {
             if open != nil { ToolbarItem(placement: .topBarTrailing) { Button { nav.new() } label: { Text("New").font(.inter(15, .medium)) }.accessibilityLabel("New idea") } }
         }
         .toolbarBackground(Color.canvas, for: .navigationBar).toolbarBackgroundVisibility(.visible, for: .navigationBar)
-        .onChange(of: typing) { if nav.chatPage == me { nav.typing = typing } }
+        .onChange(of: writing) { if let writing, !writing.hasPrefix("list-") { talk.lists[key] = false } } // a box in the chat takes the list's room
+        .onChange(of: typing || writing != nil) { if nav.chatPage == me { nav.typing = typing || writing != nil } }
         .background { Arrived { here = $0 } }
+        .task(id: open?.idea.id) { if let idea = open?.idea, Launch.text("rename") == idea.id { try? await Task.sleep(for: .seconds(1)); naming = idea } }
         .onChange(of: takes, initial: true) { if takes { nav.asked = false; Task { typing = !nav.covered } } } // once the box is on screen
         .onChange(of: nav.covered) { if nav.covered { typing = false } }
         .confirmsDrop(nav.drop, on: board, here: nav.onIdeas && nav.chat && nav.chatPage == me && nav.drop.target?.id == open?.idea.id) // never over another idea's chat: it waits for the list
@@ -86,7 +98,7 @@ struct IdeaChat: View {
 
     /// The chat on screen whose last answer isn't marked read.
     private func reading(_ idea: Idea?, _ chat: Question?) -> String? {
-        guard let idea, let chat, idea.unread == true, chat.read == nil, !chat.isWaiting, nav.chat, nav.page == .ideas, nav.tab == .product, nav.sheet == nil, !nav.menu else { return nil }
+        guard let idea, let chat, idea.unread == true, !chat.isWaiting || board.state?.joined != nil, nav.chat, nav.page == .ideas, nav.tab == .product, nav.sheet == nil, !nav.menu else { return nil }
         return chat.id
     }
 
@@ -105,29 +117,70 @@ struct IdeaChat: View {
         if let line = Self.resting(idea), let same = idea.events?.lastIndex(where: { $0.text == line }) { told.events?.remove(at: same) }
         let thread = q.map { IdeaThread($0, events: told.events ?? []) } ?? IdeaThread(told)
         let hidden = talk.whole.contains(key(idea)) ? 0 : thread.folded(by: idea.summary, unread: fresh || idea.unread == true)
-        return ScrollView {
+        let list = board.state.flatMap { AnswerList(idea, in: $0) }, asked = thread.asked
+        func study(_ row: StudyRow?, _ place: String) -> StudyAnswer? { row.map { StudyAnswer(idea: idea, row: $0, place: place, writing: $writing) } }
+        return ScrollViewReader { to in VStack(spacing: 0) {
+            // a chat opens at its foot, so its list stays over it; with no chat the list is the page
+            if let list, q != nil { AnswerListView(idea: idea, chat: q?.id, list: list, open: opened(idea, false), writing: $writing, most: max(120, writing?.hasPrefix("list-") == true ? tall - 60 : tall * 0.55)) { talk.lists[key(idea)] = false; nav.line = $0 }.id(idea.id) }
+            ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                if let list, q == nil { AnswerListView(idea: idea, chat: nil, list: list, open: opened(idea, true), writing: $writing).padding(.horizontal, -16).padding(.top, -18) }
                 if hidden > 0, let summary = idea.summary { fold(summary, idea, thread.lines.prefix(hidden), more: hidden < thread.lines.count) }
                 ForEach(thread.lines.dropFirst(hidden)) { line in
                     switch line {
-                    case let .said(s): SaidView(said: s)
-                    case let .event(_, e): event(e)
+                    case let .said(s):
+                        SaidView(said: s, guide: q.flatMap { guide(s, idea, $0) }).id(line.id)
+                    case let .event(_, e):
+                        // a study whose look is up has its buttons where it was asked, too
+                        if q != nil, let look = e.open?.id, asked[look] == line.id, let answer = study(list?.studies.first { $0.look == look }, line.id) { BrandCard { answer } } else { event(e) }
+                    case let .made(run):
+                        if run.url != nil, q?.isNewestEnded(run) == true, let answer = study(list?.studies.first { $0.name == run.name }, line.id) { BrandCard { answer } } else { ended(run) }
                     }
                 }
                 if let who = thread.waitingFor { HStack(spacing: 9) { StatusRing(state: .working, size: 16); Text("Waiting for \(who)…").font(.inter(14)).foregroundStyle(Color.muted) }.accessibilityElement(children: .combine) }
-                if let q, let text = q.last.answer?.text {
+                if let q, let text = q.last.answer?.text, case let options = Options.read(text).options, !options.isEmpty {
                     let shut = q.archived != nil || q.closed != nil || q.made != nil
-                    OptionButtons(question: q, options: Options.read(text).options, canMake: (idea.state == "active" || idea.aside != nil) && !shut, idea: idea, off: talk.sending.contains(key(idea))) { press, label in
+                    OptionButtons(question: q, options: options, canMake: (idea.state == "active" || idea.aside != nil) && !shut, idea: idea, off: talk.sending.contains(key(idea))) { press, label in
                         // a board whose Drop deletes asks first, here too
                         if Options.isDrop(press), board.state?.dropped != nil { go(.drop, idea) } else { act(press, label, idea) }
                     }
                 }
+                if board.state?.joined == nil, idea.dropped != true, let n = idea.studies?.count, n > 0 { onBoard("Answer its \(n == 1 ? "study" : "studies") on the board", idea) }
                 rest(idea)
             }
             .padding(.horizontal, 16).padding(.vertical, 18).frame(maxWidth: .infinity, alignment: .leading)
         }
         .defaultScrollAnchor(Launch.text("scroll") == "top" ? .top : .bottom, for: .initialOffset).defaultScrollAnchor(.bottom, for: .sizeChanges).defaultScrollAnchor(.top, for: .alignment)
         .scrollDismissesKeyboard(.interactively).id(idea.id)
+        .task(id: nav.line) { await jump(idea, thread, hidden, to) }
+        } }
+    }
+    private func opened(_ idea: Idea, _ first: Bool) -> Binding<Bool> { let key = key(idea); return Binding { talk.lists[key] ?? (first || Launch.text("list") == "open") } set: { talk.lists[key] = $0 } }
+    /// To the line that was asked for. One a summary stands for is brought out first.
+    private func jump(_ idea: Idea, _ thread: IdeaThread, _ hidden: Int, _ to: ScrollViewProxy) async {
+        guard let line = nav.line, nav.chatPage == me, let at = thread.lines.firstIndex(where: { $0.id == line }) else { return }
+        if at < hidden { talk.whole.insert(key(idea)) }
+        try? await Task.sleep(for: .milliseconds(80)) // the chat goes to its foot as it opens
+        guard !Task.isCancelled else { return }
+        if here { withAnimation(.snappy(duration: 0.3)) { to.scrollTo(line, anchor: .top) } } else { to.scrollTo(line, anchor: .top) }
+        nav.line = nil
+    }
+    /// The build guide in what was said, as its own card.
+    private func guide(_ s: IdeaThread.Said, _ idea: Idea, _ q: Question) -> AnyView? {
+        guard let its = s.guide else { return nil }
+        if its.discarded != nil { return AnyView(Text("The build guide “\(its.title)” was discarded.").font(.inter(14)).foregroundStyle(Color.muted)) }
+        return GuideRow(idea, q, on: s.id, listed: false).map { row in AnyView(BrandCard { GuideAnswer(idea: idea, chat: q.id, row: row, place: "guide-" + s.id, writing: $writing) }) }
+    }
+    /// A run that ended with no page to answer, or a round before the newest.
+    private func ended(_ r: Question.Making) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Circle().fill(Color.lineStrong).frame(width: 6, height: 6)
+            Text("\(Text(r.stands).font(.inter(13, .medium)).foregroundStyle(Color.ink)) \([r.title, r.why].compactMap(\.self).joined(separator: ". "))").font(.inter(13)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    /// A board from before its studies were answered by name takes their answers on its own page.
+    private func onBoard(_ title: String, _ idea: Idea) -> some View {
+        Button(title) { openURL(board.page(idea.id)) }.font(.inter(14, .medium)).foregroundStyle(Color.link).buttonStyle(.plain).frame(minHeight: 44, alignment: .leading).contentShape(.rect)
     }
     private func fold(_ s: Idea.Summary, _ idea: Idea, _ older: ArraySlice<IdeaThread.Line>, more: Bool) -> some View {
         let n = older.count { if case .said = $0 { true } else { false } }
@@ -182,7 +235,7 @@ struct IdeaChat: View {
         let more = moves(idea).more, done = idea.state == "active" && more.contains(.done), rest = more.filter { !(done && $0 == .done) }
         Group {
             if done { Button { go(.done, idea) } label: { Text("Done").font(.inter(15, .medium)) } }
-            if !rest.isEmpty { Menu { ForEach(rest, id: \.self) { move in Button(move.name, role: move.ends ? .destructive : nil) { go(move, idea) } } } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More") }
+            if !rest.isEmpty || idea.canRename(on: board.state) { Menu { if idea.canRename(on: board.state) { Button("Rename") { naming = idea } }; ForEach(rest, id: \.self) { move in Button(move.name, role: move.ends ? .destructive : nil) { go(move, idea) } } } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More") }
         }
         .disabled(talk.sending.contains(key(idea)))
     }
@@ -207,8 +260,10 @@ struct IdeaChat: View {
 
     /// Dropped before a Drop deleted: it is only read.
     private func isGone(_ idea: Idea) -> Bool { idea.place == .done && idea.dropped == true && board.state?.dropped != nil }
-    /// A To do note with no chat yet: the first words pick it up.
-    private func canTalk(_ idea: Idea) -> Bool { idea.from == "todo" && idea.state == "parked" && idea.of == nil }
+    /// One with no chat yet, whose first words start it: a To do note, or a study that isn't dropped on a board that takes them.
+    static func canTalk(_ idea: Idea, on s: BoardState?) -> Bool {
+        idea.from == "todo" ? idea.state == "parked" && idea.of == nil : idea.from == "study" && idea.dropped != true && s?.joined != nil
+    }
     static func says(_ idea: Idea?, _ chat: Question?, _ text: String, _ images: [String]) -> Press {
         guard let idea else { return .idea(text: text, images: images) }
         return chat.map { .reply(to: $0.id, text: text, images: images) } ?? .talk(note: idea.id, text: text, images: images)

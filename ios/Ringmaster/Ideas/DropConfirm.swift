@@ -2,14 +2,15 @@ import SwiftUI
 
 /// What a Drop would delete, in the board's words, and the key of that list: a Drop carries it, so the board can tell when
 /// something was added since (core/board/idea-drop.mjs).
-struct DropAsk: Decodable, Equatable, Sendable { var key: String; var title: String; var lines: [String] }
+/// `button`: the board's word for it, Drop or Discard; none from an older board.
+struct DropAsk: Decodable, Equatable, Sendable { var key: String; var title: String; var lines: [String]; var button: String? }
 
 /// A Drop from an idea's row, its chat or an answer's option: it asks the board what goes, says it in the system's confirm, and
 /// asks again when the board says that changed.
 @Observable @MainActor
 final class DropAsking {
     struct Target: Equatable { let id: String; var study: String?; let project: String }
-    struct Shown: Equatable { let target: Target; /** The idea's own: the board's words don't name it, and the confirm lies over its row. */ var name = ""; let title: String, words: String; /** None: it can't be dropped, and the words say why. */ let key: String? }
+    struct Shown: Equatable { let target: Target; /** The idea's own: the board's words don't name it, and the confirm lies over its row. */ var name = ""; let title: String, words: String; /** None: it can't be dropped, and the words say why. */ let key: String?; var button: String? }
     /// The idea it is about, from the press until it is dropped or kept.
     private(set) var target: Target?
     private(set) var sending = false
@@ -56,7 +57,7 @@ final class DropAsking {
         do {
             guard let answers = board.answers else { return keep() }
             let ask = try await answers.dropAsk(t.id, study: t.study, project: t.project)
-            next = Shown(target: t, name: name, title: ask.title, words: ([refused.map(Self.sentence)].compactMap(\.self) + ask.lines).joined(separator: "\n\n"), key: ask.key)
+            next = Shown(target: t, name: name, title: ask.title, words: ([refused.map(Self.sentence)].compactMap(\.self) + ask.lines).joined(separator: "\n\n"), key: ask.key, button: ask.button)
         } catch { next = Shown(target: t, name: name, title: "It can’t be dropped", words: Self.sentence(Desk.why(error)), key: nil) }
         guard target == t else { return }
         // another project is open, or a Drop that seemed to fail had gone
@@ -72,7 +73,7 @@ extension View {
     func confirmsDrop(_ asking: DropAsking, on board: Board, here: Bool) -> some View {
         alert(asking.shown?.title ?? "", isPresented: Binding { here && asking.shown?.target.project == board.project } set: { _ in }, presenting: asking.shown) { s in
             if s.key != nil {
-                Button("Drop", role: .destructive) { asking.shown = nil; Task { await asking.drop(s, on: board) } }
+                Button(s.button ?? (s.target.study == nil ? "Drop" : "Discard"), role: .destructive) { asking.shown = nil; Task { await asking.drop(s, on: board) } }
                 Button("Keep", role: .cancel) { asking.keep() }
             } else { Button("Close", role: .cancel) { asking.keep() } }
         } message: { s in Text(s.name.isEmpty ? s.words : "“\(s.name)”\n\n\(s.words)") }

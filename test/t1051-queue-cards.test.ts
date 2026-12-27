@@ -12,10 +12,10 @@ const MACHINE = vi.hoisted(() => {
   return d;
 });
 import { Flow } from '../board/src/flow/Flow';
-import { CardHistory, closedCard, startOf, turnOf, waitOf } from '../board/src/flow/Queued';
+import { CardHistory, closedCard, startOf, turnOf, waitOf } from '../board/src/flow/StopList';
 import { layout } from '../board/src/flow/layout';
 import { stations } from '../board/src/flow/model';
-import { KanbanPartsContext, type KanbanParts } from '../board/src/ly1/shape/Kanban';
+import { AgentsContext } from '../board/src/ly1/shape/CardFace';
 import { ShapeContext, type ShapeValue } from '../board/src/ly1/shape/context';
 import { TrackOpenContext } from '../board/src/ly1/shape/Track';
 import { poolWhy, queueCards } from '../core/board/pool-why.mjs';
@@ -130,7 +130,7 @@ const wait = (ms: number) => act(async () => { await new Promise(r => setTimeout
 async function show(phone: boolean, state = board()) {
   const m = { deployGo: () => {}, cut: null } as unknown as ShapeValue['m'];
   await act(async () => root.render(createElement(TrackOpenContext.Provider, { value: { opened: null, keyOf: () => undefined, opens: () => true } },
-    createElement(ShapeContext.Provider, { value: { state, m, open: opened } as unknown as ShapeValue }, createElement(KanbanPartsContext.Provider, { value: { agents: [], target: () => undefined } as unknown as KanbanParts }, createElement(Flow, { state, phone, visible: true }))))));
+    createElement(ShapeContext.Provider, { value: { state, m, open: opened } as unknown as ShapeValue }, createElement(AgentsContext.Provider, { value: [] }, createElement(Flow, { state, phone }))))));
   await wait(20);
 }
 const svg = () => host.querySelector<SVGSVGElement>('.flow-map > svg')!;

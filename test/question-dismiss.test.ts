@@ -8,6 +8,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { apply } from "../core/board/actions.mjs";
 import { numberAll } from "../core/board/ids.mjs";
+import { answerWaits } from "../core/board/unread.mjs";
 import { addFollowUp, addQuestion, questionArchive, questionDismiss, questionsFor } from "../core/board/questions.mjs";
 
 let dir: string;
@@ -47,14 +48,15 @@ describe("Dismiss on a question whose id another already has (another project's 
     ]);
     write(p.questionAnswers, { Q103: { at: "t", text: "a" }, Q105: { at: "t", text: "Yes, I can" } });
   };
-  const shown = () => questionsFor(p).map((q: any) => q.id);
+  /** The answers in For you (T1048: a dismissed one's thread stays on the board). */
+  const shown = () => questionsFor(p).filter((q: any) => answerWaits(q, q.answer)).map((q: any) => q.id);
 
-  it("Dismiss removes the question the board shows, and it stays gone on the next read", () => {
+  it("Dismiss takes the question the board shows off For you, and it stays off on the next read", () => {
     dup();
     expect(shown()).toEqual(["Q103", "Q105"]);
     expect(questionDismiss(p, "Q105")).toBe("");
     expect(shown()).toEqual(["Q103"]);
-    expect(read(p.questions)[1]).not.toHaveProperty("dismissed"); // Q103's follow-up untouched
+    expect(read(p.questions)[1]).not.toHaveProperty("read"); // Q103's follow-up untouched
   });
   it("after the old follow-up was dismissed by mistake (the state another project was in), Dismiss still works", () => {
     dup();

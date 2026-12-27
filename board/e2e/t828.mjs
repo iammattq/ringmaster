@@ -1,11 +1,10 @@
-// T828: a tap or a click on a card on the Flow map holds its kanban face open, and one on the face opens its details;
+// T828: a tap or a click on a card on the Flow map holds its face open, and one on the face opens its details;
 // closing them leaves the map where it was. A drag, a pinch and Ctrl and the wheel that set out from the face move the map.
-// A stuck card whose member has left opens a small dialog that says why it stopped, from the map and from the Kanban.
+// A stuck card whose member has left opens a small dialog that says why it stopped, from the map.
 // 390×844 by touch and 1440×900 by mouse, side by side; Chromium. Run from board/ after pnpm build, on the PC (t828-pc.sh).
 // `--before` (FIXTURE_DIST: main's build) presses the same things, says what opened and takes the before frames. Frames,
 // dark, each -{390,1440}-{before,after}:
 //   tap       a Review chip, pressed (a ring marks where)
-//   kanban    the stuck card, pressed on the Kanban
 // and, after only: details (the held face, pressed), stuck (the stuck card's details, from the map)
 // SHOTS: only those, "tap-390 details-390"
 import { chromium } from 'playwright-core';
@@ -13,7 +12,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, centre, look, show, viewOf } from './flow-lib.mjs';
+import { board, centre, look, mapUp, viewOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const only = process.env.SHOTS?.split(' ');
@@ -57,24 +56,13 @@ async function run(width) {
     : await p.locator('.flow-panel').count() ? 'station details' : 'nothing';
   const shut = async () => { await p.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' }); await p.evaluate(() => document.activeElement?.blur()); await wait(200); };
 
-  // the Kanban's stuck card, its member gone
-  await show(p, 'Kanban');
-  const alone = p.locator('[data-alone="T780"]');
-  await alone.evaluate(e => e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }));
-  await wait(700);
-  await press(await middle(alone));
-  await wait(900);
-  say('the Kanban\'s T780 opens', await opened());
-  await shot('kanban');
+  await mapUp(p);
   const stopped = async (id, reason) => {
     const text = await dialog.innerText();
     assert.ok(text.includes(id) && text.includes(title(id)), `${width}: ${id}'s dialog says ${text}`);
     assert.equal(await dialog.locator('[data-stopped] > p').first().textContent(), reason, `${width}: ${id}'s stopped box`);
   };
-  if (!before) { await stopped('T780', 'eng2 blocked · ' + words); await shut(); }
 
-  await show(p, 'Flow');
-  await p.waitForSelector('.flow-map .stop');
   await wait(3000);
   const chip = id => p.locator(`.flow-map :is(.train, .lane-chip) [data-chip="${id}"] > rect`);
   const see = async (id, station) => { await look(p, station, 2.9); await centre(p, chip(id)); await wait(500); };

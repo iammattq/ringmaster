@@ -116,14 +116,15 @@ export function updateJson(file, fallback, change, tries = 3) {
 /** The queue's lock couldn't be had in time (T896): nothing was written. */
 export class QueueBusy extends Error {}
 const holding = new Set();
-/** Runs `change` (synchronous) holding the lock on the queued, taken and To do cards in data folder `dir` (T896): next.json,
+/** Runs `change` (synchronous) holding the lock on the queued, taken and To do cards in data folder `dir` (T896), and on its
+ *  chats and ideas' marks (T1031: questions.json, ideas.json): next.json,
  *  taken.json and todo.json are each read and written whole, by `ringmaster next`, the board and the harness, so whoever
  *  changes one holds this from the read to the write, and a move between two holds it once around both. Throws QueueBusy
  *  after `seconds`. A holder may take it again (a press numbers its cards). flock, as the answer lock (answer-lock.mjs): it
  *  ends with its holder, killed too. That one locks the data folder itself and a verdict changes cards while it holds it, so
  *  this one has a folder of its own, always empty (git never shows it). The answer lock comes first: nothing takes it
  *  while holding this one (a report's own, on the feedback folder, is taken inside; its holders never take this). The asker's comes first too, but for Pick up on a parked idea, which drops the idea's session
- *  inside its hold: both waits end by themselves, so the two orders can only be slow, never stuck. */
+ *  inside its hold, and Dismiss, which stops the question's worker in it: both waits end by themselves, so the two orders can only be slow, never stuck. */
 export function withQueueLock(dir, change, seconds = 3) {
   const lock = path.join(path.resolve(dir), ".queue-lock");
   if (holding.has(lock)) return change();

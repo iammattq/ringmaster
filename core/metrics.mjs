@@ -454,7 +454,7 @@ export function activeMinutes(times) {
   }
   return round(ms / 60_000, 1);
 }
-/** The designer's bell events that count as their time. */
+/** The designer's bell events that count as their time. "move" is only in rings from before T1061: past days keep their figures. */
 export const ACTIVE_KINDS = ["answer", "next", "dismiss", "move", "edit", "cancel", "release-go"];
 
 /** Decides ("D…") and looks ("L…") are the designer's answers; run items ("R-…") aren't. */

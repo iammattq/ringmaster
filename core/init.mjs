@@ -99,13 +99,14 @@ if (named && !config.computer) {
 }
 if (path.normalize(data) === ".ringmaster") {
   add(".ringmaster/.gitignore", ["# volatile: the board writes these all day (D211)", "decisions.json", "decisions-answers.json", "decisions-answer-images.json", "kept-asks.json", "team-status.json",
-    "todo.json", "next.json", "taken.json", "board-ids.json", "watch.json", "bell.jsonl", "questions.json", "question-answers.json", "rule-changes.json", "knowledge-check.json",
-    "# the words of an idea's chat (T864): its summary, and the lines kept from it", "ideas.json", "idea-summaries.json", "inbox/", ""].join("\n"));
-  // T936: a project set up before the merge questions kept back had a file
-  const has = fs.readFileSync(path.join(project, ".ringmaster/.gitignore"), "utf8");
-  if (!has.split("\n").some(l => l.trim() === "kept-asks.json")) {
-    (await import("./queue-lib.mjs")).appendState(path.join(project, ".ringmaster"), ".gitignore", `${has && !has.endsWith("\n") ? "\n" : ""}kept-asks.json\n`);
-    made.push(".ringmaster/.gitignore: kept-asks.json");
+    "todo.json", "next.json", "taken.json", "board-ids.json", "watch.json", "bell.jsonl", "questions.json", "question-answers.json", "rule-changes.json", "knowledge-check.json", "card-reads.json",
+    "# the words of an idea's chat (T864): its summary, and the lines kept from it", "ideas.json", "idea-summaries.json", "idea-joins.json", "inbox/", ""].join("\n"));
+  // a project set up before the board had these: the merge questions kept back (T936), the cards' chats read and the ideas joined (T1031)
+  const has = fs.readFileSync(path.join(project, ".ringmaster/.gitignore"), "utf8"), lines = has.split("\n").map(l => l.trim());
+  const late = ["kept-asks.json", "card-reads.json", "idea-joins.json"].filter(n => !lines.includes(n));
+  if (late.length) {
+    (await import("./queue-lib.mjs")).appendState(path.join(project, ".ringmaster"), ".gitignore", `${has && !has.endsWith("\n") ? "\n" : ""}${late.join("\n")}\n`);
+    made.push(`.ringmaster/.gitignore: ${late.join(", ")}`);
   }
 }
 const { writeLedger } = await import("./ledger.mjs");

@@ -2,8 +2,8 @@
 // T62: the board never goes blank on the phone. At 402 px with touch, against the fixture server (fixture-server.mjs):
 //   - an unknown project's reply ({ ok: false, error }, a 404) neither blanks a fresh page nor the board shown when a
 //     switch lands on it: the cause found (an error reply stored as the state);
-//   - a card that throws (?throw=T7, a Queued card, boundary.tsx) leaves its column's message, Reload and the error's first line; the
-//     bar, Your work and the other columns stay; the error reaches /api/client-error with the page's version;
+//   - a map that throws (?throw=map, boundary.tsx) leaves its message, Reload and the error's first line; the bar, the
+//     switch, For you and Ideas stay; the error reaches /api/client-error with the page's version;
 //   - a new version while a dialog is open shows the note and waits; closed, the page reloads onto the new one;
 //   - a refused switch keeps the project shown: its address, its socket (a change still arrives), a note;
 //   - a new version whose assets don't answer: no reload (the note), its Reload refused too, until they do.
@@ -14,7 +14,7 @@ import { chromium } from 'playwright-core';
 import { openAdd, closeAdd, isOpen } from './add-menu.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { show } from './flow-lib.mjs';
+import { mapUp } from './flow-lib.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4791/';
 const out = process.argv[3] ?? 'out/t62';
@@ -41,7 +41,7 @@ try {
   const text = () => p.evaluate(() => document.getElementById('root')?.innerText.trim() ?? '');
   const notBlank = async name => { const t = await text(); check(`${name}: not blank`, t.length > 0, t.slice(0, 80)); return t; };
   const shot = name => p.screenshot({ path: path.join(out, name + '.png') });
-  const go = async q => { await p.goto(new URL(q, base).href, { waitUntil: 'networkidle' }); if (q !== '?project=nope') await show(p, 'Kanban'); await pause(900); }; // an unknown project draws no board
+  const go = async q => { await p.goto(new URL(q, base).href, { waitUntil: 'networkidle' }); if (q !== '?project=nope') await mapUp(p); await pause(900); }; // an unknown project draws no board
   // the notices are cards in the bell's popover (T75; no bar): what's waiting (its data-notices), and the cards' text
   const bell = p.locator('[data-notify]').first(), bellButton = p.locator('[data-notify] > button').first();
   const pending = async () => (await bell.getAttribute('data-notices').catch(() => null)) ?? '';
@@ -70,24 +70,23 @@ try {
     check('…and that push clears the "no such project" card', !(await pending()).split(' ').includes('error'), await pending());
     await shot('switch-unknown'); }
 
-  // a card that throws (T576: T7, a Queued card, Queued being the column Project view opens on; ?throw=<id>, Board.tsx
-  // TapCard): its column's message; the rest stays
-  { await go('?throw=T7');
+  // a map that throws (?throw=map, T1060): its message in its place; the rest stays
+  { await go('?throw=map');
     // the startup page fades out over the board once its ring's loop ends (handoff.ts): the picture waits it out
     check('…the startup page leaves', await p.waitForSelector('#rm-startup', { state: 'detached', timeout: 10000 }).then(() => true, () => false), null);
-    const t = await notBlank('a throwing card');
-    const guard = p.locator('[data-guard="Queued"]');
-    check('…its column shows the message with Reload', (await guard.count()) === 1 && (await guard.innerText()).includes(GUARD) && (await guard.getByRole('button', { name: 'Reload' }).count()) === 1, await guard.count());
-    check('…and the error\'s first line', (await guard.count()) === 1 && (await guard.locator('[data-guard-error]').innerText()).includes('Forced render error on T7'), null);
-    check('…the bar and Your work stay', t.includes('sample-app') && t.includes('Your work'), t.slice(0, 120));
-    await shot('throwing-card');
-    if (await p.getByRole('navigation', { name: 'Columns' }).count()) { await p.getByRole('navigation', { name: 'Columns' }).getByRole('button', { name: /^In progress/ }).first().click(); await pause(900); }
-    check('…and In progress still shows its cards', (await p.locator('[data-guard]').count()) === 1 && await p.getByText('the settings page, grouped and searchable').first().isVisible(), await p.locator('[data-guard]').count());
-    await shot('throwing-card-queued');
+    const t = await notBlank('a throwing map');
+    const guard = p.locator('[data-guard="Build and Deploy"]');
+    check('…its place shows the message with Reload', (await guard.count()) === 1 && (await guard.innerText()).includes(GUARD) && (await guard.getByRole('button', { name: 'Reload' }).count()) === 1, await guard.count());
+    check('…and the error\'s first line', (await guard.count()) === 1 && (await guard.locator('[data-guard-error]').innerText()).includes('Forced render error on map'), null);
+    check('…the bar and For you stay', t.includes('sample-app') && await p.locator('.fy-bar').isVisible(), t.slice(0, 120));
+    await shot('throwing-map');
+    await p.locator('[data-view-switch] [role="tab"]').first().tap(); await pause(900);
+    check('…and Ideas opens', (await p.locator('[data-guard]').count()) === 0 && await p.locator('[data-view-switch] [role="tab"]').first().getAttribute('aria-selected') === 'true', await p.locator('[data-guard]').count());
+    await shot('throwing-map-ideas');
     await pause(500);
     const sent = await (await api('/__fixture/client-errors')).json();
-    const r = sent.find(e => e.kind === 'render' && e.where === 'Queued');
-    check('…the error reached /api/client-error with the page\'s version and the browser', !!r && /Forced render error on T7/.test(r.message) && !!r.version && /t62-check/.test(r.ua ?? ''), sent);
+    const r = sent.find(e => e.kind === 'render' && e.where === 'Build and Deploy');
+    check('…the error reached /api/client-error with the page\'s version and the browser', !!r && /Forced render error on map/.test(r.message) && !!r.version && /t62-check/.test(r.ua ?? ''), sent);
   }
 
   // a new version while a dialog is open: the note, no reload; closed, the reload onto the new version

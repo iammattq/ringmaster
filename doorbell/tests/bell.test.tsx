@@ -14,7 +14,7 @@ function world(on: On, opts: { bell?: string; offset?: number; pm?: boolean; hol
   const files: Record<string, string> = { [PROJECT + '/.ringmaster/config.json']: JSON.stringify({ name: 'proj' }) }
   if (opts.bell !== undefined) files[BELL] = opts.bell
   if (opts.offset !== undefined) files[OFFSET] = JSON.stringify({ offset: opts.offset })
-  const out = { prompts: [] as string[], release: [] as (() => void)[] }
+  const out = { prompts: [] as string[], release: [] as (() => void)[], logs: 0, /** 'reject' or 'drop' refuses a prompt; a path fails its writes. */ fail: '' }
   on('fs.read', async (_$, e) => {
     // the live folder's note of its release (T146), wherever the test's plugin root is
     if (e.path.endsWith('/.release') && '*/.release' in files) return { value: files['*/.release']! }
@@ -24,15 +24,18 @@ function world(on: On, opts: { bell?: string; offset?: number; pm?: boolean; hol
     const b = enc.encode(files[e.path]!), from = o.offset ?? 0
     return { value: dec.decode(b.slice(from, o.length === undefined ? undefined : from + o.length)) }
   })
-  on('fs.write', async (_$, e) => { files[e.path] = e.text; return { value: undefined } })
+  on('fs.write', async (_$, e) => { if (out.fail === e.path) throw new Error('ENOSPC'); files[e.path] = e.text; return { value: undefined } })
   on('fs.stat', async (_$, e) => {
     if (!(e.path in files)) throw new Error('ENOENT ' + e.path)
     return { value: { kind: 'file', size: enc.encode(files[e.path]!).length, mtimeMs: at, isLink: false } }
   })
+  on('ui.log', (async () => { out.logs++; return { value: undefined } }) as never)
   on('session.cwd', async () => ({ value: PROJECT }) as never)
   on('session.start', (async (_$: unknown, e: unknown) => e) as never)
   // the PM's prompt: delivered at once while the session is idle, or held (a turn running) until released
   on('prompt.submit', (async (_$: unknown, e: { text: string }) => {
+    if (out.fail === 'reject') throw new Error('refused')
+    if (out.fail === 'drop') return { drop: 'a Stop stands' }
     out.prompts.push(e.text)
     if (opts.hold) await new Promise<void>(r => out.release.push(r))
     return { text: e.text }
@@ -121,8 +124,8 @@ describe('doorbell', () => {
       { at: 't', kind: 'next', text: 'opus high', id: 'T4b', model: 'opus', effort: 'high' },
       { at: 't', kind: 'start', text: 'tune audio' },
       { at: 't', kind: 'cancel', text: 'tune audio', whose: 'PM' },
-      { at: 't', kind: 'move', text: 'a', other: 'b', how: 'up', whose: 'eng1' },
-      { at: 't', kind: 'move', list: 'todo', text: 'c', other: 'd', how: 'down', whose: 'designer' },
+      { at: 't', kind: 'move', text: 'a', other: 'b', how: 'up', whose: 'PM' }, // rung before T1061: a kind it no longer knows
+      { at: 't', kind: 'move' },
       { at: 't', kind: 'edit', id: 'T5', text: ' tune the audio, then the rim ', list: 'todo' },
       { at: 't', kind: 'nudge', id: 'T30', text: 'a nudged line' },
       { at: 't', kind: 'release-prep', id: 'W-release', text: '43 features and fixes since v0.3.1', version: 'v0.4.0', count: 10 },
@@ -142,11 +145,11 @@ describe('doorbell', () => {
       'Queued by the designer (Opus · High / MODEL=opus EFFORT=high): opus high',
       'Start todo: tune audio',
       'Designer cancelled "tune audio" for you (your queue): it is back on their to-do list.',
-      'Designer moved "a" above "b" for eng1.',
-      'Designer reordered their to-do list: "c" now sits below "d".',
+      'The designer did something on the board (move: "a").',
+      'The designer did something on the board (move).',
       'Designer edited their to-do T5: "tune the audio, then the rim".',
       "The designer nudged T30: start it next, as soon as a member is free, and post when it starts or why it can't yet.",
-      'The designer asked you to prep the next release from the board\'s warning ("43 features and fixes since v0.3.1"): v0.4.0, 10 features and fixes. See ringmaster guide release. Run ringmaster release plan, then if needed ringmaster release ready <v> for the version, so it reads ready on the Done column\'s release box, where Release… is the designer\'s go; if it can\'t be readied yet, tell the designer why.',
+      'The designer asked you to prep the next release from the board\'s warning ("43 features and fixes since v0.3.1"): v0.4.0, 10 features and fixes. See ringmaster guide release. Run ringmaster release plan, then if needed ringmaster release ready <v> for the version, so it reads ready in the Flow map\'s Release details, where Release… is the designer\'s go; if it can\'t be readied yet, tell the designer why.',
       "The designer said go on v0.4.0 from the board's release dialog (Release, confirmed): 15 features and fixes. T88 hadn't landed and moved on to v0.5.0. See ringmaster guide release. It is ready in the plan: run its tag command, then ringmaster release tagged v0.4.0; the dialog says Releasing until then.\ngit tag -a v0.4.0 main -m 'v0.4.0'",
       'The designer said deploy v0.11.0 from the board (confirmed). See ringmaster guide release. Run its command (below): it deploys the tag from a worktree and marks v0.11.0 deployed or deploy-failed itself. If it fails, tell the designer why.\nringmaster release deploy v0.11.0',
       'The designer answered L9 Good; main was red, so the harness held the merge, and on green it stopped: x. Nothing was merged.',
@@ -157,7 +160,7 @@ describe('doorbell', () => {
     for (const p of w.out.prompts) expect(/^[A-Za-z][\w-]*:/.test(p) && !/^(Queued by the designer|Start todo):/.test(p)).toBe(false)
   })
 
-  test('a release-prep line as the board writes it since T635 (no id) rings the PM, saying the box reads ready, no Cut (T660)', async ($, on) => {
+  test('a release-prep line as the board writes it since T635 (no id) rings the PM, saying it reads ready there, no Cut (T660)', async ($, on) => {
     const w = world(on, { bell: '' })
     await start($)
     await w.tick()
@@ -166,7 +169,7 @@ describe('doorbell', () => {
     await w.tick(3)
     expect(w.out.prompts).toHaveLength(1)
     expect(w.out.prompts[0]).toContain('prep the next release from the board\'s warning ("12 features and fixes since v0.44.0"): v0.45.0, 12 features and fixes.')
-    expect(w.out.prompts[0]).toContain('reads ready on the Done column\'s release box, where Release… is the designer\'s go')
+    expect(w.out.prompts[0]).toContain('reads ready in the Flow map\'s Release details, where Release… is the designer\'s go')
     expect(w.out.prompts[0]).not.toMatch(/\bCut\b/)
   })
 
@@ -455,6 +458,184 @@ describe('doorbell', () => {
       'eng10 asks: "Which port does the preview use?". Answer with ringmaster reply eng10 "<answer>" (it says if anything more is needed).',
       'New for you:\n- eng3 is blocked: "the PC is down". Unblock them, then answer with ringmaster reply eng3 "<answer>" (it says if anything more is needed).\n- The designer answered D4 on the board: "yes". Act on it, then clear it with ringmaster answer D4.',
     ])
+  })
+
+  // T1066: a member's line waits for the PM to be idle, and one it has answered by then is only a digest phrase
+  const INBOX = DATA + 'inbox/eng3.jsonl'
+  const s = (n: number) => new Date(at + n * 1000).toISOString()
+  const bell = (n: number, text: string, said = 'question') => ({ v: 1, at: s(n), kind: 'member', who: 'eng3', said, text })
+  const line = (n: number | null, kind: string, text: string, more = {}) => ({ ...(n === null ? {} : { at: s(n) }), kind, text, ...more })
+  const jsonl = (...l: (object | string)[]) => l.map(x => (typeof x === 'string' ? x : JSON.stringify(x)) + '\n').join('')
+  const turns = (on: On) => {
+    on('turn.start', async (_$, e) => ({ turnId: e.turnId }))
+    on('turn.complete', async (_$, e) => ({ text: e.answer }))
+  }
+  const begin = async ($: any, w: ReturnType<typeof world>) => { await $.turn.start({ text: 'x', turnId: 't1' }); await w.clock.settle() }
+  const end = async ($: any, w: ReturnType<typeof world>) => { await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' }); await w.clock.settle() }
+  const digest = (w: ReturnType<typeof world>) => (JSON.parse(w.files['/state/bell-digest.json'] ?? '[]') as { text: string }[]).map(x => x.text)
+
+  test('a member\'s question the PM answers in the turn it came in wakes no one (T1066): the digest names it', async ($, on) => {
+    const w = world(on, { bell: '' })
+    turns(on)
+    await start($)
+    await w.tick()
+    for (const said of ['question', 'blocked']) {
+      w.files[INBOX] = jsonl(line(1, said, 'Which port?'))
+      await begin($, w)
+      w.append(bell(2, 'Which port?', said))
+      await w.tick(3)
+      expect(w.out.prompts).toEqual([])
+      expect(JSON.parse(w.files[OFFSET]!).held).toHaveLength(1)
+      w.files[INBOX] += jsonl(line(5, 'answer', '4790'))
+      await end($, w)
+      await w.tick(2)
+      expect(w.out.prompts).toEqual([])
+      expect(JSON.parse(w.files[OFFSET]!)).toEqual({ offset: enc.encode(w.files[BELL]!).length })
+    }
+    expect(digest(w)).toEqual(['eng3 asked ("Which port?"), already answered: nothing to do', 'eng3 was blocked ("Which port?"), already answered: nothing to do'])
+  })
+
+  test('a member\'s question not surely answered rings once the PM is idle (T1066)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    turns(on)
+    await start($)
+    await w.tick()
+    const q = line(1, 'question', 'Which port?'), a = line(5, 'answer', '4790')
+    const cases: [string, string | undefined][] = [
+      ['no answer', jsonl(q)],
+      ['a harness notice', jsonl(q, { ...a, notice: true })],
+      ['the harness\'s own answer', jsonl(q, { ...a, by: 'harness' })],
+      ['a card note', jsonl(q, { ...a, cardNote: true })],
+      ['two asks, one answer', jsonl(line(0, 'blocked', 'the PC is down'), q, a)],
+      ['two asks, one answer, this one first', jsonl(q, line(3, 'question', 'And which host?'), a)],
+      ['answered before it was asked', jsonl(line(-9, 'question', 'Which port?'), line(-5, 'answer', '4790'), q)],
+      ['no inbox', undefined],
+      ['no such ask', jsonl(line(1, 'question', 'Another?'), a)],
+      ['a broken line', jsonl(q, '{"at":', a)],
+      ['an ask with no time', jsonl(line(null, 'question', 'Which port?'), a)],
+      ['an answer with no time', jsonl(q, line(null, 'answer', '4790'))],
+      ['a line between with no time', jsonl(q, line(null, 'progress', 'x'), a)],
+    ]
+    for (const [why, inbox] of cases) {
+      if (inbox === undefined) delete w.files[INBOX]; else w.files[INBOX] = inbox
+      const n = w.out.prompts.length
+      await begin($, w)
+      w.append(bell(2, 'Which port?'))
+      await w.tick(2)
+      expect([why, w.out.prompts.length]).toEqual([why, n])
+      await end($, w)
+      await w.tick(2)
+      expect([why, ...w.out.prompts.slice(n)]).toEqual([why, 'eng3 asks: "Which port?". Answer with ringmaster reply eng3 "<answer>" (it says if anything more is needed).'])
+    }
+    expect(digest(w)).toEqual([])
+  })
+
+  test('of two questions, the answered one is a phrase and the one asked after it rings (T1066)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    turns(on)
+    await start($)
+    await w.tick()
+    await begin($, w)
+    w.files[INBOX] = jsonl(line(1, 'question', 'Which port?'), line(3, 'answer', '4790'), line(4, 'progress', 'x'), line(5, 'question', 'Which port?'))
+    w.append(bell(2, 'Which port?'), bell(6, 'Which port?'))
+    await end($, w)
+    await w.tick(2)
+    expect(w.out.prompts).toHaveLength(1)
+    expect(w.out.prompts[0]).toMatch(/^eng3 asks: "Which port\?"\. .*\n\nThe harness, since your last turn: eng3 asked \("Which port\?"\), already answered/)
+  })
+
+  test('two questions and then one answer both ring (T1066)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    turns(on)
+    await start($)
+    await w.tick()
+    await begin($, w)
+    w.files[INBOX] = jsonl(line(1, 'question', 'Which port?'), line(3, 'blocked', 'the PC is down'), line(9, 'answer', '4790'))
+    w.append(bell(2, 'Which port?'), bell(4, 'the PC is down', 'blocked'))
+    await end($, w)
+    await w.tick(2)
+    expect(w.out.prompts).toHaveLength(1)
+    expect(w.out.prompts[0]).toMatch(/^New for you:\n- eng3 asks: "Which port\?".*\n- eng3 is blocked: "the PC is down"/)
+    expect(digest(w)).toEqual([])
+  })
+
+  test('a question rings once, later, when the write or the prompt it went out with failed (T1066)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    turns(on)
+    await start($)
+    await w.tick()
+    let n = 0
+    for (const fail of [OFFSET, 'reject', 'drop']) {
+      await begin($, w)
+      w.append(bell(2, `Which port, ${fail}?`))
+      await w.tick()
+      w.out.fail = fail
+      await end($, w)
+      await w.tick(2)
+      expect(w.out.prompts).toHaveLength(n)
+      // on disk too, for a restart
+      expect(JSON.parse(w.files[OFFSET]!).held).toMatchObject([{ who: 'eng3', text: `Which port, ${fail}?` }])
+      w.out.fail = ''
+      await w.tick(3)
+      expect(w.out.prompts).toHaveLength(++n)
+      expect(w.out.prompts[n - 1]).toContain(`Which port, ${fail}?`)
+    }
+  })
+
+  test('a write that fails once the held lines are let go loses none of them (T1066)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    turns(on)
+    await start($)
+    await w.tick()
+    let n = 0
+    for (const fail of ['/state/bell-digest.json', '/state/bell-rung.json']) {
+      await begin($, w)
+      // eng3's is answered, a digest phrase; eng1's isn't, and an open ask of the asker's is marked rung before it rings
+      w.files[INBOX] = jsonl(line(1, 'question', 'Which port?'), line(9, 'answer', '4790'))
+      w.files[DATA + 'asker-asks.jsonl'] = jsonl({ kind: 'ask', id: `Q${n + 1}`, at: s(1), text: 'What is next?' })
+      w.append(bell(2, 'Which port?'), { ...bell(3, `Which name, ${fail}?`), who: 'eng1' })
+      await w.tick()
+      w.out.fail = fail
+      await end($, w)
+      await w.tick(2)
+      expect(w.out.prompts.filter(p => p.includes('eng1 asks'))).toHaveLength(n)
+      expect(JSON.parse(w.files[OFFSET]!).held).toContainEqual(expect.objectContaining({ who: 'eng1' }))
+      w.out.fail = ''
+      await w.tick(3)
+      expect(w.out.prompts.filter(p => p.includes('eng1 asks'))).toHaveLength(++n)
+      expect(w.out.prompts.filter(p => p.includes('eng3 asked ("Which port?"), already answered'))).toHaveLength(n)
+    }
+    // the poll that failed says so once, not every second
+    expect(w.out.logs).toBe(1)
+  })
+
+  test('a held question survives a reload and a restart, and goes with a line that rings sooner (T1066)', async ($, on) => {
+    const w = world(on, { bell: '' })
+    turns(on)
+    await start($)
+    await w.tick()
+    await begin($, w)
+    w.append(bell(2, 'Which port?'))
+    await w.tick()
+    await reload($)
+    await w.tick(2)
+    expect(w.out.prompts).toEqual([])
+    w.append(ans('D4', 'yes'))
+    await w.tick(2)
+    expect(w.out.prompts).toHaveLength(1)
+    expect(w.out.prompts[0]).toMatch(/^New for you:\n- eng3 asks: "Which port\?".*\n- The designer answered D4/)
+    await end($, w)
+    await w.tick(2)
+    expect(w.out.prompts).toHaveLength(1)
+  })
+
+  test('a question held when the PM stopped rings when it starts again (T1066)', async ($, on) => {
+    const w = world(on, { bell: '', offset: 0 })
+    w.files[OFFSET] = JSON.stringify({ offset: 0, held: [bell(2, 'Which port?'), { kind: 'member' }] })
+    await start($)
+    await w.tick(3)
+    expect(w.out.prompts).toHaveLength(1)
+    expect(w.out.prompts[0]).toContain('eng3 asks: "Which port?"')
   })
 
   test('a Codex bell offers resume, acknowledgment and end (T705)', async ($, on) => {

@@ -80,7 +80,6 @@ try {
     await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
     await p.goto(servers[name].url + '/?mode=dark', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    await p.getByRole('tab', { name: 'Flow', exact: true }).click();
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(2500);
     // FRAMES: only these, "review-review-390 busy-landing-390" (a send-back has eight pictures)
@@ -262,7 +261,7 @@ try {
         console.log('busy 1440 board pushes: the moving card on a lane, a chip back in view shown');
       }
       if (name === 'review') {
-        // a lane's chip shows its kanban card, and its click is no station tap: the map stays as it was
+        // a lane's chip shows its card's face, and its click is no station tap: the map stays as it was
         await home();
         await go(2);
         const chip = p.locator('.lane-chip [data-chip="T783"]');

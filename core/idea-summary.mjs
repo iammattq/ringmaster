@@ -54,7 +54,7 @@ function chats(p, only = "") {
   const elsewhere = (q) => [q?.featurePick, kept[q?.id]?.featurePick].some(f => f && f.agent !== "claude");
   // the id names the run's job file and lock: only a question's own shape
   return all.filter(q => /^Q\d+$/.test(q?.id) && !elsewhere(q) && (!only || q?.id === only) && (isAsked(q) || (q?.brainstorm && !q.followUp && !isMake(q) && !q.dismissed))).map(root => {
-    const turns = [root, ...(after.get(root.id) ?? [])].map(q => ({ id: q.id, at: q.at, text: String(q.text ?? ""), images: q.images?.length ?? 0, answer: typeof answers[q.id]?.text === "string" ? { at: answers[q.id].at, text: answers[q.id].text } : null }));
+    const turns = [root, ...(after.get(root.id) ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).map(q => ({ id: q.id, at: q.at, text: String(q.text ?? ""), images: q.images?.length ?? 0, answer: typeof answers[q.id]?.text === "string" ? { at: answers[q.id].at, text: answers[q.id].text } : null }));
     return { id: root.id, turns, last: turns.flatMap(t => [t.at, t.answer?.at]).filter(Boolean).sort().at(-1) ?? "" };
   });
 }

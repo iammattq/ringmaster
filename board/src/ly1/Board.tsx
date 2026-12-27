@@ -1,17 +1,17 @@
 // The board (specs/BOARD.md). Its shape (T506 step two, the shell in shape/Shape.tsx): one 52 px bar (the mark, the
 // project, Idea / Project / Metrics, quiet environment links, the bell, the theme), For you floating at the bottom left (a CardStack:
-// Decide, Look, Run, alarms, answers), then the Ideas list beside the idea's chat and track (Idea) or the kanban's
-// Queued, In progress, In review and Done (Project). This file builds what the shape's panes take from it: the stack,
-// the dialogs, Queued's cards and drag, the members, and the openers. The phone: the bar, the same stack, the view
-// switch and levain's ColumnStrip; nothing drags there (T118). All actions go through the board's model
+// Decide, Look, Run, alarms, answers), then the Ideas list beside the idea's chat and track (Idea) or the Flow map
+// (Project, flow/Flow.tsx). This file builds what the shape's panes take from it: the stack, the dialogs, the members and
+// the openers. The phone: the bar, the same stack and the view switch. All actions go through the board's model
 // (core/board/actions.mjs).
 import { motion as motionFor } from '@levain/tokens';
 import { StripDebug } from './StripDebug';
-import { Button, formatSpan, morphId, RelativeTime, SortableGroup, SortableList, StatusCardDialog } from '@levain/ui-react';
+import { Button, formatSpan, morphId, RelativeTime, StatusCardDialog } from '@levain/ui-react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { Clock, Moon, Sun } from 'lucide-react';
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { BoardAction, BoardQuestion, BoardState, IdeaOpen, Live, Todo, WorkerHarness } from '../../../core/types';
+import { Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { BoardAction, BoardQuestion, BoardState, DoneLine, IdeaOpen, Live, Todo, WorkerHarness } from '../../../core/types';
+import type { StateWithTitles } from '../../../core/board/card-titles';
 import { openAddProject } from '../add-project/AddProject';
 import { boardName, DEMO, needsTouch, project, told, type Board as BoardApi } from '../api';
 import { hasDraft, reloadIfReady } from '../update';
@@ -32,26 +32,26 @@ import { CardStack } from '../stack/CardStack';
 import { slotIds, useViewed } from '../viewed';
 import { olderThan, secondsSince } from '../time';
 import './board.css';
-import { PM_WATCH, WatchPanel } from './WatchPanel';
-import { AgentDetails, agentOf, agentStatus, agentWord, AlarmCard, categoryMarker as categoryMarkerOf, StoppedBox, WaitBox, AnswerFace, Logo, rank, SlotFace, TheirFace, TicketFace, ticketNumber, type Agent } from './faces';
+import { PM_WATCH, WatchCard, WatchPanel } from './WatchPanel';
+import { AgentDetails, agentOf, agentStatus, agentWord, AlarmCard, categoryMarker as categoryMarkerOf, StoppedBox, WaitBox, AnswerFace, Logo, rank, SlotFace, ticketNumber, type Agent } from './faces';
 import { ruleHold } from '../../../core/board/status-line.mjs';
 import { wasDropped } from '../../../core/board/drop-words.mjs';
 import { actionOf } from '../../../core/board/options.mjs';
 import { askDropIn } from './shape/arriving';
 import { StatusIcon, StatusLabel } from './status';
-import { QueuedSections } from './columns';
 import { Switcher } from './Switcher';
 import { fabShown, fabStyle, useProjectWipe } from './ProjectWipe';
 import { Shape, ShapeContext, wholePage } from './shape/Shape';
 import { ConceptDialog, conceptKey, slugOf, type ConceptTarget } from './shape/ConceptDialog';
 import { ReviewDialog, reviewKey } from './shape/ReviewDialog';
 import { isShut } from './shape/IdeaChat';
-import { cardIdeaMarker, IdeaChip } from './shape/IdeaChip';
+import { cardIdeaMarker } from './shape/IdeaChip';
 import { TrackOpenContext, type TrackOpen } from './shape/Track';
-import { isCutVersion } from '../release-lists';
-import { EMPTY as KANBAN_EMPTY, KanbanPartsContext, type KanbanParts } from './shape/Kanban';
+import { isCutVersion, releaseLine } from '../release-lists';
+import { AgentsContext } from './shape/CardFace';
 import { ConnectionNotices, useOffline } from './Offline';
-import { PoolRow, PoolSettings } from './PoolSettings';
+import { PoolRow } from './PoolSettings';
+import { WorkerList } from './shape/WorkerList';
 import { NotifyBell, type NoticeCard } from './NotifyBell';
 import { noticesFor } from '../notices';
 import { closesWhole, fits, IdeaActions, sameNote, Thumbs, TodoFields } from './TodoDialog';
@@ -61,18 +61,19 @@ import { FromRule, lifted, useRuleRequests } from '../passage';
 import { CardChat, type CardAct, type ChatBrief, type Filed } from './CardChat';
 import { QuestionThread, settleActs } from './QuestionThread';
 import { lastOf } from '../apply.mjs';
+import { chatUnread } from '../../../core/board/unread.mjs';
 import { PmStrip } from './PmLog';
 import { PmPanel } from './PmPanel';
 import type { FlowPm } from '../flow/PmStop';
-import { CardHistory, turnOf } from '../flow/Queued';
-import { elapsed, stations, stoppedCards } from '../flow/model';
+import { CardHistory, CardNow, landedIn, turnOf } from '../flow/StopList';
+import { codeOf, elapsed, stations, stoppedCards } from '../flow/model';
 import { RestartConfirm } from './RestartPm';
 import { PmContextBar } from './context';
 import { SilenceActions } from './SilenceActions';
 import { pmOf } from '../vitals';
 import { Wordmark } from './Wordmark';
 import { AddMenu, type Preset } from './AddMenu';
-import { Guard, maybeThrow } from '../boundary';
+import { Guard } from '../boundary';
 import { closes } from '../windows';
 
 const narrowQuery = () => window.matchMedia('(max-width: 767px)');
@@ -157,15 +158,6 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const noteAct = (fn: () => void) => { const saved = saveNote(); setOpenNote(null); if (saved) void saved.then(fn); else fn(); };
 
   /* ----- cards: the faces live in faces.tsx (one place, so a new card design swaps in whole) ----- */
-  // the card in the hand (levain draws it in a portal on the body): the plain face, with no layoutId and no arrival,
-  // so it lifts from where it was instead of morphing or rising in
-  const held = (face: ReactNode) => <div className="card" data-held style={{ animation: 'none' }}>{face}</div>;
-  // a column's cards: levain's SortableList on desktop (drag, its grip on a touch screen, keyboard moves); on the phone
-  // a plain list (T118): nothing lifts or drags there, and a long press or a swipe only scrolls or pages; the cards'
-  // taps and buttons (Queue, Start, Drop…) are the way to move them
-  const cards = (id: string, order: number, label: string, items: Todo[], face: (t: Todo) => ReactNode, card: (t: Todo) => ReactNode, className: string, empty?: ReactNode) => narrow
-    ? <PlainList label={label} items={items} card={card} className={className} empty={empty} />
-    : <SortableList id={id} order={order} label={label} items={items} getKey={t => t.id!} renderItem={(t, s) => s.lifted ? held(face(t)) : card(t)} className={className} empty={empty} />;
   // a Queued line opens in a plain dialog: its text, Nudge, and Park (T541: back to the Ideas list's Parked)
   const [openTicket, setOpenTicket] = useState<string | null>(null);
   const [shownTicket, setShownTicket] = useState<Todo | null>(null);
@@ -173,8 +165,6 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   if (ticketOpen && ticketOpen !== shownTicket) setShownTicket(ticketOpen);
   // T292: one taken, moved back to Ideas or taken off while open stays, saying where it went
   const ticketHeld = heldOpen(openTicket, ticketOpen, shownTicket, t => t.id);
-  // a Queued card planned into a release shows its version (T44)
-  const target = (id?: string) => (id ? state.releases?.targets[id] : undefined);
   // a held card's "Waiting for" chips (T116): each card's state, and its opener while it's on the board: a queued one
   // opens its dialog, a started or carried one its member's card
   const openCard = (id: string) => {
@@ -188,11 +178,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     ...s, next: s.next.map(x => (x.id === id ? { ...x, category } : x)), ...(s.categories ? { categories: { ...s.categories, of: { ...s.categories.of, [id]: category } } } : {}),
   }));
   const categoryMarker = (id: string | undefined, queued?: Todo) => categoryMarkerOf(state, id, pickCategory, queued);
-  const ticket = (t: Todo, i: number) => (
-    <TapCard id={t.id!} i={i} open={false} onOpen={() => setOpenTicket(t.id!)} label={`${t.id}: ${t.text}`}><TicketFace t={t} version={target(t.id)} {...kanbanFace(t)} /></TapCard>
-  );
-  // In progress: exceptions first (waiting on you, blocked, silent), then the PM's order; a tap opens the agent's dialog.
-  // The members only: the PM is the strip above them (T137), its dialog opened from the strip's head
+  // the members, exceptions first (waiting on you, blocked, silent), then the PM's order. The PM isn't one: its dialog
+  // opens from its strip's head
   const agents = m.working.filter(p => tag(p) !== 'PM').map(p => agentOf(p, state, live)).map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i).map(x => x.a);
   const pmPerson = state.work.people.find(p => tag(p) === 'PM');
   const pmAgent = pmPerson ? agentOf(pmPerson, state, live) : null;
@@ -208,25 +195,26 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   };
   // Watch (T289): the hidden member whose screen is open, if any
   const [watching, setWatching] = useState<string | null>(null);
-  // Watch on a card (T570): its member's screen while it works on it, else its story
+  const watchOf = (who: string) => (state.hidden?.includes(who) ? () => setWatching(who) : undefined);
+  // Watch on a card (T570), from its window: its member's screen while it works on it, else its story
   const [watchingCard, setWatchingCard] = useState<string | null>(null);
   // T828: a card being built or in review that no member here carries (its member has left, or is on another card): its own small dialog
   const [openAlone, setOpenAlone] = useState<string | null>(null);
   const [shownAlone, setShownAlone] = useState<{ id: string; text: string } | null>(null);
-  const aloneCard = (id: string | null) => [...(state.inReview ?? []), ...(state.progress?.started ?? [])].find(c => c.id === id) ?? null;
+  const aloneCard = (id: string | null) => [...(state.inReview ?? []), ...(state.progress?.started ?? [])].find(c => c.id === id)
+    ?? (id && state.landingProgress?.cards.includes(id) ? { id, text: (state as StateWithTitles).cardTitles?.now[id] || 'No title yet' } : null); // T1064: only the landing round names it
   const aloneOpen = aloneCard(openAlone);
-  if (aloneOpen && aloneOpen !== shownAlone) setShownAlone(aloneOpen);
+  if (aloneOpen && (aloneOpen.id !== shownAlone?.id || aloneOpen.text !== shownAlone.text)) setShownAlone(aloneOpen);
   const aloneHeld = heldOpen(openAlone, aloneOpen, shownAlone, c => c.id);
   // the dialog keeps the last agent it showed while it closes (by name: agentOf makes a new object every render)
   const [shownWho, setShownWho] = useState<string | null>(null);
   if (openAgent && openAgent !== shownWho) setShownWho(openAgent);
   const agentOpen = dialogAgents.find(a => a.who === openAgent) ?? null;
-  // T292: a member that leaves In progress while its dialog is open: the dialog keeps its last details and says so
+  // T292: a member that finishes while its dialog is open: the dialog keeps its last details and says so
   const lastAgent = useRef<Agent | null>(null);
   if (agentOpen) lastAgent.current = agentOpen;
   const shownAgent: Agent | null = dialogAgents.find(a => a.who === shownWho) ?? (lastAgent.current?.who === shownWho ? lastAgent.current : null);
   const agentHeld = heldOpen(openAgent, agentOpen, shownAgent, a => a.who);
-  const waitingCount = agents.filter(a => a.waiting).length, blockedCount = agents.filter(a => a.blocked).length;
 
   /* ----- the designer's stack (D240): their work, Decide, Look, Run and the watchdog's alarms ----- */
   type Work = { key: string; it?: Slot; alarm?: Run; answer?: BoardQuestion };
@@ -234,7 +222,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const pm = pmOf(state, live);
   // T808: the PM's stop on the Flow map (flow/PmStop.tsx) opens the PM's strip in a panel of its own (PmPanel.tsx)
   const [pmOpen, setPmOpen] = useState(false);
-  const pmStopRef = useRef<SVGGElement>(null);
+  const pmStopRef = useRef<SVGGElement | HTMLButtonElement>(null);
   const contextOf = (r: Run) => (r.id === 'W-pm-context' ? pm?.tokens ?? r.context ?? null : null);
   // an alarm opens in its own plain dialog (D239: a tap on any card opens it); it keeps the last one shown while it closes
   const [openAlarm, setOpenAlarm] = useState<string | null>(null);
@@ -247,6 +235,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const [openAnswer, setOpenAnswer] = useState<string | null>(null);
   const [shownAnswerId, setShownAnswerId] = useState<string | null>(null);
   if (openAnswer && openAnswer !== shownAnswerId) setShownAnswerId(openAnswer);
+  const answerNow = useRef(openAnswer);
+  answerNow.current = openAnswer;
   const work: Work[] = [
     ...(state.watch?.runs ?? []).map(r => ({ key: 'alarm-' + r.id, alarm: r })),
     ...m.slots.map(it => ({ key: it.id, it })),
@@ -260,14 +250,16 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // a notification's tap (T59): the item it names opens once it is on the board (another project's loads first), in
   // its view (T541): a member's dialog over Project; Your work as a tap on its card,
   // else over the view open (Project from Knowledge or Metrics); an idea's own id (a Brainstorm's) picks it
-  const [asked, setAsked] = useState<string | null>(null);
+  const [askedId, setAsked] = useState<string | null>(null), asked = askedId && (state.joined?.[askedId] ?? askedId); // one joined to another opens that one (T1031)
   useOpenRequests(setAsked);
   const askedWork = asked ? work.find(w => w.alarm?.id === asked || w.it?.id === asked || (w.it?.kind === 'pair' && w.it.decide.id === asked)) : undefined;
   const askedFor: AskedFor | undefined = !asked ? undefined
     : agents.some(a => a.who === asked) ? { view: 'project', go: () => openAgentOn(asked) }
     : askedWork ? { ...workTarget(askedWork.it), go: () => openWork(askedWork.key) }
     : m.trayView.entries.some(e => e.answers.some(x => x.id === asked)) ? { view: 'current', go: () => { tray.point(boardName(), asked); } } // it waits in the tray (T1011)
-    : (state.ideas ?? []).some(i => i.id === asked) || wasDropped(state.dropped, asked) ? { idea: asked, go: () => {} } : undefined; // a dropped one's chat says so (T1028)
+    : (state.ideas ?? []).some(i => i.id === asked) || wasDropped(state.dropped, asked) ? { idea: asked, go: () => {} } // a dropped one's chat says so (T1028)
+    : state.cardChats?.[asked] ? { view: 'current', go: () => cardAt(asked)?.go() } // an answer in a card's chat (T1031)
+    : m.allQuestions.some(q => q.id === asked) ? { view: 'current', go: () => openWork('answer-' + asked) } : undefined; // a question no idea has: a card's answer, an Assess (T1031)
   // every stack card is one compact size (D241), so the piles read evenly; a tap opens the rest in its dialog
   const workCard = (w: Work) => (w.it ? <SlotFace s={w.it} /> : w.answer ? <AnswerFace q={w.answer} /> : <AlarmCard r={w.alarm!} context={contextOf(w.alarm!)} />);
   // the stack's head carries its glyph: the dot ring, amber when an item in it blocks running work
@@ -275,7 +267,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const stale = !state.work.updated || olderThan(state.work.updated, 0.25);
   // the bar is gone (T75), and the header's "updated … ago" with its dot (D-T75completed): what's wrong is a card in the
   // bell's popover (NotifyBell.tsx, notices.ts), the bell in the header beside the theme on every tab and the phone's
-  // header. Builds running makes none (a quiet line in In progress). The new version's card keeps its Reload
+  // header. Builds running makes none (the Flow map shows them). The new version's card keeps its Reload
   // offline (T173): the socket down 3 s or more; a blip says nothing, here or in the bell
   const offline = useOffline(board.connected);
   const notices: NoticeCard[] = noticesFor({
@@ -365,6 +357,8 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // (a plain reply on a Done one, as in its chat)
   const settles = (q: BoardQuestion) => (state.ideas ?? []).some(i => i.id === q.id && (i.state !== 'done' || !!i.aside));
   const isParked = (q: BoardQuestion) => (state.ideas ?? []).some(i => i.id === q.id && i.state === 'parked');
+  // the card a chat made (T1053), opened wherever it is by now: queued, being built, done
+  const openMade = (id: string) => { const card = cardAt(id); return card && (() => { closeAnswer(); card.go(); }); };
   const answerActs = (q: BoardQuestion, key = 'answer-' + q.id) => (
     <QuestionActions q={q} idea={ideaOf(q.idea)} task={ideaOf(q.task)} study={ideaOf(q.study)} onOpenIdea={openIdea}
       archive={() => holdPress(key, 'Archive', () => m.archive(q.id))}
@@ -375,7 +369,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       makeStudy={o => holdPress(key, o ?? 'Make a study', () => m.makeStudy(q.id, q.id, o))}
       settle={settles(q) ? o => { if (actionOf(o).kind === 'drop') askDropIn(q.id); else holdPress(key, o, () => m.settleIdea(q.id, lastOf(q).id, o)); } : undefined} parked={isParked(q)}
       respond={async text => { holdPress(key, text, () => m.respond(q.id, text)); return true; }}
-      reply={() => openWork(key)} />
+      reply={() => openWork(key)} openCard={openMade} />
   );
   // an item opens over the section you are in, whatever idea it is of (T1045): its card, or a button on it that needs the full card
   const press: StackPress = {
@@ -391,41 +385,13 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       <CardStack label="For you" icon={stackIcon} variant="floating" key={state.project.name}
         titleOf={w => w.it ? (w.it.kind === 'pair' ? w.it.look.title : w.it.title) : w.answer?.text ?? w.alarm?.title ?? w.alarm?.what ?? w.key} items={work} getKey={w => w.key} renderItem={workCard}
         openKey={workOpen} layoutId={k => morphId(k)} onOpen={openWork}
-        onEvent={debugLog} onShown={setFaceUp} readScope={state.project.name} onClose={() => void hold.flush()} note={dropped ?? undefined} />
+        onEvent={debugLog} onShown={setFaceUp} readScope={state.project.name} readKey={w => (w.answer ? `${w.key}:${lastOf(w.answer).id}` : w.key)} isRead={w => !!w.answer && !chatUnread(w.answer)} onClose={() => void hold.flush()} note={dropped ?? undefined} />
     </StackPressContext.Provider>
   );
   const hidden = state.queue.hidden && Object.keys(state.queue.hidden).length > 0 && (
     <p className="type-caption mx-lg mt-sm text-[var(--color-text-faint)]">Hidden until the PM checks them: {Object.entries(state.queue.hidden).map(([id, why]) => `${id} (${why})`).join('; ')}</p>
   );
 
-  /* ----- Project view's Queued (T540 draws the kanban; Shape.tsx, Kanban.tsx) ----- */
-  // Queued holds only cards nobody has taken (T127, D-startedCard); a started card is In progress's (its member's card, or
-  // its own). Two sections (T136, D-T136split): New, the cards with no brief yet; under a hairline, Briefed: the ready
-  // ones, then the held ones (T51). Each reorders among its own cards. With no New cards there's no New, no hairline and
-  // no Briefed label (T134): they come in together when a card arrives in New
-  // the kanban's card (T540): the card's idea chip or "quick task", "Next up" on the first ready card, a held one's line
-  const kanbanFace = (t: Todo) => ({ chip: <IdeaChip id={t.id} />, first: t === m.ready[0], state });
-  const ticketFace = (t: Todo) => <TicketFace t={t} version={target(t.id)} {...kanbanFace(t)} />;
-  const queuedBody = (
-    <div className="flex flex-col">
-      <QueuedSections fresh={m.fresh.length} briefed={m.ready.length + m.waiting.length}
-        newList={empty => cards('queued', 1, 'New', m.fresh, ticketFace, t => ticket(t, m.queued.indexOf(t)), 'gap-md!', empty)}
-        emptyLine={<p data-empty-line="" className="type-caption py-xs text-[var(--color-text-muted)]">{KANBAN_EMPTY.queued}</p>}
-        briefedLists={(
-          <div className="flex flex-col gap-md">
-            {m.ready.length > 0 && cards('briefed', 1, 'Briefed', m.ready, ticketFace, t => ticket(t, m.queued.indexOf(t)), 'gap-md!')}
-            {/* held cards (Waiting): the last of the queue; they reorder among themselves only (T51) */}
-            {m.waiting.length > 0 && <div data-waiting-list>{cards('waiting', 1, 'Waiting', m.waiting, ticketFace, t => ticket(t, m.queued.indexOf(t)), 'gap-md!')}</div>}
-          </div>
-        )} />
-      {m.theirs.length > 0 && (
-        // the team's own lists, folded in: dimmed, under a hairline
-        <div className="mt-md space-y-md border-t border-[var(--color-border-subtle)] pt-md">
-          {m.theirs.map((t, i) => <TheirFace key={t.who + t.text} i={i} id={t.id} who={t.who} text={t.text} />)}
-        </div>
-      )}
-    </div>
-  );
 
   const themeButton = (
     <button type="button" onClick={onTheme} aria-label={dark ? 'Light mode' : 'Dark mode'} title="Light or dark"
@@ -469,7 +435,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       title={shownNote.text.split('\n')[0]} markers={[cardIdeaMarker(state, [shownNote.id]), { icon: Clock, label: <RelativeTime at={shownNote.at} />, title: 'parked ' + formatSpan(secondsSince(shownNote.at)) + ' ago' }]}>
       <CardChat key={'chat-' + shownNote.id} ids={[shownNote.id!]} chats={chats} act={cardAct} narrow={narrow} bodyClass="space-y-sm"
         filed={filedOf(shownNote)}
-        footer={noteHeld.gone ? <div data-dialog-actions><GoneNote why={ideaGone(shownNote, state)} /></div> : <IdeaActions ok={fits(draft) && !noteBusy} assessing={assessing} queue={() => noteAct(() => void m.queue(shownNote.id!, null))}
+        footer={noteHeld.gone ? <div data-dialog-actions><GoneNote why={ideaGone(shownNote, state)} /></div> : <IdeaActions ok={fits(draft) && !noteBusy} assessing={assessing} queue={() => noteAct(() => void m.queue(shownNote.id!))}
         assess={() => noteAct(() => void m.assess(shownNote.id!))} start={() => noteAct(() => void m.start(shownNote.id!))} drop={() => noteAct(() => void m.drop(shownNote.id!))} />}>
       <fieldset disabled={noteHeld.gone} className="contents" data-saves-itself={closesWhole(shownNote, { text: draft, images: draftImages }, { gone: !!noteHeld.gone, busy: noteBusy }) || undefined}>
       <TodoFields id={'todo-' + shownNote.id} text={draft} onText={setDraft} onBlur={() => void saveNote()} images={draftImages} onBusy={setNoteBusy}
@@ -483,6 +449,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   // an agent's dialog: the card grows into it; its details as round 2 listed them
   // a blocking wait's key only: a wait on a Your work item never repeats, so has no Silence (T222)
   const agentSilence = shownAgent?.wait?.key;
+  const agentCards = !shownAgent || shownAgent.pm ? [] : agentCard ? [agentCard] : shownAgent.codes; // the card pressed, else each of its own
   const agentDialog = shownAgent && (
     <StatusCardDialog id={'agent-' + shownAgent.who + plainId} open={agentHeld.open} onClose={closes('member', () => setOpenAgent(null))} number={[shownAgent.who, ...shownAgent.codes].join(' · ')}
       kind={{ label: <StatusLabel status={agentStatus(shownAgent)}>{agentWord(shownAgent)}</StatusLabel> }} title={shownAgent.title || (shownAgent.pm ? 'The PM' : '')}
@@ -490,13 +457,15 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       {/* the card's chat (T453): one per code, a switch when the member has two; the PM's own strip has none */}
       <CardChat key={'chat-' + shownAgent.who} ids={shownAgent.pm ? [] : shownAgent.codes} chats={chats} act={cardAct} narrow={narrow}
         footer={<>
-          {agentHeld.gone && <div data-dialog-actions><GoneNote why={`${shownAgent.who} has left In progress.`} /></div>}
+          {agentHeld.gone && <div data-dialog-actions><GoneNote why={`${shownAgent.who} has left Build and Deploy.`} /></div>}
           {!agentHeld.gone && agentSilence && <SilenceActions key={agentSilence} k={agentSilence} until={state.silences?.[agentSilence]} silence={board.silence} />}
         </>}>
         {/* its Silence row below says until when */}
         {shownAgent.wait && <WaitBox wait={shownAgent.wait} state={state} onOpenCard={openCard} />}
         {/* T836: why the card stopped, where its member's wait doesn't say */}
         {!shownAgent.pm && stoppedCards(state, [...shownAgent.codes, ...(agentCard ? [agentCard] : [])]).map(c => <StoppedBox key={c.id} id={c.id} reason={c.reason!} ago={elapsed(c.age)} />)}
+        {!shownAgent.pm && <WatchCard codes={agentCard && shownAgent.codes.includes(agentCard) ? [agentCard] : shownAgent.codes} state={state} onWatch={setWatchingCard} />}
+        {agentCards.map(id => <Fragment key={id}><CardNow state={state} id={id} member /><CardHistory id={id} project={state.project.name} named={agentCards.length > 1} /></Fragment>)}
         <AgentDetails a={shownAgent} />
         {!shownAgent.pm && (state.progress?.started ?? []).filter(t => shownAgent.codes.includes(t.id)).map(t => <FromRule key={t.id} of={t} />)}
       </CardChat>
@@ -506,11 +475,14 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const aloneStop = shownAlone && stations(state).flatMap(s => s.cards).find(c => c.id === shownAlone.id && c.reason);
   const aloneDialog = shownAlone && (
     <StatusCardDialog id={'card-' + shownAlone.id + plainId} open={aloneHeld.open} onClose={closes('card', () => setOpenAlone(null))} number={shownAlone.id}
-      kind={{ label: aloneStop ? <StatusLabel status="blocked">Stopped</StatusLabel> : <StatusLabel status="idle">{state.inReview?.some(c => c.id === shownAlone.id) ? 'In review' : state.progress?.stages?.[shownAlone.id]?.nobody ? 'Not started' : 'Started'}</StatusLabel> }}
+      kind={{ label: aloneStop ? <StatusLabel status="blocked">Stopped</StatusLabel> : <StatusLabel status="idle">{state.inReview?.some(c => c.id === shownAlone.id) ? 'In review' : state.progress?.stages?.[shownAlone.id]?.nobody ? 'Not started' : state.landingProgress?.cards.includes(shownAlone.id) ? 'Landing' : 'Started'}</StatusLabel> }}
       title={shownAlone.text} markers={[cardIdeaMarker(state, [shownAlone.id]), ...categoryMarker(shownAlone.id)]}>
       <CardChat key={'chat-' + shownAlone.id} ids={[shownAlone.id]} chats={chats} act={cardAct} narrow={narrow}
-        footer={aloneHeld.gone && <div data-dialog-actions><GoneNote why="This card has left In progress and In review." /></div>}>
+        footer={aloneHeld.gone && <div data-dialog-actions><GoneNote why="This card has left Build and Deploy." /></div>}>
         {aloneStop && <StoppedBox id={aloneStop.id} reason={aloneStop.reason!} ago={elapsed(aloneStop.age)} />}
+        <WatchCard codes={[shownAlone.id]} state={state} onWatch={setWatchingCard} />
+        <CardNow state={state} id={shownAlone.id} />
+        <CardHistory key={'history-' + shownAlone.id} id={shownAlone.id} project={state.project.name} />
         <FromRule of={state.progress?.started?.find(t => t.id === shownAlone.id)} />
       </CardChat>
     </StatusCardDialog>
@@ -598,7 +570,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       <AddMenu project={state.project.name} addTask={m.addTask} ask={m.ask} workerHarness={state.workerHarness} harnesses={state.harnesses} pm={pm} pmConfig={state.pmConfig} preset={preset} />
     </div>
   );
-  // the worker count (MP1) and default worker harness (T414): ends the In progress head, on the phone too (T109)
+  // the worker count (MP1) and default worker harness (T414): a row in the PM's panel (T856)
   const savePool = (size: number) => void board.act({ kind: 'pool', size }, s => ({ ...s, pool: size }));
   const saveWorkerHarness = (harness: WorkerHarness) => void board.act({ kind: 'worker-harness', harness }, s => ({ ...s, workerHarness: harness }));
   const poolProps = {
@@ -606,14 +578,13 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     workerHarness: state.workerHarness ?? 'pm', onSaveHarness: saveWorkerHarness,
     harnesses: state.harnesses, pmHarness: pm?.harness ?? state.pmConfig?.harness ?? 'claude',
   };
-  const poolButton = <PoolSettings {...poolProps} />;
   const answerOpen = m.allQuestions.find(q => q.id === openAnswer) ?? null;
   const shownAnswer = m.allQuestions.find(q => q.id === shownAnswerId) ?? null;
-  // an Ask answer closed (T406 step 3): read, so it leaves Your work and folds to a line in Ask, on every screen (the
-  // server's `read`); not a brainstorm's, not one still waiting, not one archived
+  // an Ask answer closed (T406 step 3): no longer new, on every screen, and still in For you until it's acted on (T1048);
+  // not a brainstorm's, which its chat reads, nor one with nothing new
   const closeAnswer = () => {
     const q = answerOpen;
-    if (q && !q.brainstorm && !q.archived && !q.read && lastOf(q).answer) void m.markRead(q.id);
+    if (q && !q.brainstorm && chatUnread(q)) void m.markRead(q.id);
     if (m.failed?.key.startsWith('answer-')) m.setFailed(null);
     setOpenAnswer(null);
   };
@@ -632,27 +603,38 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const settleShown = (from: string, o: string) => {
     if (actionOf(o).kind === 'drop') { closeAnswer(); askDropIn(shownAnswer!.id); } else void m.settleIdea(shownAnswer!.id, from, o);
   };
+  // a Make in the window the board refused, or that never reached it, says why there (T1053: its card made from another tab)
+  const makeHere = (label: string, run: () => unknown) => {
+    const id = shownAnswer!.id, turn = lastOf(shownAnswer!).id;
+    m.setFailed(null);
+    // (closed by then, or another's open: nothing to say it in)
+    void told(run, false, project()).then(r => { if (!r.ok && !r.held && answerNow.current === id) m.setFailed({ key: 'answer-' + id, turn, label, why: r.error ? r.error.replace(/[.\s]+$/, '') + '.' : 'The board couldn’t be reached.' }); });
+  };
+  const makes = {
+    task: (o?: string) => makeHere(o ?? 'Make a task', () => m.makeTask(shownAnswer!.id, shownAnswer!.id, o)),
+    study: (o?: string) => makeHere(o ?? 'Make a study', () => m.makeStudy(shownAnswer!.id, shownAnswer!.id, o)),
+    idea: (o?: string) => makeHere(o ?? 'Save for later', () => m.makeIdea(shownAnswer!.id, shownAnswer!.id, o)),
+  };
+  const respondHere = (text: string, images?: string[]) => { m.setFailed(null); return m.respond(shownAnswer!.id, text, images); };
   const answerDialog = shownAnswer?.answer ? (
     <StatusCardDialog id={'answer-' + shownAnswer.id} open={!!answerOpen} onClose={closes('answer', closeAnswer)} number={shownAnswer.id}
       kind={{ label: shownAnswer.archived ? <StatusLabel status="done">{shownAnswer.closed ? 'Closed' : 'Archived'}</StatusLabel> : <StatusLabel status={shownAnswer.done ? 'done' : 'stack'}>{shownAnswer.done ? 'Answered' : 'Answer'}</StatusLabel> }} title={shownAnswer.text.split('\n')[0]}
       markers={[{ icon: Clock, label: <RelativeTime at={lastAt} />, title: (shownLast?.answer ? 'answered ' : 'responded ') + formatSpan(secondsSince(lastAt)) + ' ago' }]}>
       {/* the thread as a chat (T230), scrolling inside; the header, the actions and the reply box stay on screen (T69) */}
       <QuestionThread key={'thread-' + shownAnswer.id} q={shownAnswer} data-answer data-answer-scroll
-        respond={isShut(shownAnswer) ? undefined : text => m.respond(shownAnswer.id, text)}
-        make={{ task: (_, o) => void m.makeTask(shownAnswer.id, shownAnswer.id, o), study: (_, o) => void m.makeStudy(shownAnswer.id, shownAnswer.id, o), idea: (_, o) => void m.makeIdea(shownAnswer.id, shownAnswer.id, o),
+        respond={isShut(shownAnswer) ? undefined : text => respondHere(text)}
+        make={{ task: (_, o) => makes.task(o), study: (_, o) => makes.study(o), idea: (_, o) => makes.idea(o),
           ...(settles(shownAnswer) ? settleActs((from, o) => settleShown(from, o), isParked(shownAnswer)) : {}) }} />
-      {m.failed?.key === 'answer-' + shownAnswer.id && <p role="alert" data-answer-failed className="type-body-sm rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-2xs">
+      {m.failed?.key === 'answer-' + shownAnswer.id && (m.failed.turn ?? shownLast?.id) === shownLast?.id && <p role="alert" data-answer-failed className="type-body-sm rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-2xs">
         {failedText(m.failed)}
       </p>}
       <QuestionActions key={shownAnswer.id} q={shownAnswer} idea={ideaOf(shownAnswer.idea)} task={ideaOf(shownAnswer.task)} study={ideaOf(shownAnswer.study)} onOpenIdea={openIdea}
-        archive={() => { setOpenAnswer(null); void m.archive(shownAnswer.id); }}
-        unarchive={() => { setOpenAnswer(null); void m.unarchive(shownAnswer.id); }}
-        dismiss={() => { setOpenAnswer(null); void m.dismissQuestion(shownAnswer.id); }}
-        makeIdea={o => void m.makeIdea(shownAnswer.id, shownAnswer.id, o)}
-        makeTask={o => void m.makeTask(shownAnswer.id, shownAnswer.id, o)}
-        makeStudy={o => void m.makeStudy(shownAnswer.id, shownAnswer.id, o)}
+        archive={() => { m.setFailed(null); setOpenAnswer(null); void m.archive(shownAnswer.id); }}
+        unarchive={() => { m.setFailed(null); setOpenAnswer(null); void m.unarchive(shownAnswer.id); }}
+        dismiss={() => { m.setFailed(null); setOpenAnswer(null); void m.dismissQuestion(shownAnswer.id); }}
+        makeIdea={makes.idea} makeTask={makes.task} makeStudy={makes.study}
         settle={settles(shownAnswer) ? o => settleShown(lastOf(shownAnswer).id, o) : undefined} parked={isParked(shownAnswer)}
-        respond={(...a) => m.respond(shownAnswer.id, ...a)} />
+        respond={respondHere} openCard={openMade} />
     </StatusCardDialog>
   ) : waitingDialog;
   /* ----- T539: what the idea's track opens beside today's dialogs: a review, a concept, a done card ----- */
@@ -668,23 +650,44 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const shownReview = shownDoc?.kind === 'review' ? reviewOf(shownDoc.id) : undefined;
   const docDialog = shownReview ? <ReviewDialog plain={plain} review={shownReview.review} of={shownReview.of} open={openDoc === shownDoc} onClose={() => setOpenDoc(null)} />
     : shownDoc?.kind === 'concept' ? <ConceptDialog plain={plain} target={conceptOf(shownDoc.id)} open={openDoc === shownDoc} onClose={() => setOpenDoc(null)} /> : null;
-  // a done card: its done line's dialog (DoneLine.tsx), for a line with its card's numbers
-  const doneLine = (id: string) => state.completed.lines.find(l => l.stats && (l.stats.id === id || l.id === id));
+  // a done card: its done line's dialog (DoneLine.tsx)
+  // by its card, its own number, or the card its words end with, as the Flow map reads it: an older line has no stats
+  const doneLines = useMemo(() => {
+    const lines = state.completed.lines, at = new Map<string, typeof lines>();
+    const add = (id: string | undefined, l: (typeof lines)[number]) => { if (id && !at.get(id)?.includes(l)) at.set(id, [...at.get(id) ?? [], l]); };
+    for (const l of lines) { add(l.stats?.id, l); add(l.id, l); }
+    for (const l of lines) add(codeOf(l.text), l); // after them: the words may only name the card
+    return at;
+  }, [state.completed.lines]);
   const [openDone, setOpenDone] = useState<string | null>(null);
   const [shownDone, setShownDone] = useState<string | null>(null);
   if (openDone && openDone !== shownDone) setShownDone(openDone);
-  const shownDoneLine = state.completed.lines.find(l => l.stats && lineKey(l) === shownDone);
-  const doneDialog = shownDoneLine ? <DoneLineDialog plain={plain} line={shownDoneLine} open={openDone === shownDone} onClose={() => setOpenDone(null)} chat={{ chats, act: cardAct, narrow }} markers={[cardIdeaMarker(state, [shownDoneLine.stats?.id, shownDoneLine.id])]} /> : null;
+  // T1064: a landed row whose line isn't among them: its words are all there is
+  const [looseLine, setLooseLine] = useState<DoneLine | null>(null);
+  const shownDoneLine = state.completed.lines.find(l => lineKey(l) === shownDone) ?? (looseLine && lineKey(looseLine) === shownDone ? looseLine : undefined);
+  const doneCard = shownDoneLine && (shownDoneLine.stats?.id ?? codeOf(shownDoneLine.text));
+  const doneIn = shownDoneLine && landedIn(state, shownDoneLine.text, shownDoneLine.release);
+  const doneDialog = shownDoneLine ? <DoneLineDialog plain={plain} line={shownDoneLine} open={openDone === shownDone} onClose={() => setOpenDone(null)} chat={{ chats, act: cardAct, narrow }} markers={[cardIdeaMarker(state, [shownDoneLine.stats?.id, shownDoneLine.id])]}
+    more={<>{doneIn && <p className="type-body-sm text-[var(--color-text-secondary)]" data-landed-in>{doneIn}</p>}{doneCard && <CardHistory key={'history-' + doneCard} id={doneCard} project={state.project.name} />}</>} /> : null;
   // a card, wherever it is: queued (its ticket), in progress (its member), an idea still a note, done (its done line),
   // its own small dialog when its member has left (T828)
-  const cardAt = (id: string): { key: string; go: () => void } | undefined => {
+  // `line`: a landed row's words, for the one of a number's lines that it is; `version`: the one it's listed in
+  const cardAt = (id: string, line?: string, version?: string | null): { key: string; go: () => void } | undefined => {
+    const lines = doneLines.get(id), doneAt = (l: (typeof state.completed.lines)[number]) => ({ key: lineKey(l), go: () => setOpenDone(lineKey(l)) });
+    const says = (l: (typeof state.completed.lines)[number]) => releaseLine(l.text).text === line;
+    // T1064: an old line has no number, only its words, and two can have the same: its version's, else one not released (planned)
+    const said = line === undefined ? [] : lines?.filter(says) ?? [], same = said.length || line === undefined ? said : state.completed.lines.filter(l => !codeOf(l.text) && says(l));
+    const own = same.find(l => version && l.release === version) ?? same.find(l => !l.release) ?? same[0];
+    if (own) return doneAt(own);
     if (m.queued.some(t => t.id === id)) return { key: 'ticket-' + id, go: () => setOpenTicket(id) };
     const who = state.progress?.stages?.[id]?.who;
     if (who && m.working.some(p => tag(p) === who) && !movedOn(who, id)) return { key: 'agent-' + who, go: () => openAgentOn(who, id) };
     if (m.todo.some(t => t.id === id)) return { key: 'note-' + id, go: () => setOpenNote(id) };
-    const l = doneLine(id);
-    if (l) return { key: lineKey(l), go: () => setOpenDone(lineKey(l)) };
-    return aloneCard(id) ? { key: 'card-' + id, go: () => setOpenAlone(id) } : undefined;
+    // before a landed line: a number used again is the card at work now
+    if (aloneCard(id)) return { key: 'card-' + id, go: () => setOpenAlone(id) };
+    if (lines) return doneAt(lines[0]!);
+    const loose: DoneLine | undefined = line === undefined ? undefined : { text: line, release: null, by: 'none' };
+    return loose && { key: lineKey(loose), go: () => { setLooseLine(loose); setOpenDone(lineKey(loose)); } };
   };
   // one of Your work's items, by its own id or as half of a pair
   const slotOf = (id: string) => m.slots.find(s => s.id === id || (s.kind === 'pair' && (s.look.id === id || s.decide.id === id)));
@@ -699,58 +702,27 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       // the Release dialog is the cut's on offer: a release already shipped, or a later one, has nothing to open (plain words)
       : t.kind === 'release' ? isCutVersion(t.id, m.cut) : true),
   };
-  // the PM's strip (T137): In progress's, and the PM panel's from the Flow map's stop (T808): the same props, the same controls
-  // (the panel's shows the log's newest 20, In progress's its newest 5, and the worker settings' row, T856: In progress has its button)
-  const pmStripOf = (all: boolean) => (
-    <PmStrip all={all} log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses} project={state.project.name}
+  // the PM's strip (T137), in the panel its stop on the Flow map opens (T808): its log, its controls, the workers
+  const pmStrip = (
+    <PmStrip log={state.pmLog} now={pmPerson?.now} since={pmPerson?.since} pm={pm} pmConfig={state.pmConfig} harnesses={state.harnesses} project={state.project.name}
       onOpen={() => setOpenAgent('PM')} onRestart={board.restartPm} onForce={board.restartPmForce} onStart={board.startPm} onSwitchHarness={board.switchPmHarness}
       onWatch={state.hidden?.includes(PM_WATCH) ? () => setWatching(PM_WATCH) : undefined}
-      workers={all ? <PoolRow {...poolProps} narrow={narrow} /> : undefined} />
+      workers={<><PoolRow {...poolProps} narrow={narrow} /><WorkerList state={state} watch={watchOf} member={who => (agents.some(a => a.who === who) ? () => openAgentOn(who) : undefined)} /></>} />
   );
-  const pmStrip = pmStripOf(false);
   const pmStop: FlowPm = { vitals: pm, open: pmOpen, onToggle: () => setPmOpen(o => !o), onClose: () => setPmOpen(false), stop: pmStopRef };
-  const overlays = <>{g('dialog', m.dialog, true)}{g('Review or concept', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Tray view={m.trayView} onTake={k => tray.take(boardName(), k)} onSend={m.sendTray} onHush={() => tray.hush(boardName())} onPointed={() => tray.pointed(boardName())} /><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Feature', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Card', aloneDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('PM', <PmPanel open={pmOpen} onClose={() => setPmOpen(false)} narrow={narrow} opener={pmStopRef}>{pmStripOf(true)}</PmPanel>, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
-  // In progress's head carries the exceptions' marks, so they're seen from any column
-  const marks = (waitingCount || blockedCount) ? <span className="marks" role="img" aria-label={`${waitingCount} waiting on you, ${blockedCount} blocked`}>{waitingCount > 0 && <StatusIcon status="you" decorative />}{blockedCount > 0 && <StatusIcon status="blocked" decorative />}</span> : null;
-
+  const overlays = <>{g('dialog', m.dialog, true)}{g('Review or concept', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Tray view={m.trayView} onTake={k => tray.take(boardName(), k)} onSend={m.sendTray} onHush={() => tray.hush(boardName())} onPointed={() => tray.pointed(boardName())} /><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Feature', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Card', aloneDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('PM', <PmPanel open={pmOpen} onClose={() => setPmOpen(false)} narrow={narrow} opener={pmStopRef}>{pmStrip}</PmPanel>, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
   // T173: offline, and an action the network lost (until dismissed or the next one goes through): Notices under the header
   const connectionNotices = (pad: string) => <ConnectionNotices offline={offline} lost={board.lost} onDismiss={board.dismissLost} className={pad} />;
 
   // the board's shape (T506 step two; T541 made it the only one) gets what is built above.
-  // T540: its kanban's columns take what only this file builds through KanbanParts: Queued as built above (its sections,
-  // its cards, its dialogs; its drag on a computer, in its own SortableGroup: nothing else drags in the new shape), the
-  // PM's strip without the landing line (In review's), the members, their dialog and Watch, a card's category and
-  // version, In progress's gear and marks, a done card's chat, and the tappable card
-  const parts: KanbanParts = {
-      queued: narrow ? queuedBody : <SortableGroup onMove={m.onMove}>{queuedBody}</SortableGroup>,
-      strip: pmStrip,
-      agents, openAgent, setOpenAgent: openAgentOn,
-      watch: who => (state.hidden?.includes(who) ? () => setWatching(who) : undefined),
-      watchCard: code => setWatchingCard(code),
-      target, poolButton, marks, chat: { chats, act: cardAct, narrow }, TapCard,
-  };
   return (
-    <KanbanPartsContext.Provider value={parts}>
+    <AgentsContext.Provider value={agents}>
       <TrackOpenContext.Provider value={trackOpen}>
         <Shape {...{ state, m, narrow, brand, picker, bell, themeButton, overlays, wipe, heading, pmStop }} notices={connectionNotices(narrow ? 'px-sm pb-2xs' : 'px-lg pt-md')}
           stack={g('For you', stack)} hidden={hidden}
-          openers={{ card: id => cardAt(id)?.go, item: id => openWork(slotOf(id)?.id ?? id), thread: id => openWork('answer-' + id), release: m.openRelease, doc: setOpenDoc, task: newTask, opens: trackOpen.opens, plain: setPlain }} />
+          openers={{ card: (id, line, version) => cardAt(id, line, version)?.go, item: id => openWork(slotOf(id)?.id ?? id), thread: id => openWork('answer-' + id), release: m.openRelease, doc: setOpenDoc, task: newTask, opens: trackOpen.opens, plain: setPlain }} />
       </TrackOpenContext.Provider>
-    </KanbanPartsContext.Provider>
-  );
-}
-
-/**
- * A card a tap opens in its dialog. With `morph` (a layoutId its dialog shares) the card grows into the dialog and its
- * place keeps its size meanwhile; without, the card stays put and the dialog opens plainly.
- */
-/** The phone's column list (T118): SortableList's roles and gaps, none of its drag. */
-function PlainList({ label, items, card, className, empty }: { label: string; items: Todo[]; card: (t: Todo) => ReactNode; className: string; empty?: ReactNode }) {
-  return (
-    <div className={`flex flex-col gap-2xs ${className}`} role="list" aria-label={label}>
-      {items.map(t => <div key={t.id} role="listitem">{card(t)}</div>)}
-      {items.length === 0 && empty}
-    </div>
+    </AgentsContext.Provider>
   );
 }
 
@@ -772,22 +744,4 @@ function Asked({ to, done }: { to?: AskedFor; done: () => void }) {
 /** The + window's place: Idea and Project view, not Metrics. */
 function NotOnMetrics({ children }: { children: ReactNode }) {
   return useContext(ShapeContext)?.view === 'metrics' ? null : <>{children}</>;
-}
-
-function TapCard({ id, i, morph, open, onOpen, label, dim, children }: { id: string; i: number; morph?: string; open: boolean; onOpen: () => void; label: string; dim?: boolean; children: ReactNode }) {
-  const reduce = useReducedMotion();
-  const box = useRef<HTMLElement>(null);
-  const [height, setHeight] = useState<number>();
-  useLayoutEffect(() => { if (morph && !open && box.current) setHeight(box.current.offsetHeight); });
-  maybeThrow(id);
-  if (morph && open) return <div style={{ height }} aria-hidden />;
-  const card = {
-    'data-id': id, 'data-open-on-tap': '', tabIndex: 0, role: 'button', 'aria-label': label,
-    style: { '--i': i } as React.CSSProperties, className: 'card' + (dim ? ' dim' : '') + ' outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]',
-    onClick: (e: React.MouseEvent) => { if (!(e.target as Element).closest('button, a')) onOpen(); },
-    onKeyDown: (e: React.KeyboardEvent) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(); } },
-  };
-  return morph
-    ? <motion.article ref={box} layoutId={morph} transition={motionFor('collapse', reduce)} {...card}>{children}</motion.article>
-    : <article {...card}>{children}</article>;
 }

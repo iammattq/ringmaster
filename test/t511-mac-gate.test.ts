@@ -111,7 +111,7 @@ describe("release ready waits on a dev Mac run (T511)", () => {
     expect(macCheck({ p: { project: repo, config }, v: plan0(), lines: [], state })).toEqual({ sha: null });
     const ready = release("ready", "v0.0.1");
     expect(ready.status, ready.stderr).toBe(0);
-    expect(ready.stdout).toContain("the board's release box reads v0.0.1 ready");
+    expect(ready.stdout).toContain("the board's Release details read v0.0.1 ready");
     expect(plan0().mac).toBeUndefined();
     expect(act({ kind: "release-go", version: "v0.0.1", lines: ["Fix: the tower stands (T1)"] })).toBe("");
     expect(bells().at(-1).command).toContain("tag -a v0.0.1");
@@ -162,7 +162,7 @@ describe("release ready waits on a dev Mac run (T511)", () => {
     expect(release("plan").status).toBe(0);
     const r = release("ready", "v0.0.1");
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("the board's release box reads v0.0.1 ready, and its Release… is the designer's go");
+    expect(r.stdout).toContain("the board's Release details read v0.0.1 ready, and its Release… is the designer's go");
     expect(plan0().status).toBe("ready");
     expect(cuts()).toEqual([]);
     expect(ghLog()).toBe("");
@@ -211,8 +211,8 @@ describe("the check-in settles the Mac run (T511)", () => {
     finish(9001, PASSED);
     const r = checkin();
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("release v0.0.1: Mac run passed (https://github.com/o/n-dev/actions/runs/9001): the board's release box reads v0.0.1 ready; its Release… is the designer's go");
-    expect(RINGS.test("release v0.0.1: Mac run passed (x): the board's release box reads v0.0.1 ready")).toBe(true);
+    expect(r.stdout).toContain("release v0.0.1: Mac run passed (https://github.com/o/n-dev/actions/runs/9001): the board's Release details read v0.0.1 ready; its Release… is the designer's go");
+    expect(RINGS.test("release v0.0.1: Mac run passed (x): the board's Release details read v0.0.1 ready")).toBe(true);
     expect(cuts()).toEqual([]);
     expect(plan0().mac.state).toBe("passed");
     expect(records()).toEqual({});
@@ -279,7 +279,7 @@ describe("mac-install.yml (T511)", () => {
 });
 
 describe("review r1 (T511)", () => {
-  it("the release box's cut tags the commit the Mac run tested, not main as it is later", () => {
+  it("the board's cut tags the commit the Mac run tested, not main as it is later", () => {
     // no commit names T9: the tag goes on main's head as it was when the run started
     put(data("team-status.json"), { people: [], done: ["Fix: the bell (T9)"] });
     put(data("releases.json"), []);
@@ -289,7 +289,7 @@ describe("review r1 (T511)", () => {
     put(repo + "/later.txt", "x\n"); git("add", "-A"); git("commit", "-q", "-m", "later work");
     finish(9001, PASSED);
     const r = checkin();
-    expect(r.stdout).toContain("the board's release box reads v0.0.1 ready");
+    expect(r.stdout).toContain("the board's Release details read v0.0.1 ready");
     const cmd = cutNow().command;
     expect(cmd).toContain(`tag -a v0.0.1 ${tested.slice(0, 12)} `);
     expect(cmd).not.toContain(" main ");
@@ -301,7 +301,7 @@ describe("review r1 (T511)", () => {
     expect(onDev("release-prep/v0.0.1")).toBe(true);
     finish(9001, PASSED);
     const r = checkin();
-    expect(r.stdout).toContain("release v0.0.1: Mac run passed (https://github.com/o/n-dev/actions/runs/9001): the board's release box reads v0.0.1 ready");
+    expect(r.stdout).toContain("release v0.0.1: Mac run passed (https://github.com/o/n-dev/actions/runs/9001): the board's Release details read v0.0.1 ready");
     expect(r.stdout).toContain("first check-in");
     expect(onDev("release-prep/v0.0.1")).toBe(false);
     expect(ghLog()).toContain("api -X DELETE repos/o/n-dev/git/refs/heads/release-prep/v0.0.1");
@@ -361,7 +361,7 @@ describe("review r1 (T511)", () => {
     expect(w.what).toContain("v0.0.1 is waiting on its Mac check");
     expect(w.what).not.toContain("in Your work tags it");
     expect(releaseWarning({ ...st, versions: [{ ...st.versions[0], go: "g" }] }).what).toContain("the PM tags it when that passes");
-    // the board: Prep on the release box, with a version ready and its run going
+    // the board: Prep next release, with a version ready and its run going
     put(data("team-status.json"), { people: [], done: Array.from({ length: 12 }, (_, i) => `Fix: thing ${i + 1} (T${i + 1})`) });
     expect(release("ready", "v0.0.1").status).toBe(0);
     expect(plan0().mac.state).toBe("running");
@@ -369,6 +369,7 @@ describe("review r1 (T511)", () => {
   });
 
   it("Release on the board starts the Mac run and tells the PM to wait; its pass rings the tag command, never a Cut", () => {
+    expect(plan0().status).toBe("planned"); // from an open version, as T1070 leaves it
     expect(act({ kind: "release-go", version: "v0.0.1", lines: ["Fix: the tower stands (T1)"] })).toBe("");
     const b = bells().at(-1);
     expect(b).toMatchObject({ kind: "release-go", version: "v0.0.1", command: "", mac: "https://github.com/o/n-dev/actions/runs/9001" });
@@ -524,21 +525,14 @@ describe("CodeRabbit on #137 (T511)", () => {
     expect(plan0().mac).toMatchObject({ state: "running", sha: b.sha });
   });
 
-  it("a Mac run that can't start on the plan's own readying leaves the version planned, says so and exits 0 (a merge goes on)", () => {
-    put(data("releases.json"), [{ version: "v0.0.1", items: ["T1"], status: "planned", waited: true }]);
-    put(dir + "/auth", "1");
+  it("plan starts no Mac run for a planned version, however landed (T1070): it stays planned until ready or the designer's Release", () => {
     const r = release("plan");
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("v0.0.1 could be ready, but stays planned: gh isn't signed in");
-    expect(plan0().status).toBe("planned");
+    expect(r.stdout).toContain("v0.0.1 planned: 1 done");
+    expect(plan0()).toEqual({ version: "v0.0.1", items: ["T1"], status: "planned" });
     expect(records()).toEqual({});
-    // merge.mjs carries that line into its release line
-    expect(fs.readFileSync(ROOT + "/core/merge.mjs", "utf8")).toContain("could be ready, but stays planned/.test(l)");
-    // and once gh works, the next plan readies it, one run only
-    fs.rmSync(dir + "/auth");
-    const again = release("plan");
-    expect(again.status, again.stderr).toBe(0);
-    expect(again.stdout).toContain("v0.0.1 ready: all its work has landed; its Mac run on o/n-dev started");
+    expect(runCount()).toBe(0);
+    expect(release("ready", "v0.0.1").status).toBe(0);
     expect(runCount()).toBe(1);
   });
 

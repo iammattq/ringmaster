@@ -2,12 +2,13 @@
 // before a held press is sent, since a page whose socket went quiet still shows an item answered on another screen, and
 // the server would take the press over that answer.
 import { releaseItem } from '../../../core/board/release-item.mjs';
+import { answerWaits as waits } from '../../../core/board/unread.mjs';
 import type { BoardQuestion, BoardState } from '../../../core/types';
 import { lastOf } from '../apply.mjs';
 import type { Check } from './hold';
 
-/** An Ask thread's answer still on For you: answered, not yet put away or back from the archive (core/board/questions.mjs answerOpen). */
-export const answerWaits = (q: BoardQuestion) => !q.archived && !q.brainstorm && !!lastOf(q).answer && !q.done && !q.unarchived && !q.read;
+/** An Ask thread's answer still on For you: answered, and nothing done with it yet, opened or not (core/board/unread.mjs has the rule). */
+export const answerWaits = (q: BoardQuestion) => !q.brainstorm && waits(q, lastOf(q).answer);
 
 /** `key`: the card's (an item's id, `answer-<question>`, `alarm-<run>`). */
 export function stillWaiting(s: BoardState, key: string): boolean {

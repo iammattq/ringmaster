@@ -58,12 +58,9 @@ stop; serve; run capture node e2e/capture.mjs "http://localhost:$port/" "$out/ca
 stop
 run sample-check node e2e/sample-check.mjs "$out/sample"
 run demo-check node e2e/demo-check.mjs "$out/demo"
-run questions-check node e2e/questions-check.mjs dist-sample "$out/questions"
 run t157-forms node e2e/t157-forms.mjs dist-sample "$out/t157" after
 run t60-check node e2e/t60-check.mjs "$out/t60" dist-sample dist-sample
-run t80-check node e2e/t80-check.mjs "$out/t80"
 run t93-check node e2e/t93-check.mjs "$out/t93" dist-sample
-run t109-check node e2e/t109-check.mjs "$out/t109" dist-sample
 run t151-compare node e2e/t151-compare.mjs dist-sample dist-sample "$out/t151"
 cat "$out/summary.txt"
 grep -h '^FAIL' "$out"/*.txt | head -60

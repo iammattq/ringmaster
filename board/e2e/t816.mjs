@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, centre, dragged, key, pinchWheel, ringOf, viewOf } from './flow-lib.mjs';
+import { board, centre, dragged, key, mapUp, pinchWheel, ringOf, viewOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before');
@@ -53,8 +53,7 @@ async function open(url, width, height) {
   await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
   await p.goto(url + '/?mode=dark&tab=project', { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
-  await p.getByRole('tab', { name: 'Flow', exact: true }).click();
+  await mapUp(p);
   await p.waitForSelector('.flow-map .stop');
   await p.waitForTimeout(2500);
   return p;
@@ -159,20 +158,6 @@ try {
       await check(p, width, height, waiting);
       await p.close();
     } }));
-    // a zoomed map stays where it is behind the kanban and back
-    await Promise.all([[1440, 900], [1440, 640]].map(async ([width, height]) => {
-      const p = await open(busy, width, height);
-      await p.mouse.move(...await ringOf(p, 7));
-      await pinchWheel(p, 100 * Math.log(1.7));
-      await p.waitForTimeout(600);
-      const from = await ringOf(p, 7);
-      for (let i = 0; i < 6; i++) { await p.getByRole('tab', { name: i % 2 ? 'Flow' : 'Kanban', exact: true }).click(); await p.waitForTimeout(400); }
-      await p.waitForTimeout(600);
-      const to = await ringOf(p, 7), back = Math.hypot(to[0] - from[0], to[1] - from[1]);
-      console.log(`${width}x${height} zoomed: Deploy ${back.toFixed(1)} px off after the kanban and back three times`);
-      assert.ok(back < 1, 'the zoomed map moved behind the kanban');
-      await p.close();
-    }));
     // the last item leaves and another comes, live: at 900 px the width sets the fit, at 640 the height
     const post = (url, path, body = {}) => fetch(url + '/__fixture/' + path, { method: 'POST', body: JSON.stringify(body) });
     await Promise.all([900, 640].map(async height => { for (const zoomed of [false, true]) {

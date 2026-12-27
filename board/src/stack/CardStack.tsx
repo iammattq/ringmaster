@@ -47,6 +47,10 @@ export interface CardStackProps<T> {
   onShown?: (keys: string[]) => void;
   /** Floating only (T798): where the read items are kept (the project); the bar nudges while any item is unread. */
   readScope?: string;
+  /** Floating only (T1048): what is kept there for an item once it's read, when that isn't its key: an answer's own, so its thread's next answer is unread. */
+  readKey?: (item: T) => string;
+  /** Floating only (T1048): whether an item was read elsewhere (an answer opened in Ideas or on another screen), by the board's own state. */
+  isRead?: (item: T) => boolean;
   /** Floating only (T804): told when the open stack closes (a press held on a card goes then). */
   onClose?: () => void;
   /** A short line in the bar's place for its lead title, while it's given (a press dropped, T804). */
@@ -292,7 +296,7 @@ function Row<T>({ items, getKey, renderItem, expanded, openKey, onOpen, layoutId
   );
   return (
     // isolate: the piles' z-indexes stay inside the row, never over a dialog. It reaches a pile's room into each
-    // gutter, so at rest its cards line up with the columns below and the piles' edges sit in the gutters.
+    // gutter, so at rest its cards line up with the page below and the piles' edges sit in the gutters.
     <div ref={box} role="list" onPointerDown={pan} style={{ height: rowHeight + 8, marginInline: -left }} className="relative isolate cursor-grab touch-pan-y overflow-hidden active:cursor-grabbing">
       {items.map((it, i) => (
         <RowSlot key={getKey(it)} i={i} n={n} at={at} g={g}>{live(it)}</RowSlot>
@@ -545,7 +549,9 @@ function FloatingStack<T>(p: CardStackProps<T>) {
   const opened = open ? heldOrder(held, raw) : null;
   const front = opened?.[Math.max(0, opened.indexOf(current))];
   const reading = [...(p.openKey && raw.includes(p.openKey) ? [p.openKey] : []), ...(active && front ? [front] : [])];
-  const unreadKeys = useUnread(p.readScope, raw, reading), unread = new Set(unreadKeys);
+  const readKey = (k: string) => { const it = p.items[raw.indexOf(k)]!; return p.readKey?.(it) ?? k; };
+  const notRead = new Set(useUnread(p.readScope, raw.map(readKey), reading.map(readKey)));
+  const unreadKeys = raw.filter((k, i) => notRead.has(readKey(k)) && !p.isRead?.(p.items[i]!)), unread = new Set(unreadKeys);
   const keys = opened ?? unreadFirst(raw, unreadKeys);
   const items = keys.map(k => p.items[raw.indexOf(k)]!);
   // the front card answered and gone (T804): the one after it comes to the front, not the first
@@ -617,7 +623,7 @@ function FloatingStack<T>(p: CardStackProps<T>) {
         {items.map((item, i) => {
           const key = keys[i]!, depth = (i - index + n) % n;
           return (
-            <div key={key} {...card(i, openCard)} data-unread={marked.has(key) || (unread.has(key) && !held.includes(key)) || undefined} aria-hidden={depth !== 0}>
+            <div key={key} {...card(i, openCard)} data-unread={marked.has(key) || unread.has(key) || undefined} aria-hidden={depth !== 0}>
               {p.openKey !== key && <motion.div data-stack-card={key} inert={depth !== 0}
                 layoutId={open && !depth ? p.layoutId?.(key) : undefined} transition={motionFor('collapse', reduce)}
                 onClickCapture={e => {

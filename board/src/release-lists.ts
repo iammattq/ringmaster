@@ -77,7 +77,7 @@ export const opensRelease = (id: string | null, cut: Pick<ReleaseView, 'planned'
 
 /**
  * Whether a release named by its version has the release dialog to open (T825): only the cut on offer, by its planned
- * number (Release… on Done and on the Flow map) or its cut one, "v0.37.0" and "0.37.0" being one. Not `releases.next`:
+ * number (Release… on the Flow map) or its cut one, "v0.37.0" and "0.37.0" being one. Not `releases.next`:
  * that is the number every unreleased line together would make, past a ready version once work lands after it.
  */
 export const isCutVersion = (version: string, cut: Pick<ReleaseView, 'planned' | 'version'> | null): boolean =>

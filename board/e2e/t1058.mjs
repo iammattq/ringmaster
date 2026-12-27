@@ -5,7 +5,7 @@
 // Frames in $HEAVY_OUT, <frame>-<width>-<mode>-<before|after>.png: list, browse, new, picked (not in Git yet), who (Git doesn't
 // know the person), first (nor has the computer a name yet), closing (a folder with files, added for real). The clip: new-project-1440.webm.
 import assert from 'node:assert/strict';
-import { execFileSync, execSync, spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
@@ -117,7 +117,7 @@ async function who(width, mode, named = true) {
   await shot(p, named ? 'who' : 'first', width, mode);
   await p.context().close();
 }
-/** A folder with files, added for real; then its files committed with the command the page shows. */
+/** A folder with files, added for real; then its files committed (the page's own way is e2e/t1069.mjs). */
 async function closing(width, mode) {
   const c = computer(), p = await open(c, width, mode), at = `${c.home}/Projects/glaze-recipes`;
   await row(p, 'glaze-recipes').click();
@@ -128,10 +128,10 @@ async function closing(width, mode) {
   assert.equal(c.git(at, 'status', '--porcelain'), '?? celadon.txt\n?? tests/');
   if (width === 1440 && mode === 'dark') {
     note('a plain folder with files, added', c, at);
-    execSync(await p.locator('.add-project-commit code').last().textContent(), { env: c.env, shell: '/bin/bash', stdio: 'pipe' });
+    c.git(at, 'add', '.'); c.git(at, 'commit', '-qm', 'Add my files');
     assert.equal(c.git(at, 'status', '--porcelain'), '');
     worktree(c, at);
-    note('the same, once the command the page shows was run', c, at);
+    note('the same, once its files were committed', c, at);
   }
   await button(p, 'Open glaze-recipes').click();
   await boardOf(p, 'glaze-recipes');

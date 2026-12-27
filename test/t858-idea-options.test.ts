@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T858: an idea is parked or dropped by asking in its chat. An answer's "Park: …" or "Drop: …" option does it once, its words
 // kept as the reason, on every kind of idea; a saved "Decided: …" does what Done does (T1027), its words the conclusion. And
-// every idea that isn't a study or dropped keeps a reply box (a Parked one, a question made into a card, a To do note).
+// every idea that isn't dropped keeps a reply box (a Parked one, a question made into a card, a To do note, a study: T1030).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -224,7 +224,9 @@ describe("the server", () => {
     put(file("board-ids.json"), { last: { Q: 1, T: 1 } });
     put(file("next.json"), [{ id: "T1", at: now(), text: "Build the rail" }]);
     answer("Q1", OFFER);
+    vi.stubEnv("RINGMASTER_ASKER", "off"); // a study is a card with the chat's agent off alone (T1042)
     expect(mod.apply(root, { kind: "question", makeStudy: "Q1" } as Any)).toBe("");
+    vi.stubEnv("RINGMASTER_ASKER", "");
     const turn = have("questions.json", []).at(-1).id;
     expect(press(DECIDED)).toBe("");
     expect(idea()).toMatchObject({ state: "done", still: "1 task still queued" });
@@ -422,7 +424,7 @@ describe("the page", () => {
     await draw(idea({ state: "parked", reason: "later" }), thread());
     expect($("[data-chat-rest]")!.textContent).toBe("Parked: laterPick up");
     await act(async () => $("[data-chat-more]")!.click());
-    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Done"]);
+    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Rename", "Join to another idea", "Done"]);
     for (const kind of ["drop", "decided"]) expect($(`[data-makes="${kind}"]`), kind).not.toBeNull();
     // parked already: its Park is a plain reply, never a press the server refuses
     expect($('[data-makes="park"]')).toBeNull();
@@ -434,7 +436,7 @@ describe("the page", () => {
   it("a question made into a card: the box, and no Make it would be refused", async () => {
     await draw(idea({ from: "question", cards: ["T5"] }), thread({ brainstorm: undefined, archived: at, task: "T5" }));
     await act(async () => $("[data-chat-more]")!.click());
-    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Park", "Drop"]); // no jobs of a Brainstorm's
+    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Rename", "Join to another idea", "Park", "Drop"]); // no jobs of a Brainstorm's
     await send("and then?");
     expect(calls.find(c => c[0] === "respond")).toEqual(["respond", "Q1", "and then?"]);
   });
@@ -454,7 +456,7 @@ describe("the page", () => {
   it("a decided study Active again has no Park button", async () => {
     await draw(idea({ id: "study:rim", from: "study" }));
     expect($("[data-park]")).toBeNull();
-    expect(box()).toBeNull();
+    expect(box()).not.toBeNull(); // its first message starts its chat (T1030)
   });
   it("Ask's answer presses them too, on a thread that is an idea's", () => {
     const none = () => {}, base = { q: thread({ brainstorm: undefined }) as Any, onOpenIdea: none, archive: none, unarchive: none, dismiss: none, makeIdea: none, makeTask: none, makeStudy: none, respond: async () => true, reply: none };

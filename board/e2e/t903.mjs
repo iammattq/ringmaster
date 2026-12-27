@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { board, key, pinchWheel, show, viewOf } from './flow-lib.mjs';
+import { board, key, mapUp, pinchWheel, viewOf } from './flow-lib.mjs';
 
 const [, , dist, mode = 'after'] = process.argv, out = process.env.HEAVY_OUT, time = mode === 'time', before = mode === 'before' || time, after = mode !== 'before', pictures = mode === 'before' || mode === 'after';
 const many = (n, stage, from) => Array.from({ length: n }, (_, i) => [stage, 'eng' + (from + i)]);
@@ -38,7 +38,7 @@ async function open(url, phone, theme = 'dark') {
   await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
   await p.goto(`${url}/?mode=${theme}`, { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  await show(p, 'Flow');
+  await mapUp(p);
   await p.evaluate(() => document.fonts.ready);
   await p.waitForTimeout(1500);
   return p;

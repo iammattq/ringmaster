@@ -7,14 +7,17 @@
 //   answers  an answer being written is cancelled
 //   board    queued study cards, open looks and open decides come off, and the PM is rung once
 //   words    the chat, its answers, images, summary, marks, card chats
+//   folder   the idea's own folder and its workers' files (T1042), the deletion committed where git has the folder
 //   pages    the study pages, earlier rounds in them; one in the project's own folder is only unlisted (its `stays` in the record)
 import fs from "node:fs";
 import path from "node:path";
 import { withAnswerLock } from "../answer-lock.mjs";
 import { offBoard } from "../answer.mjs";
 import { asksFile, sessionsFile, tasksFile, withLock } from "../asker.mjs";
-import { sentFile, streamFile } from "../card-chat.mjs";
+import { readsFile, sentFile, streamFile } from "../card-chat.mjs";
 import { memberState, stopMember } from "../card-note.mjs";
+import { forgetWork, stopFor } from "../discovery.mjs";
+import { eraseIdea } from "../idea-folder.mjs";
 import { summariesFile } from "../idea-summary.mjs";
 import { savesFile } from "../knowledge.mjs";
 import { eventsFile } from "../metrics-events.mjs";
@@ -25,6 +28,7 @@ import { proc } from "../proc.mjs";
 import { readJson, withQueueLock, writeJson, writeState } from "../queue-lib.mjs";
 import { bell, bellFile } from "./actions.mjs";
 import { DROP_CHANGED, dropList, dropsOf, dropTasks, numberedTexts, ownPath, unnamedImages } from "./idea-drop.mjs";
+import { forgetJoins } from "./idea-join.mjs";
 import { idWord } from "./ideas.mjs";
 import { ideasFile, marksOf } from "./questions.mjs";
 import { readState } from "./state.mjs";
@@ -33,7 +37,7 @@ import { readState } from "./state.mjs";
 export const STOP_MS = 10 * 60_000, SETTLE_MS = 5_000;
 /** How long after an error (a file in use, a lock held) a Drop is tried again. */
 const AGAIN_MS = 30_000;
-const STEPS = ["stop", "record", "answers", "board", "words", "pages"];
+const STEPS = ["stop", "record", "answers", "board", "words", "folder", "pages"];
 
 const list = (f) => { const v = readJson(f, []); return Array.isArray(v) ? v : []; };
 const record = (f) => { const v = readJson(f, {}); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; };
@@ -56,6 +60,9 @@ const idsOf = (l) => new Set([...l.turns, ...l.sides, ...l.notes, ...l.cards, ..
 function stopMaking(p, entry, l, deps, now) {
   const told = { ...entry.told };
   let waits = false;
+  // a discovery worker (T1042) is stopped and seen gone here and now
+  const no = l.folder ? stopFor(p, l.folder.idea, "It was dropped.", { ...(l.folder.piece ? { name: l.study ?? l.id.slice("study:".length) } : {}), ...deps.stop }) : "";
+  if (no) return { failed: no, told };
   for (const s of l.studies.filter(x => x.making)) {
     const name = `“${s.title}” (${s.card})`, at = s.card ? (deps.memberState ?? memberState)(p, s.card) : { member: null };
     if (!at.member) return { failed: `${name} is being started and nobody is on it yet, so it couldn't be stopped`, told };
@@ -79,7 +86,7 @@ function stopMaking(p, entry, l, deps, now) {
 
 /** Whether list `now` has something the designer wasn't shown in `was`: a study's page coming up under its card isn't. */
 function added(was, now) {
-  const new_ = (k) => now[k].some(x => !was[k].includes(x)), known = new Set(was.studies.flatMap(s => [s.name, s.card].filter(Boolean)));
+  const new_ = (k) => now[k].some(x => !was[k].includes(x)), known = new Set([...was.studies.flatMap(s => [s.name, s.card].filter(Boolean)), ...(was.runs ?? []).map(r => r.name)]);
   return ["tasks", "cards", "turns", "sides", "notes", "aside", "items"].some(new_) || now.whole !== was.whole || now.studies.some(s => !known.has(s.name) && !known.has(s.card));
 }
 
@@ -178,7 +185,7 @@ function unmade(q, l, gone, at) {
   if (["makeIdea", "makeTask", "makeStudy"].some(k => q[k])) return { ...next, dismissed: q.dismissed ?? at };
   if (q.brainstorm) return next;
   const { archived: _a, ...open } = next;
-  return open;
+  return { ...open, read: q.read ?? at }; // (its answer was acted on, so it isn't back in For you: T1048)
 }
 
 /** Mark `m` with nothing left in it of study `name`: its verdict gone, from under any later one too, and its cards from those put
@@ -243,6 +250,7 @@ function deleteWords(p, l, at) {
     keep(ideasFile(p), marks, Object.fromEntries(Object.entries(marks)
       .filter(([k]) => !(l.whole && k === l.id) && !names.some(n => k === `study:${n}`))
       .map(([k, m]) => [k, names.reduce((x, n) => markWithout(x, n, l.cards), m)]).filter(([, m]) => Object.keys(m).length)));
+    forgetJoins(p, l.whole ? l.id : "", names.map(n => `study:${n}`));
     for (const f of [p.todo, p.next, p.taken, p.data + "/unqueued.json"]) { const was = list(f); keep(f, was, was.filter(t => !gone.has(t?.id)).map(t => relinked(t, l, gone))); }
     // the asker's: its asks are read by their place in the file, its tasks taken whole under this lock
     blank(asksFile(p), {}, a => gone.has(a.id));
@@ -256,6 +264,8 @@ function deleteWords(p, l, at) {
       fs.rmSync(streamFile(p, id), { force: true });
       fs.rmSync(sentFile(p, id), { force: true });
     }
+    const reads = readJson(readsFile(p), null);
+    if (reads && typeof reads === "object" && [...gone].some(id => id in reads)) keep(readsFile(p), reads, without(reads, k => gone.has(k)));
     const viewed = readJson(state + "/viewed.json", null);
     if (viewed && typeof viewed === "object" && l.items.some(i => i in viewed)) writeState(state, "viewed.json", without(viewed, k => l.items.includes(k)));
     // (a study sent back is told by its page: that line has its title and the designer's words)
@@ -300,6 +310,9 @@ export function runDrop(p, entry, deps = {}) {
     try {
       l = again();
       if (l.error) return fail(l.error);
+      // (what refuses it below refuses it here too, before anything is stopped)
+      if (l.tasks.length) return fail(dropTasks(l));
+      if (added(e.list, l)) return fail(DROP_CHANGED);
       s = stopMaking(p, e, l, deps, now);
       if (s.failed) return fail(s.failed, s.told);
       if (s.wait) { save(p, e.uid, { ...e, told: s.told }); return "waiting"; }
@@ -322,6 +335,11 @@ export function runDrop(p, entry, deps = {}) {
   if (e.step === "answers") { cancelAnswers(p, l, deps); done("answers"); }
   if (e.step === "board") { offTheBoard(p, e, l); done("board"); }
   if (e.step === "words") { deleteWords(p, l, e.at); done("words"); }
+  if (e.step === "folder") {
+    for (const id of l.folders ?? []) { eraseIdea(p, id); forgetWork(p, id); }
+    if (l.folder) { eraseIdea(p, l.folder.idea, l.folder.piece); forgetWork(p, l.folder.idea, l.folder.piece ? l.study ?? l.id.slice("study:".length) : ""); }
+    done("folder");
+  }
   if (e.step === "pages") { deletePages(p, l, dir); deps.after?.("pages"); }
   save(p, e.uid, null);
   return "done";

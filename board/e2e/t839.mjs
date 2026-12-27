@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, details, dragged, key, pinchWheel, ringOf, show, viewOf } from './flow-lib.mjs';
+import { board, details, dragged, key, mapUp, pinchWheel, ringOf, viewOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
@@ -35,8 +35,7 @@ async function open(width, mode, offline) {
   await p.route('**/api/flow*', r => offline ? r.fulfill({ status: 503, body: '' }) : r.fulfill({ json: { cards: {}, last: null } }));
   await p.goto(`${url}/?mode=${mode}&tab=project`, { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
-  await show(p, 'Flow');
+  await mapUp(p);
   await p.waitForSelector('.flow-map .stop');
   await p.mouse.move(5, 5);
   await p.waitForTimeout(2500);
@@ -142,7 +141,7 @@ try {
     assert.deepEqual(await viewOf(p), { x: 0, y: 0, scale: 1 }, name + ': Escape');
     if (!phone) for (const way of ['a click', 'Tab']) {
       // the keys as someone reaches them: a click on the empty map, or Tab on from the switch
-      await p.locator('[data-flow-switch] [aria-selected="true"]').focus();
+      await p.locator('[data-view-switch] [aria-selected="true"]').focus();
       if (way === 'Tab') await p.keyboard.press('Tab'); else await p.mouse.click(700, 780);
       await p.keyboard.press('+');
       await p.waitForTimeout(700);

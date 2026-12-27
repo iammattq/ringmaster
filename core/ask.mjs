@@ -58,6 +58,9 @@
 // (AGY_PAST_FLOOR=<id>), any but No or Not now. Without it the board asks for none, and once the project requires
 // signatures both refuse the answer. Every other approval is known by its own fields.
 //
+// `followed: "<D-id>"` (optional, T1030): the answered decide this one follows. It goes on that decide's idea; one on no
+// idea that the designer answered in their own words starts one now (core/board/followed.mjs).
+//
 // `wake: true` (optional, T128) marks an item the PM waits on: when the doorbell acts on its answer itself (a routine
 // merge or answer), it rings the PM instead of only telling it in the next turn's digest. The same field works on a look
 // (`ringmaster looks add`) and on a run item.
@@ -271,6 +274,14 @@ if (item.area !== undefined && !AREAS.includes(item.area)) bad(`${item.id} not a
 const area = item.branch !== undefined && item.kind === "fix" && item.area === undefined ? inferArea(item.branch) : null;
 if (area) { item.area = area.area; console.log(`${area.why}; "area" overrides it`); }
 if (item.branch !== undefined && item.kind === "fix" && item.area === undefined) bad(`${item.id} not added: a fix decide with "branch" needs "area": ${AREA_QUOTED}, what broke (its merge logs the repair); add "fixes": "<code>" or "old" if it repairs one`);
+// T1030: the decide this one followed, and so the idea it is on
+let after;
+if (item.followed !== undefined) {
+  const { followed } = await import("./board/followed.mjs");
+  after = attempt(() => followed(projectPaths(PROJECT), item.followed));
+  if (after?.error) bad(`${item.id} not added: "followed" names the decide this one follows, but ${after.error}`);
+  else if (after) item.followed = after.id;
+}
 const text = `${item.title} ${item.q}`;
 const near = nearest(text, 3, undefined, e => !isUnknown(e));
 const hints = nearest(text, 2, undefined, isUnknown);
@@ -388,12 +399,24 @@ if (flags.look) {
 // T865: the rule change is kept only once its question is up, so a refused one leaves nothing behind
 try { keepChange(projectPaths(PROJECT), item, change); }
 catch (e) { console.error(`${item.id} is on the queue, but its rule change wasn't kept (${e.message}): withdraw it and ask again`); process.exitCode = 1; }
+if (after?.id) await follow();
 logPm(`Asked the designer ${item.id}: ${item.title}`, "waiting");
 console.log(`${item.id} added`);
 
 /** T936: the refusal of a question whose branch took a commit since its words were checked at `from`. */
 function moved(from, to) {
   return `${item.id} not added: ${item.branch} moved from ${String(from ?? "").slice(0, 10) || "nothing"} to ${to.slice(0, 10) || "nothing"} since it was checked. Ask again for the commit it has now`;
+}
+
+/** Puts the question on the idea of the decide it followed (T1030), started now when that decide starts one; one on an idea by its own words stays there. */
+async function follow() {
+  const { ideaOf, onIdea } = await import("./board/followed.mjs"), { readState } = await import("./board/state.mjs"), p = projectPaths(PROJECT);
+  try {
+    const own = readState(p.project, { readOnly: true }).itemIdea?.[item.id], idea = own ?? ideaOf(p, after);
+    if (!after.idea) onIdea(p, after.id, idea); // one on an idea already stays there
+    onIdea(p, item.id, idea);
+    if (idea) console.log(`${item.id} is on the idea ${idea}${!own && !after.idea ? `, started from their answer to ${after.id}` : ""}`);
+  } catch (e) { console.error(`${item.id} is on the queue, but not on the idea of ${after.id}: ${e.message}`); process.exitCode = 1; }
 }
 
 /** T936: puts the question up with `write`, given the queue as it is now with it on: read and written under the answer lock,

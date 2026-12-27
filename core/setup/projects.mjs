@@ -15,7 +15,7 @@ import { shWord } from "./quote.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
 import { isTree } from "../tree-git.mjs";
 import { chosen, commitCommand, nameProblem, networkNames, recorded, runsOn } from "./computer.mjs";
-import { filesCommand, folderNameProblem, gitStart, inside as foldersIn, kindOf, place, problem, unknownWho } from "./folders.mjs";
+import { folderNameProblem, gitStart, inside as foldersIn, kindOf, place, problem, unknownWho } from "./folders.mjs";
 
 const INIT = fileURLToPath(new URL("../init.mjs", import.meta.url));
 const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
@@ -246,8 +246,8 @@ const whoProblem = (v) => (typeof v !== "string" || !v.trim() || v.length > 200 
  * not a link: a link's row says where it leads.
  * `computer` names this computer, for a new project on one with no name yet; a project that runs on
  * another computer is added only with `anyway` (T961). Resolves { ok, root }, with `warning` naming each Git check that isn't
- * on, `commit`, the command that tells other computers, when its new settings name this one, and `files`, the command that
- * commits what is in a folder new to Git, or in a repo with nothing committed yet; or { ok: false, error }, in words for the page, which say what was made when
+ * on, `commit`, the command that tells other computers, when its new settings name this one, `files` when there are
+ * some that Git has none of yet, and `github` when it has no remote; or { ok: false, error }, in words for the page, which say what was made when
  * it stopped halfway. One that brings commands of its own (repoCommands) is added only with their `agree`: without it, or
  * with another list's, the reply has `commands` and `agree` too. In a repo it started itself the settings are committed
  * here. `log` hears the rest.
@@ -342,7 +342,8 @@ export async function addProject(folder, served, { in: within, start = false, ma
   if (!init.ok) return no(`${folder} couldn’t be added: the board’s log says why`);
   const kept = begins && (await keep(root, [...init.out.matchAll(/^ {2}added (.+)$/gm)].map((m) => m[1]).filter((f) => KEPT.test(f)), clean, log));
   const commit = !settings && !kept && (begins || (!had && recorded(root))) ? commitCommand(root, home) : "";
-  return { ok: true, root, ...(warning ? { warning } : {}), ...(commit ? { commit } : {}), ...(had ? { files: filesCommand(root, home) } : {}) };
+  const remote = await look("remote");
+  return { ok: true, root, ...(warning ? { warning } : {}), ...(commit ? { commit } : {}), ...(had ? { files: true } : {}), ...(remote.ok && !remote.out.trim() ? { github: true } : {}) };
 }
 /** Commits `files`, those init just added and nothing else, in a repo Ringmaster started (T1058). Whether it did. */
 async function keep(root, files, env, log) {

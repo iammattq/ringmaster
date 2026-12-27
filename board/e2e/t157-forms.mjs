@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // T157 (levain v0.10.0's form-input convention): the screens that hold levain's inputs, before and after the bump.
 //   node e2e/t157-forms.mjs <dist> <out> <before|after>
-// On the sample build, at 1440 and at 402 x 874 with touch, dark and light: the whole board (full page); the Workers
-// popover (Slider); the Notifications popover (Switch); the add menu's New idea (TextArea; T259, was Add idea); the Releases page (SegmentedControl).
+// On the sample build, at 1440 and at 402 x 874 with touch, dark and light: the whole board (full page); the Workers'
+// settings in the PM's panel (Slider); the Notifications popover (Switch); the add menu's New idea (TextArea; T259, was Add idea); the Releases page (SegmentedControl).
 // Each into <out>/<tag>-<width>-<mode>-<screen>.png, and each screen's form controls (tag, type, role, id, accessible
 // name as the page gives it, aria-checked/pressed) into <out>/<tag>-controls.json, for t157-forms-compare.mjs.
 import { chromium } from 'playwright-core';
@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { openAdd } from './add-menu.mjs';
-import { show } from './flow-lib.mjs';
+import { mapUp, pmPanel } from './flow-lib.mjs';
 
 const [dist, outArg, tag] = process.argv.slice(2);
 if (!dist || !outArg || !tag) { console.error('usage: t157-forms.mjs <dist> <out> <before|after>'); process.exit(2); }
@@ -55,7 +55,7 @@ try {
     p.on('pageerror', e => errors.push(`${at}: ${e.message}`));
     p.on('console', m => { if (/controlled|uncontrolled/i.test(m.text())) errors.push(`${at} console: ${m.text().slice(0, 160)}`); });
     const click = async l => { if (phone) { const r = await l.boundingBox(); await p.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2); } else await l.click(); };
-    const open = async q => { await p.goto(base + `?mode=${mode}${q}`, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await p.addStyleTag({ content: STILL }); await pause(1200); };
+    const open = async q => { await p.goto(base + `?mode=${mode}${q}`, { waitUntil: 'networkidle' }); await mapUp(p); await p.addStyleTag({ content: STILL }); await pause(1200); };
     const shot = async (screen, scope, full = false) => {
       await pause(500);
       await p.screenshot({ path: `${out}/${tag}-${at}-${screen}.png`, fullPage: full });
@@ -67,9 +67,8 @@ try {
     await step('board', async () => { await open(''); await shot('board', null, true); });
     await step('workers', async () => {
       await open('');
-      if (phone) { await click(p.locator('[data-pill="In progress"]')); await pause(900); }
-      const btn = p.locator('button[aria-label="Workers"]').filter({ visible: true }).first();
-      await click(btn); await shot('workers', '[role="dialog"]');
+      await pmPanel(p, click);
+      await click(p.locator('[data-pm-panel] [data-pool-row]')); await shot('workers', '[data-pool-fields]');
     });
     await step('notifications', async () => {
       await open('');

@@ -1,5 +1,5 @@
 // T660: the v0.44.0 release review's defects (CodeRabbit, #262): the release-prep bell rings (no id needed), its words and
-// release.md say the version is readied on the release box (no Cut item, T636), and an unqueued card made from a feature keeps its link.
+// release.md say the version is readied in the Release details (no Cut item, T636), and an unqueued card made from a feature keeps its link.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,19 +19,19 @@ describe("the release-prep bell (actions.mjs → bell.ts)", () => {
     expect(needsId?.[1]).toContain("'answer'");
     expect(needsId?.[1]).not.toContain("'release-prep'");
   });
-  it("its words say the version reads ready on the release box, with no Cut item", () => {
+  it("its words say the version reads ready in the map's Release details, with no Cut item", () => {
     const line = src("doorbell/hooks/bell.ts").split("\n").find(l => l.includes("case 'release-prep':"))!;
-    expect(line).toContain("reads ready on the Done column's release box, where Release… is the designer's go");
+    expect(line).toContain("reads ready in the Flow map's Release details, where Release… is the designer's go");
     expect(line).not.toMatch(/\bCut\b/);
   });
 });
 
 describe("release.md's prep bullets", () => {
-  it("say plan readies the version and the box shows it ready with Release, and post no Cut", () => {
+  it("say the version stays open until Release or an asked prep (T1070), the details offer Release, and post no Cut", () => {
     const md = src("playbook/pm/release.md");
-    const prep = md.split("\n").filter(l => l.startsWith("- When the first open version's work") || l.startsWith("- In a project with a public repository, readying"));
+    const prep = md.split("\n").filter(l => l.startsWith("- Landing its last card never readies a version") || l.startsWith("- In a project with a public repository, readying"));
     expect(prep).toHaveLength(2);
-    expect(prep[0]).toContain("plan readies it: the Done column's release box shows it ready, with Release…");
+    expect(prep[0]).toContain("the Flow map's Release details offer Release… on the next one as soon as anything in it has landed, and pressing it is the designer's go");
     for (const l of prep) expect(l).not.toMatch(/posts? (no )?(the )?Cut|Cut goes up|never a Cut|The Cut's/);
   });
 });

@@ -87,14 +87,15 @@ function pcBlock(lines: string[]): [number, number] {
 }
 
 /** A file's lines that read /proc: comments aside, and heavy.mjs's PC script (its quoted shell lines inside pcBlock,
- *  run over ssh on the Linux PC; T271: only there). */
+ *  run over ssh on the Linux PC; T271: only there). bubblewrap's `"--proc", "/proc"` reads nothing: it's the box's own,
+ *  new one, and bubblewrap is Linux's alone (T1042). */
 function procReads(f: string, lines: string[]) {
   const pc = f === "core/heavy.mjs" ? pcBlock(lines) : [0, -1];
   const found: string[] = [];
   lines.forEach((line, i) => {
     if (/^\s*(#|\/\/|\*|\/\*\*)/.test(line)) return;
     if (i >= pc[0] && i <= pc[1] && /^\s*["'`]/.test(line)) return;
-    if (/\/proc(\/|["'`\s)]|$)/.test(line)) found.push(`${f}:${i + 1}: ${line.trim().slice(0, 100)}`);
+    if (/\/proc(\/|["'`\s)]|$)/.test(line.replaceAll('"--proc", "/proc"', ""))) found.push(`${f}:${i + 1}: ${line.trim().slice(0, 100)}`);
   });
   return found;
 }
@@ -105,7 +106,7 @@ describe("the laptop's scripts stay portable (T269)", () => {
     for (const f of SCRIPTS) {
       fs.readFileSync(`${ROOT}/${f}`, "utf8").split("\n").forEach((line, i) => {
         if (/^\s*#/.test(line)) return;
-        for (const [re, what] of BANNED) if (re.test(line)) found.push(`${f}:${i + 1}: ${what}: ${line.trim().slice(0, 100)}`);
+        for (const [re, what] of BANNED) if (re.test(line.replaceAll('"--proc", "/proc"', ""))) found.push(`${f}:${i + 1}: ${what}: ${line.trim().slice(0, 100)}`);
       });
     }
     expect(found).toEqual([]);
@@ -123,6 +124,9 @@ describe("the laptop's scripts stay portable (T269)", () => {
     // the block holds quoted /proc reads, and they're skipped
     expect(lines.some((l, i) => i >= s && /^\s*["'].*\/proc\//.test(l))).toBe(true);
     expect(procReads("core/heavy.mjs", lines)).toEqual([]);
+    // bubblewrap's own new /proc isn't a read; one beside it is
+    expect(procReads("core/x.mjs", ['  "--proc", "/proc", "--dev", "/dev",'])).toEqual([]);
+    expect(procReads("core/x.mjs", ['  "--proc", "/proc", fs.readFileSync("/proc/1/stat"),'])).toHaveLength(1);
     // the same quoted read before the block, or after it, is found
     const read = `    'pst() { cat "/proc/$1/stat"; }',`;
     expect(procReads("core/heavy.mjs", [read, ...lines])).toEqual([`core/heavy.mjs:1: ${read.trim()}`]);

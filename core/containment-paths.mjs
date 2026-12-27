@@ -18,8 +18,10 @@ export const containmentPaths = [
   "core/containment-paths.mjs", "core/merge.mjs", "core/merge-heads.mjs", "core/stack.mjs",
   // gitRead and holds, which the merge guard reads a stack with (T1037)
   "core/notices.mjs",
-  "core/pr.mjs", "core/version-gate.mjs", "core/rule-guard.mjs",
+  "core/pr.mjs", "core/id-code.mjs", "core/rule-guard.mjs",
   "core/knowledge-docs.mjs", "core/okf.mjs", "core/pm-commit.sh",
+  // what a discovery worker can write, read and reach, and what may start one (T1042)
+  "core/discovery-box.mjs", "core/discovery.mjs", "core/discovery-shoot.mjs", "core/idea-folder.mjs", "playbook/DISCOVERY.md",
   // adding a computer (T986, T987): the script that runs as root there, and who may be let in
   "core/join/",
   "board/src/join/",

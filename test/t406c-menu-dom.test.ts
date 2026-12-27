@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 // T406 step 3, as T482's + window has it (T538, T541: Task, then Ask): it opens on Task the first time, its box
-// focused; Task queues a task; Ask sends a question; a study's New task (T400) opens Task with its line. Later's fold
-// (columns.tsx useCollapsed) starts shut.
+// focused; Task queues a task; Ask sends a question; a study's New task (T400) opens Task with its line.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AddMenu } from "../board/src/ly1/AddMenu";
-import { useCollapsed } from "../board/src/ly1/columns";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -86,25 +84,3 @@ describe("the + window opens on Task the first time (T406 step 3, T482, T538)", 
   });
 });
 
-describe("Later's fold starts shut (useCollapsed with shut)", () => {
-  function Probe() {
-    const [shut, toggle] = useCollapsed("ideas", true);
-    return createElement("button", { id: "probe", onClick: toggle }, shut ? "shut" : "open");
-  }
-  const probe = () => host.querySelector<HTMLButtonElement>("#probe")!;
-  it("shut with nothing kept; open keeps \"0\"; shut again clears it; a kept \"1\" stays shut", async () => {
-    await act(async () => { root.render(createElement(Probe)); });
-    expect(probe().textContent).toBe("shut");
-    await press(probe());
-    expect(probe().textContent).toBe("open");
-    expect(localStorage.getItem("ringmaster:collapsed:ideas")).toBe("0");
-    await press(probe());
-    expect(probe().textContent).toBe("shut");
-    expect(localStorage.getItem("ringmaster:collapsed:ideas")).toBeNull();
-    localStorage.setItem("ringmaster:collapsed:ideas", "0");
-    await act(async () => { root.unmount(); });
-    root = createRoot(host);
-    await act(async () => { root.render(createElement(Probe)); });
-    expect(probe().textContent).toBe("open");
-  });
-});

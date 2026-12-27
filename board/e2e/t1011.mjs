@@ -2,10 +2,10 @@
 // T1011's live check and captures: the real board server over a scratch project, Chromium's virtual authenticator as the
 // designer's key, at 1440 and 390, dark and light. Approvals go into the tray with no touch asked, a sixth is refused, a
 // reload empties it, a changed question is left out alone, and one touch signs the rest: each has its own signed press.
-//   node board/e2e/t1011.mjs <built board/dist> [--before] [--only=room|frames|sends] [--shots=<regex>]   (board/e2e/t1011-pc.sh)
+//   node board/e2e/t1011.mjs <built board/dist> [--before] [--only=frames|sends] [--shots=<regex>]   (board/e2e/t1011-pc.sh)
 // --shots: takes only the pictures whose name matches; every check runs all the same.
-// --only: one of its three parts, each on its own board, so they can run side by side; all three without it.
-// --before: main's page with the same question in front, just before the press; and a phone's column scrolled to its end.
+// --only: one of its two parts, each on its own board, so they can run side by side; both without it.
+// --before: main's page with the same question in front, just before the press.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -120,36 +120,6 @@ async function hint({ p }, more) {
   assert.ok(last <= 1, `the end shows the last line whole (${last})`);
   await to(false);
 }
-/** The phone's columns with more cards than fit, scrolled to their end: the folded tray lies over none of the last one. */
-async function room(x, name) {
-  const { p } = x;
-  put(data('next.json'), [...queued, ...Array.from({ length: 13 }, (_, i) => ({ id: `T${60 + i}`, text: `A card for later, number ${i + 1}`, at }))]);
-  await load(x, 'light');
-  const view = async name => { await x.tap(p.locator('[data-flow-switch]').getByRole('tab', { name })); await p.waitForTimeout(900); };
-  await view('Kanban'); // the columns are behind the map until then
-  await x.tap(p.locator('[data-pills] button').filter({ hasText: /Queued/ }).first());
-  await p.waitForTimeout(900);
-  if (!before) { await press(x, items[0]); await waiting(x, 1); await closeDeck(x); await foldTray(x); }
-  const end = await until('a column longer than the window', () => p.evaluate(() => {
-    const seen = r => r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth + 1;
-    for (const box of document.querySelectorAll('.fab-room')) {
-      let el = box; while (el && el !== document.documentElement && !(/auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1)) el = el.parentElement;
-      if (!el || el.scrollHeight <= el.clientHeight + 1 || !seen(box.getBoundingClientRect())) continue;
-      el.scrollTop = el.scrollHeight;
-      const b = box.getBoundingClientRect(), last = b.bottom - parseFloat(getComputedStyle(box).paddingBottom), t = document.querySelector('.tray')?.getBoundingClientRect().top ?? null;
-      return { last, tray: t, scrolled: el.scrollTop };
-    }
-    return null;
-  }));
-  await p.waitForTimeout(700);
-  assert.ok(end.scrolled > 0, 'the column scrolled');
-  if (!before) assert.ok(end.tray !== null && end.last <= end.tray, `the last card ends above the folded tray (${JSON.stringify(end)})`);
-  await shot(p, name);
-  put(data('next.json'), queued);
-  await p.evaluate(() => scrollTo(0, 0));
-  await view('Flow');
-  console.log(`ok   390 light: a column's end ${JSON.stringify(end)}`);
-}
 /** Which row of the tray has the keyboard, by its key. */
 const focused = p => p.evaluate(() => document.activeElement?.closest('[data-tray-item]')?.getAttribute('data-tray-item') ?? null);
 async function frames(x, mode) {
@@ -197,8 +167,7 @@ try {
   const command = await until('both keys on the command', async () => { const t = await p.locator('[data-save-command]').innerText().catch(() => ''); return /USB key[\s\S]*Phone/.test(t) && t; });
   put(keyed, JSON.parse(/<<'EOF'[^\n]*\n([\s\S]*)\nEOF/.exec(command)[1])); fs.chmodSync(keyed, 0o644);
   await until('both saved', async () => (await p.getByText('· saved').count()) === 2);
-  // on its own first, since it fills the queue; then both widths at once, which only read
-  if (part('room')) await room(pages[1], `room-390-light-${before ? 'before' : 'after'}`);
+  // both widths at once, which only read
   if (part('frames')) await Promise.all(pages.map(async x => { for (const mode of ['light', 'dark']) await frames(x, mode); }));
   if (!before && part('sends')) {
     if (!part('frames')) { await load(pages[0], 'dark'); for (const [i, it] of items.slice(0, 5).entries()) { await press(pages[0], it); await waiting(pages[0], i + 1); } await closeDeck(pages[0]); }

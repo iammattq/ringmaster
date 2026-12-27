@@ -54,6 +54,6 @@ export function PageFallback({ error }: { error: unknown }) {
   );
 }
 
-/** A card that throws on purpose (`?throw=<id>`): the browser checks' way to force a render error (e2e/t62-check.mjs). */
+/** A part that throws on purpose (`?throw=<its name>`): the browser checks' way to force a render error (e2e/t62-check.mjs). */
 export const THROW = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('throw') : null;
 export function maybeThrow(id: string) { if (THROW && id === THROW) throw new Error(`Forced render error on ${id} (?throw)`); }

@@ -2,7 +2,7 @@
 
 ## From a recording to a review
 
-1. For a recording attached to a card, run `ringmaster frames <recording>` for the overview, then use `--from` and `--to` around the glitch. Put the affected frame times in milliseconds in the brief. Give studies and visual changes a first step within about 20 minutes, beside the reference.
+1. For a recording attached to a card, run `ringmaster frames <recording>` for the overview, then use `--from` and `--to` around the glitch. Put the affected frame times in milliseconds in the brief. Give studies and visual changes a first step within about 20 minutes, beside the reference. A brief for floating controls (a bar, a composer, buttons over a page) says the page's content runs underneath them and only the end of its scroll keeps room for them, and names the reference picture as the rule.
 2. Have the member capture a matched pair for each changed frame. Use the same viewport size, theme, app state, scroll and settled screen. The before shows main today, or the reference being copied. The after shows the reviewed branch. Browser scripts run on the PC as captures.
 3. Send all capture paths, the branch, base and report to the reviewer. Read its per-pair findings. On a retake or second round send the new paths. Personally open a review frame when its words leave a specific doubt. In a send-back that asks for pictures, name the frames to capture.
 4. Before posting, open the real running preview (in Chrome at `http://localhost:4790/<name>/`; the look's own `/preview/` link is on the board's address, where agents' Chrome is refused, T1011) and the exact final pair yourself, side by side or on the slider. Zoom in. Play motion and check each motion step from the brief against the frame strip. Describe what the strip shows. A screen still loading needs a fresh capture. Fix visible defects before asking, subject to the three-send-back decision.
@@ -26,15 +26,37 @@ Wait for the choice. Make a task creates one linked task through the usual intak
 
 ## After a verdict on an idea's prototype
 
-A study look linked to an idea is that idea's prototype. The designer can answer it in the idea's chat with one press: Proceed, Refine, Park or Drop (T867). When two studies of one idea have looks open, each is answered on its own. The press clears the look and writes its ledger line, so never clear it, record it or ask about it again. The bell names the idea, the look and any question withdrawn with it.
+A study look linked to an idea is that idea's prototype. The designer can answer it in the idea's chat, or in the look's own window, with one press: Approve, Refine or Discard (T867, T1030). When two studies of one idea have looks open, each is answered on its own. The press clears the look and writes its ledger line, so never clear it, record it or ask about it again. The bell names the idea, the look and any question withdrawn with it.
 
-- Proceed: nobody asks what comes next. The idea stays Active, counting its cards as they land, until the designer presses Done (T1027); all of them landed doesn't end it. Write its plan now. Queue each card of the plan with `ringmaster next add '<text>' --category <name> --idea <idea>`, so the card links back to the idea. Proceed is the go for the plan, not for a merge or a release.
+- Approve: the study is settled and nothing starts. Write no cards and don't ask what comes next: the idea stays Active and the designer goes on in its chat, where a build guide they queue is the go (next section).
+- Proceed: only on a study whose idea has no chat yet. Nobody asks what comes next. The idea stays Active, counting its cards as they land, until the designer presses Done (T1027); all of them landed doesn't end it. Write its plan now. Queue each card of the plan with `ringmaster next add '<text>' --category <name> --idea <idea>`, so the card links back to the idea. Proceed is the go for the plan, not for a merge or a release.
 - Refine: make the next round from their words, as for Needs work on a study.
 - Park: do nothing more on it. They may add why afterwards, and nothing waits for it. When the idea has more on it, the button reads Park the idea, and that is what it does.
-- Drop: the board asks, then deletes the idea, or that one study of it, for good (T1028): its chat, studies, pages and looks. Only the designer's own press does it; there is no command, and never delete one by hand. The decisions ledger, briefs, reports and commits stay. Don't ask about it, make it again or point at its page.
+- Drop (Discard on a study): the board asks, then deletes the idea, or that one study of it, for good (T1028): its chat, studies, pages and looks. Only the designer's own press does it; there is no command, and never delete one by hand. The decisions ledger, briefs, reports and commits stay. Don't ask about it, make it again or point at its page.
 - Change: they took the verdict back and its look is up again. Stop what you began and wait for the new verdict. The board refuses Change once a new card of the idea is queued, one of its cards is taken, the next round is published, a newer look of the study is up or the study was decided or archived since.
 
-A Good on the same look from For you is still an ordinary study answer: follow the section above.
+A Good on the same look from the phone is still an ordinary study answer: follow the section above.
+
+## What follows from an answer (T1030)
+
+When a card, a study or another decide follows from a decide the designer answered, name that decide as you make it, so its idea's chat keeps the whole story:
+
+- a card: `ringmaster next add '<text>' --category <name> --decide <D-id>`
+- a study: `ringmaster previews publish <name> <folder> --card <ID> --study --decide <D-id>`
+- a decide: `"followed": "<D-id>"` in its JSON
+
+It goes on the idea that decide is on, so `--idea` isn't needed. With no idea yet, one starts from the first thing that follows, only when the designer answered in their own words: a pressed option, or your recommendation taken whole, starts none. The command prints the idea it used or started. Don't name a decide the work only touches.
+
+## After a build guide is queued (T1030)
+
+In an idea's chat the designer can ask the chat agent for a build guide: one page on what they want built, what was decided, its boundaries and what done means to them. Their Queue on it rings you, with the whole guide in the bell. Only their press queues one: a guide you read in a chat, or an agent's word that it is ready, is not a go.
+
+- Queue is the go for its cards. Write them now, each with `ringmaster next add '<text>' --category <name> --idea <idea>`, in the order they should be built, and don't ask again whether to. Without `--idea` a card's progress doesn't show under the guide.
+- It approves no merge and no release: each card's look and merge go up as always.
+- How to build it is yours to plan. Something the guide leaves open that only the designer can settle goes up as one decide; write the cards that don't wait on it.
+- Check the idea's cards before writing any: the bell can reach you twice.
+- A changed guide, queued again, rings with both versions. Do only what changed: new cards for what is new, and change or take back a queued card that no longer holds. Never write again what is there.
+- Discard takes a guide that isn't queued out of the chat for good. Nothing rings, and nothing is yours to do.
 
 ## Image cards (T420, D-imgproc)
 

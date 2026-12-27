@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, centre, key, look, openCard, show } from './flow-lib.mjs';
+import { board, centre, key, look, mapUp, openCard } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), only = process.argv.find(a => a.startsWith('--frames='))?.slice(9).split(',');
@@ -126,8 +126,7 @@ async function run(width, mode, places) {
     await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
     await p.goto(url + '/?mode=' + mode + '&tab=project', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
-    await show(p, 'Flow');
+    await mapUp(p);
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(4000);
     if (places) {

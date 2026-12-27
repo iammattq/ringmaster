@@ -35,12 +35,10 @@ git("checkout", "-q", "main");
 const other = card("feature/t555-other", ["T555"]);
 git("checkout", "-q", "main");
 const S = await import("../core/suite.mjs");
-const plan = [{ version: "v0.62.0", items: ["T1"], status: "planned" }, { version: "v0.63.0", items: ["T536"], status: "planned" }];
 const queue = (entries: object[]) => fs.writeFileSync(state + "/held-merges.json", JSON.stringify(entries));
 const landed: string[] = [], lines: string[] = [];
-const round = (versions = plan) => S.round((line: string) => lines.push(line), {
-  plan: versions,
-  checkOf: (h: typeof base) => ({ ok: true, sha: h.sha, msg: "Merge " + h.branch }),
+const round = (checkOf: (h: typeof base) => object = h => ({ ok: true, sha: h.sha, msg: "Merge " + h.branch })) => S.round((line: string) => lines.push(line), {
+  checkOf,
   run: () => ({ state: "green", code: 0, text: "" }),
   ff: (batch: typeof base[]) => {
     for (const h of batch) { landed.push(h.branch); S.dropHeld(h.branch); }
@@ -60,34 +58,10 @@ beforeEach(() => {
   landed.length = lines.length = 0;
 });
 
-it("holds an unplanned stack carrying a release-held head, then admits the base first after tagging", async () => {
-  queue([base, stack]);
-  await round();
-  expect(landed).toEqual([]);
-  expect(S.readHeld().map(h => h.waiting)).toMatchObject([0, 1].map(() => ({ on: "release", versions: ["v0.62.0"] })));
-  expect(lines).toContain("landing: T545 holds T542's commits: it waits for v0.62.0 to be released");
-  await round([{ ...plan[0], status: "tagged" }, plan[1]]);
-  expect(landed).toEqual([base.branch, stack.branch]);
-});
-
-it("holds a stack in the oldest version, leaves unrelated heads alone and orders the base first", async () => {
+it("lands a stack in one round, its base first whatever order they were queued in", async () => {
   queue([stack, other, base]);
-  await round([{ ...plan[0], items: ["T545"] }, plan[1]]);
-  expect(landed).toEqual([other.branch]);
-  await round([]);
-  expect(landed).toEqual([other.branch, base.branch, stack.branch]);
-});
-
-it("lands a stack with a base that has no release wait", async () => {
-  queue([base, stack]);
-  await round([]);
-  expect(landed).toEqual([base.branch, stack.branch]);
-});
-
-it("does not inherit a sent-back base's release wait", async () => {
-  queue([{ ...base, back: { head: base.sha } }, stack]);
   await round();
-  expect(landed).toEqual([stack.branch]);
+  expect(landed).toEqual([base.branch, stack.branch, other.branch]);
 });
 
 function carry() {
@@ -113,7 +87,6 @@ it("finishes a newly queued base immediately after the fast-forward and adds its
   put("team-status", { people: [{ who: "PM" }], done: [] });
   queue([stack]);
   await S.round((l: string) => lines.push(l), {
-    plan: [],
     checkOf: () => ({ ok: true, sha: stack.sha, msg: "Merge T545" }),
     run: () => ({ state: "green", code: 0, text: "" }),
     ff: () => { carry(); queue([base]); return { ok: true }; },
@@ -124,11 +97,13 @@ it("finishes a newly queued base immediately after the fast-forward and adds its
   expect(lines.join("\n")).toContain("T542 landed through Merge T545");
 });
 
-it("leaves an older entry without a recorded sha on its original release wait", async () => {
+const pending = (h: typeof base) => (h.branch === base.branch ? { pending: true, why: "guard: its PR has checks still to pass" } : { ok: true, sha: h.sha, msg: "Merge " + h.branch });
+it("never finishes an older entry without a recorded sha from main: it waits on its own guard", async () => {
   carry();
   queue([{ ...base, sha: undefined }]);
-  await round();
-  expect(S.readHeld()).toMatchObject([{ waiting: { on: "release" } }]);
+  await round(pending);
+  expect(S.readHeld()).toMatchObject([{ waiting: { on: "checks" } }]);
+  expect(read("decisions").decide).toHaveLength(1);
 });
 
 it("does not finish an approved commit under a newer unlanded fix", async () => {
@@ -138,7 +113,7 @@ it("does not finish an approved commit under a newer unlanded fix", async () => 
   git("commit", "-qm", "fix", "--allow-empty");
   git("checkout", "-q", "main");
   queue([{ ...base, back: { head: base.sha } }]);
-  await S.round((line: string) => lines.push(line), { plan: [], run: () => { throw new Error("unreviewed fix admitted"); } });
+  await S.round((line: string) => lines.push(line), { run: () => { throw new Error("unreviewed fix admitted"); } });
   expect(S.readHeld()).toMatchObject([{ waiting: { on: "reviewer" } }]);
   expect(lines.join("\n")).not.toContain("merge stopped");
   expect(read("decisions").decide).toHaveLength(1);
@@ -166,9 +141,9 @@ it("does not hold unrelated work off main for a fix whose old head is already on
   const fresh = card("feature/t556-fresh", ["T556"]);
   git("checkout", "-q", "main");
   queue([base, fresh]);
-  await round();
+  await round(pending);
   expect(landed).toEqual([fresh.branch]);
-  expect(S.readHeld()).toMatchObject([{ sha: base.sha, waiting: { on: "release" } }]);
+  expect(S.readHeld()).toMatchObject([{ sha: base.sha, waiting: { on: "checks" } }]);
 });
 
 it("skips the done output when every code already has a line", () => {

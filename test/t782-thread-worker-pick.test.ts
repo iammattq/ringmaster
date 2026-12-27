@@ -165,10 +165,12 @@ describe("a thread option naming its worker (the make path)", () => {
   };
 
   it("a study option with Codex · Astra 6.3, pressed by the designer, queues a research card on Codex as their pick", async () => {
+    vi.stubEnv("RINGMASTER_ASKER", "off"); // a study is a card with the chat's agent off alone (T1042)
     expect(mod.apply(root, { kind: "question", makeStudy: "Q1", option: STUDY }, { designer: true })).toBe("");
     expect(questions().at(-1)).toMatchObject({ makeStudy: "Q1", option: STUDY, taskPick: { agent: "codex", model: "gpt-6.3-astra", agentBy: "designer", modelBy: "designer" } });
     // the asker writes from the option's words, without the tag
-    expect(jobs.at(-1)!.text).toContain(`which the designer picked ("Map the PM's flows from its transcripts")`);
+    const { projectPaths } = await import("../core/paths.mjs");
+    expect(fs.readFileSync(mod.bellFile(projectPaths(root)), "utf8")).toContain(`which the designer picked (\\"Map the PM's flows from its transcripts\\")`);
     const card = await settle("Study: Map the PM's flows from its transcripts.");
     expect(card).toMatchObject({ text: "Study: Map the PM's flows from its transcripts.", category: "research", agent: "codex", model: "gpt-6.3-astra", agentBy: "designer", modelBy: "designer" });
   });
@@ -185,6 +187,7 @@ describe("a thread option naming its worker (the make path)", () => {
     const card = await settle("Rewrite the flow page.");
     expect(card).toMatchObject({ agent: "codex", agentBy: "designer" });
     expect(card.model).toBeUndefined();
+    vi.stubEnv("RINGMASTER_ASKER", "off");
     expect(mod.apply(root, { kind: "question", makeStudy: "Q1", option: "Study: no worker named" }, { designer: true })).toBe("");
     const plain = await settle("Study: no worker named.");
     expect(plain.agent).toBeUndefined();
@@ -262,6 +265,8 @@ describe("a thread option naming its worker (the make path)", () => {
   });
   it("Fable stays New task's; a press without the board's key can't carry a worker", () => {
     expect(mod.apply(root, { kind: "question", makeTask: "Q1", option: FABLE }, { designer: true })).toBe(mod.FABLE_ON_BOARD);
+    expect(mod.apply(root, { kind: "question", makeStudy: "Q1", option: STUDY })).toBe("Only the designer has a study made, on the board");
+    vi.stubEnv("RINGMASTER_ASKER", "off");
     expect(mod.apply(root, { kind: "question", makeStudy: "Q1", option: STUDY })).toBe(mod.OPTION_WORKER_ON_BOARD);
     expect(questions().some(q => q.makeTask || q.makeStudy)).toBe(false);
   });
@@ -498,7 +503,7 @@ describe("ringmaster next pick --decide, then ringmaster team (T782)", () => {
     expect(fable.status).toBe(2);
     expect(fable.stderr).toMatch(/Fable is picked on the board only/);
     expect(next("pick", "T236", "--agent", "codex").stderr).toMatch(/usage: ringmaster next pick/);
-    expect(next("hold", "T236", "x", "--decide", "D-T236who").stderr).toMatch(/--decide goes only on next pick/);
+    expect(next("hold", "T236", "x", "--decide", "D-T236who").stderr).toMatch(/--decide goes only on next add \(.*next pick/);
     expect(read(data("taken.json"))).toEqual(before);
     // and team still refuses the PM's AGENT= on it
     expect(team("eng1", { AGENT: "codex" }).stderr).toContain("The board default is Claude");

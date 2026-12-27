@@ -76,7 +76,6 @@ try {
     await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
     await p.goto(servers[name].url + '/?mode=dark', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    await p.getByRole('tab', { name: 'Flow', exact: true }).click();
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(1500);
     const cdp = await p.context().newCDPSession(p);
@@ -209,7 +208,7 @@ try {
           assert.equal(await p.locator('.flow-panel [data-deploy-open]').count(), 0);
           // Release… at the head's right edge
           const [head, button] = await Promise.all(['.flow-version-head:has([data-release-open])', '[data-release-open]'].map(s => p.locator('.flow-panel ' + s).boundingBox()));
-          const pad = phone ? 12 : 18;
+          const pad = phone ? 10 : 14; // the cards' edge (T1064)
           assert.ok(Math.abs(head.x + head.width - pad - button.x - button.width) < 1.5, 'Release… is off the right edge: ' + JSON.stringify([head, button]));
         }
         if (!before && i === 7) {
@@ -218,7 +217,7 @@ try {
           assert.equal(await p.locator('[data-version="v0.36.0"] [data-release-count]').textContent(), '7 cards');
           assert.equal(await p.locator('[data-version="v0.36.0"] .flow-version-heading').textContent(), 'Mixers and pool glow');
           assert.equal(await p.locator('.flow-panel [data-deploy-open]').count(), 1);
-          assert.equal(await p.locator('.flow-panel article', { hasText: /released|Line \d/ }).count(), 0);
+          assert.equal(await p.locator('.flow-panel [data-row]', { hasText: /released|Line \d/ }).count(), 0);
         }
         if (!before && i === 8) {
           assert.match(await p.locator('[data-station="8"] .caption').textContent(), /^v0\.35\.0 · deployed \d/); // T835: its node is a check
@@ -231,7 +230,7 @@ try {
           assert.ok(done.height < 24, 'the Deployed line wraps: ' + done.height);
           await p.locator('.flow-past summary').scrollIntoViewIfNeeded();
         }
-        if (!before && i === 5) assert.equal(await p.locator('.flow-panel article').count(), 1);
+        if (!before && i === 5) assert.equal(await p.locator('.flow-panel [data-row]').count(), 1);
         await shot(frame);
         if (!before && i === 2) {
           // T795: the × closes the details; T823: and leaves the map where it is
@@ -353,7 +352,7 @@ try {
           await home();
           assert.equal(await transform(), t);
         }
-        // T797: a chip shows its kanban card, and none while the map moves; T801: a click opens its card
+        // T797: a chip shows its card's face, and none while the map moves; T801: a click opens its card
         await go(0, 1);
         const chip = p.locator('[data-chip="T518"]');
         let rested = await transform();

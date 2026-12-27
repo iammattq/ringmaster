@@ -29,6 +29,19 @@ enum Press: Encodable, Equatable, Sendable {
     case park(String)
     /// Deletes the idea, or one of its studies: `confirm` is the key of the list that was shown (DropConfirm.swift).
     case drop(String, study: String?, confirm: String)
+    /// An answer on one of an idea's studies: on its look, or by the study's name with none up. Words and pictures go with it.
+    case verdict(idea: String, on: Shown, Verdict, text: String, images: [String])
+    enum Shown: Equatable, Sendable { case look(String), study(String) }
+    enum Verdict: String, Sendable { case approve, refine, proceed }
+    /// Takes back the newest answer on an idea's studies.
+    case change(String)
+    /// The build guide of turn `on`, its words as they were shown named by `digest`: another wording is refused.
+    case guide(Guide, idea: String, on: String, digest: String)
+    enum Guide: String, Sendable { case queue = "guide-queue", discard = "guide-discard" }
+    /// Stops what a discovery worker is making, by its run.
+    case stop(String)
+    /// The designer's title for a chat; none gives the naming back to the agent.
+    case rename(String, title: String)
     /// Puts away a Drop that failed.
     case keep(String)
     case report(String, act: String, text: String?)
@@ -86,6 +99,14 @@ enum Press: Encodable, Equatable, Sendable {
         case let .park(id): try c.encode("idea-park", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encode("later", forKey: "how")
         case let .drop(id, study, confirm):
             try c.encode("idea-drop", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encodeIfPresent(study, forKey: "study"); try c.encode(confirm, forKey: "confirm")
+        case let .verdict(idea, on, how, text, images):
+            try words("idea-verdict", text, images); try c.encode(idea, forKey: "id"); try c.encode(how.rawValue, forKey: "verdict")
+            switch on { case let .look(id): try c.encode(id, forKey: "look"); case let .study(name): try c.encode(name, forKey: "study") }
+        case let .change(id): try c.encode("idea-change", forKey: "kind"); try c.encode(id, forKey: "id")
+        case let .guide(what, idea, on, digest):
+            try c.encode(what.rawValue, forKey: "kind"); try c.encode(idea, forKey: "id"); try c.encode(on, forKey: "on"); try c.encode(digest, forKey: "digest")
+        case let .stop(run): try c.encode("discovery-stop", forKey: "kind"); try c.encode(run, forKey: "id")
+        case let .rename(id, title): try c.encode("idea-rename", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encode(title, forKey: "title")
         case let .keep(id): try c.encode("idea-drop", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encode(true, forKey: "keep")
         case let .report(id, act, text):
             try c.encode("feedback", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encode(act, forKey: "act"); try c.encodeIfPresent(text, forKey: "text")

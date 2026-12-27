@@ -31,7 +31,7 @@ beforeEach(async () => {
   (SVGElement.prototype as unknown as { getScreenCTM: () => object }).getScreenCTM = () => lens;
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root.render(createElement(ShapeContext.Provider, { value: { state, m: {}, open: () => {} } as unknown as ShapeValue },
-    createElement(Flow, { state, phone: false, visible: true }))));
+    createElement(Flow, { state, phone: false }))));
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const svg = () => host.querySelector<SVGSVGElement>('.flow-map > svg')!;
@@ -48,29 +48,28 @@ describe('the Flow map\'s bottom', () => {
     expect(host.querySelector('.rm-flow')!.classList.contains('fab-room')).toBe(false);
   });
 
-  it('has no bar over the map: no title, no Compare, no zoom box (T839), only Arrange (T846)', () => {
+  it('has no bar over the map: no title, no Compare, no zoom box (T839), no Arrange: its button is in the row above (T1064)', () => {
     expect(host.querySelector('.rm-flow')!.firstElementChild).toBe(host.querySelector('.flow-map'));
-    expect([...host.querySelectorAll('.rm-flow button')].map(b => b.textContent)).toEqual(['Arrange']);
+    expect([...host.querySelectorAll('.rm-flow button')]).toEqual([]);
     expect(host.textContent).not.toMatch(/Compare|bottleneck|estimated|100%/);
   });
 
-  const draw = (landing: string | null, visible = true) => act(async () => root.render(createElement(ShapeContext.Provider, { value: { state, m: {}, open: () => {} } as unknown as ShapeValue },
-    createElement(Flow, { state: { ...state, landing }, phone: false, visible }))));
+  const draw = (landing: string | null) => act(async () => root.render(createElement(ShapeContext.Provider, { value: { state, m: {}, open: () => {} } as unknown as ShapeValue },
+    createElement(Flow, { state: { ...state, landing }, phone: false }))));
 
   it('says History unavailable in the corner only while the history can\'t be read (T839)', async () => {
     const said = () => host.querySelector('.flow-map > .flow-corner[role="status"]')?.textContent;
     expect(said()).toBe('History unavailable');
-    // it reads again as the map comes back
+    // it reads again as the landing moves
     vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ cards: {}, last: null }) }));
-    await draw(landing, false);
-    await draw(landing);
+    await draw(null);
     expect(said()).toBeUndefined();
   });
 
   it('has no landing notice over the map, whatever the landing says: Landing CI\'s details have the whole line (T842)', async () => {
     vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ cards: {}, last: null }) }));
-    await draw(null, false);
-    const map = host.querySelector<HTMLElement>('.flow-map')!, over = () => [...map.children].filter(e => e.className !== 'flow-arrange').map(e => e.tagName); // T846's button stays
+    await draw(null);
+    const map = host.querySelector<HTMLElement>('.flow-map')!, over = () => [...map.children].map(e => e.tagName);
     for (const line of ['Landing: T310, T311 tested together · 6 of about 11 min', 'Landing: T310 waits for its PR\'s checks or the next round',
       'T311 sent back: 2 tests failed (names)', 'Landed T310 (a flake on the way: test/a.test.ts, test/b.test.ts)', landing]) {
       await draw(line);
@@ -79,7 +78,7 @@ describe('the Flow map\'s bottom', () => {
       expect(map.getAttribute('style')).toBeNull();
       await act(async () => { host.querySelector('[data-station="4"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       expect(over()).toEqual(['svg', 'ASIDE']);
-      expect(host.querySelector('.flow-panel-body > p')!.textContent).toBe(line);
+      expect(host.querySelector('.flow-panel-body > .flow-round')!.textContent).toBe(line);
       await act(async () => { host.querySelector<HTMLElement>('.flow-close')!.click(); });
     }
     // and the map keeps no room for one
@@ -144,7 +143,7 @@ describe('the Flow map\'s bottom', () => {
         : new DOMRect(0, 100, 390, 800);
     });
     await act(async () => root.render(createElement(ShapeContext.Provider, { value: { state: busy, m: {}, open: () => {} } as unknown as ShapeValue },
-      createElement(Flow, { state: busy, phone: true, visible: true }))));
+      createElement(Flow, { state: busy, phone: true }))));
     const off = () => host.querySelector('.lane-chip')!.hasAttribute('data-off');
     const bar = host.querySelector('.fy-floating')!;
     expect(off()).toBe(true);
@@ -171,13 +170,13 @@ describe('the Flow map\'s bottom', () => {
 
   it('is one fixed canvas: the page has nothing to scroll and leaves every finger to the map (T831)', () => {
     const flow = readFileSync('board/src/flow/flow.css', 'utf8');
-    expect(flow).toMatch(/\[data-shape\]:has\(\.rm-flow:not\(\[hidden\]\)\) \{ height:100dvh; min-height:0; overflow:clip; touch-action:none;/);
-    expect(flow).toContain('html:has(.rm-flow:not([hidden])) { overscroll-behavior:none }');
+    expect(flow).toMatch(/\[data-shape\]:has\(\.rm-flow\) \{ height:100dvh; min-height:0; overflow:clip; touch-action:none;/);
+    expect(flow).toContain('html:has(.rm-flow) { overscroll-behavior:none }');
     expect(flow).toContain('.flow-map > svg { position:absolute; inset:0; height:100%;');
     expect(readFileSync('board/src/flow/camera.ts', 'utf8')).not.toMatch(/scrollTo\(|scrollY/);
   });
 
-  it('keeps room for the bar only while it is there, and none of it is the kanban\'s', () => {
+  it('keeps room for the bar only while it is there, and none of it is the columns\'', () => {
     const flow = readFileSync('board/src/flow/flow.css', 'utf8'), board = readFileSync('board/src/ly1/board.css', 'utf8');
     expect(flow).toContain('.rmb:has(.fy-floating:not([data-gone])) .rm-flow { --cover:var(--float) }');
     // the strip is the bar's own height and gap (board.css): 44 px high and 1.5rem up, on a computer and a phone (T1045)

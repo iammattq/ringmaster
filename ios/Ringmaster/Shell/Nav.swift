@@ -73,11 +73,14 @@ final class Nav {
     /// there is none. Closing the page leaves `idea` as it was, so the page still says it on its way out.
     var chat = !Launch.text("idea").isEmpty || Launch.on("ask")
     var idea: String? = ["", "new"].contains(Launch.text("idea")) ? nil : Launch.text("idea")
+    /// The line its chat opens at (IdeaThread.Line's id), and nothing once it is there: a search found it, or Read was pressed.
+    var line: String? = Launch.text("line").isEmpty ? nil : Launch.text("line")
     /// The report open on In-market.
     var report: String? = Launch.text("report").isEmpty ? nil : Launch.text("report")
     /// What is being written and sent, what a chat's page leaves behind, and the card For you opens on.
     let desk = Desk()
     let talk = IdeaChat.Talk()
+    let answers = StudyDesk()
     /// The Drop that is being asked about, from the list or a chat: the confirm is on whichever is on screen.
     let drop = DropAsking()
     /// Why the list is on screen and not what was asked for. Said until something else is opened.
@@ -88,8 +91,8 @@ final class Nav {
 
     /// Tapping the switch is the only way between Ideas, Build and In-market: a swipe on the map belongs to the map.
     func turn(to page: Page) { if self.page == .ideas { said = nil }; withAnimation(.snappy(duration: 0.25)) { self.page = page } }
-    func new() { said = nil; menu = false; stack = false; adding.open = false; tab = .product; turn(to: .ideas); idea = nil; chat = true; asked = true }
-    func open(idea: String) { said = nil; menu = false; sheet = nil; stack = false; adding.open = false; tab = .product; self.idea = idea; chat = true; asked = false; turn(to: .ideas) }
+    func new() { line = nil; said = nil; menu = false; stack = false; adding.open = false; tab = .product; turn(to: .ideas); idea = nil; chat = true; asked = true }
+    func open(idea: String, at line: String? = nil) { self.line = line; said = nil; menu = false; sheet = nil; stack = false; adding.open = false; tab = .product; self.idea = idea; chat = true; asked = false; turn(to: .ideas) }
     /// An item of For you, in full; or the list it waits in, once it is approved and waits for Face ID.
     func show(item: String, in s: BoardState? = nil) {
         if let s, desk.approvals.holds(item, in: s) { sheet = .approvals; return }

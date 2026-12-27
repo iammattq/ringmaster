@@ -88,23 +88,22 @@ beforeAll(async () => {
   ({ Ly1Board: Board } = await import('../board/src/ly1/Board') as never);
 });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); });
-async function open(tab: 'Flow' | 'Kanban') {
+async function open() {
   const api = new Proxy({ switching: null } as Record<string, unknown>, { get: (t, k) => (k in t ? t[k as string] : async () => ({})) });
   root = createRoot(document.body.appendChild(document.createElement('div')));
   await act(async () => root!.render(createElement(Board, { board: api, state, live: null, dark: true, onTheme: () => {}, updated: false })));
-  await act(async () => [...document.querySelectorAll<HTMLElement>('[data-flow-switch] [role="tab"]')].find(t => t.textContent === tab)!.click());
+  await act(async () => document.querySelector('.flow-map [data-station="0"] .ring')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
 }
 /** The words of `el` that carry a status colour, and all of them. */
 const flags = (el: Element | null) => [...el?.querySelectorAll('.flag') ?? []].map(f => [f.className, f.textContent]);
 const HOLDS = { T841: ['Waits for a place', '4 Ringmaster cards run at once'], T842: ['Waits for T817 to be done', 'both change core/tool-guard.mjs'], T843: ['Waits for T817', 'both change core/tool-guard.mjs'] };
 
 describe('on the board', () => {
-  it('a rule leads its Queued card and its dialog in blue; another card\'s work reads as before; blocked is red', async () => {
-    await open('Kanban');
-    const face = (id: string) => document.querySelector<HTMLElement>(`[data-open-on-tap][data-id="${id}"]`)!;
-    const line = (id: string) => face(id).querySelector('[data-status-line="held"]');
+  it('a rule leads a queued card\'s window in blue; another card\'s work reads as before', async () => {
+    await open();
+    const card = (id: string) => document.querySelector<HTMLElement>(`.flow-panel [data-row="${id}"]`)!;
     async function dialog(id: string) {
-      await act(async () => face(id).click());
+      await act(async () => card(id).click());
       const box = [...document.querySelectorAll('[role="dialog"]')].find(d => d.querySelector('[data-hold]'))!;
       const said = { hold: box.querySelector('[data-hold]')!.textContent, flags: flags(box.querySelector('[data-hold]')), waits: box.querySelector('[data-waits-for]')?.textContent };
       await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
@@ -112,18 +111,14 @@ describe('on the board', () => {
       return said;
     }
     for (const [id, [what, why]] of Object.entries(HOLDS)) {
-      expect(line(id)!.textContent, id).toContain(`${what}: ${why}`);
-      expect(flags(line(id)), id).toEqual([['flag waiting', what]]);
       // the limit's window says why in full (T1051)
       const [flag, words] = id === 'T841' ? ['Waits its turn', 'up to 4 cards that change Ringmaster itself are built at once'] : [what, why];
       expect(await dialog(id), id).toEqual({ hold: `${flag}: ${words}`, flags: [['flag waiting', flag]], waits: undefined });
     }
-    expect(line('T844')!.textContent).toContain('Waiting: needs the intake from T831');
     expect(await dialog('T844')).toEqual({ hold: 'Waiting: needs the intake from T831', flags: [['flag waiting', 'Waiting']], waits: 'Waits for T831' });
-    expect(flags(document.querySelector('[data-card="T818"], [data-id="T818"]')).map(f => f[0])).toContain('flag blocked');
   });
-  it('on Flow a rule\'s chip and line are its own tone, and the card that needs another\'s work stays red', async () => {
-    await open('Flow');
+  it('on the map a rule\'s chip and line are its own tone, and the card that needs another\'s work stays red', async () => {
+    await open();
     const chip = (id: string) => document.querySelector<HTMLElement>(`.flow-map [data-station="0"] [data-chip="${id}"]`)!;
     expect(['T841', 'T842', 'T843', 'T844'].map(id => chip(id).dataset.tone)).toEqual(['rule', 'rule', 'rule', 'stop']);
     for (const [id, [what, why]] of Object.entries(HOLDS)) expect(chip(id).getAttribute('aria-label')).toBe(`${id}: Sample ${id}. ${what}: ${why}`);
@@ -132,7 +127,6 @@ describe('on the board', () => {
     expect([...document.querySelectorAll<SVGPathElement>('.flow-waits [data-waits]')].map(p => [p.dataset.waits, p.dataset.tone]).sort())
       .toEqual([['T842 T817', 'rule'], ['T843 T817', 'rule'], ['T844 T831', undefined]]);
     // Queued's details (T1051): a card says neither its rule nor the hold's own words; its window does, as above
-    await act(async () => document.querySelector('.flow-map [data-station="0"] .ring')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     const closed = (id: string) => document.querySelector(`.flow-panel [data-row="${id}"]`)!.textContent;
     for (const [id, [, why]] of Object.entries(HOLDS)) expect(closed(id), id).not.toContain(why);
     expect(closed('T844')).not.toContain('needs the intake');

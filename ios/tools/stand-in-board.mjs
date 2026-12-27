@@ -1,5 +1,5 @@
 // A board for the simulator to sign in to: the real server with a made-up project and a registered key, behind https at
-// studio.localhost, as Tailscale puts a real one. node ios/tools/stand-in-board.mjs <folder> [push|drop|sign] (its cert.pem and key.pem
+// studio.localhost, as Tailscale puts a real one. node ios/tools/stand-in-board.mjs <folder> [push|drop|sign|studies] (its cert.pem and key.pem
 // are there; push: with one item for each kind of button a notification has, for push.sh): writes <folder>/port, and <folder>/requests.log, which says how each request was let in, never with what.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -59,10 +59,15 @@ if (process.argv[3] === "drop") {
   put(p.next, [{ id: "T20", text: "Fold the boats from wax paper", at: at(50), question: "Q5" }]);
 }
 put(keys, { keys: [passkey("ES256", `https://${NAME}`).entry], cutover: {} });
-put(`${root}/machine.json`, { designer: "Sam", computer: "studio", projects: [repo], remoteHost: NAME });
+put(`${root}/machine.json`, { designer: "Sam", computer: "studio", projects: [repo], remoteHost: NAME, previewsDir: `${root}/previews` });
 
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("RINGMASTER_")));
-Object.assign(env, { RINGMASTER_CONFIG: `${root}/machine.json`, RINGMASTER_HARNESS: `${root}/h`, RINGMASTER_STATE: `${root}/state`, RINGMASTER_STATE_ROOT: `${root}/state`, RINGMASTER_BOARD_DIST: path.join(import.meta.dirname, "../../board/dist"), RINGMASTER_NOTIFY: "off" });
+// what the server and studies.mjs keep, read or run by a default under the home folder is in this one: never this computer's own
+const home = `${root}/home`, claude = `${root}/claude`; fs.mkdirSync(home, { recursive: true });
+fs.writeFileSync(claude, "#!/bin/sh\nexit 1\n", { mode: 0o755 }); // no answer is made here
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(RINGMASTER_|HEAVY_|CLAUDE_|CODEX_|ANTHROPIC_|XDG_)/.test(k)));
+Object.assign(env, { RINGMASTER_CONFIG: `${root}/machine.json`, RINGMASTER_HARNESS: `${root}/h`, RINGMASTER_STATE: `${root}/state`, RINGMASTER_STATE_ROOT: `${root}/state`, RINGMASTER_BOARD_DIST: path.join(import.meta.dirname, "../../board/dist"), RINGMASTER_NOTIFY: "off", HOME: home, RINGMASTER_IDEAS_DIR: `${root}/ideas`, RINGMASTER_USAGE_DIR: `${root}/usage`, RINGMASTER_CLAUDE: claude });
+// studies: ideas with something to answer (studies.mjs), made with the board's own places, never this computer's
+if (process.argv[3] === "studies") execFileSync(process.execPath, [path.join(import.meta.dirname, "studies.mjs"), repo], { env, stdio: "inherit" });
 const board = spawn(process.execPath, [path.join(import.meta.dirname, "../../test/helpers/keyed-board.mjs"), keys], { env, stdio: ["ignore", "pipe", "pipe"] });
 const port = await new Promise((done, failed) => {
   let out = "";

@@ -89,7 +89,7 @@ export function OptionList({ options, rec, picked, onPick, label = 'Options', re
         const cue = kind && (handler || pick || act.option) ? kind : null;
         const off = !!handler && waits(acts, kind!);
         const did = pick && isSettle(kind) ? SETTLED[kind] : undefined;
-        const on = o === picked || !!pick?.card || !!did, isRec = o === named, makes = !!handler, lit = on || makes || !!pick;
+        const on = o === picked || !!pick?.card || !!did || (!!pick?.run && !pick.writing), isRec = o === named, makes = !!handler, lit = on || makes || !!pick;
         const Icon = cue ? ACT_ICON[cue] : null;
         const inner = (
           <>
@@ -99,7 +99,7 @@ export function OptionList({ options, rec, picked, onPick, label = 'Options', re
               {/* the cue (T429, T646): what pressing does, said before the words; muted on a list that's read only */}
               {cue && Icon && <span className={'type-label-compact inline-flex items-center gap-3xs font-medium ' + (handler || pick ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-muted)]')} data-option-makes={cue} data-option-makes-task={cue === 'task' || undefined}>
                 <Icon aria-hidden size={14} strokeWidth={2} className="shrink-0" />
-                {did ?? (isSettle(cue) ? (off ? `Writing the ${kindWord(acts!.writing!)}…` : handler ? ACT_VERB[cue] : ACT_NOUN[cue]) : pick?.card ? `Made into ${kindWord(cue)} ${pick.card}` : pick?.writing ? `Writing the ${kindWord(cue)}…` : off ? `Writing the ${kindWord(acts!.writing!)}…` : handler ? ACT_VERB[cue] : ACT_NOUN[cue])}
+                {did ?? (pick?.run ? `Study ${pick.writing ? 'being made' : 'made'}` : isSettle(cue) ? (off ? `Writing the ${kindWord(acts!.writing!)}…` : handler ? ACT_VERB[cue] : ACT_NOUN[cue]) : pick?.card ? `Made into ${kindWord(cue)} ${pick.card}` : pick?.writing ? `Writing the ${kindWord(cue)}…` : off ? `Writing the ${kindWord(acts!.writing!)}…` : handler ? ACT_VERB[cue] : ACT_NOUN[cue])}
               </span>}
               <span className="type-body-sm text-[var(--color-text-default)] [overflow-wrap:anywhere]">{act.option ? act.words : o}</span>
               {isRec && <Tag size="sm" variant="muted">Recommended</Tag>}
@@ -111,7 +111,7 @@ export function OptionList({ options, rec, picked, onPick, label = 'Options', re
             : !(onPick && !pick) ? 'border-transparent bg-transparent'
             : reply ? 'border-dashed border-[var(--color-border-emphasis)] bg-transparent' : 'border-[var(--color-border-default)] bg-[var(--color-surface-elevated)]');
         return (
-          <li key={o} data-option-row={letterOf(i)} data-rec={isRec || undefined} data-picked={on || undefined} data-makes-task={(makes && kind === 'task') || undefined} data-makes={handler ? kind : undefined} data-pick={pick ? (did ? kind : pick.card ?? 'writing') : undefined}>
+          <li key={o} data-option-row={letterOf(i)} data-rec={isRec || undefined} data-picked={on || undefined} data-makes-task={(makes && kind === 'task') || undefined} data-makes={handler ? kind : undefined} data-pick={pick ? (did ? kind : pick.card ?? (pick.run && !pick.writing ? 'made' : 'writing')) : undefined}>
             {makes
               ? <button type="button" className={box + ' cursor-pointer hover:bg-[var(--color-state-hover)] disabled:cursor-default disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]'} aria-label={`${ACT_VERB[kind!]} (option ${letterOf(i)}): ${act.words}`} disabled={off} onClick={() => handler!(act.option)}>{inner}</button>
               : onPick && !pick
@@ -170,8 +170,9 @@ export function AnswerOptions({ options, respond, acts, picks }: { options: stri
 /** The last answer's letters, in the thread's foot by its actions: "Reply with" and a round chip per letter (T429: not a
  *  Button, so they don't read as the actions beside them), each sending "b. <text>" (Respond). A letter whose option makes
  *  a card (D-T429opt, T646) presses the thread's Make of its kind instead: drawn solid in the primary colour, with its
- *  kind's icon, named for its action ("Make a task (option a): …"). */
-export function AnswerLetters({ options, respond, acts }: { options: string[]; respond: (text: string) => unknown; acts?: OptionActs }) {
+ *  kind's icon, named for its action ("Make a task (option a): …"); off once it made its card (T1053: `picks`). */
+export function AnswerLetters({ options, respond, acts, picks }: { options: string[]; respond: (text: string) => unknown; acts?: OptionActs
+  /** this answer's options picked to make a card */ picks?: OptionPick[] }) {
   const chip = 'type-label-compact inline-flex h-10 min-w-10 cursor-pointer items-center justify-center gap-3xs rounded-full border font-medium hover:bg-[var(--color-state-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ';
   return (
     <div className="flex flex-wrap items-center gap-xs" data-reply-letters>
@@ -182,9 +183,9 @@ export function AnswerLetters({ options, respond, acts }: { options: string[]; r
           if (!handler) return <button key={o} type="button" title={o} aria-label={`Reply with option ${letterOf(i)}: ${o}`} data-letter={letterOf(i)}
             className={chip + 'w-10 border-dashed border-[var(--color-border-emphasis)] bg-transparent text-[var(--color-text-default)]'}
             onClick={() => void respond(optionReply(options, i))}>{letterOf(i)}</button>;
-          const Icon = ACT_ICON[act.kind!];
-          return <button key={o} type="button" title={act.option ? `${ACT_VERB[act.kind!]}: ${act.words}` : o} aria-label={`${ACT_VERB[act.kind!]} (option ${letterOf(i)}): ${act.words}`} data-letter={letterOf(i)}
-            data-letter-makes={act.kind} data-letter-makes-task={act.kind === 'task' || undefined} disabled={waits(acts, act.kind!)} onClick={() => handler(act.option)}
+          const Icon = ACT_ICON[act.kind!], card = pickOf_(picks, o)?.card, does = card ? `Made into ${kindWord(act.kind!)} ${card}` : ACT_VERB[act.kind!];
+          return <button key={o} type="button" title={act.option ? `${does}: ${act.words}` : o} aria-label={`${does} (option ${letterOf(i)}): ${act.words}`} data-letter={letterOf(i)}
+            data-letter-makes={act.kind} data-letter-makes-task={act.kind === 'task' || undefined} disabled={!!card || waits(acts, act.kind!)} onClick={() => handler(act.option)}
             className={chip + 'border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] px-sm text-[var(--color-primary)] disabled:cursor-default disabled:opacity-70'}>
             <Icon aria-hidden size={14} strokeWidth={2} className="shrink-0" />{letterOf(i)}</button>;
         })}

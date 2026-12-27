@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { holderOf } from '../../core/board/holder.mjs';
-import { board, centre, key, look, openCard, show } from './flow-lib.mjs';
+import { board, centre, key, look, mapUp, openCard } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
@@ -57,8 +57,7 @@ try {
     await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
     await p.goto(url + '/?mode=dark&tab=project', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
-    await show(p, 'Flow');
+    await mapUp(p);
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(3000);
     const frames = before ? ['lanes-1440', 'lanes-390'] : ['lanes-1440', 'lanes-390', 'review-390', 'preview-1440'];

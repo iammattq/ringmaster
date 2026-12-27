@@ -1,5 +1,5 @@
 // T248: the board's top bar stays at the top as the page scrolls, on desktop and the phone; the page still scrolls as
-// one (D242). Checked in a browser on the PC (board/e2e/t248-capture.mjs); this guards the classes and the layers.
+// one (D242). This guards the classes and the layers.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 

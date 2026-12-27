@@ -1,6 +1,6 @@
 // The project switcher (LY4, D254): the project's name in the bar is a button; a tap or Enter grows a menu out of it,
 // anchored under it, with every registered project (the current one checked) and each one's working or idle ring (T38) and alert marks: T76's blue burst while it waits on you (T95,
-// D-T95), the In progress head's red mark while blocked. A pick shows that board in place through
+// D-T95), the red mark while blocked. A pick shows that board in place through
 // `?project=<name>` (api.ts pickProject); nothing is remembered.
 //
 // The motion is levain's (tokens/motion.ts): one surface, always there, lies under the button's label and changes

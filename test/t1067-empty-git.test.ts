@@ -57,7 +57,7 @@ describe("a folder with an empty .git", () => {
     const at = prototype("proto");
     expect(listed()).toEqual({ repos: [], folders: [{ folder: "proto" }] });
     expect(browse("~/Projects", { home, env: env() })).toMatchObject({ ok: true, folders: [{ folder: "proto" }] });
-    expect(await add("proto")).toMatchObject({ ok: true, root: at, files: `cd ~/Projects/proto && git add . && git commit -m "Add my files"` });
+    expect(await add("proto")).toMatchObject({ ok: true, root: at, files: true });
     started(at);
     expect(listed().repos).toMatchObject([{ folder: "proto" }]);
   });

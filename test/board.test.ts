@@ -119,7 +119,8 @@ describe("state", () => {
     expect(s.next.map((x: { id: string }) => x.id)).toEqual(["T3"]);
     expect(read(data("next.json"))[0].id).toBe("T3");
     // Q: next.json's lines, then people's own; F: oldest first (done is newest first), as another project's panel numbers
-    expect(s.ids.queued).toEqual({ "write docs": "Q1", "ship it": "Q2" });
+    expect(read(data("board-ids.json")).queued).toEqual({ "write docs": "Q1", "ship it": "Q2" });
+    expect(s.ids.queued).toBeUndefined(); // the page has no use for them (T1061)
     expect(s.ids.done).toEqual({ "older thing": "F1", "v0.1.0 released": "F2", "A1 merged": "F3" });
     // the PM adds a line straight to next.json: it gets the next T number, never a reused one
     put(data("next.json"), [...read(data("next.json")), { at: "t", text: "from the PM" }]);
@@ -516,24 +517,6 @@ describe("actions", () => {
     noTmp();
   });
 
-  it("move reorders To do too, in the order the board shows it (newest first); todo.json keeps its order on disk", async () => {
-    await act({ kind: "todo", text: "third" }); // todo.json: T1 T2 T4; shown T4 T2 T1
-    const m = await act({ kind: "move", id: "T1", before: "T4" }); // shown: T1 T4 T2
-    expect(m.json.ok).toBe(true);
-    expect(read(data("todo.json")).map((x: { id: string }) => x.id)).toEqual(["T2", "T4", "T1"]);
-    await act({ kind: "move", id: "T1", before: null }); // shown: T4 T2 T1
-    expect(read(data("todo.json")).map((x: { id: string }) => x.id)).toEqual(["T1", "T2", "T4"]);
-    await act({ kind: "move", id: "T1", before: null }); // already there: nothing, no bell
-    expect(read(data("next.json")).map((x: { id: string }) => x.id)).toEqual(["T3"]); // Queued untouched
-    expect(bells().map(b => [b.kind, b.list, b.id, b.otherId, b.how, b.whose].join(" "))).toEqual([
-      "move todo T1 T4 up designer", "move todo T1 T2 down designer",
-    ]);
-    // a line of one list can't be placed before a line of the other
-    expect((await act({ kind: "move", id: "T1", before: "T3" })).json).toMatchObject({ ok: false, error: "no To do line T3" });
-    expect((await act({ kind: "move", id: "T99", before: null })).json).toMatchObject({ ok: false, error: "no To do or Queued line T99" });
-    noTmp();
-  });
-
   it("New task (T251): straight to the end of Queued with the next number, rung as a queued card; never in To do", async () => {
     const r = await act({ kind: "task", text: "  split the fixture  " });
     expect(r.json.ok).toBe(true);
@@ -548,24 +531,16 @@ describe("actions", () => {
     noTmp();
   });
 
-  it("queue, unqueue and move address lines by id, keep their numbers, and ring once each", async () => {
+  it("queue and unqueue address lines by id, keep their numbers, and ring once each", async () => {
     await act({ kind: "queue", id: "T1" });
-    await act({ kind: "queue", id: "T2", before: "T3" });
-    expect(read(data("next.json")).map((x: { id: string }) => x.id)).toEqual(["T2", "T3", "T1"]);
+    await act({ kind: "queue", id: "T2" });
+    expect(read(data("next.json")).map((x: { id: string }) => x.id)).toEqual(["T3", "T1", "T2"]);
     expect(read(data("todo.json"))).toEqual([]);
-    const m = await act({ kind: "move", id: "T1", before: "T2" });
-    expect(m.json.state.next.map((x: { id: string }) => x.id)).toEqual(["T1", "T2", "T3"]);
-    await act({ kind: "move", id: "T1", before: null });
-    expect(read(data("next.json")).map((x: { id: string }) => x.id)).toEqual(["T2", "T3", "T1"]);
-    // a move to where it already is changes nothing and rings nothing
-    await act({ kind: "move", id: "T1", before: null });
     await act({ kind: "unqueue", id: "T3" });
     expect(read(data("todo.json")).map((x: { id: string; text: string }) => x.id + " " + x.text)).toEqual(["T3 write docs"]);
-    expect(bells().map(b => [b.kind, b.id, b.otherId ?? "", b.how ?? "", b.whose ?? ""].join(" ").trim())).toEqual([
-      "next T1", "next T2", "move T1 T2 up PM", "move T1 T3 down PM", "cancel T3   PM",
+    expect(bells().map(b => [b.kind, b.id, b.whose ?? ""].join(" ").trim())).toEqual([
+      "next T1", "next T2", "cancel T3 PM",
     ]);
-    expect((await act({ kind: "move", id: "T2", before: "T2" })).json.ok).toBe(false);
-    expect((await act({ kind: "queue", id: "T3", before: "T99" })).json).toMatchObject({ ok: false, error: "no Queued line T99" });
     expect((await act({ kind: "unqueue", id: "T99" })).status).toBe(400);
     noTmp();
   });
@@ -1912,7 +1887,7 @@ describe("step 3: the board writing beside another project's /queue panel", () =
     const before = bytes();
     await req("GET", "/api/state");
     for (const a of [{ kind: "answer", id: "D1", text: "yes" }, { kind: "answer", id: "D1", text: "" }, { kind: "todo", text: "x" }, { kind: "start", id: "T1" }, { kind: "queue", id: "T2" },
-      { kind: "move", id: "T2", before: "T3" }, { kind: "unqueue", id: "T2" }, { kind: "drop", id: "T2" }]) expect((await act(a)).json.ok, JSON.stringify(a)).toBe(true);
+      { kind: "unqueue", id: "T2" }, { kind: "drop", id: "T2" }]) expect((await act(a)).json.ok, JSON.stringify(a)).toBe(true);
     // a line added by hand, then a fresh read numbers it
     put(data("next.json"), [...read(data("next.json")), { at: "t", text: "by hand" }]);
     await req("GET", "/api/state");
@@ -1969,8 +1944,7 @@ describe("two writers: the board and a terminal panel on the same files", () => 
     expect(s.next.map((x: { id: string; text: string }) => `${x.id} ${x.text}`)).toEqual(["T3 write docs", "T7 fix the rim", "T4 from the panel"]);
     // moves keep numbers on both sides
     pn.reorder("from the panel", "up");
-    await act({ kind: "move", id: "T3", before: null });
-    expect(ids("next.json")).toEqual(["T4 from the panel", "T7 fix the rim", "T3 write docs"]);
+    expect(ids("next.json")).toEqual(["T3 write docs", "T4 from the panel", "T7 fix the rim"]);
     // cancel: the board keeps the line's number; the panel's cancel makes a new to-do, which gets a new number
     await act({ kind: "unqueue", id: "T3" });
     pn.reorder("fix the rim", "cancel");
@@ -2063,14 +2037,13 @@ describe("answered questions: archive, dismiss, make an idea (T69)", () => {
     expect(read(data("questions.json"))[0].unarchived).toBeTruthy();
   });
 
-  it("Dismiss removes it from the board, no archive; it stays in the file, marked", async () => {
+  it("Dismiss takes it off For you and keeps its thread (T1048), no archive", async () => {
     await answered();
     const r = await act({ kind: "question-dismiss", id: "Q3" });
     expect(r.json.ok).toBe(true);
-    expect(r.json.state.questions).toEqual([]);
-    expect(read(data("questions.json"))[0]).toMatchObject({ id: "Q3", dismissed: expect.any(String) });
-    expect(read(data("questions.json"))[0].archived).toBeUndefined();
-    expect((await act({ kind: "question-archive", id: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 was dismissed" });
+    expect(r.json.state.questions).toMatchObject([{ id: "Q3", read: expect.any(String), answer: { text: "Because." } }]);
+    const kept = read(data("questions.json"))[0];
+    expect([kept.dismissed, kept.archived]).toEqual([undefined, undefined]);
   });
 
   it("Make an idea adds the designer's text as a numbered idea linked to the question, and archives the question linked to it", async () => {
@@ -2087,7 +2060,7 @@ describe("answered questions: archive, dismiss, make an idea (T69)", () => {
     expect(bells()).toHaveLength(1); // an added idea rings nothing
     expect((await act({ kind: "question-idea", id: "Q3", text: "again" })).json).toMatchObject({ ok: false, error: `Q3 is already idea ${todo[0].id}` });
     // queued, the idea carries its question to the PM's bell line
-    await act({ kind: "queue", id: todo[0].id, before: null });
+    await act({ kind: "queue", id: todo[0].id });
     expect(bells().at(-1)).toMatchObject({ kind: "next", id: todo[0].id, question: "Q3" });
   });
 });
@@ -2130,8 +2103,8 @@ describe("Respond and Make an idea (T105)", () => {
     await act({ kind: "question-archive", id: "Q3" });
     expect((await act({ kind: "question", text: "x", followUp: "Q3" })).json.ok).toBe(true);
     expect((await state()).questions.find((q: { id: string }) => q.id === "Q3").archived).toBeUndefined();
-    answer("Q4", "Because.");
-    await act({ kind: "question-dismiss", id: "Q3" });
+    // (one with no answer goes whole, as all did before T1048)
+    put(data("questions.json"), read(data("questions.json")).map((q: { id: string }) => (q.id === "Q3" ? { ...q, dismissed: "t" } : q)));
     expect((await act({ kind: "question", text: "x", followUp: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 was dismissed" });
   });
 

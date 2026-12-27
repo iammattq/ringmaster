@@ -13,7 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { FEEDBACK } from "../paths.mjs";
-import { readJson, writeJson } from "../queue-lib.mjs";
+import { readJson, withQueueLock, writeJson } from "../queue-lib.mjs";
 import { withAnswerLock } from "../answer-lock.mjs";
 import { FIELDS, openIdea, queueCard, sourceRepo } from "../feedback.mjs";
 import { COPY_RUN, MAX_PROSE, UNSORTED, badProse, changeReport, copies, startSort } from "../feedback-sort.mjs";
@@ -177,11 +177,13 @@ export function act(root, p, a, { designer = false, dir = FEEDBACK, sort = start
   if (!Object.hasOwn(ACTIONS, how)) return `Choose one: ${Object.values(ACTIONS).join(", ")}`;
   let idea = null, error = "";
   try {
-    error = withAnswerLock(p.queue, () => settle(p, id, how, a.text, dir, r => {
+    // Send to Discovery writes the chats, as ringmaster idea join does (T1031): under the queue's lock too, taken before the report's
+    const chats = (run) => (how === "discovery" ? withQueueLock(path.dirname(p.questions), run) : run());
+    error = withAnswerLock(p.queue, () => chats(() => settle(p, id, how, a.text, dir, r => {
       const { q, made } = openIdea(p, r, projectOf(r), { open });
       if (made) idea = q;
       return q.id;
-    }));
+    })));
     // it stays held, unsorted, until its summary passes the checks
     if (!error && how === "release") sort(id, { dir });
   } catch (e) { error = e?.code === "ENOENT" ? "No such report" : `${id} couldn't be changed: try again`; }

@@ -159,6 +159,19 @@ describe("Park, Drop and Pick up on an idea, in memory (T535)", () => {
       expect(s.next).toEqual([]);
     }
   });
+  it("Refine on an approved study opens it again and makes a Done idea Active; Approve on it is refused (T1030)", () => {
+    const s0b = { ...s0(), next: [], ideas: [{ ...idea, state: "done" }], queue: { look: [], decide: [], run: [] }, studies: [], studiesDecided: [{ name: "rim", title: "The rim", url: "/p/", decided: { how: "go", at: "then" } }], studyIdeas: { rim: "Q7" } };
+    const s = apply(s0b, { kind: "idea-verdict", id: "Q7", study: "rim", verdict: "refine", text: "thinner" } as any, "now").state;
+    expect([s.studies.map((x: any) => [x.name, x.round, x.decided]), s.studiesDecided, s.ideas[0].state]).toEqual([[["rim", 2, undefined]], [], "active"]);
+    expect(apply(s0b, { kind: "idea-verdict", id: "Q7", study: "rim", verdict: "approve" } as any, "now").error).toMatch(/look again/);
+  });
+  it("Approve on a Parked idea's study leaves it Parked, its cards out of Queued (T1030)", () => {
+    const held = { ...idea, state: "parked", held: true, reason: "not now", still: "a card being built", shelved: [{ id: "T9", text: "build the rim" }], prototype: { study: "rim", title: "The rim", url: "", look: "L-T5" } };
+    const s1 = { ...s0(), next: [], ideas: [held], answers: {}, queue: { look: [{ id: "L-T5", title: "The rim" }], decide: [], run: [] }, studies: [{ name: "rim", title: "The rim" }], studyIdeas: { rim: "Q7" } };
+    const s = apply(s1, { kind: "idea-verdict", id: "Q7", look: "L-T5", verdict: "approve" } as any, "now").state;
+    expect(s.ideas[0]).toMatchObject({ state: "parked", held: true, reason: "not now", still: "a card being built", shelved: [{ id: "T9" }], prototype: { verdict: { how: "approve" } } });
+    expect([s.next, s.queue.look, "badge" in s.ideas[0]]).toEqual([[], [], false]);
+  });
   it("the server's rule (T549): a parked, a dropped or a closed idea takes no Park", () => {
     let s = apply(s0(), { kind: "idea-park", id: "Q7", how: "later", reason: "after the release" }).state;
     s = { ...s, ideas: [{ ...s.ideas[0], state: "done", dropped: true }] };

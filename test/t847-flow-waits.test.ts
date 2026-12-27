@@ -23,7 +23,7 @@ const queued = (state: BoardState) => stations(state, undefined, now)[0];
 async function lines(state: BoardState) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div'), root = createRoot(host);
-  await act(async () => root.render(createElement('svg', {}, createElement('g', {}, createElement(WaitLines, { stops: stations(state, undefined, now), phone: false, visible: true })))));
+  await act(async () => root.render(createElement('svg', {}, createElement('g', {}, createElement(WaitLines, { stops: stations(state, undefined, now), phone: false })))));
   const drawn = [...host.querySelectorAll<SVGPathElement>('[data-waits]')].map(p => p.dataset.waits);
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
@@ -94,7 +94,7 @@ it('a line appears once the card waited on is taken, on the full map too', async
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div'), root = createRoot(host), state = board(card('T819', ['T817']), card('T820', ['T819']));
   const draw = (items: string) => act(async () => root.render(createElement('svg', { style: { '--items': items } as object },
-    createElement('g', {}, createElement(WaitLines, { stops: stations(state, undefined, now), phone: false, visible: true })))));
+    createElement('g', {}, createElement(WaitLines, { stops: stations(state, undefined, now), phone: false })))));
   const drawn = () => [...host.querySelectorAll<SVGPathElement>('[data-waits]')].map(p => [p.dataset.waits, !!p.getAttribute('d')]);
   for (const items of ['1', '0']) {
     await draw(items);

@@ -107,12 +107,11 @@ describe("a brainstorm's Makes (T339, D-T339)", () => {
     answer(String(t2.id), "Build the tour.");
     qmod.settleIdeas(projectPaths(root));
     expect(questions().find(q => q.id === "Q2")).toMatchObject({ tasks: ["T2"] });
-    // a third: still open (no "already made")
-    expect(mod.apply(root, { kind: "question", makeIdea: "Q2" })).toBe("");
-    // Respond still works after the Makes
-    answer(String(questions().at(-1)!.id), "Another idea.");
-    qmod.settleIdeas(projectPaths(root));
+    // a second idea waits for the designer's next message (T1053); Respond still works after the Makes
+    expect(mod.apply(root, { kind: "question", makeIdea: "Q2" })).toMatch(/^Q1 already made idea T1:/);
     expect(mod.apply(root, { kind: "question", text: "and c?", followUp: "Q1" })).toBe("");
+    answer(String(questions().at(-1)!.id), "c is a checklist.");
+    expect(mod.apply(root, { kind: "question", makeIdea: "Q2" })).toBe("");
   });
   it("an archived brainstorm takes no Make until unarchived; a response picks it up (T1027)", () => {
     start();
