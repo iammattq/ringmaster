@@ -24,7 +24,7 @@ extension SampleSource: AnswerSource {
         let names = studies.map { "“\($0.title)”\($0.card.map { " (\($0))" } ?? "")" }.joined(separator: " and ")
         let parts = study == nil ? [chat == nil ? nil : "its chat", studies.isEmpty ? nil : "\(one ? "its study" : "its studies") \(names)", studies.isEmpty ? nil : one ? "its page" : "their pages"].compactMap(\.self) : ["the study \(names)", "its page"]
         let goes = parts.isEmpty ? "the note \(id)" : parts.count == 1 ? parts[0] : parts.dropLast().joined(separator: ", ") + " and " + parts[parts.count - 1]
-        return DropAsk(key: "\(id) \(study ?? "") \(chat?.thread?.count ?? 0) \(studies.map(\.name))", title: study == nil ? "Drop this idea?" : "Drop this study?",
+        return DropAsk(key: "\(id) \(study ?? "") \(chat?.thread?.count ?? 0) \(studies.map(\.name))", title: study == nil ? "Drop this idea?" : "Discard this study?",
                        lines: ["This deletes \(goes).", "Decisions you answered stay on record, and so do the team’s notes on the work: briefs, reports and what members wrote. This can’t be undone."])
     }
     func press(_ press: Press, signed _: Signed?, project: String) async throws -> BoardState {
@@ -49,7 +49,7 @@ extension SampleSource: AnswerSource {
             board.questions?.append(Question(id: id, at: now, text: text, images: images))
         case let .reply(to, text, images):
             let turn = next()
-            question(to) { $0.thread = ($0.thread ?? []) + [.init(id: turn, text: text, answer: nil, at: now, images: images)]; $0.read = nil }
+            question(to) { $0.thread = ($0.thread ?? []) + [.init(id: turn, text: text, answer: nil, at: now, images: images)]; $0.read = nil; $0.opened = nil }
             if let its = board.ideas?.first(where: { $0.id == to }), its.state != "active" { put(to, "active") } // writing in one brings it back
         case let .make(made, from, option):
             question(from) { q in
@@ -58,11 +58,14 @@ extension SampleSource: AnswerSource {
             }
         case let .mark(mark, id):
             switch mark {
-            case .read: question(id) { $0.read = now }
+            case .read: question(id) { $0.opened = now }
                 idea(id) { $0.unread = false }
+                board.cardChats?[id]?.unread = nil
             case .archive: question(id) { $0.archived = now }
             case .unarchive: question(id) { $0.archived = nil; $0.unarchived = now }
-            case .putAway: board.questions?.removeAll { $0.id == id }
+            case .putAway: // an answer leaves For you and its thread stays; a question with none goes
+                if board.questions?.first(where: { $0.id == id })?.answer != nil { question(id) { $0.read = now }; idea(id) { $0.unread = false } }
+                else { board.questions?.removeAll { $0.id == id } }
             case .dismiss: board.watch?.runs?.removeAll { $0.id == id }
             case .start: let text = board.todo.first { $0.id == id }?.text ?? id; board.next.append(Todo(at: now, text: text, id: id)); board.ideas?.removeAll { $0.id == id }
             case .drop: idea(id) { $0.state = "done"; $0.dropped = true }
@@ -84,10 +87,40 @@ extension SampleSource: AnswerSource {
                 board.dropped?.append(contentsOf: [id] + gone.compactMap(\.card))
             }
         case let .keep(id): board.drops?[id] = nil
+        case let .verdict(id, on, how, text, _):
+            let row = board.ideas?.first { $0.id == id }.flatMap { i in board.studyRows(i).first { $0.shown == on } }
+            guard let row else { throw BoardError.refused("That study isn’t open any more") }
+            if let look = row.look { board.queue.look.removeAll { $0.id == look } }
+            idea(id) { i in
+                var given = i.shown.filter { $0.study != row.name }
+                for n in given.indices where given[n].verdict != nil { given[n].verdict?.older = true }
+                i.prototypes = given
+                i.prototype = .init(look: nil, verdict: .init(how: how.rawValue, at: now, words: text.isEmpty ? nil : text), study: row.name, title: row.title, url: row.url)
+                i.you = i.shown.contains { $0.look != nil } ? true : nil; if i.you == nil, i.badge == "Needs you" { i.badge = "Talking" }
+            }
+        case let .change(id): idea(id) { $0.prototype?.verdict = nil }
+        case let .guide(what, id, on, digest):
+            let guide = board.questions?.first { $0.id == id }?.guides.first { $0.on == on }?.guide
+            guard guide?.digest == digest else { throw BoardError.refused("The guide changed since you read it") }
+            question(on) { q in
+                func mark(_ a: inout Answer?) { if what == .queue { a?.guide?.queued = now } else { a?.guide?.discarded = now; a?.text = "This build guide was discarded." } }
+                if q.id == on { mark(&q.answer) } else if let n = q.thread?.firstIndex(where: { $0.id == on }) { mark(&q.thread![n].answer) }
+            }
+            if what == .queue { idea(id) { $0.guideBuild = .init(landed: 0, total: 0, cards: []); $0.badge = "Tasks being written" } }
+        case let .stop(run):
+            for n in (board.questions ?? []).indices { if let w = board.questions?[n].work?.firstIndex(where: { $0.id == run }) {
+                board.questions?[n].work?[w].state = "stopped"; board.questions?[n].work?[w].endedAt = now; board.questions?[n].work?[w].pressed = true; board.questions?[n].work?[w].why = "You stopped it."
+            } }
+        case let .rename(id, title): idea(id) { $0.name = title.isEmpty ? $0.name : title; $0.renamed = title.isEmpty ? nil : true }
         case let .talk(note, text, images):
             let id = next()
             board.questions?.append(Question(id: id, at: now, text: text, brainstorm: true, images: images))
-            idea(note) { $0 = Idea(id: id, title: $0.title, state: "active", at: now, badge: "Talking", from: "brainstorm", note: note) }
+            idea(note) { was in
+                guard note.hasPrefix("study:") else { was = Idea(id: id, title: was.title, state: "active", at: now, badge: "Talking", from: "brainstorm", note: note); return }
+                let name = String(note.dropFirst(6)) // the study is its chat's from then, with what was answered on it
+                (was.id, was.state, was.at, was.badge, was.from, was.note, was.reason) = (id, "active", now, "Talking", "brainstorm", note, nil)
+                if was.studies == nil { was.studies = [.init(name: name, title: was.title)] }
+            }
         case let .settle(id, on, option):
             question(on) { $0.picks = ($0.picks ?? []) + [.init(on: on, option: option, make: "settle")] }
             let words = Options.does(option)

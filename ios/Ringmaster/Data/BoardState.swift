@@ -45,6 +45,11 @@ struct BoardState: Decodable, Equatable, Sendable {
     var pmLog: [PmLogLine]?
     /// The server's `waiting`: what each member in progress waits on. (`waiting` here is what waits on the designer, Data/Waiting.swift.)
     var waits: [String: Wait]?
+    // T1071, the sentence over the map and the Queued list. A board from before them sends neither.
+    /// What is going on now, in a sentence (Product/NowLine.swift).
+    var nowLine: NowLine?
+    /// Each queued card's short title and what it waits for (Sheets/QueuedCards.swift).
+    var queueCards: [String: QueueCard]?
     // T1005, Metrics
     var metrics: ReleaseMetricsList?
     var evals: Evals?
@@ -66,13 +71,27 @@ struct BoardState: Decodable, Equatable, Sendable {
         /// Why it failed: nothing was deleted.
         var why: String?
     }
+    // T1043, an idea's studies, its build guide and what is new to read
+    /// The ideas joined to another: the idea each is on now. Only a board with the unread list, Rename and an answer by a
+    /// study's name sends it (T1031).
+    var joined: [String: String]?
+    /// The cards' own chats, which the app has no page for.
+    var cardChats: [String: CardChat]?
+    struct CardChat: Decodable, Equatable, Sendable {
+        var lastAt: String?
+        var unread: Bool?
+        /// The card's first line, and its answer's.
+        var title: String?
+        var said: String?
+    }
 
     /// Every field above, or it stays empty without a word (DataTests counts them).
     enum CodingKeys: String, CodingKey, CaseIterable {
         case project, projects, queue, answers, work, todo, next, at, designer, version, release, questions, watch, progress
         case releases, ideas, inReview, doneGroups, holders, pm, feedback, cardRevs, itemIdea, cardIdea, completed, inbox, workers
         case landing, landingProgress, estimates, pmLog, metrics, evals
-        case studies, studiesDecided, studiesArchived, ideaItems, dropped, droppedAlone, drops
+        case nowLine, queueCards
+        case studies, studiesDecided, studiesArchived, ideaItems, dropped, droppedAlone, drops, joined, cardChats
         case waits = "waiting"
     }
 }
@@ -190,10 +209,37 @@ struct Todo: Decodable, Equatable, Sendable {
     var effort: String?
 }
 
-struct Answer: Decodable, Equatable, Sendable { var at: String; var text: String }
+struct Answer: Decodable, Equatable, Sendable {
+    /// A build guide in it: which part of the text it is, counted as the web counts it, and the key of its words that
+    /// Queue and Discard send. A board from before those buttons sends no key (T1030).
+    struct Guide: Decodable, Equatable, Sendable { var title: String; var from: Int?; var to: Int?; var digest: String?; var queued: String?; var discarded: String? }
+    var at: String
+    var text: String
+    var guide: Guide?
+}
 
 struct Question: Decodable, Equatable, Sendable, Identifiable {
-    struct Turn: Decodable, Equatable, Sendable, Identifiable { var id: String; var text: String; var answer: Answer?; var at: String?; var images: [String]?; var model: String? }
+    struct Turn: Decodable, Equatable, Sendable, Identifiable { var id: String; var text: String; var answer: Answer?; var at: String?; var images: [String]?; var model: String?
+        /// It asked for a card to be made: its reply is the card, not an answer.
+        var makeIdea: String?; var makeTask: String?; var makeStudy: String?; var makeConcept: String?
+    }
+    /// What a discovery worker makes in the chat, or made (T1042).
+    struct Making: Decodable, Equatable, Sendable, Identifiable {
+        var id: String; var kind: String; var title: String
+        /// Its study.
+        var name: String
+        var round: Int
+        /// waiting, running, done or stopped
+        var state: String
+        var at: String; var startedAt: String?; var endedAt: String?
+        /// How many are made already, when it waits for one of them.
+        var full: Int?
+        var why: String?; var url: String?; var note: String?
+        /// The designer stopped it.
+        var pressed: Bool?
+    }
+    /// A thread on one line of the chat (T869). The app only searches it.
+    struct Side: Decodable, Equatable, Sendable { var id: String; var on: String; var by: String; var line: String; var turns: [Turn]?; var removed: String? }
     /// An answer's option that was pressed: it made a card, or settled the idea.
     struct Pick: Decodable, Equatable, Sendable { var on: String; var option: String; var make: String; var card: String?; var writing: Bool? }
     var id: String
@@ -204,7 +250,12 @@ struct Question: Decodable, Equatable, Sendable, Identifiable {
     var done: String?
     var archived: String?
     var unarchived: String?
+    /// When its answer was acted on or dismissed: it has left For you (T1048).
     var read: String?
+    /// When it was last opened: nothing older is new, and its answer stays in For you.
+    var opened: String?
+    /// When it was last read before the designer's own newest message.
+    var seen: String?
     var brainstorm: Bool?
     var images: [String]?
     var closed: String?
@@ -217,6 +268,10 @@ struct Question: Decodable, Equatable, Sendable, Identifiable {
     var writingStudy: String?
     var picks: [Pick]?
     var model: String?
+    /// Put away for good.
+    var dismissed: String?
+    var work: [Making]?
+    var sides: [Side]?
 }
 
 struct Watch: Decodable, Equatable, Sendable {
@@ -316,13 +371,33 @@ struct Idea: Decodable, Equatable, Sendable, Identifiable {
     var stand: String?
     var unread: Bool?
     var prototype: Prototype?
-    /// The look that shows it, when it's up.
+    /// Its other ones that have a look up or an answer.
+    var prototypes: [Prototype]?
     struct Prototype: Decodable, Equatable, Sendable {
-        struct Verdict: Decodable, Equatable, Sendable { var how: String?; var at: String? }
+        struct Verdict: Decodable, Equatable, Sendable {
+            struct Reviewed: Decodable, Equatable, Sendable { var at: String? }
+            /// approve, proceed, refine, park or drop
+            var how: String?; var at: String?; var words: String?
+            /// Why it can't be changed any more.
+            var locked: String?
+            var reviewed: Reviewed?
+            /// Another was given since: Change takes back that one.
+            var older: Bool?
+        }
+        /// The look that shows it, when it's up.
         var look: String?; var verdict: Verdict?
+        var study: String?; var title: String?; var url: String?
+        /// The cards that only this one is on.
+        var alone: [String]?
+        var build: Build?
     }
     struct Opens: Decodable, Equatable, Sendable { var kind: String; var id: String }
-    struct Event: Decodable, Equatable, Sendable { var at: String; var text: String; var open: Opens?; var you: Bool? }
+    struct Event: Decodable, Equatable, Sendable { var at: String; var text: String; var open: Opens?; var you: Bool?
+        /// The look, decide or study ("study:<name>") these are the designer's words on.
+        var item: String?
+    }
+    /// A line of what came of it, by stage ("Cards", "Build", "In review", "Done").
+    struct Item: Decodable, Equatable, Sendable { var text: String; var line: String?; var open: Opens?; var you: Bool? }
     struct Needs: Decodable, Equatable, Sendable { var kind: String; var id: String; var title: String }
     struct Summary: Decodable, Equatable, Sendable {
         struct Decided: Decodable, Equatable, Sendable { var what: String }
@@ -346,6 +421,11 @@ struct Idea: Decodable, Equatable, Sendable, Identifiable {
     var needs: Needs?
     var summary: Summary?
     var build: Build?
+    /// The tasks its queued build guides set going, none written yet at first.
+    var guideBuild: Build?
+    var track: [String: [Item]]?
+    /// The name is the designer's own.
+    var renamed: Bool?
     /// What still goes on under a parked or a done one, in the board's words.
     var still: String?
     /// question or study: it is in the closed line at the list's foot, not in a group.
@@ -358,8 +438,18 @@ struct Idea: Decodable, Equatable, Sendable, Identifiable {
     var shelved: [Shelved]?
     struct Shelved: Decodable, Equatable, Sendable { var id: String }
 }
-/// A study's page, as far as the ideas need it: a search finds an idea by its studies.
-struct Study: Decodable, Equatable, Sendable { var name: String; var title: String; var note: String?; var card: String? }
+/// A study's page, on the board's lists or on its idea.
+struct Study: Decodable, Equatable, Sendable {
+    struct Decided: Decodable, Equatable, Sendable { var how: String; var words: String? }
+    var name: String; var title: String; var note: String?; var card: String?
+    var url: String?
+    /// go or drop
+    var decided: Decided?
+    // on its idea only
+    /// Those of its cards that are work in the app: with any, it isn't discarded.
+    var tasks: [String]?
+    var making: Bool?
+}
 
 struct InReviewCard: Decodable, Equatable, Sendable, Identifiable { var id: String; var text: String; var line: String?; var who: String?; var you: Bool? }
 
@@ -470,10 +560,16 @@ struct Usage: Decodable, Equatable, Sendable {
     }
 }
 
-/// The server's times are ISO, with or without fractions of a second.
+/// The server's times are ISO, with or without fractions of a second, in UTC or with the computer's own offset.
 enum When {
     static func date(_ iso: String) -> Date? {
-        (try? Date(iso, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true))) ?? (try? Date(iso, strategy: .iso8601))
+        (try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(iso, strategy: .iso8601))
+    }
+    /// Whether `a` is after `b`; a time that is missing or unreadable is before every other.
+    static func later(_ a: String?, than b: String?) -> Bool {
+        guard let a, !a.isEmpty else { return false }
+        if let b, a.utf8.count == b.utf8.count, a.hasSuffix("Z"), b.hasSuffix("Z") { return a > b } // the board's own: no need to read them
+        return (date(a) ?? .distantPast) > (b.flatMap(date) ?? .distantPast)
     }
     /// "10 min", "2 h", "Yesterday", "Dec 18"
     static func ago(_ iso: String, now: Date) -> String {

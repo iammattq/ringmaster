@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
-import { board, look, pan, ringOf, show } from './flow-lib.mjs';
+import { board, look, mapUp, pan, ringOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), check = process.argv.includes('--check'), timing = process.argv.includes('--frames');
@@ -68,8 +68,7 @@ async function open(state, width, { reduced = false, pulse = PULSE, settle = 500
   await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
   await p.goto(url + '/?mode=dark&tab=project', { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
-  await show(p, 'Flow');
+  await mapUp(p);
   await p.waitForSelector('.flow-map .stop');
   await p.waitForTimeout(settle); // the trains are in
   return { p, push: (id, stage) => fetch(url + '/__fixture/stage', { method: 'POST', body: JSON.stringify({ id, stage }) }) };

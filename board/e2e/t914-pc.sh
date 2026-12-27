@@ -1,9 +1,9 @@
 #!/bin/sh
-# T914: a rule's hold as painted on the kanban, in its dialog and on the Flow map, on this branch and on its base.
+# T914: a rule's hold as painted in its dialog and on the Flow map, on this branch and on its base.
 #   ringmaster heavy t914-capture --kind capture --on pc --out <dir> sh board/e2e/t914-pc.sh <main's commit> [frames]
 # `preview`: the page for the designer's phone, in <dir>/site: this commit's sample build on t914.mjs's board, with the
 # same colour checks run on it and no pictures.
-# `after` instead of the commit: this tree alone. `frames`: the pictures to take (board-dark-1440,…), or `none`.
+# `after` instead of the commit: this tree alone. `frames`: the pictures to take (queued-dark-1440,…), or `none`.
 set -eu
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

@@ -59,7 +59,7 @@ it("leaves a waiting deferred bench out of both PC alerts and the line behind ot
 
 it("rings once for each long PC wait and exclusive run, including the cards behind it", () => {
   const jobs = [
-    { pid: 1, label: "bench", kind: "bench", later: "T12", state: "running", since: since(30) },
+    { pid: 1, label: "bench", own: true, kind: "bench", later: "T12", state: "running", since: since(30) },
     { pid: 2, label: "suite", own: true, branch: "feature/t13-test", state: "waiting", since: since(15) },
     { pid: 3, label: "shots", own: true, branch: "feature/t14-x", state: "waiting", since: since(5) },
     { pid: 4, label: "build", own: true, kind: "build", state: "running", since: since(40) },

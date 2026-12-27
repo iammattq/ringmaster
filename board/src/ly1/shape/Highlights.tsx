@@ -8,6 +8,7 @@ import { Bookmark, BookmarkX, MessageSquareQuote, MessageSquareText, X } from 'l
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as PressEvent, type ReactNode, type RefObject } from 'react';
 import type { BoardQuestion, Idea, KeptLine } from '../../../../core/types';
 import type { Message } from '../QuestionThread';
+import { turnsOf } from '../../../../core/board/unread.mjs';
 import { useShapeContext } from './context';
 import { openSideThread, takesTalk } from './SideThread';
 import { closes } from '../../windows';
@@ -324,8 +325,9 @@ export function useKeeping(idea: Idea, can: boolean) {
   };
 }
 
-/** A place in the chat This idea leads to: a message, or a kept line in it. */
-export type Place = { key: string; text?: string };
+/** A place in the chat This idea leads to: a message, or a kept line in it. `whole` (the search, T1031): the message from its
+ *  start, when `text` is in sight from there. */
+export type Place = { key: string; text?: string; whole?: boolean };
 let goTo: ((p: Place) => void) | null = null;
 /** The chat on screen takes the jumps This idea's topics and lines ask for: they are beside each other, or the panel is over
  *  the chat, never one in the other. */
@@ -334,11 +336,39 @@ export function useJumps(go: (p: Place) => void) {
   useEffect(() => { const mine = (p: Place) => now.current(p); goTo = mine; return () => { if (goTo === mine) goTo = null; }; }, []);
 }
 
+// a place asked for in an idea's chat from outside it (T1031, the list's search), and the chats on screen that take it
+let asked: { id: string; place: Place } | null = null;
+const chats = new Map<string, Set<(p: Place) => void>>();
+/** Take the designer to `place` in idea `id`'s chat, now or as soon as it is on screen: the press opens it, so not much later. */
+export function openAt(id: string, place: Place) {
+  const mark = asked = { id, place };
+  setTimeout(() => { if (asked === mark) asked = null; }, 1500);
+  for (const go of chats.get(id) ?? []) go(place);
+}
+/** The place idea `id` is opening at, where its chat lands and not on its newest message. */
+export const opensAt = (id?: string) => (asked && asked.id === id ? asked.place : null);
+/** Idea `id`'s chat is on screen and takes what openAt asks of it. */
+export function useOpenAt(id: string, go: (p: Place) => void) {
+  const now = useRef(go); now.current = go;
+  useEffect(() => {
+    const mine = (p: Place) => now.current(p), all = chats.get(id) ?? new Set();
+    chats.set(id, all.add(mine));
+    if (asked?.id === id) mine(asked.place);
+    return () => { all.delete(mine); };
+  }, [id]);
+}
+
+/** Asks the chat on screen for `p`, from beside it: the list at its top (T1030). */
+export const jumpTo = (p: Place) => goTo?.(p);
+
 /** Takes the chat to `p`, its message drawn by now, and the keyboard's focus with it. */
 export function showPlace(p: Place) {
   const pane = paneOf(), row = pane && rowOf(pane, p.key), words = p.text ? wordsOf(row) : null;
   if (!pane || !row) return;
-  const go = () => bringTo((words && rangeOf(words, p.text!)) || row, pane);
+  // the phone's page is the list's until the chat is in view, which then lands here itself (IdeaChat's Frame)
+  if (pane.dataset.phone && !document.documentElement.hasAttribute('data-chat-in-view')) return;
+  const range = words && rangeOf(words, p.text!), near = !!range && !!p.whole && range.getBoundingClientRect().top - row.getBoundingClientRect().top < window.innerHeight / 2;
+  const go = () => bringTo((!near && range) || row, pane);
   go();
   // the phone's page is as tall as levain's strip, which hears of the older messages a frame after they are drawn: until
   // then the page stops short of a place far down it
@@ -391,7 +421,7 @@ function KeptCard({ line, go, remove }: { line: KeptLine; go: () => void; remove
 export function usePlaces(idea: Idea, q?: BoardQuestion): { id: 'topics' | 'kept'; name: string; body: ReactNode } | null {
   const { m, setAbout, pickIdea } = useShapeContext();
   const [refused, setRefused] = useState('');
-  const turns = q ? [q, ...(q.thread ?? [])] : [];
+  const turns = q ? turnsOf(q) : [];
   const turnOf = (on: string) => turns.findIndex(t => t.id === on);
   const topics = (idea.summary?.topics ?? []).filter(t => turnOf(t.on) >= 0);
   const reading = useReading(topics.map(t => t.on));

@@ -22,7 +22,7 @@ const states: [string, BoardState, string][] = [
 ];
 let host: HTMLDivElement, root: Root;
 const draw = (state: BoardState, phone: boolean) => act(async () => root.render(createElement(ShapeContext.Provider, { value: { state, m: {}, open: () => {} } as unknown as ShapeValue },
-  createElement(Flow, { state, phone, visible: true }))));
+  createElement(Flow, { state, phone }))));
 beforeEach(() => {
   window.matchMedia = (q => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} })) as never;
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });

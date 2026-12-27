@@ -1,5 +1,5 @@
-// Start the PM (T954; the study: T952's no-pm, start and starting screens): under the PM strip's head while no PM runs, in
-// In progress and in the Flow map's PM panel alike. One press sends `pm-start`; the board opens a `ringmaster pm` window
+// Start the PM (T954; the study: T952's no-pm, start and starting screens): under the PM strip's head while no PM runs,
+// in the Flow map's PM panel. One press sends `pm-start`; the board opens a `ringmaster pm` window
 // on the computer and its steps come back in the vitals (vitals.ts, startView), then the PM's own vitals take over.
 // - A PM that has logged before: a line on what it is, and the button. One that never has: what the PM does and what
 //   starting it means, as the study's start screen has it.

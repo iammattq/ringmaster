@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { holderOf } from '../../core/board/holder.mjs';
-import { board, centre, details, look, openCard, show } from './flow-lib.mjs';
+import { board, centre, details, look, mapUp, openCard } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT;
 const before = process.argv.includes('--before'), only = process.argv.find(a => a.startsWith('--frames='))?.slice(9).split(',');
@@ -58,8 +58,7 @@ try {
     await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
     await p.goto(url + '/?mode=' + mode + '&tab=project', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
-    await show(p, 'Flow');
+    await mapUp(p);
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(3000);
     const shot = (frame, name = `${frame}-${mode}-${width}`) => (!only || only.includes(name)) && p.screenshot({ path: `${out}/${name}-${tag}.png` });
@@ -163,7 +162,8 @@ try {
     }
     if (!before) for (const i of [1, 2, 3]) {
       await details(p, i);
-      assert.deepEqual(await p.locator('.flow-panel .flow-reason').allTextContents(), [want[i][1]], `${where}: station ${i}'s details`);
+      // T1064: its row says the status alone; the reason is in the card it opens, read above
+      assert.deepEqual([await p.locator(`.flow-panel [data-row="${want[i][0]}"]`).count(), await p.locator('.flow-panel .flow-reason').count()], [1, 0], `${where}: station ${i}'s details`);
       await p.getByRole('button', { name: 'Close details' }).click();
     }
     await p.close();

@@ -1,11 +1,12 @@
 // T406 step 3: Ask. A thread's third turn makes it a brainstorm (core/board/questions.mjs addFollowUp, mirrored in the
-// board's simulator board/src/apply.mjs); a read answer (`read`, the question-read action) leaves Your work (answerOpen);
+// board's simulator board/src/apply.mjs); an opened answer (`opened`, the question-read action) is no longer new (unread.mjs);
 // a follow-up clears it. (T541: Ask's folded line and the open count line went with the Ideas column.)
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { addFollowUp, addQuestion, answerOpen, BRAINSTORM_TURN, questionRead } from "../core/board/questions.mjs";
+import { addFollowUp, addQuestion, BRAINSTORM_TURN, questionRead } from "../core/board/questions.mjs";
+import { answerNew, answerWaits } from "../core/board/unread.mjs";
 import { apply, BRAINSTORM_TURN as PAGE_TURN } from "../board/src/apply.mjs";
 
 
@@ -21,7 +22,10 @@ function files() {
     try { a = JSON.parse(fs.readFileSync(p.questionAnswers, "utf8")); } catch {}
     fs.writeFileSync(p.questionAnswers, JSON.stringify({ ...a, [id]: { at: "2026-12-01T10:00:00Z", text } }));
   };
-  return { p, ids, read, root, answer };
+  const last = () => JSON.parse(fs.readFileSync(p.questionAnswers, "utf8"))[String(read().at(-1)!.id)];
+  /** Whether the thread's last answer is still new to the designer, and whether it is in For you. */
+  const isNew = () => answerNew(root() as never, last()), waits = () => answerWaits(root() as never, last());
+  return { p, ids, read, root, answer, isNew, waits };
 }
 
 describe("a thread's third turn makes it a brainstorm (the server, addFollowUp)", () => {
@@ -65,36 +69,36 @@ describe("a thread's third turn makes it a brainstorm (the server, addFollowUp)"
 });
 
 describe("read: an Ask answer opened (the server, questionRead)", () => {
-  it("sets `read`, so the answer leaves Your work (answerOpen); a follow-up clears it", () => {
-    const { p, ids, root, answer } = files();
+  it("sets `opened`: the answer is no longer new, and still waits (T1048); a follow-up clears it", () => {
+    const { p, ids, root, answer, isNew, waits } = files();
     addQuestion(p, ids, "which rim?");
     expect(questionRead(p, "Q1", "2026-12-01T11:00:00Z")).toBe("Q1's thread is waiting on its answer");
     answer("Q1");
-    expect(answerOpen(root())).toBe(true);
+    expect([isNew(), waits()]).toEqual([true, true]);
     expect(questionRead(p, "Q1", "2026-12-01T11:00:00Z")).toBe("");
-    expect(root().read).toBe("2026-12-01T11:00:00Z");
-    expect(answerOpen(root())).toBe(false);
+    expect(root().opened).toBe("2026-12-01T11:00:00Z");
+    expect([isNew(), waits()]).toEqual([false, true]);
     // a second read keeps the first time
     questionRead(p, "Q1", "2026-12-01T12:00:00Z");
-    expect(root().read).toBe("2026-12-01T11:00:00Z");
+    expect(root().opened).toBe("2026-12-01T11:00:00Z");
     // a response: unread again, and its answer lands in Your work
     addFollowUp(p, ids, "Q1", "and on the phone?");
-    expect(root().read).toBeUndefined();
+    expect(root().opened).toBeUndefined();
     expect(questionRead(p, "Q1")).toBe("Q1's thread is waiting on its answer");
     answer("Q2");
-    expect(answerOpen(root())).toBe(true);
+    expect([isNew(), waits()]).toEqual([true, true]);
   });
 
-  it("a follow-up's id reads its thread: `read` lands on the first question (review 1)", () => {
-    const { p, ids, root, read, answer } = files();
+  it("a follow-up's id reads its thread: the mark lands on the first question (review 1)", () => {
+    const { p, ids, root, read, answer, isNew, waits } = files();
     addQuestion(p, ids, "which rim?");
     answer("Q1");
     addFollowUp(p, ids, "Q1", "and on the phone?");
     answer("Q2");
     expect(questionRead(p, "Q2", "2026-12-01T11:00:00Z")).toBe("");
-    expect(root().read).toBe("2026-12-01T11:00:00Z");
-    expect(read().find(q => q.id === "Q2")!.read).toBeUndefined();
-    expect(answerOpen(root())).toBe(false);
+    expect(root().opened).toBe("2026-12-01T11:00:00Z");
+    expect(read().find(q => q.id === "Q2")!.opened).toBeUndefined();
+    expect([isNew(), waits()]).toEqual([false, true]);
   });
 
   it("reads a brainstorm too (T633: its idea's chat opened); its next response makes the answer to it unread", () => {
@@ -102,14 +106,14 @@ describe("read: an Ask answer opened (the server, questionRead)", () => {
     addQuestion(p, ids, "which rim?", undefined, [], "", { brainstorm: true });
     answer("Q1");
     expect(questionRead(p, "Q1", "2026-12-01T11:00:00Z")).toBe("");
-    expect(root().read).toBe("2026-12-01T11:00:00Z");
+    expect(root().opened).toBe("2026-12-01T11:00:00Z");
     addFollowUp(p, ids, "Q1", "and on the phone?");
-    expect(root().read).toBeUndefined();
+    expect(root().opened).toBeUndefined();
     expect(questionRead(p, "Q1")).toBe("Q1's thread is waiting on its answer");
     answer("Q2");
-    expect(root().read).toBeUndefined();
+    expect(root().opened).toBeUndefined();
     expect(questionRead(p, "Q2", "2026-12-01T12:00:00Z")).toBe("");
-    expect(root().read).toBe("2026-12-01T12:00:00Z");
+    expect(root().opened).toBe("2026-12-01T12:00:00Z");
   });
 });
 
@@ -118,11 +122,11 @@ describe("the board's simulator mirrors it (apply.mjs)", () => {
   const now = "2026-12-01T11:00:00Z";
   const ok = (r: { state?: any; error?: string }) => { expect(r.error).toBeUndefined(); return r.state; };
 
-  it("question-read sets read; a follow-up clears it; the third turn is a brainstorm, which reads too", () => {
+  it("question-read sets opened; a follow-up clears it; the third turn is a brainstorm, which reads too", () => {
     let s = ok(apply(base(), { kind: "question-read", id: "Q1" }, now));
-    expect(s.questions[0].read).toBe(now);
+    expect(s.questions[0].opened).toBe(now);
     s = ok(apply(s, { kind: "question", text: "say more", followUp: "Q1" }, now));
-    expect(s.questions[0].read).toBeUndefined();
+    expect(s.questions[0].opened).toBeUndefined();
     expect(s.questions[0].brainstorm).toBeUndefined();
     expect(apply(s, { kind: "question-read", id: "Q1" }, now)).toEqual({ error: "Q1's thread is waiting on its answer" });
     s.questions[0].thread[0].answer = { at: "t", text: "More." };
@@ -131,7 +135,7 @@ describe("the board's simulator mirrors it (apply.mjs)", () => {
     s.questions[0].thread[1].answer = { at: "t", text: "Thinner." };
     // a brainstorm reads too (T633: its idea's chat opened)
     s = ok(apply(s, { kind: "question-read", id: "Q1" }, now));
-    expect(s.questions[0].read).toBe(now);
+    expect(s.questions[0].opened).toBe(now);
   });
 
   it("a follow-up's id reads its thread (review 1)", () => {
@@ -139,7 +143,7 @@ describe("the board's simulator mirrors it (apply.mjs)", () => {
     const f = s.questions[0].thread[0];
     f.answer = { at: "t", text: "More." };
     s = ok(apply(s, { kind: "question-read", id: f.id }, now));
-    expect(s.questions[0].read).toBe(now);
+    expect(s.questions[0].opened).toBe(now);
     expect(s.questions[0].thread[0].read).toBeUndefined();
   });
 });

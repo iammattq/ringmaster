@@ -77,7 +77,7 @@ describe("approved cards in the landing queue", () => {
   });
   it.each([
     [{ on: "conflict", files: ["a.ts", "b.ts"] }, "main conflict · a.ts, b.ts"],
-    [{ on: "card", card: "T425", versions: ["v0.53.0"], files: ["a.ts"] }, "waits for T425 (after v0.53.0) · main conflict · a.ts"],
+    [{ on: "card", card: "T425", files: ["a.ts"] }, "waits for T425 · main conflict · a.ts"],
     [{ on: "guard" }, "waits for the merge guard"],
   ] as const)("names the pending guard only on the holder for %j", (waiting, words) => {
     const held = [{ id: "T5", waiting }];
@@ -99,11 +99,11 @@ describe("approved cards in the landing queue", () => {
     expect(lineOf(facts({ held, queue }))?.kind).toBe("you");
     expect(lineOf(facts({ held, queue, answers: { Q1: "ok" } }))?.kind).toBe("landing");
   });
-  it("names the releases once on the holder line", () => {
+  it("an entry an older version left waiting on a release reads as any queued card (T1072)", () => {
     const held = [{ id: "T5", waiting: { on: "release", versions: ["v0.53.0", "v0.54.0"] } }];
     const f = facts({ held, inbox: { eng3: [{ kind: "progress", text: "T5 tests", at: ago(248) }] } });
     expect(lineOf(f)?.text).toBe("Approved · landing");
-    expect(holdersFor({ progress: progression(f), held }).T5.lead).toBe("Landing · waits for v0.53.0 and v0.54.0 to be released");
+    expect(holdersFor({ progress: progression(f), held }).T5.lead).toBe("In landing queue");
   });
   it("only calls the suite running for a card in the active round", () => {
     const held = [{ id: "T5", waiting: { on: "pc" } }];

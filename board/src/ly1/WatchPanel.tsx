@@ -5,7 +5,7 @@
 // wrap. On the laptop, Open terminal attaches a real terminal to it. On the phone, the PM's (T618) offers Open in Termius
 // (an ssh:// link to the laptop, with the tmux attach command to paste) while the laptop takes SSH, else how to turn it on.
 //
-// Watch on a card (T570: a card's holder line, or a hidden member's eye on its card): who has the card now on top (its
+// Watch on a card (T570; opened by Watch in the card's window, WatchCard below): who has the card now on top (its
 // holder line), then the card's member's screen as above only while that member is working on it now (the card's holder
 // is its member, alive and running hidden), else the card's story (GET /api/story, core/board/holder.mjs cardStory):
 // newest first, each line at its local time. Read again on every state, so once the member reports done or exits the
@@ -17,8 +17,24 @@ import { Copy, ExternalLink } from 'lucide-react';
 import { onLaptop, openTerminal, screenOf, storyOf, type Screen, type Ssh } from '../api';
 import { cssOf, parseAnsi } from '../ansi';
 import { WorkerDetails } from './faces';
-import { HolderWords, useHolder } from './shape/Kanban';
+import { HolderWords, useHolder } from './shape/CardFace';
 import { closes } from '../windows';
+
+/** Watch, in a card's window (T1060): who has each card now and for how long, red past its usual time, and the button that
+ *  opens Watch on it. Nothing for a card no one holds. */
+export const WatchCard = ({ codes, ...rest }: { codes: string[]; state: Pick<BoardState, 'holders'>; onWatch: (code: string) => void }) =>
+  <>{codes.map(code => <WatchRow key={code} code={code} many={codes.length > 1} {...rest} />)}</>;
+
+function WatchRow({ code, many, state, onWatch }: { code: string; many: boolean; state: Pick<BoardState, 'holders'>; onWatch: (code: string) => void }) {
+  const w = useHolder(code, state);
+  if (!w) return null;
+  return (
+    <div className="watch-card" data-card-watch={code} data-holder={w.kind}>
+      <span className="type-body-sm" data-red={w.red || undefined}>{many && <>{code} · </>}<HolderWords w={w} /></span>
+      <Button size="sm" variant="outline" aria-label={`Watch ${code}`} onClick={() => onWatch(code)}>Watch</Button>
+    </div>
+  );
+}
 
 export const WATCH_MS = 3000;
 /** The PM's name in the state's `hidden` and to GET /api/screen (T346; core/board/screen.mjs PM_WATCH). */
@@ -79,7 +95,7 @@ function CardWatch({ card, live, state }: { card: string; live: string | null; s
   const worker = state.workers?.[card];
   return (
     <div className="space-y-sm" data-watch-card={card} data-watch-shows={live ? 'screen' : 'story'}>
-      {w && <p className="status-line kb-holder-top" data-holder={w.kind} data-red={w.red || undefined} title={w.text}><HolderWords w={w} /></p>}
+      {w && <p className="status-line watch-holder" data-holder={w.kind} data-red={w.red || undefined} title={w.text}><HolderWords w={w} /></p>}
       {live ? <WatchBody member={live} /> : <StoryBody key={card} card={card} worker={worker} />}
     </div>
   );

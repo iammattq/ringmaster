@@ -2,7 +2,7 @@
 // The new shape's sample boards (T535, T506 step two), each a whole BoardState the fixture server serves by name
 // (`?fixture=ideas`):
 //   ideas.json        the grey-box prototype's sample (the T506 prototype, v7), word for word: its four Active ideas with
-//                     their chats and tracks, two Parked, three Done, the kanban's T513-T523, v0.36.0 and v0.37.0, and
+//                     their chats and tracks, two Parked, three Done, the board's T513-T523, v0.36.0 and v0.37.0, and
 //                     Your work's four items. A game about light, wires, mixers and pools: invented, no real names.
 //   ideas-empty.json  the states the prototype has none of: no ideas, empty columns, nothing in Your work
 //   ideas-chat.json   the chat pane's states (T538): waiting on the first answer, 300 messages and events, a 2,000-character
@@ -11,13 +11,13 @@
 //   ideas-many.json   40 Active, 30 Parked, 200 Done, 25 cards a column, a 140-character title, a title with no spaces
 // The ideas, cardIdea, inReview and doneGroups are written as the prototype words them (its status lines are invented;
 // the live board's are core/board/ideas.mjs's); the rest of each state (questions, next, progress, queue, releases)
-// agrees with them. Two things the prototype says both ways are kept as its kanban has them: T519 is a quick fix on its
+// agrees with them. Two things the prototype says both ways are kept as its board has them: T519 is a quick fix on its
 // card (Q705's chat says it was attached to the idea), and v0.37.0 holds the two cards drawn in Done (the stack's card
 // says "2 features, 1 fix").
 // T549: the raw parts say the same ideas, so core/board/ideas.mjs reading them gives each idea's id, state, reason, cards
 // and release, and the whole of cardIdea and itemIdea (test/t549-idea-minors.test.ts holds them to it). What no state
 // carries, the ideas' marks (<data>/ideas.json), is under `ideaParts`. A Done idea's release is its shipped card's, so
-// each has one: a card on a done line the prototype's Done column doesn't draw (its groups are written by hand), which
+// each has one: a card on a done line the prototype's Done doesn't draw (its groups are written by hand), which
 // keeps every drawn card's chip as the prototype has it.
 // T570: who has each started card now (`holders`, core/board/holder.mjs holdersFor), from the state's progress and watch
 // and what else the server reads that no state carries (`holderParts`: the done reports' times, the landing round, the
@@ -66,7 +66,7 @@ function board(name, o) {
     work: { updated: ago(6), people: [{ who: "PM", now: o.pm ?? "Nothing running", since: ago(35), next: [] }, ...people] },
     todo: o.todo ?? [], next: o.next ?? [], questions: o.questions ?? [],
     ...(o.studies ? { studies: o.studies, studiesDecided: o.studiesDecided ?? [], studiesArchived: [] } : {}),
-    ids: { last: { T: o.lastT ?? 0, Q: o.lastQ ?? 0, F: lines.length }, queued: {}, done: Object.fromEntries(lines.map(l => [l.text, l.id])) },
+    ids: { last: { T: o.lastT ?? 0, Q: o.lastQ ?? 0, F: lines.length }, done: Object.fromEntries(lines.map(l => [l.text, l.id])) },
     inbox: {}, watch,
     release: tags[0]?.tag ?? null, sync: base.sync, version: base.version, doorbell: base.doorbell,
     completed: {
@@ -286,7 +286,7 @@ const proto = {
     line(12, "Mixer input colours (T515)"), line(11, "Faster undo (T513)"),
     line(10, "v0.36.0 released: mixers and pool glow", "v0.36.0"), line(9, "Mixers take one input (T512)", "v0.36.0"), line(8, "Mixer input slots snap (T511)", "v0.36.0"), { ...line(7, "Pool glow (T510)", "v0.36.0"), stats: { ...base.completed.lines.find(l => l.stats).stats, id: "T510", members: ["eng2"], from: ago(5 * 1440), to: ago(4 * 1440 + 1300), at: ago(4 * 1440 + 1300) } },
     line(6, "Wire colours by strength (T509)", "v0.36.0"), line(5, "Source tiles pulse (T508)", "v0.36.0"), line(4, "Level select remembers the last level (T507)", "v0.36.0"),
-    // Q650's card (T549): shipped in v0.36.0, off the Done column the prototype draws
+    // Q650's card (T549): shipped in v0.36.0, off the Done the prototype draws
     line(13, "Mixers take one input: the first pass (T506)", "v0.36.0"),
     line(3, "v0.35.0 released: pools", "v0.35.0"), line(2, "Pools store light (T501)", "v0.35.0"), line(1, "Pools drain when a wire is cut (T502)", "v0.35.0"),
   ],

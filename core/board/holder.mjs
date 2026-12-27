@@ -1,5 +1,5 @@
 // Who has a card now, and the card's story (T570, D-whohas2). Pure, so the server (state.mjs, server.mjs), the page
-// (the kanban's card line, Watch) and the tests share one rule; the server reads the files and hands them in.
+// (the cards' line, Watch) and the tests share one rule; the server reads the files and hands them in.
 //
 // The holder: one line per card from In progress on, its age ticking from `at`. The first that holds:
 //   held      its member parked by the PM, or waiting on another project (a card stacked on another's branch is
@@ -8,7 +8,6 @@
 //                                                                   "Held · <the reason, shortened>"
 //   landing   in the landing queue's round now (landing.json)        "Landing · suite 4 of 9 min"   red past twice `about`
 //             queued for the next round (held-merges.json)           "Landing · waiting for the PC" / "· waiting for checks"
-//             held for an earlier version's release (T658)         "Landing · waits for v1 to be released"
 //             sent back by the landing round                         "PM · landing failed"          red past PM_LATE
 //   you       an unanswered look or decide names it                  "Waiting on you · look"
 //             its member asks the designer, or sits at a prompt      "Waiting on you · question"
@@ -27,7 +26,6 @@
 //   checks    PR checks pending at the reviewed head                 "Checks running · 3 min"       red past twice their
 //                                                                    usual time (the median of the last PRs' runs)
 
-import { waitsWords } from "../landing-line.mjs";
 import { clause } from "./status-line.mjs";
 
 /** Past this many minutes the PM's hold on a card turns red. */
@@ -52,14 +50,12 @@ const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a,
 
 /** The reason on the holder, also used by Ideas where the status stands alone. */
 export function landingWaitWords(w) {
-  if (w?.on === "release" && w.versions?.length) return waitsWords(w.versions);
   const on = { pc: "the PC", laptop: "the laptop", checkout: "the main checkout", landing: "its landing", checks: "checks" }[w?.on];
   if (on) return `waiting for ${on}`;
   if (w?.on === "guard") return "waits for the merge guard";
+  if (w?.on === "paused" || w?.on === "main") return `waiting for ${w.on === "paused" ? "landing to resume" : "the project's own tests to pass"}`;
   const parts = [];
-  if (w?.on === "card" && w.card) {
-    parts.push(`waits for ${w.card}` + (w.versions?.length ? ` (after ${w.versions.join(", ")})` : ""));
-  }
+  if (w?.on === "card" && w.card) parts.push(`waits for ${w.card}`);
   if (w?.on === "conflict" || (w?.on === "card" && w.files?.length)) {
     parts.push("main conflict" + (w.files?.length ? ` · ${w.files.join(", ")}` : ""));
   }

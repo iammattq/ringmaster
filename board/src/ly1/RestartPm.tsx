@@ -3,7 +3,7 @@
 // restart runs or has just finished. Offered, it is red and loops (T139): one full turn of the icon, then T76's burst
 // rays round it in red, about 3 s still, again (board.css); Reduce Motion: red and still.
 // - The offer (D-T50what): the bare restart icon, no border or outline at rest or on hover (a keyboard focus ring
-//   only), named "Restart PM" and with the board's tooltip on hover or keyboard focus (the In progress tab's kind:
+//   only), named "Restart PM" and with the board's tooltip on hover or keyboard focus (its own:
 //   levain has no Tooltip, a design-system gap). In the popover's row the icon has its words beside it.
 // - Pressing it opens levain's ConfirmationModal ("Restart the PM?", what happens, Cancel / Restart); Restart sends the
 //   board's `restart` action. On the phone the same words and buttons in levain's BottomSheet (T93): ConfirmationModal
@@ -80,7 +80,7 @@ function RestartSheet({ open, onClose, onConfirm, words, message }: { open: bool
   );
 }
 
-/** The board's tooltip around a control (as the phone's In progress tab has it): after 300 ms of a mouse's hover, or at
+/** The board's tooltip around a control: after 300 ms of a mouse's hover, or at
  *  once on keyboard focus; gone on leave, blur, a press or Escape. Off while `text` is empty. */
 function Tip({ text, children }: { text: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);

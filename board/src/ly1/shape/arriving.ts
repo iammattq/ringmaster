@@ -1,14 +1,15 @@
-// The way to a prototype's card (T872): "Go to its card" in its look's dialog opens the idea at the card, whether or not
-// the idea's chat is on screen yet. The card (PrototypeCard.tsx) says it is there; one asked for before that is kept until
+// The way to a prototype's card (T872): "Go to its idea" in its look's dialog opens the idea at the card, whether or not
+// the idea's chat is on screen yet. The card (StudyAnswers.tsx's row in the list at the top) says it is there; one asked for before that is kept until
 // it does. On its own, with no imports, since For you's items and the chat both use it.
-// A look's own option pressed in its dialog comes along (T933): the card opens its box with the option's words in it, to go
-// with the verdict given there. `of` is every option, so a second one pressed takes the first one's place, and
-// Needs work, with no words, takes it out.
+
+/** A look's own option pressed in its dialog (T933): its study's box opens with the option's words in it, to go with the answer
+ *  given there. `of` is every option, so a second one pressed takes the first one's place, and Needs work, with no words,
+ *  takes it out. */
 export type Carried = { words: string; of: string[] };
-type Go = (carried?: Carried) => void;
+type Go = () => void;
 // `look`: which of the idea's cards (T1028: each study with an open look has one); none is the one that leads
 type Card = { go: Go; look?: string; lead?: boolean };
-let wanted: { id: string; carried?: Carried; look?: string } | null = null;
+let wanted: { id: string; look?: string } | null = null;
 const isIt = (c: Card, look?: string) => (look ? c.look === look : !!c.lead);
 // a pick beside the list draws the idea's chat twice for a moment, in the pane that is leaving too (Shape's AnimatePresence),
 // so every card of an idea is told, and one asked for is kept this long after the first card takes it
@@ -16,10 +17,10 @@ const SETTLED_MS = 600;
 const there = new Map<string, Set<Card>>();
 
 /** Take the designer to idea `id`'s prototype card, now or as soon as its chat shows it. */
-export function toPrototype(id: string, carried?: Carried, look?: string) {
+export function toPrototype(id: string, look?: string) {
   const cards = [...(there.get(id) ?? [])].filter(c => isIt(c, look));
-  wanted = cards.length ? null : { id, carried, look };
-  for (const c of cards) c.go(carried);
+  wanted = cards.length ? null : { id, look };
+  for (const c of cards) c.go();
 }
 
 /** The box's words with an option's brought in: an option's own paragraph goes, the designer's words stay, and this one's come last. */
@@ -36,7 +37,7 @@ export function prototypeThere(id: string, go: Go, which: Omit<Card, 'go'> = { l
   const asked = wanted;
   if (asked?.id === id && isIt(card, asked.look)) {
     setTimeout(() => { if (wanted === asked) wanted = null; }, SETTLED_MS);
-    go(asked.carried);
+    go();
   }
   return () => { cards.delete(card); };
 }

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // T808: the PM's strip in a panel of its own (PmPanel.tsx). Round 2 (the designer: "this PM circle was supposed to go on
 // the flow canvas only.. and follow the same style as the subway stop graphics"): the panel opens from the PM's stop on
-// the Flow map (flow/PmStop.tsx), drawn as a station; no PM button in the header; In progress keeps its PM block as on
-// main. A computer: a left panel over the board, a × and Escape to close, focus in and back to the stop. The phone:
+// the Flow map (flow/PmStop.tsx), drawn as a station; no PM button in the header.
+// A computer: a left panel over the board, a × and Escape to close, focus in and back to the stop. The phone:
 // levain's BottomSheet.
 import fs from "node:fs";
 import path from "node:path";
@@ -217,24 +217,20 @@ describe("the PM's sheet on the phone (T808)", () => {
 
 describe("the board's wiring (T808 round 2)", () => {
   const board = read("board/src/ly1/Board.tsx"), shape = read("board/src/ly1/shape/Shape.tsx"), flow = read("board/src/flow/Flow.tsx");
-  it("In progress draws the PM's strip as on main; the PM's panel draws the same strip, opened from the map's stop", () => {
-    expect(board).toMatch(/const pmStripOf = \(all: boolean\) => \(\s*<PmStrip all=\{all\} log=\{state\.pmLog\} [^]*?onOpen=\{\(\) => setOpenAgent\('PM'\)\} onRestart=\{board\.restartPm\} onForce=\{board\.restartPmForce\} onStart=\{board\.startPm\} onSwitchHarness=\{board\.switchPmHarness\}/);
-    expect(board).toMatch(/const pmStrip = pmStripOf\(false\);/);
-    expect(board).toMatch(/\n\s*strip: pmStrip,\n/);
-    expect(board).toMatch(/<PmPanel open=\{pmOpen\} onClose=\{\(\) => setPmOpen\(false\)\} narrow=\{narrow\} opener=\{pmStopRef\}>\{pmStripOf\(true\)\}<\/PmPanel>/);
-    expect(shape).toMatch(/<Flow key=\{state\.project\.name\} state=\{state\} phone=\{narrow\} visible=\{mapping\} pm=\{pmStop\} \/>/);
+  it("the PM's panel draws the PM's strip, opened from the map's stop", () => {
+    expect(board).toMatch(/const pmStrip = \(\s*<PmStrip log=\{state\.pmLog\} [^]*?onOpen=\{\(\) => setOpenAgent\('PM'\)\} onRestart=\{board\.restartPm\} onForce=\{board\.restartPmForce\} onStart=\{board\.startPm\} onSwitchHarness=\{board\.switchPmHarness\}/);
+    expect(board).toMatch(/<PmPanel open=\{pmOpen\} onClose=\{\(\) => setPmOpen\(false\)\} narrow=\{narrow\} opener=\{pmStopRef\}>\{pmStrip\}<\/PmPanel>/);
+    expect(shape).toMatch(/<Flow key=\{state\.project\.name\} state=\{state\} phone=\{narrow\} pm=\{pmStop\} arrangeAt=\{arrangeAt\} \/>/);
     expect(flow).toMatch(/\{pm && <PmStop pm=\{pm\} phone=\{phone\} radius=\{radius\} \/>\}/);
   });
 
-  it("T840: the panel's strip shows the log's newest 20, In progress's its newest 5, both newest first", () => {
+  it("T840: the strip shows the log's newest 20, newest first", () => {
     const thirty = Array.from({ length: 30 }, (_, i) => ({ at: "2026-11-24T12:00:00Z", text: `l${i}`, kind: "other" as const }));
-    const texts = (all: boolean) => [...html(all).matchAll(/class="pm-text"[^>]*>([^<]*)</g)].map(m => m[1]);
-    const html = (all: boolean) => renderToStaticMarkup(createElement(PmStrip, { all, log: thirty, pm: null, onOpen: () => {} }));
-    expect(texts(false)).toEqual(thirty.slice(0, 5).map(l => l.text));
-    expect(texts(true)).toEqual(thirty.slice(0, 20).map(l => l.text));
+    const html = renderToStaticMarkup(createElement(PmStrip, { log: thirty, pm: null, onOpen: () => {} }));
+    expect([...html.matchAll(/class="pm-text"[^>]*>([^<]*)</g)].map(m => m[1])).toEqual(thirty.slice(0, 20).map(l => l.text));
   });
 
-  it("round 3: one card, no box in it: the panel is the board's card, inset; the strip's well is not drawn in the panel or the sheet", () => {
+  it("round 3: one card, no box in it: the panel is the board's card, inset; the strip draws no box of its own", () => {
     const rule = (sel: string) => css.match(new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{([^}]*)\\}"))?.[1] ?? "";
     const panel = rule(".rmb .pm-panel");
     expect(panel).toMatch(/background: var\(--rm-card\)/);
@@ -244,7 +240,7 @@ describe("the board's wiring (T808 round 2)", () => {
     expect(panel).toMatch(/left: calc\(1\.5rem/);
     expect(panel).toMatch(/bottom: calc\(1\.5rem \+ var\(--safe-bottom, 0px\) \+ var\(--rm-round\) \+ 12px\)/);
     expect(panel).not.toMatch(/border-right/);
-    expect(rule(".rmb .pm-panel-body .pm-log")).toMatch(/padding: 0; border: 0; border-radius: 0; background: none;/);
+    expect(css).not.toMatch(/\.pm-log[^{]*\{[^}]*(border|background|padding):/);
     // all the lines scroll under the strip's head, which stays at the card's top
     expect(rule(".rmb .pm-panel-body .pm-head")).toMatch(/position: sticky; top: 0;/);
     expect(rule(".rmb .pm-panel-body .pm-head")).toMatch(/box-shadow: 0 1px 0 var\(--color-border-subtle\)/);

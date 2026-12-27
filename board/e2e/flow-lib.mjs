@@ -24,15 +24,18 @@ export function board(cards) {
   return s;
 }
 
-/** Build and Deploy's Kanban or Flow, by its tab, whichever the build opens on (T848: Flow; before it, the Kanban). On a
- *  build before the tabs (T845) it presses the one button if the other is up; with no such button (an older build, Knowledge
- *  and Ideas, Metrics) it changes nothing. */
-export async function show(p, name) {
+/** Waits for the page, and for Build and Deploy's map where it's up (Knowledge and Ideas, Metrics and a project that didn't
+ *  load have none). */
+export async function mapUp(p) {
   await p.waitForSelector('[data-shape]', { state: 'attached', timeout: 15000 });
-  const now = () => p.evaluate(() => (document.querySelector('.flow-map')?.checkVisibility() ? 'Flow' : 'Kanban'));
-  if (!await p.locator('[data-flow-switch]').count() || await now() === name) return;
-  await p.locator('[data-flow-switch]').evaluate((e, name) => ([...e.querySelectorAll('[role="tab"]')].find(t => t.textContent === name) ?? e).click(), name);
-  await p.waitForFunction(name => (document.querySelector('.flow-map')?.checkVisibility() ? 'Flow' : 'Kanban') === name, name);
+  if (await p.locator('.rm-flow').count()) await p.waitForSelector('.flow-map > svg', { timeout: 15000 });
+}
+
+/** Opens the PM's panel from their stop on the map, or the page of a project with no task: their status, the workers and the log. `press`: a finger or a mouse. */
+export async function pmPanel(p, press = l => l.click()) {
+  await press(p.locator('[data-pm-stop], [data-pm-open]').first());
+  await p.waitForSelector('[data-pm-panel]');
+  await p.waitForTimeout(700);
 }
 
 /** The world's transform as drawn. */

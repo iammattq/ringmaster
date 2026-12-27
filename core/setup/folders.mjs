@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { projectPaths } from "../paths.mjs";
-import { shPath, shq } from "./quote.mjs";
+import { shq } from "./quote.mjs";
 
 export const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
 /** `~/x` as a path, and a path as `~/x`. */
@@ -185,5 +185,3 @@ const starting = (who) => [["init -b main"], ...["name", "email"].filter((k) => 
 /** Those as git's arguments, and as the one line terminal setup shows and runs (`make`: the folder too). */
 export const gitStart = (dir, who = {}) => starting(who).map(([words, value]) => ["-C", dir, ...words.split(" "), ...(value === undefined ? [] : [value])]);
 export const gitStartLine = (dir, who = {}, make = false) => [...(make ? [`mkdir -p ${shq(dir)}`] : []), ...starting(who).map(([words, value]) => `git -C ${shq(dir)} ${words}${value === undefined ? "" : ` ${shq(value)}`}`)].join(" && ");
-/** What commits a person's own files in the repo at `root`, once they have looked them over. */
-export const filesCommand = (root, home = homedir()) => `cd ${shPath(root, home)} && git add . && git commit -m "Add my files"`;

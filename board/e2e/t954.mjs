@@ -1,4 +1,4 @@
-// T954: the PM's strip with no PM running, and Start the PM from it. Run from board/ on the PC (t954-pc.sh, which builds
+// T954: the PM's panel with no PM running, and Start the PM from it. Run from board/ on the PC (t954-pc.sh, which builds
 // main's board and this one). `--before` (FIXTURE_DIST: main's build) takes main's side of down and panel alone.
 //   down         no PM running, one that has logged before        starting     its window open, the PM not up yet
 //   no-terminal  pressed on a machine with no terminal set        first        a project whose PM has never run (dark)
@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { board } from './flow-lib.mjs';
+import { board, pmPanel } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT, before = process.argv.includes('--before'), side = before ? 'before' : 'after', only = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const base = board([['building', 'eng1'], ['building', 'eng2'], ['review', 'eng5']]), T0 = Date.parse(base.recordedAt), ago = s => new Date(T0 - s * 1000).toISOString();
@@ -48,11 +48,8 @@ async function shot([frame, width, mode], i) {
     await p.goto(`${url}/?mode=${mode}&tab=project`, { waitUntil: 'networkidle' });
     await p.evaluate(() => document.fonts.ready);
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    if (!await p.locator('[data-flow-switch]').count()) await press(p.getByRole('radio', { name: 'Project' }));
-    await press(p.getByRole('tab', { name: frame === 'panel' ? 'Flow' : 'Kanban', exact: true }));
-    if (frame === 'panel') await press(p.locator('[data-pm-stop]'));
-    else if (phone) await press(p.locator('[data-pill="In progress"]').first());
-    const strip = p.locator(`${frame === 'panel' ? '[data-pm-panel]' : '[data-kanban-strip]'} [data-pm-log]`).first(), start = strip.getByRole('button', { name: 'Start the PM', exact: true }), state = strip.locator('[data-pm-start]');
+    await pmPanel(p, press);
+    const strip = p.locator('[data-pm-panel] [data-pm-log]').first(), start = strip.getByRole('button', { name: 'Start the PM', exact: true }), state = strip.locator('[data-pm-start]');
     await strip.waitFor();
     if (frame === 'no-terminal') { await press(start); assert.equal(await state.getAttribute('data-pm-start'), 'stopped'); assert.ok(await strip.locator('[data-command-block]').isVisible()); }
     if (frame === 'unheard') { await press(start); assert.match(await state.innerText(), /may not have started/); assert.equal(await strip.locator('[data-command-block]').count(), 0); }

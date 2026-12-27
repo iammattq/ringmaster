@@ -8,6 +8,7 @@
 // its own, `session` its thread's) or, in a project with `asker: false`, by the doorbell, which rings each one as an
 // /ask turn (`session` the answering PM's, T281): two files, one writer each.
 // Ids come from board-ids.json's Q counter, shared with the Queued lines' Q numbers, so no two cards share one.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { QueueBusy, localIso, readJson, withQueueLock, writeJson } from "../queue-lib.mjs";
@@ -17,7 +18,12 @@ import { featureOf, readLedger, record } from "../ledger.mjs";
 import { actionOf, letterOf, parseOptions, pickedIn, settles, workerOf } from "./options.mjs";
 import { CALL_MS, JOB_MS, MODEL, askerOn, asks, attachmentLines, forgetThread, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
 import { streamFile } from "../card-chat.mjs";
+import { guideText, queuedAt } from "./guide.mjs";
 import { dropSide, openSide, saySide, sidesOf } from "./idea-extras.mjs";
+import { chatOf, isLive, runsOf } from "../discovery.mjs";
+import { joinsOf, topOf } from "./idea-joins.mjs";
+import { droppedIds } from "../previews.mjs";
+import { chatUnread, workNews } from "./unread.mjs";
 import { conceptProblems, draftOf, knowledgeOf, readSaves, savesFile, SLUG, slugOf, titleOf } from "../knowledge.mjs";
 
 /** A dismissed question stays in the list, muted, this long; then it leaves the board (it stays in questions.json). */
@@ -31,10 +37,18 @@ const answersOf = (f) => { const a = readJson(f, {}); return a && typeof a === "
 /** The ideas' marks (T535, core/board/ideas.mjs): <data>/ideas.json, by idea id. */
 export const ideasFile = (p) => path.join(p.data, "ideas.json");
 export const marksOf = (p) => (p.data ? answersOf(ideasFile(p)) : {});
+/** Which idea each decide that something followed from is on (T1030, followed.mjs): { [decide]: idea }, ids only. */
+export const decidesFile = (p) => path.join(p.data, "idea-decides.json");
+export function decidesOf(p) {
+  if (!p.data) return {};
+  // (and each the designer put on an idea by joining it, T1031; what was on an idea joined to another is on that one)
+  const joins = joinsOf(p), on = { ...answersOf(decidesFile(p)), ...Object.fromEntries(list(p.questions).filter(q => q.fromDecide).map(q => [q.fromDecide, rootId(q)])), ...Object.fromEntries(joins.filter(j => j.kind === "decide").map(j => [j.from, j.into])) };
+  return joins.length ? Object.fromEntries(Object.entries(on).map(([d, idea]) => [d, topOf(joins, idea)])) : on;
+}
 
 /** The next Q number: past the counter and every side thread's and side message's number (T869). They are in ideas.json,
  *  not questions.json, so a board-ids.json put back to an older copy knows nothing of them. */
-function nextQ(p, ids) {
+export function nextQ(p, ids) {
   const sides = Object.values(marksOf(p)).flatMap(m => sidesOf(m).flatMap(s => [s.id, ...s.turns.map(t => t.id)]));
   return Math.max(ids.last.Q ?? 0, ...sides.map(id => Number(/^Q(\d+)$/.exec(id)?.[1] ?? 0))) + 1;
 }
@@ -80,31 +94,40 @@ export const questionArchive = (p, id, idea, at = new Date().toISOString()) =>
  *  made from it stays linked. */
 export const questionUnarchive = (p, id, at = new Date().toISOString()) =>
   byId(list(p.questions), id)?.closed ? `${id} is closed: its conclusion is in decided.md` : mark(p, id, ({ archived: _, ...q }) => ({ ...q, unarchived: at }));
-/** An answer still waiting on the designer, in Your work and pushed: not Done, read, archived, unarchived or dismissed. */
-export const answerOpen = (q) => !q.done && !q.read && !q.archived && !q.unarchived && !q.dismissed;
-/** Read (T406 step 3): the designer has opened the answer to Ask thread `id` (its dialog closed). It leaves Your work and
- *  folds to one line in Ask; `read` is the time, cleared by the next response (addFollowUp), so that answer is unread
- *  again. A brainstorm's is read when its idea's chat is opened (T633: the Ideas row's unread dot goes). Returns "" or
- *  why it couldn't be. */
+/** Read: the designer has opened the answer to thread `id` (its dialog closed, or its chat opened in Ideas: T406, T633). It is
+ *  no longer new, and stays in For you until they act on it (T1048; unread.mjs has both rules). `opened` is the time, cleared
+ *  by the next response (addFollowUp), so that answer is new again, and moved on when something newer than it is read (a
+ *  worker's page, T1031). Returns "" or why it couldn't be. */
 export const questionRead = (p, given, at = new Date().toISOString()) => {
-  // a follow-up's id reads its thread: read sits on the thread's first question, where answerOpen looks
+  // a follow-up's id reads its thread: the mark sits on the thread's first question, where answerOpen looks
   const asked = byId(list(p.questions), given), id = asked?.followUp ?? given;
   const q = byId(list(p.questions), id);
-  const qs = list(p.questions), last = q && threadOf(qs, q.id).at(-1);
-  if (q && last && !answersOf(p.questionAnswers)[last.id]) return `${id}'s thread is waiting on its answer`;
-  return mark(p, id, x => ({ ...x, read: x.read ?? at }));
+  const qs = list(p.questions), last = q && lastOf(qs, q.id), answer = last && answersOf(p.questionAnswers)[last.id];
+  const news = !!q && (chatUnread({ ...q, thread: [{ answer }] }) || !!workNews({ ...q, work: p.data ? runsOf(p).filter(r => chatOf(r) === id) : [] }));
+  if (q && last && !answer && !news) return `${id}'s thread is waiting on its answer`;
+  return mark(p, id, x => (!news && (x.opened || x.read) ? x : { ...x, opened: at }));
 };
-/** Dismiss (T69): the answered question is removed from the board, no archive (it stays in questions.json, marked).
- *  T455: an unanswered one too, once no asker job can still be running for it (the asker keeps no list of live jobs, so:
+/** The designer did something with the answer of question `id`'s thread, but for a response and what archives it (T1048): a
+ *  study made from it, or its idea parked or done. It leaves For you, where a Brainstorm's never is. */
+export function actedOn(p, id, at = new Date().toISOString()) {
+  const qs = list(p.questions), q = byId(qs, id);
+  if (q && !q.followUp && !q.brainstorm) writeJson(p.questions, qs.map(x => (x === q ? { ...x, read: at } : x)));
+}
+/** Whether Dismiss of question `id` keeps its thread (T1048): it has an answer. */
+export const dismissKeeps = (p, id) => !!answersOf(p.questionAnswers)[id];
+/** Dismiss (T69): an answered question leaves For you and nothing else (T1048): its thread stays, in Ideas when it is listed there
+ *  (isAsked: not an Assess, nor the PM's answer to a queued card).
+ *  T455: an unanswered one is removed from the board, no archive (it stays in questions.json, marked), once no asker job can still be running for it (the asker keeps no list of live jobs, so:
  *  asked longer ago than JOB_MS, the longest a job lives). A late answer for it stays hidden: a dismissed question never shows. */
-export function questionDismiss(p, id, at = new Date().toISOString()) {
+export function questionDismiss(p, id, at = new Date().toISOString(), dry = false) {
   const qs = list(p.questions), q = byId(qs, id);
   if (q && !q.dismissed && !answersOf(p.questionAnswers)[id]) {
     if (Date.parse(at) - Date.parse(q.at) < JOB_MS) return `${id} has no answer yet`;
-    writeJson(p.questions, qs.map(x => (x === q ? { ...x, dismissed: at } : x)));
+    if (!dry) writeJson(p.questions, qs.map(x => (x === q ? { ...x, dismissed: at } : x)));
     return "";
   }
-  return mark(p, id, x => ({ ...x, dismissed: x.dismissed ?? at }));
+  if (dry) return !q ? `no question ${id}` : q.dismissed ? `${id} was dismissed` : "";
+  return mark(p, id, x => ({ ...x, read: at }));
 }
 
 /** Why question `id` can't be made into an idea, or "": it must be answered, not dismissed, not made into one yet, and its thread not closed (T858: decided). */
@@ -167,13 +190,14 @@ export function brainstormPick(p, id, from, at = new Date().toISOString()) {
  * addFollowUp) gets a line of its own, superseding the latest (by its number: the ledger is in feature order). Only a page
  * from before T1027 sends it, and Done comes with it (actions.mjs). Returns "" or why it couldn't be.
  */
-export function brainstormClose(p, id, text, at = new Date().toISOString()) {
+export function brainstormClose(p, id, text, at = new Date().toISOString(), dry = false) {
   const qs = list(p.questions), answers = answersOf(p.questionAnswers), { root, error } = openBrainstorm(qs, id);
   if (error) return error;
   const line = fold(text);
   if (!line) return "Say the conclusion, in a line";
   if (line.length > CONCLUSION_MAX) return `A conclusion is at most ${CONCLUSION_MAX.toLocaleString("en-CA")} characters (this one is ${line.length.toLocaleString("en-CA")})`;
   for (const make of KINDS) if (writing(qs, answers, root.id, Date.parse(at), make)) return `${root.id}'s ${make} is being written: close it once it's made`;
+  if (dry) return "";
   const cards = threadOf(qs, root.id).flatMap(x => [...["ideas", "tasks", "studies"].flatMap(k => (Array.isArray(x[k]) ? x[k] : [])), ...KINDS.map(k => x[k]).filter(Boolean)]);
   // the ledger line's parts keep its shape: " — " splits title from answer; square brackets would read as a rec; a
   // trailing "(superseded by X)" would read as the line being superseded
@@ -211,6 +235,9 @@ export const rootId = (q) => q.followUp ?? makeOf(q) ?? q.id;
 /** A thread, oldest first: its first question, then the responses (a Make turn isn't part of it). */
 const threadOf = (qs, id) => qs.filter(q => (q.id === id && !q.followUp && !makeOf(q)) || q.followUp === id);
 
+/** Its last message: by time, as a chat joined to this one may be older than its first (T1031). */
+export const lastOf = (qs, id) => threadOf(qs, id).reduce((a, b) => (Date.parse(b.at) < Date.parse(a.at) ? a : b), threadOf(qs, id)[0]);
+
 /** The thread as the PM reads it in a follow-up's or a Make an idea turn's frame: each question and its answer, with the
  *  lines its side threads brought back (T869) in their place among them. */
 function threadText(p, qs, answers, id) {
@@ -219,7 +246,8 @@ function threadText(p, qs, answers, id) {
   const sent = (q, i) => (i && p.data && q.images?.length ? attachmentLines(q.images.map(x => path.join(p.data, x))) : "");
   const back = broughtBack(p, id, answers), before = (at) => back.splice(0, back.findLastIndex(b => Date.parse(b.at) < at) + 1).map(broughtLine);
   return [
-    ...threadOf(qs, id).flatMap((q, i) => [...(i ? before(Date.parse(q.at)) : []), `${i ? "The designer responded" : `${id}, the designer asked`}: ${q.text}${sent(q, i)}\nYour answer: ${answers[q.id]?.text ?? "(none yet)"}`]),
+    // (by time: the messages of an idea joined to this one may be older than its first, T1031)
+    ...threadOf(qs, id).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).flatMap((q, i) => [...(i ? before(Date.parse(q.at)) : []), `${q.id !== id ? "The designer responded" : `${id}, the designer asked`}: ${q.text}${sent(q, q.id !== id)}\nYour answer: ${answers[q.id]?.text ?? "(none yet)"}`]),
     ...before(Infinity),
   ].join("\n\n");
 }
@@ -246,7 +274,7 @@ function backOf(s, answers) {
   return turn < 0 ? null : { at: answers[s.turns[turn].id].at, text: conclusionOf(answers[s.turns[turn].id]), turn };
 }
 /** Whether `s` waits on a reply now: "back" (its conclusion), "answer", or "". One that never came is given up once no job can still be running. */
-function sideWaits(s, answers, now) {
+export function sideAwaits(s, answers, now) {
   const last = s.turns.at(-1);
   if (!last || answers[last.id] || now - Date.parse(last.at) >= JOB_MS) return "";
   return last.back ? "back" : "answer";
@@ -260,7 +288,7 @@ function sideThreads(mark, answers, now) {
       id: s.id, at: s.at, on: s.on, by: s.by, line: s.line,
       turns: s.turns.filter(t => !t.back).map(({ id, at, text }) => ({ id, at, text, ...(typeof answers[id]?.text === "string" ? { answer: { at: answers[id].at, text: answers[id].text } } : {}) })),
       ...(back ? { back: { at: back.at, text: back.text, by: "agent" } } : {}),
-      ...(sideWaits(s, answers, now) === "back" ? { bringing: s.turns.at(-1).at } : {}),
+      ...(sideAwaits(s, answers, now) === "back" ? { bringing: s.turns.at(-1).at } : {}),
       ...(s.removed ? { removed: s.removed } : {}),
     };
   });
@@ -302,7 +330,7 @@ export function startSide(p, ids, root, a, text, at = new Date().toISOString()) 
 export function sideTurn(p, ids, id, sideId, text, at = new Date().toISOString()) {
   const mark = marksOf(p)[id], answers = answersOf(p.questionAnswers), s = sidesOf(mark).find(x => x.id === sideId && !x.removed);
   if (!s) return { error: `no side thread ${sideId} on ${id}` };
-  const waits = sideWaits(s, answers, Date.parse(at));
+  const waits = sideAwaits(s, answers, Date.parse(at));
   if (waits) return { error: waits === "back" ? `${sideId} is being brought back` : `${sideId} is waiting on its answer` };
   const back = text === undefined, had = backOf(s, answers);
   if (back && !s.turns.slice((had?.turn ?? -1) + 1).some(t => !t.back && answers[t.id] && !answers[t.id].failed)) return { error: `Nothing was said in ${sideId}${had ? " since it was brought back" : " yet"}` };
@@ -318,13 +346,19 @@ export const sideAsk = (turn) => (turn.back ? BACK_ASK : `The designer, in the s
  *  chat. Its session and answers are forgotten. Refused while it is being brought back, or that line would be lost.
  *  Returns "" or why not. */
 export function removeSide(p, id, sideId, at = new Date().toISOString()) {
-  const mark = marksOf(p)[id], answers = answersOf(p.questionAnswers), s = sidesOf(mark).find(x => x.id === sideId && !x.removed);
-  if (!s) return `no side thread ${sideId} on ${id}`;
-  if (sideWaits(s, answers, Date.parse(at)) === "back") return `${sideId} is being brought back`;
-  const back = backOf(s, answers);
-  saveMark(p, id, dropSide(mark, sideId, back && { at: back.at, text: back.text }, at));
-  forgetThread(p, sideId, s.turns.map(t => t.id));
-  return "";
+  let turns = [];
+  const no = withQueueLock(p.data, () => {
+    const mark = marksOf(p)[id], answers = answersOf(p.questionAnswers), s = sidesOf(mark).find(x => x.id === sideId && !x.removed);
+    if (!s) return `no side thread ${sideId} on ${id}`;
+    if (sideAwaits(s, answers, Date.parse(at)) === "back") return `${sideId} is being brought back`;
+    const back = backOf(s, answers);
+    saveMark(p, id, dropSide(mark, sideId, back && { at: back.at, text: back.text }, at));
+    turns = s.turns.map(t => t.id);
+    return "";
+  });
+  // (under the asker's lock, which comes before the queue's: after it, not inside)
+  if (!no) forgetThread(p, sideId, turns);
+  return no;
 }
 
 /** Why thread `id` (any of its questions) can't take a response (`make` left out) or a Make an idea / Make a task
@@ -345,7 +379,7 @@ function threadRefusal(qs, answers, id, make, back) {
   const reopens = shut && !make && !!back?.(root);
   if (made && !reopens) return { why: `${root.id} is already ${made} ${root[made]}` };
   if (shut && !reopens) return { why: root.closed && !root.brainstorm ? `${root.id} is closed: its conclusion is in decided.md` : `${root.id} is archived: unarchive it first` };
-  const last = threadOf(qs, root.id).at(-1);
+  const last = lastOf(qs, root.id);
   if (!answers[last.id]) return { why: last === root ? `${root.id} has no answer yet` : `${root.id}'s thread is waiting on its answer (${last.id})` };
   return { why: "", root, ...(reopens ? { reopens } : {}) };
 }
@@ -361,11 +395,57 @@ const unsettled = (qs, answers, id, make) => qs.filter(q => q[MAKES[make].turn] 
 /** The Make turn of kind `make` on thread `id` still being written: unsettled, and asked in the last WRITING_MS. */
 const writing = (qs, answers, id, now, make = "idea") => unsettled(qs, answers, id, make).find(q => now - Date.parse(q.at) < WRITING_MS);
 
+/** The To do lines the designer pressed Start on, by id: a started line leaves To do for the bell alone, where a dropped one
+ *  leaves nothing. Read again only when the bell has grown. */
+const bellStarts = new Map();
+function startsOf(file) {
+  let key = "", text = null;
+  try { const s = fs.statSync(file); key = `${s.mtimeMs}:${s.size}`; if (bellStarts.get(file)?.key !== key) text = fs.readFileSync(file, "utf8"); } catch { return new Set(); }
+  if (text !== null) {
+    const ids = text.split("\n").filter(l => l.includes('"kind":"start"')).flatMap(l => { try { const b = JSON.parse(l); return b.kind === "start" && b.id ? [b.id] : []; } catch { return []; } });
+    bellStarts.set(file, { key, ids: new Set(ids) });
+  }
+  return bellStarts.get(file).ids;
+}
+/** Card `id`, made as a `make` in chat `root`, by the number it has now, or "" once it was dropped or taken off the queue
+ *  (T1053). It stands in Queued, taken (the PM closes finished work too, so a closed one counts), kept on its idea while
+ *  that is parked, or started from To do; an idea in To do too, where a task is off the queue. The
+ *  files are read once, when the first card is asked about. */
+function standingIn(p) {
+  let at;
+  return (root, make, id) => {
+    at ??= { todo: list(p.todo), next: list(p.next), taken: list(p.taken), marks: marksOf(p) };
+    const kept = at.marks[root]?.cards;
+    const card = [...at.next, ...at.taken, ...(Array.isArray(kept) ? kept : []), ...(make === "idea" ? at.todo : [])].find(c => c?.id === id || c?.was === id);
+    if (card) return card.id;
+    return !at.todo.some(c => c?.id === id) && startsOf(p.bell).has(id) ? id : "";
+  };
+}
+/** The Make turns of kind `make` in chat `root` since the designer's last message there (T1053), oldest first: those being
+ *  written, one just answered too, and those whose card still stands. One that failed or was given up isn't one. */
+function madeSince(qs, answers, root, make, now, stands) {
+  const { turn, made } = MAKES[make], last = lastOf(qs, root), said = qs.indexOf(last), older = (q) => Date.parse(q.at) < Date.parse(last?.at);
+  return qs.slice(said + 1).filter(q => q[turn] === root && !older(q) && !q.dismissed && !q.failed
+    && (q[made] ? stands(root, make, q[made]) : answers[q.id] || now - Date.parse(q.at) < WRITING_MS));
+}
+
+/** The studies discovery workers were asked for in chat `root` since the designer's last message there (T1042, T1053's rule for
+ *  a card), oldest first: those being made, and those whose page stands. A next round isn't one: Refine asked for it. */
+function studiedSince(qs, root, runs) {
+  const said = Date.parse(lastOf(qs, root)?.at);
+  return runs.filter(r => chatOf(r) === root && !(r.round > 1) && Date.parse(r.at) >= said);
+}
+/** Those of `runs` being made, or whose page stands: one that stopped with nothing to show, or was discarded, is offered again. */
+function standingRuns(p, runs) {
+  const gone = runs.length ? new Set(droppedIds(p.data)) : new Set();
+  return runs.filter(r => isLive(r) || (!!(r.url || r.state === "done") && !gone.has(chatOf(r)) && !gone.has(`study:${r.name}`)));
+}
+
 /** Does the PM still hold thread `root`'s last answer (T281, D-T281)? Only when that answer names the session that wrote
  *  it, that session is the PM's now (`pm.session`), and it hasn't been compacted since that question was asked
  *  (`pm.state`'s stamps): a compaction during the answering turn, or before it rang, summarised the thread. */
 function remembers(qs, answers, root, pm) {
-  const last = threadOf(qs, root).at(-1), a = last && answers[last.id];
+  const last = lastOf(qs, root), a = last && answers[last.id];
   return !!(pm?.session && pm.state && a?.session === pm.session && unbrokenSince(pm.state, pm.session, last.at));
 }
 
@@ -380,15 +460,16 @@ export const BRAINSTORM_TURN = 3;
  *  the PM that will hear it is the session that wrote the last answer and hasn't been compacted since (`pm`: { session:
  *  the PM's live session id, state: the project's state folder }, T281); otherwise the thread before it.
  *  `back` (T858, threadRefusal): an idea still on the go takes a response though its question was made into a card,
- *  archived or closed: its chat is open again, a Brainstorm from here on, so it can make more than the one card. */
-export function addFollowUp(p, ids, id, text, at = new Date().toISOString(), pm = null, images = [], back = undefined) {
+ *  archived or closed: its chat is open again, a Brainstorm from here on, so it can make more than the one card.
+ *  `designer` (T1042): it came with the board page's or the app's key. */
+export function addFollowUp(p, ids, id, text, at = new Date().toISOString(), pm = null, images = [], back = undefined, designer = false) {
   const qs = list(p.questions), answers = answersOf(p.questionAnswers);
   const { why, root, reopens } = threadRefusal(qs, answers, id, undefined, back);
   if (why) return { error: why };
   if (root.featurePick && !askerOn(p)) return { error: "Enable the read-only asker to continue this Feature." };
   for (const make of Object.keys(MAKES)) if (writing(qs, answers, root.id, Date.parse(at), make)) return { error: `${root.id}'s ${make} is being written` };
   // the Fable reviews (T507) that came back since the designer's last turn: the thread's session hasn't seen them
-  const since = Date.parse(threadOf(qs, root.id).at(-1).at);
+  const since = Date.parse(lastOf(qs, root.id).at);
   const fresh = reviewsOf(root, answers).filter(r => r.answer && Date.parse(r.answer.at) > since).map(r => `A Fable review the designer started came back:\n${r.answer.text}`).join("\n\n");
   // and the lines its side threads brought back that it hasn't been given (T869)
   const news = `${fresh ? `${fresh}\n\n` : ""}${broughtNews(p, qs, answers, root.id)}`;
@@ -400,14 +481,15 @@ export function addFollowUp(p, ids, id, text, at = new Date().toISOString(), pm 
   // an Ask thread reaching its third turn is a brainstorm from here on (T406 step 3): it moves to Brainstorms
   const grown = !root.brainstorm && (!!reopens || threadOf(qs, root.id).length + 1 >= BRAINSTORM_TURN);
   // (its session was started on the Ask's model and stays on it, so that is its chat's model, until another is picked: T900)
-  const { archived, closed, ...open } = (({ done: _d, unarchived: _u, read: _r, ...r }) => r)(root);
-  const now = { ...open, ...(reopens ? {} : { ...(archived ? { archived } : {}), ...(closed ? { closed } : {}) }), ...(grown ? { brainstorm: true, ...(root.chatModel || !askerOn(p) ? {} : { chatModel: MODEL.question }) } : {}) };
+  const { archived, closed, ...open } = (({ done: _d, unarchived: _u, read: _r, opened: _o, ...r }) => r)(root), seen = [root.read, root.opened].filter(Boolean).sort().at(-1);
+  // (`seen`: when they had last looked at it, for a worker's page they saw then: unread.mjs)
+  const now = { ...open, ...(seen ? { seen } : {}), ...(reopens ? {} : { ...(archived ? { archived } : {}), ...(closed ? { closed } : {}) }), ...(grown ? { brainstorm: true, ...(root.chatModel || !askerOn(p) ? {} : { chatModel: MODEL.question }) } : {}) };
   writeJson(p.questions, qs.map(x => (x === root ? now : x)));
   // the model it's asked of, when one was picked (T900): the chat names the answer by it, whatever is picked later
-  const q = addQuestion(p, ids, text, at, images, "", { followUp: root.id, ...(now.chatModel ? { model: now.chatModel } : {}) });
+  const q = addQuestion(p, ids, text, at, images, "", { followUp: root.id, ...(designer ? { designer } : {}), ...(now.chatModel ? { model: now.chatModel } : {}) });
   // a brainstorm's pick (T406 step 2): a response picking an option of the answer it follows is its conclusion line
   // (never one that parks, drops or decides the idea, T858: only its press does that)
-  const picked = now.brainstorm ? pickedIn(parseOptions(String(answers[threadOf(qs, root.id).at(-1).id]?.text ?? "")).options, text) : null;
+  const picked = now.brainstorm ? pickedIn(parseOptions(String(answers[lastOf(qs, root.id).id]?.text ?? "")).options, text) : null;
   if (picked && !settles(actionOf(picked.option).kind)) conclude(p, root.id, { text: picked.line, at, from: q.id });
   return { q, ring, root: now, short, whole, says };
 }
@@ -430,7 +512,9 @@ const NOUN = { idea: "an idea", task: "a task", study: "a study" };
  *  PM's reply becomes the card (settleIdeas). A turn of that kind older than WRITING_MS with no answer is given up
  *  (dismissed) when it's asked again. Returns { q, ring, root } or { error }.
  *  `option` (T646): the answer's option the designer picked to make it ("Task: rewrite T370…"), one of that answer's
- *  Options; the card is written from its words, and the turn keeps it (`option`) and the answer it was picked on (`on`). */
+ *  Options; the card is written from its words, and the turn keeps it (`option`) and the answer it was picked on (`on`).
+ *  A chat (`brainstorm`) makes one of each kind until the designer's next message in it (T1053), whatever page or phone
+ *  asks: a second is refused, naming the card. Each of an answer's options of that kind still makes its own. */
 export function addMake(p, ids, id, make, at = new Date().toISOString(), option = "", pick = {}) {
   const qs = list(p.questions), answers = answersOf(p.questionAnswers);
   const { why, root } = threadRefusal(qs, answers, id, make);
@@ -440,15 +524,19 @@ export function addMake(p, ids, id, make, at = new Date().toISOString(), option 
   // a brainstorm's Make (T339) may name any answered question in it: the card is made from that answer, and listed on it
   const from = root.brainstorm && id !== root.id && answers[id] && threadOf(qs, root.id).some(x => x.id === id) ? id : "";
   // the picked option (T646): it must be one of the options of the answer it's made from
-  const on = from || threadOf(qs, root.id).at(-1).id;
+  const on = from || lastOf(qs, root.id).id;
   const options = option ? parseOptions(String(answers[on]?.text ?? "")).options : [];
   const k = options.indexOf(option);
   if (option && k < 0) return { error: `That option isn't one of ${on}'s` };
   if (option && settles(actionOf(option).kind)) return { error: `Option ${letterOf(k)} of ${on} makes no card` };
   // one card per option (T646): an option already made (or being made) on that answer isn't made again, whatever the page
   // shows (a second tab, a stale page)
-  const done = option ? picksOf(qs, answers, root.id, Date.parse(at)).find(x => x.on === on && x.option === option) : null;
+  const stands = standingIn(p);
+  const done = option ? picksOf(qs, answers, root.id, Date.parse(at), stands).find(x => x.on === on && x.option === option) : null;
   if (done) return { error: done.card ? `Option ${letterOf(k)} of ${on} is already made into ${NOUN[done.make].replace(/^an? /, "")} ${done.card}` : `Option ${letterOf(k)} of ${on} is being made` };
+  // (an option is a thing of its own: `done` above is its one card)
+  const copy = root.brainstorm && !option ? madeSince(qs, answers, root.id, make, Date.parse(at), stands).at(-1) : null;
+  if (copy) return { error: copy[MAKES[make].made] ? `${root.id} already made ${make} ${stands(root.id, make, copy[MAKES[make].made])}: write a new message in the chat to make another` : `${root.id}'s ${make} is being written` };
   const stale = unsettled(qs, answers, root.id, make);
   if (stale.length) writeJson(p.questions, qs.map(x => (stale.includes(x) ? { ...x, dismissed: at } : x)));
   const label = `Make ${NOUN[make]} from ${root.id}`;
@@ -459,6 +547,25 @@ export function addMake(p, ids, id, make, at = new Date().toISOString(), option 
   // its session is told what its side threads brought back that it hasn't been given (T869)
   const short = `${broughtNews(p, qs, answers, root.id)}${plain}`;
   return { q: addQuestion(p, ids, label, at, [], "", { [MAKES[make].turn]: root.id, ...(Object.keys(pick).length ? { taskPick: pick } : {}), ...(from ? { from } : {}), ...(option ? { option, on } : {}) }), ring, root, short, plain };
+}
+/** What a `Study:` option, or Make a study with none, asks a discovery worker for (T1042), as addMake checks a card's: `id` the
+ *  answered question the press names. { root, on, ask, kind, title, words } or { error }. The option's words are what is made:
+ *  a prototype when they say so, else research. */
+export function studyAsk(p, id, option = "", at = new Date().toISOString()) {
+  const qs = list(p.questions), answers = answersOf(p.questionAnswers), { why, root } = threadRefusal(qs, answers, id, "study");
+  if (why) return { error: why };
+  const thread = threadOf(qs, root.id), on = id !== root.id && answers[id] && thread.some(x => x.id === id) ? id : lastOf(qs, root.id).id;
+  const k = option ? parseOptions(String(answers[on]?.text ?? "")).options.indexOf(option) : -1, { kind, words } = actionOf(option), runs = standingRuns(p, runsOf(p));
+  if (option && (k < 0 || kind !== "study")) return { error: `That isn't a study option of ${on}'s` };
+  const done = option && picksOf(qs, answers, root.id, Date.parse(at), standingIn(p), runs).find(x => x.on === on && x.option === option);
+  if (done) return { error: `Option ${letterOf(k)} of ${on} is ${done.run && done.writing ? "being made" : "used"} already` };
+  const copy = !option ? studiedSince(qs, root.id, runs).at(-1) : null;
+  if (copy) return { error: isLive(copy) ? "That study is being made already" : `This chat already made “${copy.title}”: write a new message in the chat to make another` };
+  // (a worker's name an older answer gave its option is a build worker's: the words are what count)
+  const about = String(root.text).split("\n")[0].slice(0, 100), said = fold(workerOf(words).words);
+  return option
+    ? { root, on, ask: `${on}#${letterOf(k)}`, kind: /\b(prototype|mock-?up)/i.test(said) ? "prototype" : "research", title: said.length > 100 ? `${said.slice(0, 99).trimEnd()}…` : said, words: said }
+    : { root, on, ask: `${on}#study`, kind: "research", title: about, words: `A study of what this chat is about: ${about}` };
 }
 /** An answer's option that parks or drops its idea, or on an old answer decides it (T858), as the press names it: `on` the answered question in
  *  idea `id`'s thread, `option` its whole text. { root, kind, words, on, option } when it can be used, or { error }: it
@@ -473,7 +580,7 @@ export function settleOption(p, id, on, option) {
   if (k < 0) return { error: `That option isn't one of ${on}'s` };
   if (!settles(kind)) return { error: `Option ${letterOf(k)} of ${on} doesn't park, drop or decide the idea` };
   if (settledBy(root).some(x => x.on === on && x.option === option)) return { error: `Option ${letterOf(k)} of ${on} is used already` };
-  if (threadOf(qs, id).at(-1).id !== on) return { error: `${id} has gone on since ${on}: use its last answer` };
+  if (lastOf(qs, id).id !== on) return { error: `${id} has gone on since ${on}: use its last answer` };
   return { root, kind, words: fold(words), on, option };
 }
 /** The options used on idea `root` that settled it (T858), as picks: { on, option, make, at }. */
@@ -670,42 +777,63 @@ function activityOn(p, q, now) {
  *  archived one is marked). A dismissed one never shows; a done one (T49's Done) leaves after a day unless archived.
  *  A thread (T105) shows as its first question: its responses under it (`thread`, each with its answer), and
  *  `writing` (when it was asked) while a Make an idea turn on it is being written, `writingTask` while a Make a task
- *  turn is (T251); `asking` while the asker waits on the PM's reply to its ask on the thread (T444). */
+ *  turn is (T251); on a chat `madeSince`, the newest card of each kind made since the designer's last message (T1053); `asking` while the asker waits on the PM's reply to its ask on the thread (T444). */
 export function questionsFor(p, now = Date.now()) {
-  const answers = answersOf(p.questionAnswers), marks = marksOf(p);
+  const answers = answersOf(p.questionAnswers), marks = marksOf(p), stands = standingIn(p), runs = p.data ? runsOf(p) : [], standing = standingRuns(p, runs);
   const all = list(p.questions).filter(q => q && typeof q.id === "string" && typeof q.text === "string");
   // the asker asking the PM on a thread (T444): an open ask (no reply yet, under ASK_WAIT_MS) names its thread's first question
   const asking = new Set(p.data ? openAsks(p, now).map(a => a.thread || a.id) : []);
-  const shown = (q) => {
+  const guideOn = (q, a, guides) => {
+    if (a.guide.discarded) return a.guide;
+    const digest = guideDigest(a), queued = queuedAt(guides, q.id, digest);
+    return { ...a.guide, digest, ...(queued ? { queued } : {}) };
+  };
+  const shown = (q, guides) => {
     const a = answers[q.id];
-    return a && typeof a.text === "string" ? { ...q, answer: { at: a.at, text: a.text, ...(typeof a.name === "string" && typeof a.stand === "string" ? { name: a.name, stand: a.stand } : {}) } } : { ...q, ...activityOn(p, q, now) };
+    return a && typeof a.text === "string" ? { ...q, answer: { at: a.at, text: a.text, ...(a.by === "board" ? { by: a.by } : {}), ...(typeof a.name === "string" && typeof a.stand === "string" ? { name: a.name, stand: a.stand } : {}), ...(typeof a.found === "string" ? { found: a.found } : {}), ...(a.guide ? { guide: guideOn(q, a, guides) } : {}) } } : { ...q, ...activityOn(p, q, now) };
   };
   return all
     .filter(q => !q.followUp && !makeOf(q))
     .filter(q => !q.dismissed)
     .filter(q => q.archived || q.unarchived || !q.done || now - Date.parse(q.done) < KEEP_DONE_MS)
     .map(q => {
-      const thread = threadOf(all, q.id).slice(1).map(shown), w = writing(all, answers, q.id, now), wt = writing(all, answers, q.id, now, "task"), ws = writing(all, answers, q.id, now, "study");
+      const thread = threadOf(all, q.id).slice(1).map(t => shown(t, marks[q.id]?.guides)), w = writing(all, answers, q.id, now), wt = writing(all, answers, q.id, now, "task"), ws = writing(all, answers, q.id, now, "study");
       // a Brainstorm's reviews (T507), each with its result once back, and its jobs' spend
       const running = q.brainstorm ? jobsOf(q, answers, now).running : null;
       const jobs = q.brainstorm && (q.reviews?.length || q.jobLimit) ? { reviews: reviewsOf(q, answers).map(r => (r.id === running?.id ? { ...r, running: true } : r)), jobs: (({ running: _, ...j }) => j)(jobsOf(q, answers, now)) } : {};
       // its concept drafts (T508)
       const concepts = q.brainstorm && summariesOf(all, q.id).length ? { concepts: conceptsOf(all, answers, q, readSaves(p), now) } : {};
-      const picks = picksOf(all, answers, q.id, now);
+      const picks = picksOf(all, answers, q.id, now, stands, standing);
+      const since = q.brainstorm ? Object.fromEntries(KINDS.flatMap(k => { const card = madeSince(all, answers, q.id, k, now, stands).findLast(t => t[MAKES[k].made])?.[MAKES[k].made]; return card ? [[k, stands(q.id, k, card)]] : []; })) : {};
       const sides = sideThreads(marks[q.id], answers, now); // its side threads (T869)
-      const { picked: _p, ...first } = shown(q); // its used options go out as `picks`
-      return { ...first, ...jobs, ...concepts, ...(thread.length ? { thread } : {}), ...(sides.length ? { sides } : {}), ...(picks.length ? { picks } : {}), ...(w ? { writing: w.at } : {}), ...(wt ? { writingTask: wt.at } : {}), ...(ws ? { writingStudy: ws.at } : {}), ...(asking.has(q.id) ? { asking: true } : {}) };
+      const { picked: _p, ...first } = shown(q, marks[q.id]?.guides); // its used options go out as `picks`
+      // what discovery workers make or made here (T1042); its page, once there is one, is listed with the idea's studies
+      const work = runs.filter(r => chatOf(r) === q.id).map(({ id, ask, kind, title, name, round, state, at, startedAt, endedAt, full, why, url, note, pressed }) => ({ id, ask, kind, title, name, round, state, at, ...(pressed ? { pressed } : {}), ...(startedAt ? { startedAt } : {}), ...(endedAt ? { endedAt } : {}), ...(full ? { full } : {}), ...(why ? { why } : {}), ...(url ? { url } : {}), ...(note ? { note } : {}) }));
+      return { ...first, ...(work.length ? { work } : {}), ...jobs, ...concepts, ...(thread.length ? { thread } : {}), ...(sides.length ? { sides } : {}), ...(picks.length ? { picks } : {}), ...(Object.keys(since).length ? { madeSince: since } : {}), ...(studiedSince(all, q.id, standing).length ? { studySince: true } : {}), ...(w ? { writing: w.at } : {}), ...(wt ? { writingTask: wt.at } : {}), ...(ws ? { writingStudy: ws.at } : {}), ...(asking.has(q.id) ? { asking: true } : {}) };
     });
 }
 
+/** What names a guide's words as they are (T1030): a press on it carries the one its page showed. */
+export const guideDigest = (a) => crypto.createHash("sha256").update(guideText(a)).digest("hex").slice(0, 16);
+
+/** An answer's option that makes a `make`, when it has just the one (T1053), or undefined. */
+const onlyOption = (text, make) => { const of = parseOptions(String(text ?? "")).options.filter(o => actionOf(o).kind === make); return of.length === 1 ? of[0] : undefined; };
+
 /** The options picked on thread `id`: those that settled its idea (T858, settledBy), and those that make a card (T646), each { on (the answer's question), option, make, at } with
  *  `card` once made or `writing` while it's being written; one that failed or was given up isn't one: its row is offered
- *  again. */
-function picksOf(qs, answers, id, now) {
-  return [...settledBy(qs.find(q => q.id === id && !q.followUp)), ...qs.filter(t => t.option && makeOf(t) === id && !t.dismissed && !t.makeConcept).flatMap(t => {
-    const make = t.makeIdea ? "idea" : t.makeTask ? "task" : "study", card = t[MAKES[make].made];
-    const live = !card && !t.failed && !answers[t.id] && now - Date.parse(t.at) < WRITING_MS;
-    return card || live ? [{ on: t.on, option: t.option, make, at: t.at, ...(card ? { card } : { writing: true }) }] : [];
+ *  again; nor, in a chat, one whose card no longer stands (T1053, `stands`: standingIn's). A chat's Make pressed on its
+ *  button counts as its answer's only option of that kind, so that option isn't offered as well. */
+function picksOf(qs, answers, id, now, stands, runs = []) {
+  const root = qs.find(q => q.id === id && !q.followUp);
+  // a study a discovery worker makes (T1042, `runs`: standingRuns'), by an option or by the button
+  const made = runs.filter(r => chatOf(r) === id).map(r => { const on = r.on ?? /^(.+)#study$/.exec(r.ask)?.[1]; return { ...r, on, option: r.option ?? (on && onlyOption(answers[on]?.text, "study")) }; }).filter(r => r.option).map(r => ({ on: r.on, option: r.option, make: "study", at: r.at, run: r.id, ...(isLive(r) ? { writing: true } : {}) }));
+  return [...settledBy(root), ...made, ...qs.filter(t => (t.option || root?.brainstorm) && makeOf(t) === id && !t.dismissed && !t.makeConcept).flatMap(t => {
+    const make = t.makeIdea ? "idea" : t.makeTask ? "task" : "study", made = t[MAKES[make].made], card = made && root?.brainstorm ? stands(id, make, made) : made;
+    const on = t.on ?? t.from ?? threadOf(qs.slice(0, qs.indexOf(t)), id).at(-1)?.id, option = t.option ?? onlyOption(answers[on]?.text, make);
+    if (!option) return [];
+    // (in a chat one just answered is still being written, until its card lands: T1053)
+    const live = !made && !t.failed && (answers[t.id] ? !!root?.brainstorm : now - Date.parse(t.at) < WRITING_MS);
+    return card || live ? [{ on, option, make, at: t.at, ...(card ? { card } : { writing: true }) }] : [];
   })];
 }
 
@@ -811,14 +939,15 @@ const summariesOf = (qs, id) => qs.filter(q => q.makeConcept === id && !q.dismis
  * Refused while the thread waits on an answer or another summary is being written. Returns { q, ring, root, short } or
  * { error }.
  */
-export function addSummary(p, ids, id, at = new Date().toISOString()) {
+export function addSummary(p, ids, id, at = new Date().toISOString(), dry = false) {
   const qs = list(p.questions), answers = answersOf(p.questionAnswers);
   const { root, error } = openBrainstorm(qs, id);
   if (error) return { error };
   if (root.featurePick && !askerOn(p)) return { error: "Enable the read-only asker to continue this Feature." };
-  const last = threadOf(qs, root.id).at(-1);
+  const last = lastOf(qs, root.id);
   if (!answers[last.id]) return { error: `${root.id}'s thread is waiting on its answer (${last.id})` };
   if (summariesOf(qs, root.id).some(q => !answers[q.id] && Date.parse(at) - Date.parse(q.at) < WRITING_MS)) return { error: `${root.id}'s concept is being written` };
+  if (dry) return {}; // checked, and nothing written
   const label = `Summarize ${root.id} to doc`;
   // the Fable reviews (T507) back since the designer's last turn: the session hasn't seen them
   const since = Date.parse(last.at);

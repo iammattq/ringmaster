@@ -31,6 +31,17 @@ final class Press: XCTestCase {
             guard let found else { return "nothing says \(words)\(trouble)" }
             let at = there.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: found.midX, dy: found.midY))
             if verb == "tap" { at.tap() }
+        case "in", "gone": // "A clip on each corner|Approve": the button of the row that is named so. gone: until that row has none
+            let parts = words.split(separator: "|").map(String.init), until = Date.now + 30
+            guard parts.count == 2 else { return "in <row>|<button>" }
+            repeat {
+                let at = spot(parts[1], there, button: true, of: parts[0])
+                if verb == "gone", at == nil, trouble.isEmpty, spot(parts[0], there) != nil { return "ok" }
+                if verb == "in", let at { there.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: at.midX, dy: at.midY)).tap(); return "ok" }
+                Thread.sleep(forTimeInterval: 0.3)
+            } while .now < until
+            return verb == "in" ? "no \(parts[1]) in \(parts[0])\(trouble)" : "\(parts[0]) still has \(parts[1])\(trouble)"
+        case "write": there.typeText(words) // into the field that has the keyboard
         case "none": if spot(words, there, button: true) != nil { return "there is a button \(words)" }
         case "enter": // opens the app from a notification without buttons. A made press on one that is folded does nothing on a simulator, so it is unfolded with iOS's View first, as open does
             func at(_ r: CGRect, _ dx: CGFloat = 0) -> XCUICoordinate { ios.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: r.midX + dx, dy: r.midY)) }
@@ -85,19 +96,20 @@ final class Press: XCTestCase {
 
     /// Where a button of that whole name is, else the first thing that says the words. An app that XCTest didn't start gives
     /// its screen only once something in it has been asked for.
-    private func spot(_ words: String, _ there: XCUIApplication, button: Bool = false) -> CGRect? {
+    private func spot(_ words: String, _ there: XCUIApplication, button: Bool = false, of row: String? = nil) -> CGRect? {
         if !met.contains(there) { _ = there.buttons.firstMatch.exists }
         let all: any XCUIElementSnapshot
         do { all = try there.snapshot(); met.insert(there); trouble = "" } catch { trouble = " (\(error))"; return nil }
         var named: CGRect?, says: CGRect?
-        func look(_ e: any XCUIElementSnapshot) {
+        func look(_ e: any XCUIElementSnapshot, _ within: Bool) {
             if named != nil { return }
-            if !e.frame.isEmpty {
-                if e.elementType == .button, e.label == words { named = e.frame } else if says == nil, e.label.contains(words) { says = e.frame }
+            let within = within || (e.elementType != .button && e.label == row)
+            if within, !e.frame.isEmpty {
+                if e.elementType == .button, e.label == words { named = e.frame } else if says == nil, e.label.contains(words) || (e.value as? String)?.contains(words) == true { says = e.frame }
             }
-            e.children.forEach(look)
+            e.children.forEach { look($0, within) }
         }
-        look(all)
+        look(all, row == nil)
         return named ?? (button ? nil : says)
     }
 }

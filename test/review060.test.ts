@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CORE, config, data, dir, env, guard, repo, write } from "./helpers/harness";
 // @ts-ignore
-import { autoPlan, placeByMerge, readyPlan, releaseState } from "../core/release.mjs";
+import { autoPlan, placeByMerge, releaseState } from "../core/release.mjs";
 import { pmPcSetup, pc, page, pm, sync, sj } from "./helpers/pm-pc";
 // @ts-ignore
 import { BRIEF_CAP, briefSettled } from "../core/ledger.mjs";
@@ -79,14 +79,13 @@ describe("(4) the release plan drops shipped items; the warning and the dialog c
     expect(out[0].by).toBe("merge");
   });
 
-  it("a planned version's shipped items drop out, so it can be ready; a planned-ahead item stays", () => {
+  it("a planned version's shipped items drop out, so it waits on nothing; a planned-ahead item stays", () => {
     const lines = [L("New (T20)"), L("Fix: new (T21)"), L("Shipped (T10)", "v0.5.0"), L("Shipped too (T11)", "v0.5.0")];
-    const plan = [{ version: "v0.6.0", items: ["T10", "T11", "T20", "T21"], status: "planned", waited: true }, { version: "v0.7.0", items: ["T10", "T30"], status: "planned" }];
+    const plan = [{ version: "v0.6.0", items: ["T10", "T11", "T20", "T21"], status: "planned" }, { version: "v0.7.0", items: ["T10", "T30"], status: "planned" }];
     const s = releaseState(lines, [{ tag: "v0.5.0" }], plan);
     expect(s.versions[0]).toMatchObject({ version: "v0.6.0", pending: [] });
     expect(s.versions[0].lines.map((l: any) => l.text)).toEqual(["New (T20)", "Fix: new (T21)"]);
     expect(s.versions[1].pending).toEqual(["T30"]);
-    expect(readyPlan(lines, plan, []).ready?.version).toBe("v0.6.0");
     expect(autoPlan(lines, [{ tag: "v0.5.0" }], plan).flatMap((v: any) => v.items)).toEqual(["T20", "T21", "T30"]);
     // the warning's count and the dialog's (the cut's lines) are the same lines
     expect(s.count).toBe(2);
@@ -95,10 +94,9 @@ describe("(4) the release plan drops shipped items; the warning and the dialog c
 
   it("a released line that only mentions a planned item (after T30, per D-T30) doesn't drop it", () => {
     const lines = [L("Stacked holds, after T30 (T25)", "v0.5.0"), L("Respond per D-T30 (T26, D-T30m)", "v0.5.0"), L("Lands (T31)")];
-    const plan = [{ version: "v0.6.0", items: ["T30", "T31"], status: "planned", waited: true }];
+    const plan = [{ version: "v0.6.0", items: ["T30", "T31"], status: "planned" }];
     const s = releaseState(lines, [{ tag: "v0.5.0" }], plan);
     expect(s.versions[0].pending).toEqual(["T30"]);
-    expect(readyPlan(lines, plan, []).ready).toBeFalsy();
     expect(autoPlan(lines, [{ tag: "v0.5.0" }], plan).flatMap((v: any) => v.items)).toEqual(["T30", "T31"]);
   });
 

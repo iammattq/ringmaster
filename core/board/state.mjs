@@ -9,11 +9,12 @@ import { gateFor } from "../looks.mjs";
 import { dropsShown } from "./idea-drop.mjs";
 import { droppedAlone, droppedIds, droppedStays, previewBases, readArchived, readOutcomes, splitArchived, studiesIndex } from "../previews.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
-import { notDismissed, openItems, readJson, withQueueLock, writeJson } from "../queue-lib.mjs";
+import { localIso, notDismissed, openItems, readJson, withQueueLock, writeJson } from "../queue-lib.mjs";
 import { completed, completedFor, gitFor } from "./completed.mjs";
 import { numberAll } from "./ids.mjs";
 import { askOf, latestLine } from "./asks.mjs";
 import { contextRuns } from "../context-warning.mjs";
+import { cardTitles } from "./card-titles.mjs";
 import { cardCode, progressFor } from "./progress.mjs";
 import { originsFor } from "./origins.mjs";
 import { oneCard } from "./onecard.mjs";
@@ -29,7 +30,9 @@ import { liveSessions } from "../sessions.mjs";
 import { pmVitals } from "./pm.mjs";
 import { detectHarnesses, featureDefault, pmConfigOf, workerHarnessOf } from "../pm-config.mjs";
 import { pmLogFile, readPmLog } from "../pm-log.mjs";
-import { ideasFile, marksOf, questionsFor, settleIdeas } from "./questions.mjs";
+import { joinsOf, topOf } from "./idea-joins.mjs";
+import { lastJoin } from "./idea-join.mjs";
+import { decidesOf, ideasFile, marksOf, questionsFor, settleIdeas } from "./questions.mjs";
 import { bell, shownRevs, isViewed, pruneViewed, readViewed, viewedFile } from "./actions.mjs";
 import { poolNames, poolSize, poolSource } from "../pool.mjs";
 import { askedFor, readAsked, releasesFor, releaseWarning } from "../release.mjs";
@@ -38,6 +41,7 @@ import { prsFor, withPrs } from "./prs.mjs";
 import { waitsOf } from "./waiting.mjs";
 import { workersFor } from "./worker.mjs";
 import { holdersFor } from "./holder.mjs";
+import { isLanding, nowLine, usualSecs } from "./now-line.mjs";
 import { estimatesFor } from "./estimate.mjs";
 import { readRepeat } from "./notify.mjs";
 import { versionCompare } from "../eval/score.mjs";
@@ -142,9 +146,9 @@ function forYou(p, readOnly) {
 
 /**
  * The alarms the board shows (T296): the watchdog's (watch.json) and the PM's own (context-warning.mjs), less those the
- * designer said Not now to (queue-lib.mjs notDismissed; core/board/actions.mjs "dismiss" writes them). Your work's
- * warning cards, the In progress head (through readState's `watch`) and alerts()'s red mark all read this one list, so a
- * dismissal clears all three at the board's next poll, not at the watchdog's next pass.
+ * designer said Not now to (queue-lib.mjs notDismissed; core/board/actions.mjs "dismiss" writes them). For you's
+ * warning cards (through readState's `watch`) and alerts()'s red mark read this one list, so a dismissal clears both at
+ * the board's next poll, not at the watchdog's next pass.
  */
 function shownAlarms(p, watch = readJson(p.watch, null)) {
   return notDismissed([...(watch?.runs ?? []), ...contextRuns(stateFor(p.name))], readJson(p.dismissed, []));
@@ -155,8 +159,8 @@ function shownAlarms(p, watch = readJson(p.watch, null)) {
  * designer hasn't viewed (T252, D-T252: Decide, Look and Run slots not yet answered, a look that passes the gate and
  * answers a decide in one slot with it; forYou). Only for another project: the shown one's stack is on the page
  * (`stack: false`, 0). A member waiting on the designer (a question unanswered 15 minutes, or at a permission prompt)
- * no longer lights it: that isn't a Your work card (the In progress head still marks it). Blocked (the red mark) is as
- * the board's In progress head counts it: people blocked plus the alarms shown (shownAlarms: not the dismissed ones).
+ * no longer lights it: that isn't a For you card. Blocked (the red mark) is the people blocked plus the alarms shown
+ * (shownAlarms: not the dismissed ones).
  */
 export function alerts(root, { stack = true, readOnly = false } = {}) {
   try {
@@ -355,6 +359,86 @@ function keepBack(p, back = []) {
   } catch {}
 }
 
+/** The last runs in a project's record of its jobs (heavy-times.jsonl): its end, as the whole file is megabytes. */
+const RUNS_BYTES = 512 << 10;
+function latestRuns(name) {
+  let fd;
+  try {
+    fd = fs.openSync(path.join(stateFor(name), "heavy-times.jsonl"), "r");
+    const { size } = fs.fstatSync(fd), from = Math.max(0, size - RUNS_BYTES), b = Buffer.alloc(size - from);
+    return b.toString("utf8", 0, fs.readSync(fd, b, 0, b.length, from)).split("\n").slice(from ? 1 : 0)
+      .flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
+  } catch { return []; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+const usuals = new Map();
+/** How long a running job usually takes, asked once a job: a run that ends beside it doesn't move its time. */
+function usualOf(j) {
+  const key = [j.project, j.pid, j.startedAt].join("\0");
+  if (!usuals.has(key)) {
+    if (usuals.size > 200) usuals.clear();
+    usuals.set(key, usualSecs(latestRuns(j.project), j));
+  }
+  return usuals.get(key);
+}
+const running = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+/**
+ * Every project's jobs on this board's PC (T1062), from core/heavy.mjs's cards, with whose each is. It only reads: heavy's
+ * own jobs() takes a dead job's card down. A project with a PC of its own has its jobs there, not on this one.
+ * @returns {import("./now-line").PcJob[]}
+ */
+export function pcJobs(p, known = projects(), dir = path.join(process.env.HEAVY_LOCK_DIR || `/tmp/claude-${process.getuid?.()}`, "heavy-jobs")) {
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  const real = (d) => { try { return fs.realpathSync(d); } catch { return d && path.resolve(d); } }; // a job names its folder as git does
+  const owners = known.map(x => { const q = projectPaths(x.root); return { name: q.name, root: real(x.root), team: real(q.team), pc: q.config?.heavy?.pc ?? "" }; });
+  const pc = p.config?.heavy?.pc ?? "", under = (tree, d) => !!d && (tree === d || tree.startsWith(d + path.sep));
+  return names.flatMap((n) => {
+    const pid = Number(/^(\d+)\.json$/.exec(n)?.[1]), j = pid ? readJson(path.join(dir, n), null) : null;
+    if (typeof j?.tree !== "string" || j.machine !== "pc" || !running(pid)) return [];
+    const of = owners.find(o => under(j.tree, o.team)) ?? owners.find(o => under(j.tree, o.root));
+    if (of && of.pc !== pc) return [];
+    // `since` is its card's last change, so a wait that goes on in the PC's line would start over: it began with its card
+    const began = Math.min(fs.statSync(path.join(dir, n), { throwIfNoEntry: false })?.birthtimeMs || Infinity, Date.parse(j.since) || Infinity);
+    const main = of?.root === j.tree, job = { ...j, ...(Number.isFinite(began) ? { since: localIso(new Date(began)) } : {}), pid, project: of?.name ?? null, main, ...(of && !main && under(j.tree, of.team) ? { member: path.relative(of.team, j.tree).split(path.sep)[0] } : {}) };
+    return [{ ...job, usual: of && j.startedAt ? usualOf(job) : null }];
+  });
+}
+/** `start`: when the first run of the landing that began at `at` started on the PC, moved on by what its later runs waited
+ *  there, so its clock leaves every wait out; `end`: when its last run ended. By the record of the project's runs, each
+ *  written at its end, with how long it ran apart from its waits. Undefined while it has none. */
+export function runsSince(runs, at) {
+  const [first, ...rest] = runs.filter(r => /^landing\b/.test(r.label ?? "") && Date.parse(r.at) > Date.parse(at));
+  const waited = rest.reduce((n, r) => n + (r.waitSecs ?? 0), 0);
+  return first && { start: new Date(Date.parse(first.at) + (waited - (first.runSecs ?? first.secs ?? 0)) * 1000).toISOString(), end: (rest.at(-1) ?? first).at };
+}
+const begun = new Map();
+/** The same for a project's landing, its record read once for each of its steps and runs (`pid`: the run going). */
+function landingRuns(name, { at, stepAt }, pid) {
+  const key = [at, stepAt, pid].join("\0");
+  if (begun.get(name)?.key !== key) {
+    const runs = runsSince(latestRuns(name), at);
+    if (!runs) return undefined;
+    begun.set(name, { key, runs });
+  }
+  return begun.get(name).runs;
+}
+/** The landing (landing.json) with its clock from when its first tests started on the PC, through all its steps, and its
+ *  step's from when that step's did: no wait there, before or between them, is time over. While it waits, or when that start isn't
+ *  known, it has no usual time to be over (T1062). For all that shows the clock. `runs`: runsSince's answer. */
+export function fromItsStart(landing, jobs, runs = () => undefined) {
+  if (landing?.state !== "running") return landing;
+  const own = jobs.filter(isLanding), run = own.find(j => j.startedAt), started = run?.startedAt, later = Date.parse(landing.stepAt) > Date.parse(landing.at);
+  const past = later || !own.length ? runs((run ?? own[0])?.pid) : { start: started };
+  let first = past?.start;
+  // the run going waited too, and isn't in the record yet: since its step began, or the run before it ended. Its card can't
+  // say, its times are written again as it starts
+  if (later && past && run) first = new Date(Date.parse(first) + Math.max(0, Date.parse(started) - Math.max(Date.parse(landing.stepAt), Date.parse(past.end)))).toISOString();
+  const at = first ?? landing.at, step = later ? landing.stepAt : at;
+  const waits = own.length > 0 && !started;
+  return { ...landing, at, stepAt: started && Date.parse(started) > Date.parse(step) ? started : step,
+    ...(waits || (later && !first) ? { about: null } : {}), ...(waits ? { stepAbout: null } : {}) };
+}
+
 /** The whole board for the project at `root`. Numbers new cards first (the server is the files' one writer), unless
  *  `readOnly`: then nothing is written and the numbers hold for this look only. What takes long to find is given as last
  *  known, and `later` is called when its new answer differs (T912). */
@@ -377,7 +461,7 @@ export function readState(root, { readOnly = false, later } = {}) {
   // PRs and releases per day, week and month (T321), shown in Releases
   const prs = prsFor(p, stateFor(p.name), (completed.releases ?? []).map(r => r.date));
   if (prs) completed.prs = prs;
-  // the release plan (T44), and its caution past 10 unreleased lines (T635: the Done column's release count, amber; no
+  // the release plan (T44), and its caution past 10 unreleased lines (T635: the map's Release count, amber; no
   // longer a warning in Your work), with the "Prep next release" ask it remembers (T61)
   const releases = releasesFor(p, gitOf(root), completed.lines);
   const warning = releaseWarning(releases, askedFor(releases, readAsked(stateFor(p.name))));
@@ -398,7 +482,11 @@ export function readState(root, { readOnly = false, later } = {}) {
   const questions = questionsFor(p), unqueued = readJson(`${p.data}/unqueued.json`, []), pages = studiesOf(p, queue.look);
   // each page with its card (T1026), so an idea lists the pages its cards wrote; ideasOf gets them as they were recorded
   const studies = withPageCards(pages, { todo, next, taken, unqueued, completed });
-  const { back, ...ideas } = withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued, ...pages, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}), summaries: summaries(p) }));
+  const joins = joinsOf(p);
+  const { back, ...ideas } = withIdeaNotes(p, ideasOf({ questions, todo, next, taken, unqueued, ...pages, queue, answers, progress, completed, releases, marks: readJson(`${p.data}/ideas.json`, {}), decides: decidesOf(p), joins, summaries: summaries(p) }));
+  // T1031: a join that can still be taken back says so; and where the id of one that was joined leads
+  for (const i of ideas.ideas) if (i.joins && !i.dropped) { const { join, error } = lastJoin(p, i); if (join && !error) i.joins.at(-1).undo = true; }
+  const joined = Object.fromEntries(joins.filter(j => j.kind !== "decide").map(j => [j.from, topOf(joins, j.from)]));
   if (!readOnly) keepBack(p, back);
   const workers = workersFor(progress, sessions, watch, code => readJson(`${stateFor(p.name)}/codex/activity/${code}.json`, null));
   const slots = poolSlots(p, pool, { sessions, progress, inReview: ideas.inReview, people: work.people, inbox: lines, watch, open, waiting, workers }, later);
@@ -407,6 +495,9 @@ export function readState(root, { readOnly = false, later } = {}) {
   // repeat resolution and surface the error without starting a chat.
   let featurePick;
   try { featurePick = featureDefault(pm, pmConfig); } catch {}
+  const jobs = pcJobs(p), down = readJson(`${stateFor(p.name)}/pc-down.json`, null)?.since;
+  const landingSeen = fromItsStart(landingState, jobs.filter(j => j.project === p.name), pid => landingRuns(p.name, landingState, pid));
+  const holders = holdersFor({ progress, waiting, watch, inbox: lines, landing: landingSeen, held: heldMerges, prs: readJson(`${stateFor(p.name)}/prs.json`, {}) ?? {} });
   const waitFacts = { taken, questions, answers, stages: progress.stages, inbox: inboxes };
   // one card per code (T127): started cards go to In progress, the PM's line drops what a card there shows
   return oneCard({
@@ -420,6 +511,8 @@ export function readState(root, { readOnly = false, later } = {}) {
     poolWhy: slots?.free ? poolWhy(next, open, waitFacts) : undefined,
     // each queued card's brief title and what it waits for (T1051): the Flow map's Queued
     queueCards: queueCards(next.filter(t => !progress.started.some(x => x.id === t.id)), open, waitFacts, titles),
+    // the same titles for the cards at its other stops, the landed ones too (T1064)
+    cardTitles: cardTitles(p.tasks, { titles, shown: [...progress.started, ...ideas.inReview ?? []].map(t => t.id).concat(...Object.values(progress.members), landingSeen?.cards ?? []), lines: completed.lines, busy: [...next, ...progress.started].map(t => t.id), stages: progress.stages }),
     workerHarness: workerHarnessOf(p.data),
     queue,
     answers,
@@ -427,6 +520,8 @@ export function readState(root, { readOnly = false, later } = {}) {
     todo,
     next,
     questions,
+    // the ideas joined to another, and which one each is part of now (T1031)
+    joined,
     // each card's chat in brief (T451): the threads themselves come from GET /api/card-chat
     // and its builder (T452): who, its state, whether it's on the card, a Wake's price, the held notes
     cardChats: withBuilders(p, cardChats(p), { readOnly }),
@@ -443,17 +538,20 @@ export function readState(root, { readOnly = false, later } = {}) {
     previews: previewBases(),
     // the Drops going on, or that couldn't be done and why, by idea
     drops: dropsShown(p),
-    ids,
+    ids: { last: ids.last, done: ids.done },
     inbox: lines,
     workers,
     watch,
     sync,
     release: releaseOf(sync?.commit),
     // the landing queue's line (T517, core/landing-line.mjs): "" with nothing landing
-    landing: landingLine(landingState, heldMerges),
-    landingProgress: landingProgress(landingState),
-    // who has each card now (T570, core/board/holder.mjs): its line on the kanban's cards
-    holders: holdersFor({ progress, waiting, watch, inbox: lines, landing: landingState, held: heldMerges, prs: readJson(`${stateFor(p.name)}/prs.json`, {}) ?? {} }),
+    landing: landingLine(landingSeen, heldMerges),
+    landingProgress: landingProgress(landingSeen),
+    // who has each card now (T570, core/board/holder.mjs): the line on its card
+    holders,
+    // what's happening, for the sentence over the Flow map and its stations' "Waiting for …" (T1062, core/board/now-line.mjs)
+    nowLine: nowLine({ project: p.name, progress, next, inReview: ideas.inReview, waiting, holders, watch: watched, landing: landingState, held: heldMerges, isBase: gitOf(root).isBase, jobs,
+      away: down ? localIso(new Date(down)) : null, asks: !!(open.length || runs.length), any: !!(next.length || todo.length || taken.length || completed.lines?.length) }),
     // how long a card usually stays at each stage (T834, core/board/estimate.mjs): the Flow map moves its cards by it
     estimates: estimatesFor(p, stateFor(p.name), taken),
     doorbell: doorbellStatus(stateFor(p.name), HARNESS),

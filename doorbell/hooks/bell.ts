@@ -21,6 +21,9 @@ import { addDigest, checkinDue, claimDigest, holdActs, markRung, readRec, routin
 //   or a "queued" line for a card the PM has taken, held or classified by the time it would ring. Each goes in the digest.
 // - Except a card queued again soon after a cancel (T441): the designer's last press is Queue, so it rings, saying so,
 //   and a cancel already undone by the time it rings reads as undone.
+// - A member's question or blocker rings once the PM is idle, or with other lines that ring sooner (T1066): a prompt sent
+//   mid-turn waits for the turn's end anyway, and by then the PM has often answered, as its check-in or inbox showed it.
+//   One already answered goes in the digest, by the member's inbox (answered); any doubt there and it rings.
 // - A plain card-chat note (T452, card-note) is the PM's copy of what went to the builder: a digest phrase, no wake. A
 //   scope change rings (the PM updates the brief), and so does a note on a card whose done is in the PM's review (the
 //   note came to the PM: Needs work from the card chat).
@@ -178,9 +181,6 @@ export function lineFor(b: Line, items: Record<string, ItemInfo> = {}, agy: Set<
     case 'cancel': return b.again && b.id
       ? `The designer cancelled ${b.id} (${short(b.text)}) for ${whose(b.whose)} and then queued it again: it stands queued${b.took ? ' (you have taken it: it stays taken)' : ''}. Don't act on the cancel.`
       : `Designer cancelled ${short(b.text)} for ${whose(b.whose)}: it is back on their to-do list.`
-    case 'move': return b.list === 'todo'
-      ? `Designer reordered their to-do list: ${short(b.text)} now sits ${b.how === 'up' ? 'above' : 'below'} ${short(b.other)}.`
-      : `Designer moved ${short(b.text)} ${b.how === 'up' ? 'above' : 'below'} ${short(b.other)} for ${whose(b.whose)}.`
     case 'edit': return `Designer edited their to-do ${b.id}: "${b.text.trim()}".${images(b)}`
     case 'member': {
       // the reply alone reaches the member (T965 refuses a second copy by SendMessage; T1036), and on Antigravity or Codex
@@ -195,7 +195,7 @@ export function lineFor(b: Line, items: Record<string, ItemInfo> = {}, agy: Set<
     }
     case 'nudge': return `The designer nudged ${b.id}: start it next, as soon as a member is free, and post when it starts or why it can't yet.`
     case 'confirm': return `The designer confirmed with their key: ${b.text}. What was refused for want of a signature on them can go again.`
-    case 'release-prep': return `The designer asked you to prep the next release from the board's warning (${short(b.text)}): ${b.version}, ${b.count} ${b.count === 1 ? 'feature or fix' : 'features and fixes'}. See ringmaster guide release. Run ringmaster release plan, then if needed ringmaster release ready <v> for the version, so it reads ready on the Done column's release box, where Release… is the designer's go; if it can't be readied yet, tell the designer why.`
+    case 'release-prep': return `The designer asked you to prep the next release from the board's warning (${short(b.text)}): ${b.version}, ${b.count} ${b.count === 1 ? 'feature or fix' : 'features and fixes'}. See ringmaster guide release. Run ringmaster release plan, then if needed ringmaster release ready <v> for the version, so it reads ready in the Flow map's Release details, where Release… is the designer's go; if it can't be readied yet, tell the designer why.`
     case 'release-go': return `The designer said go on ${b.version} from the board's release dialog (Release, confirmed): ${b.count} ${b.count === 1 ? 'feature or fix' : 'features and fixes'}${b.planned ? ` (planned as ${b.planned})` : ''}.${b.moved?.length ? ` ${b.moved.join(', ')} hadn't landed and moved on to ${b.to ?? 'the next version'}.` : ''} See ringmaster guide release. It is ready in the plan: run its tag command, then ringmaster release tagged ${b.version}; the dialog says Releasing until then.\n${b.command}`
     case 'deploy-go': return `The designer said deploy ${b.version} from the board (confirmed). See ringmaster guide release. Run its command (below): it deploys the tag from a worktree and marks ${b.version} deployed or deploy-failed itself. If it fails, tell the designer why.\n${b.command}`
     case 'worker-harness':
@@ -219,16 +219,38 @@ export const CANCEL_MS = 10 * 60_000
 // module) forgets them, and a re-queue after one then reads as it did before T441.
 const cancelled = new Map<string, number>()
 
+/** Whether the PM answered a member's question or blocker after it was asked (T1066), by the member's inbox (`text`, its
+ *  JSON lines; core/report.sh writes the ask there just before the bell's line). An answer is what closes the ask on the
+ *  board too (core/board/asks.mjs latestLine, which a hooks module can't load: test/t1066-pm-slips.test.ts holds the two
+ *  together): not a harness notice nor a card-chat note. False, so it rings, whenever that isn't certain: no such ask,
+ *  a broken line or a time missing, or more than one ask since the PM's last answer, as one answer may not be to both. */
+export function answered(text: string, b: Extract<Bell, { kind: 'member' }>): boolean {
+  type InboxLine = { at?: unknown; kind?: unknown; text?: unknown; notice?: unknown; cardNote?: unknown; by?: unknown } | null
+  const lines = text.split('\n').filter(l => l.trim()).map((l): InboxLine => { try { return JSON.parse(l) as InboxLine } catch { return null } })
+  const time = (l: InboxLine | undefined) => (typeof l?.at === 'string' ? Date.parse(l.at) : NaN), rang = Date.parse(b.at)
+  const closes = (l: InboxLine) => l !== null && (l.kind === 'answer' || l.kind === 'ack') && !l.notice && !l.cardNote && l.by !== 'harness'
+  const ask = lines.map(l => l?.kind === b.said && l?.text === b.text && time(l) <= rang).lastIndexOf(true)
+  const answer = ask < 0 ? -1 : lines.findIndex((l, i) => i > ask && closes(l))
+  if (answer < 0 || !(time(lines[answer]) > rang)) return false
+  const since = lines.slice(lines.slice(0, ask).map(closes).lastIndexOf(true) + 1, answer)
+  return since.every(l => Number.isFinite(time(l))) && since.filter(l => l?.kind === 'question' || l?.kind === 'blocked').length === 1
+}
+
 /** The lines among `bells` the PM has already dealt with by the time they would ring (T223: 4 of v0.15.0's 25 PM turns
  *  were empty wakes), each with its digest phrase: a release go for a version releases.json says is tagged (a second
  *  press), and a "queued" line for a card that is taken (taken.json), or held or given a category in next.json. The
  *  board queues a card with neither, so either means the PM got to it first (a category set on the board meanwhile
  *  reads the same; the phrase still tells the PM). A line with no card number rings as before.
+ *  T1066: a member's question or blocker the PM has answered since (answered, by the member's inbox).
  *  T441: a card cancelled (a cancel line rung) within CANCEL_MS and queued again rings, marked `again`, whatever the PM
  *  did with it; a cancel whose card is back in next.json or taken.json by now rings marked `again` (undone). */
 export async function handled($: EngineInterface, p: Paths, bells: Bell[]): Promise<{ rest: Line[]; phrases: string[] }> {
   const goes = bells.some(b => b.kind === 'release-go'), queued = bells.some(b => (b.kind === 'next' || b.kind === 'cancel') && b.id)
-  if (!goes && !queued) return { rest: bells, phrases: [] }
+  const inboxes = new Map<string, string>()
+  for (const b of bells) {
+    if (b.kind === 'member' && /^[\w-]+$/.test(b.who) && !inboxes.has(b.who)) inboxes.set(b.who, await $.fs.read(`${p.inbox}/${b.who}.jsonl`).catch(() => ''))
+  }
+  if (!goes && !queued && !inboxes.size) return { rest: bells, phrases: [] }
   const now = await $.clock.now()
   for (const [id, t] of cancelled) if (now - t >= CANCEL_MS) cancelled.delete(id)
   const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
@@ -238,6 +260,10 @@ export async function handled($: EngineInterface, p: Paths, bells: Bell[]): Prom
   const rest: Line[] = [], phrases: string[] = []
   for (const b of bells) {
     if (b.kind === 'release-go' && tagged.has(b.version)) { phrases.push(`the designer said go on ${b.version} again, already tagged: nothing to do`); continue }
+    if (b.kind === 'member' && answered(inboxes.get(b.who) ?? '', b)) {
+      phrases.push(`${b.who} ${b.said === 'blocked' ? 'was blocked' : 'asked'} (${short(b.text)}), already answered: nothing to do`)
+      continue
+    }
     if (b.kind === 'cancel' && b.id) {
       cancelled.set(b.id, now)
       const took = taken.has(b.id)
@@ -285,7 +311,7 @@ export function parse(chunk: string): Bell[] {
     if (!line.trim()) continue
     try {
       const b = JSON.parse(line) as Bell
-      const known = ['answer', 'next', 'start', 'cancel', 'move', 'edit', 'dismiss', 'member', 'nudge', 'question', 'release-prep', 'release-go', 'deploy-go', 'worker-harness', 'held-merge', 'study', 'run-verify-failed', 'card-note', 'concept', 'confirm'].includes(b?.kind)
+      const known = ['answer', 'next', 'start', 'cancel', 'edit', 'dismiss', 'member', 'nudge', 'question', 'release-prep', 'release-go', 'deploy-go', 'worker-harness', 'held-merge', 'study', 'run-verify-failed', 'card-note', 'concept', 'confirm'].includes(b?.kind)
       const ok = b?.kind === 'member' ? typeof b.who === 'string' && typeof b.text === 'string'
         : b?.kind === 'study' ? typeof b.name === 'string' && typeof b.text === 'string' && typeof b.url === 'string'
         : b?.kind === 'concept' ? typeof b.slug === 'string' && typeof b.project === 'string' && typeof b.text === 'string'
@@ -306,12 +332,21 @@ const MAX = 4 << 20
 let offset: number | null = null
 let out = false
 let busy = false
+/** The members' lines read and not rung yet (T1066): they wait for the PM to be idle. Kept in the offset's own file, so
+ *  the write that moves past a line keeps it, and a reload or a restart rings it. */
+let held: Bell[] = []
 
+/** The offset, and the lines held with it. */
 async function load($: EngineInterface, p: Paths): Promise<number | null> {
-  try { const n = Number((JSON.parse(await $.fs.read(p.offset)) as { offset?: number }).offset); return Number.isFinite(n) && n >= 0 ? n : null } catch { return null }
+  try {
+    const rec = JSON.parse(await $.fs.read(p.offset)) as { offset?: number; held?: unknown }
+    held = Array.isArray(rec.held) ? parse(rec.held.map(b => JSON.stringify(b)).join('\n')) : []
+    const n = Number(rec.offset)
+    return Number.isFinite(n) && n >= 0 ? n : null
+  } catch { return null }
 }
 async function save($: EngineInterface, p: Paths, n: number) {
-  await $.fs.write(p.offset, JSON.stringify({ offset: n }) + '\n')
+  await $.fs.write(p.offset, JSON.stringify({ offset: n, ...(held.length ? { held } : {}) }) + '\n')
 }
 
 // Answers already handled (T65): the ids this doorbell has rung, with the text it rang (rung.json, its own), and the ids
@@ -408,9 +443,10 @@ async function agyMembers($: EngineInterface, p: Paths, bells: Bell[]): Promise<
  *  them. The offset is read from its file again; the board questions waiting are ask.ts's, kept there. A prompt in flight
  *  at the reload (`out`) isn't kept: the old copy may never settle it, and a flag left set would stop the bell for good,
  *  so at worst one more prompt queues behind it. */
-export function bellResume() { offset = null; out = false; busy = false; cancelled.clear() }
+export function bellResume() { offset = null; out = false; busy = false; held = []; cancelled.clear() }
 
-/** The complete lines written past the offset since the last look (the offset saved before anything rings). */
+/** The complete lines written past the offset since the last look (the offset saved before anything rings), without the
+ *  members': those join `held`. */
 async function readNew($: EngineInterface, p: Paths): Promise<Bell[]> {
   const st = await $.fs.stat(p.bell).catch(() => null)
   const size = st && st.kind === 'file' ? st.size : 0
@@ -423,14 +459,26 @@ async function readNew($: EngineInterface, p: Paths): Promise<Bell[]> {
   if (cut < 0) return []
   const chunk = text.slice(0, cut + 1)
   offset += bytes(chunk)
+  const lines = parse(chunk)
+  held.push(...lines.filter(b => b.kind === 'member'))
   await save($, p, offset)
-  return parse(chunk)
+  return lines.filter(b => b.kind !== 'member')
+}
+
+/** The members' lines that didn't go out after all, held again (T1066). A failed write leaves them in memory: the next
+ *  poll rings them or writes them. */
+async function giveBack($: EngineInterface, p: Paths, lines: Line[]) {
+  const members = lines.filter(b => b.kind === 'member')
+  if (!members.length || offset === null) return
+  held.unshift(...members)
+  await save($, p, offset).catch(() => undefined)
 }
 
 /** One look at bell.jsonl; at most one prompt goes out at a time. */
 export async function pollBell($: EngineInterface, p: Paths) {
   if (busy || out) return
   busy = true
+  let waking: Line[] = []
   try {
     const bells = await freshAnswers($, p, await readNew($, p))
     queueQuestions($, bells.flatMap(b => (b.kind === 'question' ? [{ id: b.id, text: b.text, ...(b.images?.length ? { images: b.images } : {}), tries: 1 }] : [])))
@@ -449,8 +497,20 @@ export async function pollBell($: EngineInterface, p: Paths) {
     const quiet = (b: Bell) => b.kind === 'dismiss' || (b.kind === 'card-note' && !cardNoteRings(b))
     await addDigest($, p, left.flatMap(b => (b.kind === 'card-note' && !cardNoteRings(b) ? [cardNotePhrase(b)] : [])))
     // a line the PM has already dealt with (T223): a digest phrase, no wake
-    const { rest: waking, phrases } = await handled($, p, left.filter(b => !quiet(b)))
-    await addDigest($, p, phrases)
+    const fresh = await handled($, p, left.filter(b => !quiet(b)))
+    await addDigest($, p, fresh.phrases)
+    waking = [...fresh.rest]
+    // the members' lines held (T1066): once the PM is idle, or with what rings now
+    if (held.length && (pmIdle() || waking.length)) {
+      const members = await handled($, p, held), kept = held
+      held = []
+      // no offset: the bell resumed meanwhile, and the file still has them. When either write fails they wait for the
+      // next poll, and what else rings now goes without them
+      const saved = await (offset === null ? Promise.resolve() : save($, p, offset))
+        .then(() => addDigest($, p, members.phrases)).then(() => true, () => false)
+      if (saved) waking.unshift(...members.rest)
+      else await giveBack($, p, kept)
+    }
     // an open ask of the asker's (T444) rings here too, on the first idle poll: never mid-turn, as a routine act
     const ring = pmIdle() ? await runPending($, p) : []
     const asks = pmIdle() ? await freshAsks($, p) : { lines: [], keys: [] }
@@ -461,9 +521,11 @@ export async function pollBell($: EngineInterface, p: Paths) {
     if (prompt) {
       const d = await claimDigest($, p)
       out = true
+      // a refused prompt: its digest phrases and members' lines given back, and its asks unmarked, so they ring on a later
+      // poll. The call rejects, or resolves with the reason as `drop` (a Stop stands, a hook's block)
+      const refused = async () => { await Promise.all([settleDigest($, p, d, false), giveBack($, p, waking), markRung($, p, asks.keys.map(k => [k, ''] as [string, string]))]) }
       void $.prompt.submit({ text: d.line ? `${prompt}\n\n${d.line}` : prompt, asUser: true })
-        // a refused prompt: its digest phrases given back, and its asks unmarked, so they ring on a later poll
-        .then(() => settleDigest($, p, d, true), () => Promise.all([settleDigest($, p, d, false), markRung($, p, asks.keys.map(k => [k, ''] as [string, string]))]))
+        .then(r => (r.drop === undefined ? settleDigest($, p, d, true) : refused()), refused)
         .finally(() => { out = false })
       return
     }
@@ -471,5 +533,9 @@ export async function pollBell($: EngineInterface, p: Paths) {
     if (!q) return
     out = true
     void askBoard($, q).catch(() => undefined).finally(() => { out = false })
+  } catch (err) {
+    // a read or write failed before the prompt went out
+    await giveBack($, p, waking)
+    throw err
   } finally { busy = false }
 }

@@ -39,23 +39,11 @@ export const Logo = () => (
 
 /* ---------------- parts ---------------- */
 
-/** `after` sits right after the left part, out of its ellipsis (an agent's Watch, T300). */
-const Meta = ({ left, after, right }: { left: ReactNode; after?: ReactNode; right?: ReactNode }) => (
-  <div className="meta"><span>{left}</span>{after}{right && <span className="right">{right}</span>}</div>
+const Meta = ({ left, right }: { left: ReactNode; right?: ReactNode }) => (
+  <div className="meta"><span>{left}</span>{right && <span className="right">{right}</span>}</div>
 );
 const Lead = ({ children }: { children: ReactNode }) => <span className="lead">{children}</span>;
 const N = ({ children }: { children: ReactNode }) => <span className="n">{children}</span>;
-/** A card: the shape every face shares. `i` staggers its arrival. */
-export function Card({ id, i = 0, dim, onOpen, children }: { id?: string; i?: number; dim?: boolean; onOpen?: () => void; children: ReactNode }) {
-  return (
-    <article className={'card' + (dim ? ' dim' : '')} data-id={id} style={{ '--i': i } as React.CSSProperties}
-      data-open-on-tap={onOpen ? '' : undefined} tabIndex={onOpen ? 0 : undefined}
-      onClick={onOpen ? e => { if (!(e.target as Element).closest('button, a')) onOpen(); } : undefined}
-      onKeyDown={onOpen ? e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(); } } : undefined}>
-      {children}
-    </article>
-  );
-}
 /** How long a press holds before it shows a status line in full on a touch screen. */
 const LONG_PRESS = 500;
 /** A card's status line (T510, core/board/status-line.mjs) as it stands now: its age counts on with the clock, a minute
@@ -104,22 +92,21 @@ export function StatusLine({ code, who, held, state }: { code?: string; who?: st
 }
 
 /**
- * The kanban's card face (T540, the new shape), the same in all four columns, from the board's own card parts: the top
- * line (`.meta`): the status glyph and the card's number at the left (`after`: a hidden member's Watch), at the right
+ * A card's face (T540), one layout for every stage, from the board's own card parts: the top
+ * line (`.meta`): the status glyph and the card's number at the left, at the right
  * its idea's chip or "quick task" (`chip`) and its planned version (no category: the card's dialog has it); the title, three lines at most; then
- * one status line (`children`). The top line never wraps: the chip gives way first, then the right end cuts (kanban.css).
+ * one status line (`children`). The top line never wraps: the chip gives way first, then the right end cuts (card-face.css).
  */
-export function KanbanFace({ status, word, icon, number, after, chip, version, title, children }: {
-  status: Status; word?: string; /** a glyph that isn't a status's (In review's eye), in its place */ icon?: ReactNode; number: ReactNode; after?: ReactNode; chip?: ReactNode; version?: string; title: string; children?: ReactNode
+export function FaceLayout({ status, word, icon, number, chip, version, title, children }: {
+  status: Status; word?: string; /** a glyph that isn't a status's (a card in review has an eye), in its place */ icon?: ReactNode; number: ReactNode; chip?: ReactNode; version?: string; title: string; children?: ReactNode
 }) {
   return (
     <>
-      <div className="meta kb-meta" data-kanban-face="">
-        <span className="kb-num">{icon ?? <StatusIcon status={status} label={word} />}<Lead>{number}</Lead></span>
-        {after}
+      <div className="meta face-meta" data-card-face="">
+        <span className="face-num">{icon ?? <StatusIcon status={status} label={word} />}<Lead>{number}</Lead></span>
         <span className="right">{chip}<Version v={version} /></span>
       </div>
-      <h3 className="title kb-title" data-card-title title={title}>{title}</h3>
+      <h3 className="title face-title" data-card-title title={title}>{title}</h3>
       {children}
     </>
   );
@@ -178,7 +165,7 @@ export function CategoryLabel({ value, list, onPick }: { value?: string; list: C
       )} />
   );
 }
-/** A card's category in its dialog's markers (D-T464: it stays visible and changeable; T540's kanban face leaves it to the
+/** A card's category in its dialog's markers (D-T464: it stays visible and changeable; its face leaves it to the
  *  dialog; T541): the menu that changes it on a queued card (`queued`) or an open taken one, plain on a merged or
  *  hand-assigned one, none when that has none, and none on a server before categories. */
 export function categoryMarker(state: Pick<BoardState, 'categories' | 'progress'>, id: string | undefined, pick: (id: string) => (name: string) => void, queued?: Todo): StatusMarker[] {
@@ -196,16 +183,16 @@ export const ticketNumber = (t: Todo) => {
   return pick ? `${t.id} · ${pick}` : t.id;
 };
 
-/** A Queued card, the kanban's face (T540, KanbanFace): the number, `chip` (the card's idea chip or "quick task") and the
+/** A card in the queue (T540, FaceLayout): the number, `chip` (the card's idea chip or "quick task") and the
  *  version on the top line (the category is the dialog's), the title, and one line: a held card's "Waiting:
  *  <reason>" (T510, from `state`) or its rule (T914), "Next up" on the first ready card (`first`), none on the rest. */
 export const TicketFace = ({ t, version, chip = null, first, state }: { t: Todo; version?: string; chip?: ReactNode; first?: boolean; state?: Pick<BoardState, 'next' | 'progress'> }) => {
   const pick = pickTag(t);
   const tag = pick ? (t.agent === 'agy' || t.agent === 'codex' ? <span data-card-agent={t.agent}> · {pick}</span> : <span data-card-pick=""> · {pick}</span>) : null;
   return (
-    <KanbanFace status="queued" number={<>{t.id}{tag}{isSample(t) ? ' · sample' : ''}</>} chip={chip} version={version} title={t.text}>
+    <FaceLayout status="queued" number={<>{t.id}{tag}{isSample(t) ? ' · sample' : ''}</>} chip={chip} version={version} title={t.text}>
       {t.hold ? state && <StatusLine code={t.id} state={state} /> : first ? <CardLine lead="Next up" text="Next up" kind="next" /> : null}
-    </KanbanFace>
+    </FaceLayout>
   );
 };
 
@@ -269,29 +256,25 @@ function WaitsLine({ waits, onOpenCard }: { waits: Waiting[]; onOpenCard?: (id: 
   );
 }
 
-/** A card's member, for the kanban's face (T540): the member itself, and Watch when it runs hidden. */
-export type CardMember = { a: Agent; onWatch?: () => void };
-
 /**
- * A card being built, the kanban's face (T540), one per card being built (Q7), with `chip` (its idea chip or "quick
+ * A card being built (T540), one per card being built (Q7), with `chip` (its idea chip or "quick
  * fix"): the glyph is its member's ring (turning, still, silent, amber, red; the list glyph while no member
- * has it), then its number, a hidden member's Watch, the chip and the version; the title; one line: what
+ * has it), then its number, the chip and the version; the title; one line: what
  * an exception needs (waiting on you, blocked, its lead words in the status colour), else T510's status line.
  */
-export const StartedFace = ({ t, state, chip = null, member, version }: { t: { id: string; text: string }; state?: Pick<BoardState, 'next' | 'progress'>; chip?: ReactNode; member?: CardMember; version?: string }) => {
-  const a = member?.a, s = state?.progress?.stages?.[t.id];
+export const StartedFace = ({ t, state, chip = null, member, version }: { t: { id: string; text: string }; state?: Pick<BoardState, 'next' | 'progress'>; chip?: ReactNode; member?: Agent; version?: string }) => {
+  const a = member, s = state?.progress?.stages?.[t.id];
   // a session outside the pool builds it (T852): under way, though no member's ring can turn for it
   const outside = !a && s?.outside && s.stage === 'building' ? s.who : undefined;
   return (
-    <KanbanFace status={a ? agentStatus(a) : outside ? 'idle' : 'queued'} word={a ? `${a.who}: ${agentWord(a)}` : outside ? `${outside}: Building` : 'Started'} number={t.id} chip={chip} version={version} title={t.text}
-      after={a && member?.onWatch && <WatchButton who={a.who} onWatch={member.onWatch} icon />}>
+    <FaceLayout status={a ? agentStatus(a) : outside ? 'idle' : 'queued'} word={a ? `${a.who}: ${agentWord(a)}` : outside ? `${outside}: Building` : 'Started'} number={t.id} chip={chip} version={version} title={t.text}>
       {!state ? null : a ? <MemberLine a={a} code={t.id} state={state} /> : <StatusLine code={t.id} state={state} />}
-    </KanbanFace>
+    </FaceLayout>
   );
 };
 
 /**
- * A member's card's one line on the kanban's face (T540): an exception says what it needs, its lead words in the
+ * A member's card's one line on its face (T540): an exception says what it needs, its lead words in the
  * status colour as today's member card has them (waiting on you: "Asked 5 min ago: …" or "At a permission prompt";
  * blocked: "Blocked 3 min: …"; stopped, T902: "Stopped 3 min ago: hit its usage limit", or "reason unknown"; its question
  * still the PM's: "Asked the PM 3 min ago: …", plain); compacting says so; else T510's status line ("eng1 · step 2: the
@@ -325,11 +308,6 @@ export function MemberLine({ a, code, state }: { a: Agent; code?: string; state:
   const word = a.line && a.line.kind !== 'done' && a.line.kind !== 'answer' ? a.line.text.replace(/^[A-Z]+\d+ /, '') : agentWord(a);
   return <CardLine kind="member" text={`${a.who} · ${word}`} lead={`${a.who} · ${word}`} />;
 }
-
-/** A line on a team member's own list, folded into Queued: dimmed. */
-export const TheirFace = ({ id, who, text, i }: { id?: string; who: string; text: string; i?: number }) => (
-  <Card i={i} dim><Meta left={<><StatusIcon status="queued" /><Lead>{who}</Lead>{id ? ' · ' + id : ''}</>} /><h3 className="title" data-card-title>{text}</h3></Card>
-);
 
 /**
  * An alarm the watchdog raised, in the stack: the red glyph carries it (amber for a warning, D334); the line says what
@@ -527,18 +505,16 @@ export const agentWord = (a: Agent) =>
   a.waiting ? 'Waiting on you' : a.blocked ? 'Blocked' : a.done ? 'Done, waiting on review' : a.parked ? `Parked: ${a.parked}` : a.compacting ? COMPACTING : a.ring === 'silent' ? `Silent${a.w?.lastSeen ? ' ' + formatSpan(secondsSince(a.w.lastSeen)) : ''}` : a.ring === 'active' ? (a.w?.job ? a.w.job[0]!.toUpperCase() + a.w.job.slice(1) : 'Active') : 'Idle';
 
 /**
- * Watch (T289: a member running hidden, in tmux, shows its screen, read-only), in the top row right after the codes
- * (T300): lucide's eye, as the PM log's Reviewing. 28 px tall to tap, its block margins pulled in and centred in the row so the row keeps its
- * 18 px; positioned, so its lower edge (over the title) still takes the tap. A button, so the card's tap passes it by.
- * The PM's strip has it too (T346), after its vitals.
+ * Watch (T289: a member running hidden, in tmux, shows its screen, read-only): lucide's eye, as the PM log's Reviewing,
+ * after the PM's vitals (T346). 28 px tall to tap, its block margins pulled in and centred in the row so the row keeps its 18 px.
  */
-export const WatchButton = ({ who, onWatch, icon }: { who: string; onWatch: () => void; /** the eye alone (T540: the kanban's card, whose top line also holds the idea's chip) */ icon?: boolean }) => (
+export const WatchButton = ({ who, onWatch }: { who: string; onWatch: () => void }) => (
   <div className="relative flex-none" style={{ marginBlock: '-0.3125rem', marginRight: 'auto', alignSelf: 'center' }}>
-    <Button size="xs" variant="ghost" Icon={Eye} onClick={onWatch} data-watch-button aria-label={`Watch ${who}'s screen`} title={icon ? `Watch ${who}'s screen` : undefined}>{icon ? <span className="sr-only">Watch</span> : 'Watch'}</Button>
+    <Button size="xs" variant="ghost" Icon={Eye} onClick={onWatch} data-watch-button aria-label={`Watch ${who}'s screen`}>Watch</Button>
   </div>
 );
 
-export const workerLine = (worker: WorkerActivity) => `${worker.who} · ${worker.agent} · ${worker.action}`;
+const workerLine = (worker: WorkerActivity) => `${worker.who} · ${worker.agent} · ${worker.action}`;
 
 export function WorkerDetails({ worker }: { worker: WorkerActivity }) {
   return <div data-worker={worker.who} className="break-words">
@@ -567,9 +543,9 @@ export function AgentDetails({ a }: { a: Agent }) {
     ...(a.tree ? [['Commit', <>{a.tree.subject} · <N><RelativeTime at={a.tree.commitAt * 1000} /></N>{a.tree.dirty ? <> · <N>{a.tree.dirty}</N> files changed</> : null}</>] as [string, ReactNode]] : []),
     ...(a.proc && a.proc.n > 0 ? [['Running', <><N>{a.proc.n}</N>, the oldest <N><RelativeTime at={(a.nowS - a.proc.secs) * 1000} /></N></>] as [string, ReactNode]] : []),
     // the card's Codex runs or the limit's reset, and the member's allowance (T540: they were lines on the member's card;
-    // the kanban's face has one line, so they are here)
+    // a card's face has one line, so they are here)
     ...(a.codex ? [['Codex', <span data-codex="">{a.codex.replace(/^Codex limit: /, 'Limit: ').replace(/^Codex /, '')}</span>] as [string, ReactNode]] : []),
-    ...(a.allowance ? [['Allowance', <span data-allowance="">{a.allowance.replace(/^Allowance: /, '')}</span>] as [string, ReactNode]] : []),
+    ...(a.allowance ? [['Allowance', a.allowance.replace(/^Allowance: /, '')] as [string, ReactNode]] : []),
     ...(a.next > 0 ? [['Next', <><N>{a.next}</N> queued: {a.p.next!.join('; ')}</>] as [string, ReactNode]] : []),
     // the slots heavy jobs hold (T121): the PM's card lists every one, a member's its own
     ...(a.slots.length ? [[a.pm ? 'Held slots' : 'Held slot', <>{a.slots.map((x, i) => <span key={x.pid}>{i > 0 && ' · '}{a.pm && x.member ? `${x.member}: ` : ''}<span className="mono">{x.label}</span> ({x.kind ?? 'job'}, {x.machine === 'pc' ? 'PC' : x.on ?? 'laptop'}) <N><RelativeTime at={x.since} /></N></span>)}</>] as [string, ReactNode]] : []),

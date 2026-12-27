@@ -1,4 +1,4 @@
-// What the browser checks of the Flow map's Queued share (t1051.mjs, t1059.mjs): a made-up queue served as a board, a page
+// What the browser checks of the Flow map's lists share (t1051.mjs, t1059.mjs, t1064.mjs): a made-up queue served as a board, a page
 // open on its map with presses, drags and pinches by mouse or finger, a clip of it, and the run of the checks. Run from board/ on
 // the PC. Flags: --shots, --clips, --before (main's page, from FIXTURE_DIST), --only=a,b (the names that start so).
 import assert from 'node:assert/strict';
@@ -20,8 +20,8 @@ state.project.name = state.projects[0].name = 'sample-app';
 /** The time `m` minutes before the board's own now, and a hold made an hour ago. */
 export const at = m => new Date(Date.parse(state.recordedAt) - m * 60_000).toISOString();
 export const held = (reason, rest = {}) => ({ reason, at: at(60), ...rest });
-/** The board: `queue` is [id, minutes queued, its words, its hold, its brief's title] each, `stages` the cards taken, and any queued one another waits for, `asks` what waits for the designer. */
-export function sample({ queue, stages, asks, releases }) {
+/** The board: `queue` is [id, minutes queued, its words, its hold, its brief's title] each, `stages` the cards taken, and any queued one another waits for, `asks` what waits for the designer, `more(state)` the rest of it. */
+export function sample({ queue, stages, asks, releases, more }) {
   state.next = queue.map(([id, m, text, hold]) => ({ id, text, at: at(m), category: 'feature', ...(hold && { hold }) }));
   state.taken = Object.keys(stages).filter(id => !queue.some(q => q[0] === id)).map(id => ({ id, text: 'Sample ' + id, at: at(3000) }));
   state.queue.decide = asks.map(([id, title]) => ({ id, title, q: 'Warm or cool.', rec: 'Warm', options: ['Warm', 'Cool'], asked: at(60) }));
@@ -29,6 +29,7 @@ export function sample({ queue, stages, asks, releases }) {
   state.progress = { ...state.progress, started: state.taken, members, stages };
   if (releases) state.releases = { ...state.releases, versions: releases };
   state.queueCards = queueCards(state.next, state.queue.decide, { taken: state.taken, stages }, Object.fromEntries(queue.flatMap(([id, , , , title]) => (title ? [[id, title]] : []))));
+  if (more) Object.assign(state, more(state));
 }
 
 const bad = [];

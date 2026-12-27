@@ -37,7 +37,7 @@ describe("unread (T633): the PM's last answer in an idea's chat not opened", () 
 describe("which things are ideas", () => {
   it.each([
     [{ on: "conflict", files: ["app.ts"] }, "main conflict · app.ts"],
-    [{ on: "release", versions: ["v0.53.0"] }, "waits for v0.53.0 to be released"],
+    [{ on: "card", card: "T4" }, "waits for T4"],
   ])("includes the wait once on standalone review lines for %j", (waiting, words) => {
     const progress = { stages: { T5: { stage: "landing" } }, facts: { T5: { waiting } } };
     const f = { questions: [brainstorm("Q1")], taken: [{ id: "T5", text: "the card", question: "Q1", at: ago(30) }], progress };
@@ -236,8 +236,8 @@ describe("a look or decide on the idea itself (T549)", () => {
     ];
     const f = { questions: [brainstorm("Q1", { tasks: ["T5"] })], taken: [{ id: "T5", at: ago(900), text: "Build the rail", closed: ago(10) }], completed: { lines: [], releases: [], decisions } };
     expect(idea(f, "Q1").events.filter(e => /^(Look|Decide)/.test(e.text))).toEqual([
-      { at: ago(2000), text: "Decide: Should a stalled mixer keep its colour? — Keep its colour" },
-      { at: "2026-12-06", text: "Look: The rail (T5) — Good" },
+      { at: ago(2000), text: "Decide: Should a stalled mixer keep its colour? — Keep its colour", item: "D-Q1colour" },
+      { at: "2026-12-06", text: "Look: The rail (T5) — Good", item: "L-T5" },
     ]);
     expect(idea(f, "Q1").you).toBeUndefined();
     // one that names both the idea's Q (its id) and its card (its title) is said once

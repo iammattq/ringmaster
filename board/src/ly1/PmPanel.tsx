@@ -1,17 +1,17 @@
 // The PM's panel (T808): the PM's strip (PmLog.tsx's PmStrip: its vitals, the Claude picker, Watch, Restart, its last
 // lines) in a panel of its own, opened from the PM's stop on the Flow map (flow/PmStop.tsx; round 2, the designer: the PM
-// circle goes on the Flow canvas only, in the stations' style). In progress keeps its PM block as on main; this panel is
-// the same strip, reached from the map.
+// circle goes on the Flow canvas only, in the stations' style). It is the strip's only place (T1060), with the
+// worker settings and the worker list under its head.
 //
 // Desktop: one card about 380 px wide (round 3, the designer: "just have it be a card that fills the space"), inset at the
 // left under the header and running down to just above the For you bar, over the board (the map doesn't move), with the
-// newest 20 lines of the PM's log (the strip's `all`), newest at the top (T840), scrolling inside itself under the strip's head, which stays in view,
+// newest 20 lines of the PM's log, newest at the top (T840), scrolling inside itself under the strip's head, which stays in view,
 // with a × to close; Escape closes it (unless a dialog over it, or a
 // widget in it, claimed the key); focus moves into it as it opens and back to the stop as it closes. Not modal: the map
 // stays in reach beside it, and the stop toggles it. levain's Drawer has no width, no top below a header and is
 // modal (a design-system gap), so the panel is the board's own, on Drawer's motion (recipe.sheetIn / sheetOut).
 // Phone (the board's narrow width): levain's BottomSheet, the same content, titled "PM" with its ✕, a drag down closes it;
-// it lies over the For you bar like any sheet. In both, the strip sits straight on the card, without In progress's well (board.css).
+// it lies over the For you bar like any sheet. In both, the strip sits straight on the card (board.css).
 import { BottomSheet } from '@levain/ui-react';
 import { motion as motionFor } from '@levain/tokens';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';

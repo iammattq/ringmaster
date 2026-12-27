@@ -1,14 +1,14 @@
 // T838: the view switch is levain's compact Tabs, its views named Knowledge and Ideas and Build and Deploy, in a shorter
 // row. Run from board/ on the PC (t838-pc.sh, which builds main's board too): node e2e/t838.mjs <main's dist>
-// Pairs, dark: {project,features}-{1440,390}, flow-390, each -{before,after}.png. `--check` takes no pictures.
+// Pairs, dark: {project,features}-{1440,390}, each -{before,after}.png. `--check` takes no pictures.
 // Checks at 1440, 390 and 320: names, titles, addresses, one line and nothing cut, the row's height beside main's, 44 px
-// to touch, the link's line, the arrow keys, the pills' gap, and the list's head at its widths.
+// to touch, the arrow keys, nothing beside the switch, the pills' gap on Ideas, and the list's head at its widths.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { board, show } from './flow-lib.mjs';
+import { board, mapUp } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT, pictures = !process.argv.includes('--check');
 const state = board([['building', 'eng1'], ['building', 'eng2'], ['review', 'eng5'], ['checks', 'eng7'], ['landing', 'eng9']]);
@@ -37,21 +37,21 @@ async function open(url, width, tab, init) {
   if (init) await p.addInitScript(init);
   await p.goto(`${url}/?mode=dark&tab=${tab}`, { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  await show(p, 'Kanban');
+  await mapUp(p);
   await p.evaluate(() => document.fonts.ready);
   await p.waitForTimeout(1500);
   return p;
 }
 const row = p => p.evaluate(() => {
   const r = e => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom }; };
-  const sw = document.querySelector('[data-view-switch]'), link = sw.querySelector('[data-flow-switch]'), pills = document.querySelector('[data-pills]');
+  const sw = document.querySelector('[data-view-switch]'), pills = document.querySelector('[data-pills]');
   const text = e => { const g = document.createRange(); g.selectNodeContents(e); return g.getClientRects().length; };
   // how tall the part of the window is, on the middle line of `e`, that a tap gives to it
   const tap = e => { const b = e.getBoundingClientRect(), x = b.x + b.width / 2; let n = 0; for (let y = Math.floor(b.y) - 30; y < b.bottom + 30; y++) if (e.contains(document.elementFromPoint(x, y + 0.5))) n++; return n; };
   const tabs = [...sw.querySelector('[role=tablist], [role=radiogroup]').children].filter(t => t.matches('[role=tab], [role=radio]'));
   return { row: r(sw), tray: r(sw.querySelector('[role=tablist], [role=radiogroup]')), wide: document.documentElement.scrollWidth - innerWidth, title: document.title, search: location.search,
     tabs: tabs.map(t => ({ ...r(t), name: t.textContent, on: t.getAttribute('aria-selected'), lines: text(t), cut: t.scrollWidth > t.clientWidth, tap: tap(t), size: getComputedStyle(t).fontSize })),
-    link: link && { ...r(link), taps: [...link.querySelectorAll('[role=tab]')].map(tap) }, // T845: Kanban | Flow, icon tabs
+    lists: sw.querySelectorAll('[role=tablist], [role=radiogroup]').length,
     pills: pills && pills.checkVisibility() ? { above: pills.querySelector('button').getBoundingClientRect().y - sw.querySelector('[role=tablist], [role=radiogroup]').getBoundingClientRect().bottom, below: pills.getBoundingClientRect().bottom - pills.querySelector('button').getBoundingClientRect().bottom } : null };
 });
 const near = (a, b, by = 1) => assert.ok(Math.abs(a - b) <= by, `${a} is not ${b}`);
@@ -66,18 +66,9 @@ try {
         const p = await open(url[side], width, view);
         got[side] = await row(p);
         if (pictures && width !== 320) await p.screenshot({ path: `${out}/${view === 'idea' ? 'features' : 'project'}-${width}-${side}.png` });
-        if (view === 'project' && phone) {
-          await (side === 'before' ? p.locator('[data-flow-switch]') : p.getByRole('tab', { name: 'Flow', exact: true })).tap();
-          await p.waitForSelector('.flow-map .stop');
-          await p.waitForTimeout(2500);
-          if (pictures && width === 390) await p.screenshot({ path: `${out}/flow-390-${side}.png` });
-          if (side === 'after') {
-            const f = await row(p), map = await p.locator('.flow-map').evaluate(e => e.getBoundingClientRect().y);
-            check(`flow ${width}`, 'the map starts right under the row', () => near(map, f.row.b));
-            console.log('flow', width, JSON.stringify(f));
-            check(`flow ${width}`, 'the tabs on one line, none cut, clear of the link', () => { for (const t of f.tabs) { assert.equal(t.lines, 1, t.name); assert.equal(t.cut, false, t.name); } assert.ok(f.link.x >= f.tray.r); assert.equal(f.wide, 0); });
-            check(`flow ${width}`, 'Kanban | Flow at the right edge', () => near(f.link.r, f.row.r - 16));
-          }
+        if (view === 'project' && phone && side === 'after') {
+          const map = await p.locator('.flow-map').evaluate(e => e.getBoundingClientRect().y);
+          check(`${view} ${width}`, 'the map starts right under the row', () => near(map, got.after.row.b));
         }
         if (side === 'after' && view === 'project') {
           // the arrow keys, and the address
@@ -100,10 +91,10 @@ try {
       check(where, 'one line each, none cut', () => { for (const t of a.tabs) { assert.equal(t.lines, 1, t.name); assert.equal(t.cut, false, t.name); } });
       check(where, 'no sideways scroll', () => assert.equal(a.wide, 0));
       check(where, 'a shorter row', () => assert.ok(a.row.h < b.row.h && a.tray.h < b.tray.h, `${a.row.h} < ${b.row.h}, ${a.tray.h} < ${b.tray.h}`));
-      if (a.link) check(where, 'the link is on the tabs\' line, clear of them', () => { near(a.link.y + a.link.h / 2, a.tray.y + a.tray.h / 2); assert.ok(a.link.x >= a.tray.r); assert.ok(a.link.r <= a.row.r); });
+      check(where, 'one set of tabs in the row', () => assert.equal(a.lists, 1));
       if (phone) {
-        check(where, '44 px to touch', () => { for (const t of a.tabs) assert.ok(t.tap >= 43, `${t.name}: ${t.tap}`); for (const n of a.link?.taps ?? []) assert.ok(n >= 43, `Kanban | Flow: ${n}`); });
-        check(where, 'the pills as far under the tabs as their own foot', () => near(a.pills.above, a.pills.below, 1.5));
+        check(where, '44 px to touch', () => { for (const t of a.tabs) assert.ok(t.tap >= 43, `${t.name}: ${t.tap}`); });
+        if (view === 'idea') check(where, 'the pills as far under the tabs as their own foot', () => near(a.pills.above, a.pills.below, 1.5));
       }
     }
   }));

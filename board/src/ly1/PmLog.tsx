@@ -1,13 +1,11 @@
-// The PM's strip at the top of In progress (T137, D-T137zone): PM admin told apart from the members' work. A recessed
-// well (L-T137b): a hairline and a ground one step below the column's, never a raised card. Its head is "PM" with its state's glyph and its vitals
-// (PmVitals.tsx, PmHead: they left the header, T139), the head opening the PM's dialog; under it the PM's last 5 status
-// lines (core/pm-log.mjs), the newest at the top (T840, over L-T137b's newest last), each with an icon for the kind of action and its age on the right. The kinds
-// are the commands' own, or read from the words of the PM's `ringmaster status`: the PM writes nothing new for them.
-// Icon motion is CSS alone (board.css): a line's icon eases in as it mounts, and the newest line's icon loops quietly in
-// its kind's way; the older lines stay still. An empty log shows the PM's current `now` alone (a plain dot), or nothing when there is none.
-// The landing queue's line (T517, core/landing-line.mjs: a round running, or one that ended in the last two hours) is
-// pinned under them as its own kind, CI queue, outside the 5 and with no age (its words carry the minutes): LandingLine,
-// its own component so the new shape's In review can show it (T540).
+// The PM's strip, in the PM's panel (PmPanel.tsx; T137, D-T137zone): PM admin told apart from the members' work. Its head
+// is "PM" with its state's glyph and its vitals (PmVitals.tsx, PmHead), the head opening the PM's dialog; under it the
+// workers, then the PM's last 20 status lines (core/pm-log.mjs), the newest at the top (T840), each with an icon for the
+// kind of action and its age on the right. The kinds are the commands' own, or read from the words of the PM's
+// `ringmaster status`: the PM writes nothing new for them. Icon motion is CSS alone (board.css): a line's icon eases in as
+// it mounts, and the newest line's icon loops quietly in its kind's way; the older lines stay still. An empty log shows the
+// PM's current `now` alone (a plain dot), or nothing when there is none.
+// The landing queue's line (T517, core/landing-line.mjs) is LandingLine, in the details of the map's Landing CI (Flow.tsx).
 import { ProgressBar, RelativeTime } from '@levain/ui-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Dot, Eye, GitMerge, Hourglass, ListOrdered, Play, Reply, Tag, Undo2, type LucideIcon } from 'lucide-react';
@@ -32,23 +30,21 @@ export const PM_KINDS: Record<PmLogKind, { Icon: LucideIcon; word: string }> = {
 /** The landing queue's kind (T517): not the PM's, so not in the log's kinds. */
 export const CI_QUEUE = { Icon: ListOrdered, word: 'CI queue' };
 
-/** The lines the strip shows: the log's newest `max` (5 in In progress, 20 in the PM's panel), newest first as the log
+/** The lines the strip shows: the log's newest `max`, newest first as the log
  * keeps them (T840), else the PM's `now` alone, else none. */
-export function pmLines(log: PmLogLine[] | undefined, now?: string, since?: string, max = 5): PmLogLine[] {
+export function pmLines(log: PmLogLine[] | undefined, now?: string, since?: string, max = 20): PmLogLine[] {
   if (log?.length) return log.slice(0, max);
   return now ? [{ at: since ?? '', text: now, kind: 'other' }] : [];
 }
 
-export function PmStrip({ project, log, all, workers, now, since, landing, pm, pmConfig, harnesses, onOpen, onRestart, onForce, onStart, onWatch, onSwitchHarness }: {
+export function PmStrip({ project, log, workers, now, since, pm, pmConfig, harnesses, onOpen, onRestart, onForce, onStart, onWatch, onSwitchHarness }: {
   /** the project's name: what a press of Start the PM said on one never shows on another (T954) */
   project?: string;
-  /** the log's newest 20 rather than its newest 5 (the PM's panel, T808: it has the room; T840) */
-  all?: boolean;
-  /** the worker settings' row, between the head and the lines (the PM's panel, T856) */
+  /** the worker settings' row and the worker list, between the head and the lines (T856, T1060) */
   workers?: ReactNode;
-  log?: PmLogLine[]; now?: string; since?: string; landing?: string; pm: PmVitals | null; pmConfig?: PmConfig; harnesses?: Harnesses; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onStart?: OnRestart; onWatch?: () => void; onSwitchHarness?: OnSwitchPm
+  log?: PmLogLine[]; now?: string; since?: string; pm: PmVitals | null; pmConfig?: PmConfig; harnesses?: Harnesses; onOpen: () => void; onRestart?: OnRestart; onForce?: OnRestart; onStart?: OnRestart; onWatch?: () => void; onSwitchHarness?: OnSwitchPm
 }) {
-  const lines = pmLines(log, now, since, all ? 20 : 5);
+  const lines = pmLines(log, now, since);
   return (
     <section className="pm-log" aria-label="PM statuses" data-pm-log>
       <PmHead pm={pm} pmConfig={pmConfig} harnesses={harnesses} onOpen={onOpen} onRestart={onRestart} onForce={onForce} onWatch={onWatch} onSwitchHarness={onSwitchHarness} />
@@ -68,13 +64,12 @@ export function PmStrip({ project, log, all, workers, now, since, landing, pm, p
           })}
         </ol>
       )}
-      <LandingLine landing={landing} />
     </section>
   );
 }
 
 /**
- * A PM line's words (T564). Where its box takes two lines (the kanban's strip, the phone: kanban.css, board.css), a line
+ * A PM line's words (T564). Where its box takes two lines (board.css), a line
  * too long for them ends on its last whole word that fits, then an ellipsis, never part of a word or an id
  * ("designer L…"); the whole line is its tooltip. A hidden copy of the box, as wide, finds that word; again when the box's
  * width changes. A one-line box (nothing clamps it) keeps the CSS's own ellipsis.
@@ -121,8 +116,8 @@ export function wholeWords(el: HTMLElement, text: string): string {
 
 /**
  * The landing queue's line (T517, core/landing-line.mjs: a round running, or one that ended in the last two hours): its
- * own kind, CI queue, with no age (its words carry the minutes). Under the PM's lines on today's board; on the new
- * shape's kanban it is In review's first line (T540, Q8), in the same look. Nothing when there is none.
+ * own kind, CI queue, with no age (its words carry the minutes). In
+ * the details of the map's Landing CI. Nothing when there is none.
  */
 export function LandingLine({ landing, progress }: { landing?: string; progress?: BoardState["landingProgress"] }) {
   if (!landing) return null;

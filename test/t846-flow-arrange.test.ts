@@ -321,10 +321,10 @@ describe('the spots it refuses', () => {
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const state = { project: { name: 'sample' }, next: [], progress: { started: [], members: {}, stages: {} } } as unknown as BoardState;
 describe('Arrange', () => {
-  let host: HTMLDivElement, root: Root, board = state;
+  let host: HTMLDivElement, row: HTMLDivElement, root: Root, board = state;
   const opened = vi.fn();
   const show = (phone = false) => act(async () => root.render(createElement(ShapeContext.Provider,
-    { value: { state, m: { deployGo() {}, cut: null }, open() {} } as unknown as ShapeValue }, createElement(Flow, { state: board, phone, visible: true,
+    { value: { state, m: { deployGo() {}, cut: null }, open() {} } as unknown as ShapeValue }, createElement(Flow, { state: board, phone, arrangeAt: row, // the row above the map (Shape.tsx)
       pm: { vitals: null, open: false, onToggle: opened, onClose() {}, stop: { current: null } } }))));
   beforeEach(async () => {
     localStorage.clear(); board = state; opened.mockClear();
@@ -335,11 +335,12 @@ describe('Arrange', () => {
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 1560, 620));
     // one unit a pixel, and rails that are only as long as they need to be here
     Object.assign(SVGElement.prototype, { getScreenCTM: () => ({ a: 1, d: 1, e: 0, f: 0 }), getTotalLength: () => 100, getPointAtLength: (x: number) => ({ x, y: 0 }) });
-    host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+    row = document.createElement('div'); host = document.createElement('div'); document.body.append(row, host); root = createRoot(host);
     await show();
   });
-  afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-  const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.flow-arrange button')].find(b => b.textContent === name);
+  afterEach(async () => { await act(async () => root.unmount()); host.remove(); row.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  const button = (name: string) => name === 'Arrange' ? row.querySelector<HTMLButtonElement>('button[aria-label="Arrange"]') ?? undefined
+    : [...host.querySelectorAll<HTMLButtonElement>('.flow-arrange button')].find(b => b.textContent === name);
   const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); });
   const send = (el: EventTarget, type: string, [clientX, clientY]: Point) => act(async () => {
     el.dispatchEvent(new PointerEvent(type, { clientX, clientY, bubbles: true, cancelable: true }));
@@ -471,7 +472,7 @@ describe('Arrange', () => {
     expect(host.querySelector(`[data-station="${BUILDING}"] .count`)!.textContent).toBe('12');
     await click(button('Arrange')!);
     await click(host.querySelector('.fold rect')!);
-    expect(host.querySelectorAll('.flow-panel article')).toHaveLength(12);
+    expect(host.querySelectorAll('.flow-panel .queue-card')).toHaveLength(12);
   });
   it('opens nothing by a tap; Escape puts a station in hand back, then leaves', async () => {
     const escape = () => act(async () => { svg().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
@@ -538,7 +539,7 @@ describe('Arrange', () => {
     await act(async () => root.unmount());
     root = createRoot(host);
     await show(true);
-    expect(host.querySelector('.flow-arrange')).toBe(null);
+    expect([host.querySelector('.flow-arrange'), row.children.length]).toEqual([null, 0]);
     expect(+ring(REVIEW).getAttribute('x')! + 15).toBe((layout(true) as Layout).stops[REVIEW][0]);
   });
 });

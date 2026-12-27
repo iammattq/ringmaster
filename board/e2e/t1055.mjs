@@ -4,7 +4,7 @@
 //   (nothing)   every check, no pictures       --shots   the pictures (with --before: the board as it was, from FIXTURE_DIST)
 //   --clips     the clip                       --only=a,b   the checks or pictures whose name starts so
 //   --scrollbars   with the scrollbars a person's browser shows (Playwright's hides them): --only=same,room, where they matter.
-//                  Under 700 high the panes keep their 480 and the page scrolls, as Build and Deploy's columns do, and its
+//                  Under 700 high the panes keep their 480 and the page scrolls, and its
 //                  scrollbar takes 8 px: those sizes are measured without
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

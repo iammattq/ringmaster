@@ -115,7 +115,7 @@ struct DomainLook: Equatable {
     let icon: String, color: Color
     init(_ key: String) {
         (icon, color) = switch key {
-        case "board": ("square-kanban", Self.indigo)
+        case "board": ("layout-dashboard", Self.indigo)
         case "look", "art": ("palette", Self.purple)
         case "conversation": ("messages-square", Self.rose)
         case "team": ("users", Self.terracotta)

@@ -41,7 +41,7 @@ const save = (places?: readonly Point[]) => {
   try { if (places) localStorage.setItem(ARRANGE_KEY, JSON.stringify(places)); else localStorage.removeItem(ARRANGE_KEY); } catch { /* kept for this page only */ }
 };
 
-export function useArrange(box: RefObject<HTMLElement | null>, phone: boolean, visible: boolean) {
+export function useArrange(box: RefObject<HTMLElement | null>, phone: boolean) {
   const [made, setMade] = useState(load), [wanted, setOn] = useState(false), on = wanted && !phone;
   const [no, setNo] = useState<No>(), [held, setHeld] = useState(false);
   const map = phone ? undefined : made?.map;
@@ -55,7 +55,7 @@ export function useArrange(box: RefObject<HTMLElement | null>, phone: boolean, v
   const letGo = useRef<() => void>(undefined);
 
   useEffect(() => {
-    if (!on || !visible) return;
+    if (!on) return;
     const root = box.current!.querySelector<SVGSVGElement>(':scope > svg')!;
     let hand: { id: number; stop: SVGGElement; station: number; x: number; y: number; off: Point; before?: Made; tried: string; moving: boolean } | undefined, frame = 0;
     /** Where a station is drawn, or the PM's stop. */
@@ -158,7 +158,7 @@ export function useArrange(box: RefObject<HTMLElement | null>, phone: boolean, v
       window.removeEventListener('pointercancel', lift);
       window.removeEventListener('keydown', key);
     };
-  }, [on, visible, box]);
+  }, [on, box]);
 
   const moved = !!made && String(made.places) !== String(TODAY);
   // T901: while Arrange is on the camera goes as far as a station can

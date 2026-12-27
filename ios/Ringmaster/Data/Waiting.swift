@@ -10,14 +10,14 @@ struct Waiting: Equatable, Identifiable, Sendable {
 
 extension BoardState {
     /// What waits, in the web's order (board/src/model.tsx `items`, pairs.ts `pairUp`, stack/waiting.ts): the release that is
-    /// ready, then decides, looks and runs with no answer yet, the answers not read, and the watchdog's alarms. A look
+    /// ready, then decides, looks and runs with no answer yet, the answers nothing was done with yet, and the watchdog's alarms. A look
     /// `for` an open decide is one item with it.
     var waiting: [Waiting] {
         let release = releaseItem
         let open = { (id: String) in answers[id] == nil }
         let decides = queue.decide.filter { open($0.id) }, looks = queue.look.filter { open($0.id) }
         // an idea's prototype is answered by itself (T872)
-        let prototypes = Set((ideas ?? []).compactMap { $0.prototype?.look })
+        let prototypes = Set((ideas ?? []).flatMap(\.shown).compactMap(\.look))
         var lookFor: [String: Look] = [:]
         for look in looks { if let d = look.for, !prototypes.contains(look.id), decides.contains(where: { $0.id == d }), lookFor[d] == nil { lookFor[d] = look } }
         let paired = Set(lookFor.values.map(\.id))
@@ -47,9 +47,10 @@ extension BoardState {
 }
 
 extension Question {
-    /// Its last answer is back, and not yet read or put away.
+    /// Its last answer waits in For you, opened or not, by the board's rule (core/board/unread.mjs): nothing was done with it
+    /// since it came, and the thread isn't put away.
     var answerWaits: Bool {
-        let last = (thread?.last).map(\.answer) ?? answer
-        return last != nil && archived == nil && brainstorm != true && done == nil && unarchived == nil && read == nil
+        guard brainstorm != true, let last = turns.last?.answer, done == nil, archived == nil, unarchived == nil, dismissed == nil else { return false }
+        return read == nil || When.later(last.at, than: read)
     }
 }

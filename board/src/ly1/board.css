@@ -52,7 +52,6 @@ html[data-zoom-lock] {
   --rm-notice: color-mix(in srgb, var(--color-surface-elevated) 95%, var(--color-text-emphasis));
   --rm-notice-ground: var(--color-surface-elevated);
   --rm-edge: inset 0 0 0 1px var(--color-border-subtle);
-  --rm-edge-target: inset 0 0 0 1px var(--color-border-default);
   --rm-hover: oklch(100% 0 0 / 5%);
   --rm-active: oklch(100% 0 0 / 9%);
   font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
@@ -75,11 +74,10 @@ html:not(.dark) .rmb {
   --rm-notice: var(--color-surface-elevated, #ffffff);
   --rm-notice-ground: var(--color-surface-section);
   --rm-edge: inset 0 0 0 1px var(--color-border-subtle);
-  --rm-edge-target: inset 0 0 0 1px var(--color-border-default);
   --rm-hover: oklch(0% 0 0 / 4%);
   --rm-active: oklch(0% 0 0 / 8%);
 }
-/* T35: a column in light is the hairline token (levain's Column since T115, #e4e4e4 on a #f2f2f2 page), and the hairline in Queued above the team's own lines (Board.tsx) would vanish on it: one step stronger */
+/* T35: a column in light is the hairline token (levain's Column since T115, #e4e4e4 on a #f2f2f2 page), and a hairline inside one would vanish on it: one step stronger */
 html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-default); }
 @media (prefers-reduced-motion: reduce) {
   .rmb { --rm-quick: 0ms; --rm-content-out: 0ms; --rm-content-in: 0ms; --rm-travel: 0ms; --rm-morph: 0ms; --rm-arrival: 0ms; --rm-stagger: 0ms; }
@@ -176,7 +174,6 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 
 /* ---- columns: levain's Column draws the container, its head and its body (T115). Its head's counts are the board's: regular, faint, amber when waiting on you ---- */
 .rmb [data-column-head] .count { font-weight: 400; color: var(--color-text-faint); }
-.rmb .count .of { color: var(--color-text-faint); }
 .rmb [data-column-head] .count.you { color: var(--rm-amber); }
 /* T135 (over D-T67margin's heads): a head's glyph and its action sit on its cards' edges, not on their text. levain's
    Column insets its head px-md inside the body's px-xs and has no prop for it (GAPS). */
@@ -195,10 +192,7 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 }
 @keyframes rm-rise { from { transform: translateY(0.5rem); } to { transform: none; } }
 @keyframes rm-fade { from { opacity: 0; } }
-.rmb .card[data-open-on-tap] { cursor: pointer; }
 @media (hover: hover) { .rmb .card:hover { background-image: linear-gradient(var(--rm-hover), var(--rm-hover)); } }
-.rmb .card.is-target { background-color: var(--rm-card-target); box-shadow: var(--rm-edge-target); }
-.rmb .card.dim { opacity: 0.6; }
 
 .rmb .meta { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; font-size: var(--rm-2xs); line-height: 1.5; color: var(--color-text-faint); white-space: nowrap; }
 .rmb .meta > span { overflow: hidden; text-overflow: ellipsis; }
@@ -218,7 +212,7 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb .meta button.cat:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 .rmb .meta button.cat[data-empty] { border-style: dashed; }
 
-/* a column card shows its title and its line in full, never cut (D241); only a stack card clamps (below) */
+/* a card shows its title and its line in full, never cut (D241); only a stack card clamps (below) */
 .rmb .title { margin: 0.25rem 0 0; font-size: var(--rm-sm); line-height: 1.5; font-weight: 500; color: var(--color-text-default); overflow-wrap: anywhere; }
 .rmb .body { margin: 0.5rem 0 0; color: var(--color-text-muted); overflow-wrap: anywhere; }
 /* a line that just changed stands at full strength for a moment, then settles back: once, never looped */
@@ -383,10 +377,10 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 @keyframes rm-burst-dot { 0% { transform: scale(1); } 5% { transform: scale(1.25); } 15%, 100% { transform: scale(1); } }
 @keyframes rm-burst-ray { 0% { stroke-dashoffset: 1; opacity: 0; } 1% { opacity: 1; } 7% { stroke-dashoffset: 0; opacity: 1; } 15%, 100% { stroke-dashoffset: -1; opacity: 0; } }
 
-/* ---- a head's popover (HeadPopover.tsx: the worker count, MP1; the notifications bell, T59): the switcher's surface,
-   anchored by default to the button's right edge, since the worker button ends the In progress head ---- */
+/* ---- a head's popover (HeadPopover.tsx: the notifications bell, T59; the usage button): the switcher's surface,
+   anchored by default to the button's right edge ---- */
 /* its layer (z-index 40, the switcher's) only while open or its surface is still out (closing): at rest it has none,
-   so a closed bell or worker count never paints over another head's open menu, e.g. the switcher's over Your work (T71) */
+   so a closed bell never paints over another head's open menu, e.g. the switcher's over Your work (T71) */
 .rmb .pool { position: relative; display: inline-flex; }
 .rmb .pool:is([data-open], [data-lifted], :has(> .pool-menu[data-grown])) { z-index: 40; }
 .rmb .pool-button { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; padding: 0.25rem; border-radius: 9999px;
@@ -401,7 +395,7 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb .pool-menu::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px var(--color-border-subtle); }
 .rmb .pool-menu[data-grown] { top: calc(100% + 0.375rem); right: -0.25rem; width: 15rem; max-width: calc(100vw - 2rem); height: auto; pointer-events: auto; }
 .rmb .pool-panel { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; }
-/* leaving: the panel keeps its size, clipped, so the slider never squeezes */
+/* leaving: the panel keeps its size, clipped, so its content never squeezes */
 .rmb .pool-menu:not([data-grown]) .pool-panel { position: absolute; top: 0; right: 0; width: 15rem; }
 /* beside a heading (T59's bell): anchored to the button's left edge, opening rightwards */
 .rmb .pool[data-side='left'] .pool-menu { right: auto; left: 0; }
@@ -450,24 +444,15 @@ html:not(.dark) .rmb .column .border-t { border-color: var(--color-border-defaul
 .rmb [data-pill] .count { font-weight: 400; }
 .rmb [data-pill] .count.you { color: var(--rm-amber); }
 .rmb [data-pill][aria-current='true'] { background: var(--rm-card); box-shadow: var(--rm-edge); color: var(--color-text-default); }
-/* the pill's icon (T109): the current column's in the link blue, as the desktop tab's underline; the others muted (the
-   exceptions' marks, deeper in the pill, keep their amber and red) */
+/* the pill's icon (T109): the current column's in the link blue, as the desktop tab's underline; the others muted */
 .rmb [data-pill][aria-current='true'] > .ic.st { color: var(--color-text-link); }
-.rmb [data-pill] .marks { display: inline-flex; gap: 0.25rem; font-size: var(--rm-2xs); align-self: center; }
-.rmb [data-pill] .marks .ic { vertical-align: 0; }
 
-/* the PM's strip at the top of In progress (T137, PmLog.tsx). L-T137b: a recessed well, not a raised card: a hairline and a
-   ground one step below the column's. Dark: the page's canvas under the column's section. Light: levain's light surfaces
-   are all lighter than the column (its ground is the hairline token, border-subtle) and there is no sunken token (GAPS),
-   so the well mixes the column's ground 5% toward the text, about a rung, its hairline one step stronger. Its head: "PM"
-   and its vitals (T139, PmVitals.tsx), the head's button opening the PM's dialog, Restart at the right end. Then the last 5
-   status lines, the newest at the top (T840): the kind's icon, the words (one line, two
-   on the phone), the age at the right. T840: levain's 2xs (8 px) between lines, on their own 2 px above and below: 12 px
-   between one line's words and the next's, none between a line's own two rows */
-.rmb { --rm-pm-well: var(--color-surface-canvas); --rm-pm-rim: var(--color-border-subtle); }
-html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtle) 95%, var(--color-text-emphasis)); --rm-pm-rim: var(--color-border-default); }
-.rmb .pm-log { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.5rem 0.75rem 0.625rem;
-  border: 1px solid var(--rm-pm-rim); border-radius: var(--radius-lg, 0.5rem); background: var(--rm-pm-well); font-size: 12px; line-height: 20px; --rm-ic-step: 1px; }
+/* the PM's strip (T137, PmLog.tsx), in the PM's panel and the phone's sheet, straight on the card (T808 round 3). Its head:
+   "PM" and its vitals (T139, PmVitals.tsx), the head's button opening the PM's dialog, Restart at the right end. Then the
+   last 20 status lines, the newest at the top (T840): the kind's icon, the words on two lines at most, the age at the
+   right. T840: levain's 2xs (8 px) between lines, on their own 2 px above and below: 12 px between one line's words and
+   the next's, none between a line's own two rows */
+.rmb .pm-log { display: flex; flex-direction: column; gap: 0.25rem; font-size: 12px; line-height: 20px; --rm-ic-step: 1px; }
 .rmb .pm-head { display: flex; align-items: center; gap: 0.25rem; min-height: 1.75rem; }
 /* one line at 402 too (T172 review): the ring stays beside the time; a tight head (Restart anyway beside it) shortens the
    state's word with an ellipsis, the whole reading still in the button's name */
@@ -671,8 +656,6 @@ html:not(.dark) .rmb { --rm-pm-well: color-mix(in srgb, var(--color-border-subtl
 /* the release dialog's "Releasing…" line (T144): the Release button's green, the mark following the text colour */
 .rmb .releasing-line { color: var(--color-success-fg); }
 .rmb .release-go { background-color: var(--color-success-fg); border-color: var(--color-success-fg); color: var(--color-text-inverted); }
-/* Done's Release… (T626, T629): on the planned version's line, its right edge out past the head's inset onto the cards' */
-.rmb .kb-group-head > [data-release-slot] { margin-right: -0.25rem; }
 
 /* an answer's Markdown table (T69): hairline rows, the head muted; wider than the answer, it scrolls sideways */
 .md .md-table { overflow-x: auto; }
@@ -971,9 +954,6 @@ button.fy-more-opt:active, button.fy-more-pick:active { transform: scale(.98); }
   padding: var(--spacing-sm) var(--spacing-md) var(--spacing-xs); }
 .rmb .pm-panel[data-pm-panel='side'] .pm-panel-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   padding: 0 var(--spacing-md) var(--spacing-md); }
-/* One card, no box in it (round 3): in the panel and the phone's sheet the PM's strip drops In progress's well (its
-   ground, rim and padding) and sits straight on the card. */
-.rmb .pm-panel-body .pm-log { padding: 0; border: 0; border-radius: 0; background: none; }
 /* The lines scroll under the strip's head (the PM's vitals, its picker, Watch and Restart), which stays in view at the
    card's top: the card opens at the newest line, the first (T840). */
 /* a hairline under it, so a line half under it reads as scrolled */
@@ -981,8 +961,7 @@ button.fy-more-opt:active, button.fy-more-pick:active { transform: scale(.98); }
 /* the sheet's scroller (levain's BottomSheet) has a 3xs top padding the head would stick under, the lines showing
    through it: the head sticks that much higher, flush with the scroller's top */
 .rmb .pm-panel-body[data-pm-panel='sheet'] .pm-head { top: calc(-1 * var(--spacing-3xs)); background-color: var(--color-surface-canvas); background-image: linear-gradient(var(--color-surface-elevated), var(--color-surface-elevated)); }
-/* In the panel (and the phone's sheet) the strip's head and lines keep the look they had in In progress's quarter
-   column: the head's parts may take a second line (the harness and Watch after the cost) rather than run over; each
+/* The head's parts may take a second line (the harness and Watch after the cost) rather than run over; each
    status line takes two, breaking between words, so one still too long ends on a whole word and its ellipsis (T564);
    the whole line is its tooltip (PmLog's title) */
 .rmb .pm-panel-body .pm-head { flex-wrap: wrap; row-gap: 0; }
@@ -997,6 +976,41 @@ button.fy-more-opt:active, button.fy-more-pick:active { transform: scale(.98); }
 .rmb .pm-workers > svg { flex: none; transition: rotate var(--rm-quick) var(--rm-ease-out); }
 .rmb .pm-workers[aria-expanded='true'] > svg { rotate: 180deg; }
 .rmb .pm-panel-body[data-pm-panel='sheet'] .pm-workers { min-height: 2.75rem; }
+/* the workers under it (T1060, WorkerList): the count and why some are free, always there; the busy ones open under it */
+.rmb .pm-pool { display: flex; align-items: center; gap: 0.375rem; width: calc(100% + 1rem); margin: 0 -0.5rem; padding: 0.375rem 0.5rem; border-radius: 0.375rem; color: var(--color-text-muted);
+  font-size: var(--rm-2xs); line-height: 1.5; text-align: left; overflow-wrap: anywhere; outline: none; transition: background-color var(--rm-quick) var(--rm-ease-out); }
+.rmb .pm-pool > span { flex: 1; min-width: 0; }
+.rmb .pm-pool strong, .rmb .pm-pool-list strong { color: var(--color-text-default); font-weight: 600; }
+.rmb .pm-pool-why > span { display: inline-block; white-space: nowrap; max-width: 100%; }
+.rmb .pm-pool > svg { flex: none; align-self: center; transition: rotate var(--rm-quick) var(--rm-ease-out); }
+.rmb .pm-pool[aria-expanded='true'] > svg { rotate: 180deg; }
+.rmb :is(button.pm-pool, .pm-pool-watch) { cursor: pointer; }
+@media (hover: hover) { .rmb :is(button.pm-pool, .pm-pool-watch):hover { background-color: var(--rm-hover); } }
+.rmb :is(.pm-pool, .pm-pool-watch):focus-visible { box-shadow: 0 0 0 2px var(--color-border-focus); }
+.rmb .pm-pool-list { margin: 0; padding: 0 0 0.25rem; list-style: none; font-size: var(--rm-2xs); line-height: 1.5; overflow-wrap: anywhere; }
+.rmb .pm-pool-list li { border-top: 1px solid var(--color-border-subtle); padding: 0.375rem 0; }
+.rmb .pm-pool-reason { color: var(--color-text-muted); }
+.rmb .pm-pool-watch { display: flex; align-items: center; gap: 0.25rem; width: calc(100% + 1rem); margin: -0.375rem -0.5rem; padding: 0.375rem 0.5rem; border-radius: 0.375rem; text-align: left; outline: none; }
+.rmb .pm-panel-body[data-pm-panel='sheet'] :is(button.pm-pool, .pm-pool-watch) { min-height: 2.75rem; }
+/* who has a card now, and Watch, in its window (WatchPanel's WatchCard) */
+.rmb .watch-card { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-sm); }
+.rmb .watch-card [data-red] { color: var(--rm-red); }
+.rmb .watch-card .status-age { white-space: pre; padding-left: 0.12em; }
+
+/* ---- Watch on a card (T570, WatchPanel.tsx): the holder's line on top (red past its usual time), then the story: a
+   line each, its local time in a fixed column so the words line up, the words wrapping under themselves ---- */
+.rmb .watch-holder { margin: 0; font-size: var(--rm-sm, 0.875rem); }
+.rmb .watch-holder .status-lead { color: var(--color-text-default); font-weight: 500; }
+.rmb .watch-holder[data-red], .rmb .watch-holder[data-red] .status-lead { color: var(--rm-red); }
+/* the PM's Watch on the phone (T618): Open in Termius, the attach command and Copy on one row (the command never breaks: it scrolls in its own box) */
+.rmb .watch-termius { display: flex; flex-direction: column; gap: var(--space-xs, 0.25rem); }
+.rmb .watch-termius-row { display: flex; align-items: center; gap: var(--space-xs, 0.25rem); min-width: 0; }
+.rmb .watch-termius-cmd { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono, ui-monospace, monospace); white-space: pre; overflow-x: auto; padding: 0.25rem 0.5rem; border-radius: 0.375rem; background: var(--color-bg-subtle, rgba(127, 127, 127, 0.12)); }
+.rmb .story { display: flex; flex-direction: column; border-top: 1px solid var(--color-border-subtle); }
+.rmb .story-line { display: grid; grid-template-columns: 8rem 1fr; gap: 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid var(--color-border-subtle); font-size: var(--rm-xs); line-height: 1.5; }
+.rmb .story-time { color: var(--color-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rmb .story-text { min-width: 0; color: var(--color-text-default); overflow-wrap: anywhere; }
+@media (max-width: 640px) { .rmb .story-line { grid-template-columns: 1fr; gap: 0; } }
 .rmb .pm-workers-fields { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.25rem 0 0.75rem; }
 .rmb .pm-panel-body .pm-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 

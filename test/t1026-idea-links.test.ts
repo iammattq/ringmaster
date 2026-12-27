@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ideaLinks, pageCards, withPageCards } from "../core/board/idea-links.mjs";
 import { adoptMark } from "../core/board/idea-extras.mjs";
 import { ideasOf } from "../core/board/ideas.mjs";
-import { matches } from "../board/src/ly1/shape/IdeasList";
+import { find, searchable } from "../core/board/find.mjs";
 
 // the machine's settings are read as the modules load, so the last block's folder is set before the imports above
 const dir = await vi.hoisted(async () => {
@@ -345,7 +345,7 @@ describe("a playable study between its rounds, on a board's own files", () => {
     expect(s.ideas!.map(i => [i.id, i.cards]).sort()).toEqual([["Q1", ["T1", "T2"]], ["study:t9-spoon", []]]);
   });
   it("the search finds it: the idea it is on by the page's title, one of its own by its note", () => {
-    const s = read(), found = (q: string) => s.ideas!.filter(i => matches(i, q, s.studies)).map(i => i.id);
+    const s = read(), found = (q: string) => { const hits = find(searchable(s), q); return s.ideas!.filter(i => hits.has(i.id)).map(i => i.id); };
     expect(found("lid play")).toEqual(["Q1"]);
     expect(found("wood")).toEqual(["study:t9-spoon"]);
     expect(found("zebra")).toEqual([]);

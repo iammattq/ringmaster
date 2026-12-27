@@ -17,7 +17,9 @@
 import { gateFor } from "../looks.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { stateFor } from "../paths.mjs";
-import { answerOpen } from "./questions.mjs";
+import { answerNew, answerWaits, workNews } from "./unread.mjs";
+import { cardAnswers } from "../card-chat.mjs";
+import { chatOf, runsOf } from "../discovery.mjs";
 import { notDismissed, readJson, writeState } from "../queue-lib.mjs";
 import { latestLine } from "./asks.mjs";
 import { waitsOf } from "./waiting.mjs";
@@ -47,15 +49,26 @@ export function workItems(p) {
   for (const r of arr(queue.run)) if (!(r?.id in answers)) add("Run", r?.id, r?.title ?? r?.what);
   const runs = notDismissed([...arr(readJson(p.watch, null)?.runs), ...contextRuns(stateFor(p.name))], readJson(p.dismissed, []));
   for (const r of runs) add(r?.auto === "pm-guard" ? "Warning" : "Alarm", r?.id, r?.title ?? r?.what);
-  // the answers to the designer's questions (T49): answered, not yet done, archived or dismissed (T69)
+  // the answers to the designer's questions (T49), as many as For you holds: until they act on one (T1048). A Brainstorm's
+  // is never there, so it is here only while it's new
   if (p.questions) {
     const qa = obj(readJson(p.questionAnswers, {}));
     // a response's answer (T105) is open while its thread's first question is; a Make an idea (or Make a task, T251) turn's reply is a card, not an answer; a Summarize turn's (T508) is a concept draft in the thread
-    const qs = arr(readJson(p.questions, [])), byId = new Map(qs.map(q => [q?.id, q]));
-    for (const q of qs) {
-      const first = q?.followUp ? byId.get(q.followUp) : q;
-      if (q && !q.makeIdea && !q.makeTask && !q.makeStudy && !q.makeConcept && first && answerOpen(first) && answerOpen(q) && typeof qa[q.id]?.text === "string") add("Answer", q.id, q.text);
+    const qs = arr(readJson(p.questions, [])), byId = new Map(qs.map(q => [q?.id, q])), said = qs.filter(q => q && !q.makeIdea && !q.makeTask && !q.makeStudy && !q.makeConcept);
+    // (For you holds a thread by its last message: an answer they have replied to isn't waiting)
+    const last = new Map(said.map(q => [q.followUp ?? q.id, q]));
+    for (const q of said) {
+      const first = q.followUp ? byId.get(q.followUp) : q;
+      if (first && (first.brainstorm ? answerNew(first, qa[q.id]) : last.get(first.id) === q && answerWaits(first, qa[q.id])) && !q.dismissed && typeof qa[q.id]?.text === "string") add("Answer", q.id, q.text);
     }
+    // a page a discovery worker left in a chat, or its stop by itself (T1031): the same rule as the page's unread list
+    const runs = runsOf(p);
+    for (const q of qs) {
+      const w = q && !q.followUp && workNews({ ...q, work: runs.filter(r => chatOf(r) === q.id) });
+      if (w) out.push({ key: `Answer:${q.id}@${w.id}`, kind: "Answer", id: q.id, title: w.state === "done" ? `${w.title} is ready` : `${w.title} stopped` });
+    }
+    // and an answer in a card's chat, each announced once
+    for (const c of cardAnswers(p)) out.push({ key: `Answer:${c.id}@${c.at}`, kind: "Answer", id: c.id, title: c.text.split("\n")[0].slice(0, 200) });
   }
   return out;
 }

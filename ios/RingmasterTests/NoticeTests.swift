@@ -288,7 +288,7 @@ struct TapTests {
         let back = Answer(at: "2026-12-24T14:30:00.000Z", text: "Yes."), turn = { (id: String) in Question.Turn(id: id, text: "And in winter?", answer: back) }
         state.questions = [
             Question(id: "Q3", at: back.at, text: "How long is the loop?", answer: back, thread: [turn("Q13")]),
-            Question(id: "Q4", at: back.at, text: "Read already", answer: back, thread: [turn("Q14")], read: back.at),
+            Question(id: "Q4", at: back.at, text: "Dismissed already", answer: back, thread: [turn("Q14")], read: back.at),
             Question(id: "Q5", at: back.at, text: "A ferry timetable", answer: back, thread: [turn("Q15")], brainstorm: true),
         ]
         func after(_ id: String) -> Nav { let nav = Nav(); nav.show(id, in: state, now: .now); return nav }

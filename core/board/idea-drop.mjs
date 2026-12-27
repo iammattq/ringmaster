@@ -6,9 +6,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { stateFor } from "../paths.mjs";
 import { readJson, withQueueLock, writeState } from "../queue-lib.mjs";
+import { chatOf, isLive, runsOf } from "../discovery.mjs";
+import { savedBefore } from "../idea-folder.mjs";
 import { readSaves } from "../knowledge.mjs";
 import { nameProblem, pageRecord, previewBases, previewsDir } from "../previews.mjs";
 import { opensStudy, sidesOf } from "./idea-extras.mjs";
+import { joinedInto, joinsOf } from "./idea-joins.mjs";
 import { idWord, namesIdea } from "./ideas.mjs";
 import { DROP_ASKS, dropTasks } from "./drop-words.mjs";
 import { readBoard } from "./normalize.mjs";
@@ -117,6 +120,11 @@ export function unnamedImages(p, images) {
  *   queued, items  its study cards in Queued, and the looks and decides open on it
  *   asks           the open looks and decides only tied to it by their title or branch, { id, title }: they stay in For you
  *   images         its attachments nothing else names; `shared`: those another record names, which stay until the last goes
+ *   runs           what a discovery worker is making of it now (T1042), { name, title }: stopped first
+ *   folder         what goes of the idea's own folder, { idea, piece }: all of it with no piece; none for what no worker made
+ *                  (`folders`: those of the chats joined to it, T1031)
+ *   joined         the ideas and decides joined to it, { id, kind, name? }: they go with it, but for a decide, which stays on record
+ *   saved          whether git's history keeps a copy of that, which no deletion takes out
  *   key            what the confirm is bound to: it changes when a task, study, message, answer, note or open item does
  */
 export function dropList(p, idea, { study = "", dir = previewsDir(), ideas } = {}) {
@@ -124,8 +132,10 @@ export function dropList(p, idea, { study = "", dir = previewsDir(), ideas } = {
   if (bad) return { error: bad };
   const all = idea.studies ?? [], one = study && all.find(s => s.name === study);
   if (study && !one) return { error: `${study} isn't a study on this idea any more` };
-  // a study alone when the idea has more on it than that study and the chat (T1026); an idea's own first study is the idea
-  const whole = !one || idea.id === `study:${one.name}` || (all.length === 1 && !idea.cards.some(c => c !== one.card && !one.cards?.includes(c)));
+  // a study alone when the idea has more on it than that study and the chat (T1026), or a worker made something in that chat
+  // (T1042); an idea's own first study is the idea
+  const byWorker = runsOf(p);
+  const whole = !one || idea.id === `study:${one.name}` || (!byWorker.some(r => chatOf(r) === idea.id) && all.length === 1 && !idea.cards.some(c => c !== one.card && !one.cards?.includes(c)));
   const going = whole ? all : [one], marks = marksOf(p), mark = whole ? marks[idea.id] ?? {} : {};
   const others = ideas.filter(i => i.id !== idea.id && !i.of), theirs = new Set([...all.filter(s => !going.includes(s)), ...others.flatMap(i => i.studies ?? [])].map(s => s.card).concat(others.flatMap(i => i.cards ?? [])));
   const made = uniq(going.map(s => s.card).filter(Boolean)), kept = made.filter(c => theirs.has(c)), cards = made.filter(c => !theirs.has(c)), saved = new Set(list(p.todo).map(t => t.id));
@@ -135,9 +145,13 @@ export function dropList(p, idea, { study = "", dir = previewsDir(), ideas } = {
   const turns = whole ? list(p.questions).filter(q => rootId(q) === idea.id).map(q => q.id) : [];
   const sides = whole ? sidesOf(mark).flatMap(s => [s.id, ...s.turns.map(t => t.id)]) : [];
 
+  const joins = whole ? joinedInto(joinsOf(p), idea.id) : [], joined = joins.map(j => ({ id: j.from, kind: j.kind, ...(j.name ? { name: j.name } : {}) }));
+
   // an open look or decide: by its own id, by the page it shows, or the pair of one that is
   const q = record(p.queue), given = record(p.answers), asked = [...(q.look ?? []), ...(q.decide ?? [])].filter(x => x?.id && !(x.id in given));
-  const words = [...cards, ...aside, ...(whole && /^Q\d+$/.test(idea.id) ? [idea.id] : [])].map(idWord);
+  // (the chats joined to it are it: what names one of them names this, T1031)
+  const chats = whole ? [idea.id, ...joins.map(j => j.from)].filter(x => /^Q\d+$/.test(x)) : [];
+  const words = [...cards, ...aside, ...chats].map(idWord);
   // (T7's looks aren't T7b's, when that is a card of its own)
   const known = new Set([p.todo, p.next, p.taken, p.data + "/unqueued.json"].flatMap(list).map(t => t.id));
   const other = (x) => { const c = /^[A-Z]+-([A-Z]+\d+[a-z])/.exec(String(x.id))?.[1]; return !!c && known.has(c) && !cards.includes(c) && !aside.includes(c); };
@@ -146,10 +160,10 @@ export function dropList(p, idea, { study = "", dir = previewsDir(), ideas } = {
   const direct = asked.filter(x => (words.some(w => w.test(String(x.id))) && !other(x)) || going.some(s => shows(x, s)));
   const items = uniq([...direct, ...direct.flatMap(x => asked.filter(y => y.id === x.for || y.for === x.id))].map(x => x.id));
 
-  const codes = [...cards, ...aside, ...notes, ...(whole ? [idea.id] : [])].filter(c => !c.startsWith("study:"));
-  const asks = asked.filter(x => !items.includes(x.id) && codes.some(c => namesIdea(x, c))).map(x => ({ id: x.id, title: String(x.title ?? x.id) }));
+  const codes = [...cards, ...aside, ...notes, ...chats, ...(whole ? [idea.id] : [])].filter(c => !c.startsWith("study:"));
+  const asks = asked.filter(x => !items.includes(x.id) && (codes.some(c => namesIdea(x, c)) || joined.some(j => j.id === x.id))).map(x => ({ id: x.id, title: String(x.title ?? x.id) }));
 
-  const own = ownRecords(p, { turns, sides, notes, cards: [...cards, ...aside], items });
+  const own = { ...ownRecords(p, { turns, sides, notes, cards: [...cards, ...aside], items }), ...(joins.length ? { "idea-joins.json": joins } : {}) };
   const markText = Object.keys(mark).length ? JSON.stringify(mark) : ""; // the whole mark goes, its side threads and the cards it put aside in it
   const names = uniq(imagesIn(Object.values(own).map(v => (typeof v === "string" ? v : JSON.stringify(v))).join("\n") + markText));
   const shared = names.length ? names.filter(n => {
@@ -167,15 +181,20 @@ export function dropList(p, idea, { study = "", dir = previewsDir(), ideas } = {
     name: s.name, title: s.title, ...(s.card ? { card: s.card } : {}), ...(s.page ? { page: true } : {}), ...(s.making ? { making: true } : {}),
     ...(!s.page ? {} : s.source ? { stays: "own" } : pageRecord(s.name, dir)?.project !== p.name ? { stays: "unknown" } : {}),
   }));
+  const of = whole && !idea.id.startsWith("study:") ? { idea: idea.id } : byWorker.find(r => r.name === going[0]?.name);
+  const folder = of && { idea: of.idea, piece: of.piece ?? "" };
+  const runs = byWorker.filter(r => folder && isLive(r) && (folder.piece ? r.idea === folder.idea && r.piece === folder.piece : chatOf(r) === folder.idea)).map(r => ({ name: r.name, title: r.title }));
+  const folders = folder && !folder.piece ? joins.filter(j => j.kind === "chat").map(j => j.from) : [];
+  const inGit = !!folder && (savedBefore(p, folder.idea, folder.piece) || folders.some(id => savedBefore(p, id)));
   const out = {
     id: idea.id, ...(one ? { study: one.name } : {}), whole, title: whole ? idea.name ?? idea.title : one.title, chat: turns.length > 0,
     tasks: whole ? idea.tasks ?? [] : one.tasks ?? [], studies, under: whole ? [] : all.filter(s => s.of === one.name).map(s => ({ name: s.name, title: s.title, ...(s.card ? { card: s.card } : {}) })),
     turns, sides, notes, aside,
     cards, kept, queued: list(p.next).filter(t => cards.includes(t.id)).map(t => t.id), items, asks,
-    images: names.filter(n => !shared.includes(n)), shared,
+    images: names.filter(n => !shared.includes(n)), shared, ...(runs.length ? { runs } : {}), ...(folder ? { folder } : {}), ...(folders.length ? { folders } : {}), ...(joined.length ? { joined } : {}), ...(inGit ? { saved: true } : {}),
   };
   const answers = own["question-answers.json"].map(([k, a]) => [k, a?.at ?? ""]);
-  const bound = [out.id, out.study ?? "", whole, out.tasks, studies, out.under.map(s => s.name), turns, sides, notes, aside, out.queued, items, answers, kept, asks.map(a => a.id)];
+  const bound = [out.id, out.study ?? "", whole, out.tasks, studies, out.under.map(s => s.name), turns, sides, notes, aside, out.queued, items, answers, kept, asks.map(a => a.id), runs.map(r => r.name), inGit, ...(joined.length ? [joined.map(j => j.id)] : [])];
   return { ...out, key: crypto.createHash("sha256").update(JSON.stringify(bound)).digest("hex").slice(0, 32) };
 }
 

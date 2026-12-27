@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 // T808 round 2: the PM as a stop on the Flow map, in the stations' style, opening the PM's panel (a sheet on the phone);
-// pulsing while the PM works. The same script makes main's frames (before: main's Flow map, and the PM's block at the top
-// of In progress) and this branch's (after), on the fixture server with the sample's PM given vitals and listed hidden
+// pulsing while the PM works. The same script makes main's frames (before: main's Flow map) and this branch's (after), on the fixture server with the sample's PM given vitals and listed hidden
 // (Watch shows), dark. The fixture serves no /api/flow, so both phases' maps read "History unavailable":
 //   node e2e/t808.mjs <out> <dist> [before|after]
 // Frames (<size> is desktop, 1440 x 900, or phone, 390 x 844):
 //   flow-<size>-<phase>.png        the Flow map, the PM idle (before: main's map, no PM stop)
-//   progress-<size>-<phase>.png    the Project view's In progress with the PM's block (as on main in both)
 //   desktop-panel-after.png        the panel opened from the stop
 //   phone-sheet-after.png          the sheet opened from the stop
 //   <size>-<panel|sheet>-<theme>-<phase>.png  round 3: the panel / sheet, dark and light (before: round 2's head, the t808-pc.sh base)
@@ -19,7 +17,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { show } from './flow-lib.mjs';
+import { mapUp } from './flow-lib.mjs';
 
 const [outArg, distArg, phaseArg = 'after'] = process.argv.slice(2);
 if (!outArg || !distArg) { console.error('usage: t808.mjs <out> <dist> [before|after]'); process.exit(2); }
@@ -84,26 +82,15 @@ async function on(kase, size, fn, { reduced = false, theme = 'dark' } = {}) {
   } finally { await ctx.close(); srv.kill(); }
 }
 const shot = (p, name, opts = {}) => p.screenshot({ path: `${out}/${name}-${phaseArg}.png`, ...opts }).then(() => console.log(`${name}-${phaseArg}.png`));
-/** On the phone, In progress's column (the PM block's on main). */
-const toProgress = async p => { await p.locator('[data-pill="In progress"]').first().click(); await pause(900); };
-/** To the Flow map, settled. */
-const toFlow = async p => { await p.getByRole('tab', { name: 'Flow', exact: true }).click(); await p.locator('.rm-flow:not([hidden]) .flow-map svg').waitFor(); await pause(1500); };
+/** The Flow map, settled. */
+const toFlow = async p => { await mapUp(p); await pause(1500); };
 const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 const focused = p => p.evaluate(() => document.activeElement?.hasAttribute('data-pm-stop'));
 const pulseClip = async p => { const r = await p.locator('[data-pm-stop] .ring').boundingBox(); return { x: r.x - r.width * 0.6, y: r.y - r.height * 0.6, width: r.width * 2.2, height: r.height * 2.2 }; };
 
 try {
-  // the PM idle: the Project view's In progress, then the Flow map; after, the stop and its panel
+  // the PM idle: the Flow map; after, the stop and its panel
   for (const size of ['desktop', 'phone']) await on('idle', size, async (p, phone) => {
-    await show(p, 'Kanban');
-    if (phone) await toProgress(p);
-    await shot(p, `progress-${size}`);
-    if (after) {
-      must(await p.locator('[data-pm-log]').count() === 1, `${size}: In progress has the PM's block, as on main`);
-      must(await p.locator('[data-pm-log] .pm-lines li').count() === 5, `${size}: In progress shows the newest 5 of the log's 30, as on main`);
-      must(await p.locator('[data-pm-button]').count() === 0, `${size}: no PM button`);
-      must(!(await p.locator('[data-pm-stop]').isVisible()), `${size}: no PM stop on the Project view`);
-    }
     await toFlow(p);
     await shot(p, `flow-${size}`);
     if (!after) return;

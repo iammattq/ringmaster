@@ -15,7 +15,9 @@ import { addProject, askRepos, pickProject } from '../api';
 import { Logo } from '../ly1/faces';
 import { Wordmark } from '../ly1/Wordmark';
 import { Folders } from './Folders';
-import { muted, Said, small, Top } from './parts';
+import { GitHub } from './GitHub';
+import { type Busy, muted, Said, small, Top } from './parts';
+import { Save } from './Save';
 import './add-project.css';
 
 const OPEN = 'rm-add-project';
@@ -51,6 +53,8 @@ function Screen({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState(''); // why the last add didn't go
   const [added, setAdded] = useState<Added & { ask: AddFolder } | null>(null); // set up, with more to say
   const [away, setAway] = useState<{ ask: AddFolder; runsOn: string } | null>(null); // the picked one that runs on another computer
+  // on the page that says it's set up: what is under way, whether its files are saved, and whether GitHub is the next press
+  const [busy, setBusy] = useState<Busy>(''), [saved, setSaved] = useState(false), [offer, setOffer] = useState(false);
   const [theirs, setTheirs] = useState<{ ask: AddFolder; commands: NonNullable<AddRefusal['commands']> } | null>(null); // the commands it brings, and the add a yes sends
   const [named, setNamed] = useState<string | null>(null); // this computer's name, as typed
   const screen = useRef<HTMLDivElement>(null), here = useRef(true), loads = useRef(0);
@@ -87,10 +91,10 @@ function Screen({ onClose }: { onClose: () => void }) {
     setError('');
     const r = await addProject(ask);
     if (!here.current) return;
-    if (r.ok && !r.warning && !r.commit && !r.files) return open(r.project);
+    if (r.ok && !r.warning && !r.commit && !r.files && !r.github) return open(r.project);
     setAdding(false);
     screen.current?.focus({ preventScroll: true }); // the pressed button lost it while disabled, and Escape with it
-    if (r.ok) { setAway(null); setTheirs(null); screen.current?.scrollTo?.(0, 0); return setAdded({ ...r, ask }); }
+    if (r.ok) { setAway(null); setTheirs(null); screen.current?.scrollTo?.(0, 0); setSaved(false); return setAdded({ ...r, ask }); }
     if (r.commands && r.agree) {
       setTheirs({ ask: { ...ask, agree: r.agree }, commands: r.commands });
       screen.current?.scrollTo?.(0, 0);
@@ -141,17 +145,15 @@ function Screen({ onClose }: { onClose: () => void }) {
   })}</ul>;
   return (
     <div ref={screen} className="add-project" role="dialog" aria-modal="true" aria-labelledby="add-project-title" tabIndex={-1}
-      onKeyDown={e => { if (e.key === 'Escape' && !adding) { e.stopPropagation(); if (looking) { setLooking(false); turn(); } else if (view === 'new' && !added) toList(); else onClose(); } }}>
-      <header><Logo /><Wordmark /><Button size="sm" variant="ghost" disabled={adding} onClick={onClose}>Cancel</Button></header>
+      onKeyDown={e => { if (e.key === 'Escape' && !adding && busy !== 'now') { e.stopPropagation(); if (looking) { setLooking(false); turn(); } else if (view === 'new' && !added) toList(); else onClose(); } }}>
+      <header><Logo /><Wordmark /><Button size="sm" variant="ghost" disabled={adding || busy === 'now'} onClick={onClose}>{added ? 'Close' : 'Cancel'}</Button></header>
       {added ? <main>
-        <Top title={`${added.project} is set up`}>{added.files ? `${added.ask.folder} is in Git now, and your files are as they were.` : `It runs on ${computer}.`}</Top>
+        <Top title={`${added.project} is set up`}>{added.files ? `${added.ask.folder} is in Git now${saved ? '' : ', and your files are as they were'}.` : `It runs on ${computer}.`}</Top>
         {added.warning && <Said tone="caution">{added.warning}</Said>}
         {added.commit && <div className="add-project-commit"><p role="status" className="type-body">{added.ask.start || added.ask.make ? 'Ringmaster’s own settings couldn’t be committed for you. Run this:' : 'Commit this, then push, so your other computers know:'}</p><CommandBlock commands={[added.commit]} /></div>}
-        {added.files && <div className="add-project-commit">
-          <p className="type-body">Workers can’t see your files until they’re committed. Leave out passwords and keys first: put those files’ names in a .gitignore file. Then run this on {computer}:</p>
-          <CommandBlock commands={[added.files]} />
-        </div>}
-        <footer><Button variant="primary" onClick={() => open(added.project)}>Open {added.project}</Button></footer>
+        {added.files && <Save project={added.project} busy={busy} onBusy={setBusy} onDone={() => setSaved(true)} />}
+        {added.github && <GitHub project={added.project} now={!added.files || saved} busy={busy} onBusy={setBusy} onOffer={setOffer} />}
+        <footer><Button variant={(added.files && !saved) || offer ? 'outline' : 'primary'} disabled={busy === 'now'} onClick={() => open(added.project)}>Open {added.project}</Button></footer>
       </main> : looking ? <Folders computer={computer} make={view === 'new'} back={() => { setLooking(false); turn(); }} looked={looked} />
       : theirs ? <main>
         <Top title={`${theirs.ask.folder} brings its own commands`}>Ringmaster would run them on {computer}, or on the PC it sends work to. They were written by whoever made the {theirs.ask.start ? 'folder' : 'repo'}, so add it only if you trust them.</Top>

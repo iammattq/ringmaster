@@ -89,6 +89,15 @@ private let bodies: [(Press, String)] = [
     (.park("Q9"), #"{"kind":"idea-park","id":"Q9","how":"later"}"#),
     (.drop("Q9", study: nil, confirm: "k9"), #"{"kind":"idea-drop","id":"Q9","confirm":"k9"}"#),
     (.drop("Q9", study: "report-fade", confirm: "k9"), #"{"kind":"idea-drop","id":"Q9","study":"report-fade","confirm":"k9"}"#),
+    (.verdict(idea: "Q9", on: .look("L-T33"), .approve, text: "", images: []), #"{"kind":"idea-verdict","id":"Q9","look":"L-T33","verdict":"approve"}"#),
+    (.verdict(idea: "Q9", on: .study("report-fade"), .refine, text: "Fade slower", images: ["a.png"]), #"{"kind":"idea-verdict","id":"Q9","study":"report-fade","verdict":"refine","text":"Fade slower","images":["a.png"]}"#),
+    (.verdict(idea: "study:map-colours", on: .look("L-T40"), .proceed, text: "", images: []), #"{"kind":"idea-verdict","id":"study:map-colours","look":"L-T40","verdict":"proceed"}"#),
+    (.change("Q9"), #"{"kind":"idea-change","id":"Q9"}"#),
+    (.guide(.queue, idea: "Q9", on: "Q21", digest: "ab12"), #"{"kind":"guide-queue","id":"Q9","on":"Q21","digest":"ab12"}"#),
+    (.guide(.discard, idea: "Q9", on: "Q21", digest: "ab12"), #"{"kind":"guide-discard","id":"Q9","on":"Q21","digest":"ab12"}"#),
+    (.stop("W-3"), #"{"kind":"discovery-stop","id":"W-3"}"#),
+    (.rename("Q9", title: "Trail reports"), #"{"kind":"idea-rename","id":"Q9","title":"Trail reports"}"#),
+    (.rename("Q9", title: ""), #"{"kind":"idea-rename","id":"Q9","title":""}"#),
     (.keep("Q9"), #"{"kind":"idea-drop","id":"Q9","keep":true}"#),
     (.report("F-20", act: "card", text: nil), #"{"kind":"feedback","id":"F-20","act":"card"}"#),
     (.report("F-21", act: "words", text: "The map is slow"), #"{"kind":"feedback","id":"F-21","act":"words","text":"The map is slow"}"#),
@@ -129,7 +138,7 @@ struct AnswerTests {
     @Test func aDropAsksTheBoardWhatGoes() async throws {
         Wire.start(touch: nil); Wire.replies["/api/idea-drop"] = (200, #"{"ok":true,"id":"Q9","whole":false,"key":"k9","title":"Drop this study?","lines":["This deletes it."],"button":"Drop"}"#)
         let answers = try #require(try await live().answers)
-        #expect(try await answers.dropAsk("Q9", study: "report-fade", project: "Trailhead") == DropAsk(key: "k9", title: "Drop this study?", lines: ["This deletes it."]))
+        #expect(try await answers.dropAsk("Q9", study: "report-fade", project: "Trailhead") == DropAsk(key: "k9", title: "Drop this study?", lines: ["This deletes it."], button: "Drop"))
         #expect(Wire.paths == ["/api/idea-drop"] && Wire.sent[0].body.isEmpty)
         #expect(Set(Wire.sent[0].query.split(separator: "&")) == ["project=Trailhead", "id=Q9", "study=report-fade"])
         Wire.replies["/api/idea-drop"] = (409, #"{"ok":false,"error":"Q9 has a task in the works (T1)"}"#)
@@ -168,7 +177,7 @@ struct AnswerTests {
         #expect(try await live(key: nil).press(.idea(text: "Badges", images: [])) == .done)
     }
     /// The board opens an item by its own number, never by the name the stack gives an answer or an alarm.
-    @Test(arguments: [("answer-Q16", "Q16"), ("alarm-W-3", "W-3"), ("D-12", "D-12")]) func thePageOpensTheBoardsOwnNumber(_ item: String, _ open: String) {
+    @Test(arguments: [("answer-Q16", "Q16"), ("alarm-W-3", "W-3"), ("D-12", "D-12"), ("Q9", "Q9"), ("study:map-colours", "study:map-colours")]) func thePageOpensTheBoardsOwnNumber(_ item: String, _ open: String) {
         #expect(sample().page(item, project: "Trailhead").absoluteString.hasSuffix("/?project=Trailhead&open=\(open)"))
     }
     /// The desk is what For you presses: with the key wanted, nothing is held to be sent later either.
@@ -240,6 +249,23 @@ struct AnswerTests {
         #expect(desk.going.map(\.item) == ["D-12", "D-13"]); #expect(desk.left(board).isEmpty)
         await until { desk.going.isEmpty }
         #expect(Wire.paths.count { $0 == "/api/action" } == 2); #expect(desk.word == nil)
+    }
+    /// Two presses before the board has answered, from the chat's list and from the same study's card in the thread: one is sent.
+    @Test(arguments: [Press.guide(.queue, idea: "Q206", on: "Q207", digest: "d"), .verdict(idea: "Q206", on: .study("reef"), .approve, text: "", images: [])])
+    func aStudyOrAGuidePressedTwiceIsSentOnce(_ press: Press) async throws {
+        let board = try await waiting(), desk = StudyDesk(), key = StudyDesk.key("Q206", "reef", in: board.project)
+        Wire.slow = 0.5
+        async let first = desk.press(press, at: key, "", idea: "Q206", on: board) { _ in }
+        await until { desk.sending.contains(key) }
+        #expect(await desk.press(press, at: key, "", idea: "Q206", on: board) { _ in } == false)
+        #expect(await first)
+        #expect(Wire.paths.count { $0 == "/api/action" } == 1); #expect(desk.sending.isEmpty && desk.refusal(at: key, "") == nil)
+    }
+    /// The board counts UTF-16: a picture sign is two of it.
+    @Test func aLengthIsCountedAsTheBoardDoes() {
+        let draft = Draft(project: "Trailhead")
+        draft.text = String(repeating: "🥾", count: 1001)
+        #expect(!Composer.canSend(draft, most: 2000)); #expect(Composer.canSend(draft, most: 2002))
     }
 
     // MARK: files
@@ -366,6 +392,7 @@ struct AnswerTests {
         let board = sample()
         for (press, _) in bodies where press.answered.isEmpty {
             if case .drop = press { continue } // it wants the key of the list as it is: DropTests
+            switch press { case .verdict, .guide: continue; default: break } // what they answer isn't on this one: ArtifactTests
             #expect(try await board.press(press) == .done)
         }
         #expect(board.state?.ideas?.contains { $0.title == "Badges" } == true)

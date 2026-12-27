@@ -30,6 +30,13 @@
 .rmb .add-project-runs code { white-space: pre-wrap; }
 .rmb .add-project-runs code span { display: inline-block; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rmb .add-project-name, .rmb .add-project-commit { align-self: stretch; display: flex; flex-direction: column; gap: var(--spacing-2xs); margin-bottom: var(--spacing-2xs); text-align: left; }
+/* saving its files (T1069): what is pointed out has its own control, under the words where there's no room beside them */
+.rmb .add-project-save { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-md); outline: none; }
+.rmb .add-project-save > :not(span) { align-self: stretch; } /* levain's buttons are each in a span */
+.rmb .add-project-save + .add-project-save { margin-top: var(--spacing-xs); }
+.rmb .add-project-save > h2 { margin-bottom: calc(-1 * var(--spacing-xs)); }
+.rmb .add-project-list.points li { flex-wrap: wrap; row-gap: var(--spacing-2xs); }
+.rmb .add-project-list.points .name { flex-basis: 14rem; }
 /* the folder it looks in, or a new project goes in, and what else to press (T1058) */
 .rmb .add-project-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2xs); }
 .rmb .add-project-where > :last-child:not(:nth-child(2)) { margin-left: auto; }
@@ -49,7 +56,10 @@
   /* 16 px, or iOS zooms the page into the field */
   .rmb .add-project input { font-size: 1rem; }
   .rmb .add-project-else li { align-items: center; }
-  .rmb :is(.add-project-else, .add-project-commit, .add-project-runs) button { min-width: 2.75rem; min-height: 2.75rem; }
+  .rmb .add-project-save > span { align-self: stretch; }
+  .rmb .add-project-save > span > button { width: 100%; max-width: none; min-height: 2.75rem; justify-content: center; }
+  .rmb .add-project-list.points label { min-height: 2.75rem; align-items: center; }
+  .rmb :is(.add-project-else, .add-project-commit, .add-project-runs, .add-project-save [data-command-block]) button { min-width: 2.75rem; min-height: 2.75rem; }
   /* taller than a one-line command by this much: over its first line, and the rows no further apart */
   .rmb .add-project-runs button { margin-block: -0.3125rem; }
 }

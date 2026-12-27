@@ -170,10 +170,9 @@ async function column(s, what, { fab = false, forYou = true, end = true } = {}) 
 
 const checks = {};
 for (const w of [1440, 402]) {
-  for (const [key, tab, name] of [['map', 'project', 'Build and Deploy, its map'], ['columns', 'project', 'Build and Deploy, its columns'], ['knowledge', 'knowledge', 'Knowledge'], ['market', 'market', 'In-market'], ['ideas', 'idea', 'Ideas']]) checks[`stays-${w}-${key}`] = async say => {
+  for (const [key, tab, name] of [['map', 'project', 'Build and Deploy, its map'], ['knowledge', 'knowledge', 'Knowledge'], ['market', 'market', 'In-market'], ['ideas', 'idea', 'Ideas']]) checks[`stays-${w}-${key}`] = async say => {
     const s = await open(w, 'dark', { high: 620, market: true, tab, idea: 'Q930' }), { p } = s; // (a low window, so there is somewhere to scroll)
     try {
-        if (name.endsWith('columns')) await s.press(p.getByRole('tab', { name: 'Kanban' }).first(), 1200);
         if (key === 'knowledge') await s.press(p.getByText('Light and mirrors').first(), 1200);
         await p.evaluate(() => { dispatchEvent(new Event('wheel')); const all = [document.scrollingElement, ...document.querySelectorAll('#root *')].filter(e => e.scrollHeight - e.clientHeight > 60 && (e === document.scrollingElement || /auto|scroll/.test(getComputedStyle(e).overflowY)) && !e.closest('.fy-floating, [role=dialog]')); for (const e of all.slice(0, 3)) e.scrollTop = 90; }); await pause(500);
         // the map is panned by a hand, the rest is scrolled

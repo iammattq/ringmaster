@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { board, key, ringOf, viewOf } from './flow-lib.mjs';
+import { board, key, mapUp, ringOf, viewOf } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT, before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
 const only = process.argv.find(a => a.startsWith('--frames='))?.slice(9).split(',');
@@ -48,8 +48,7 @@ async function open(engine, width, height, theme) {
   await p.routeWebSocket('**/api/live*', socket => { live = socket; socket.connectToServer(); });
   await p.goto(`${url}/?mode=${theme}&tab=project`, { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
-  await p.getByRole('tab', { name: 'Flow', exact: true }).click();
+  await mapUp(p);
   await p.waitForSelector('.flow-map .stop');
   await p.waitForTimeout(2000);
   return { p, push: async from => live.send(JSON.stringify({ type: 'state', state: { ...await (await p.request.get(from + '/api/state')).json(), at: new Date(Date.now() + 1000).toISOString() } })) };

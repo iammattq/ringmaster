@@ -236,7 +236,7 @@ async function open(phone = false) {
   (SVGElement.prototype as unknown as { getScreenCTM: () => object }).getScreenCTM = () => ({ a: 1, e: 0, f: 100 });
   const m = { deployGo: () => {}, cut: null } as unknown as ShapeValue['m'];
   await act(async () => root.render(createElement(ShapeContext.Provider, { value: { state, m, open: () => {} } as unknown as ShapeValue },
-    createElement(Flow, { state, phone, visible: true }))));
+    createElement(Flow, { state, phone }))));
   await wait(20);
 }
 const svg = () => host.querySelector<SVGSVGElement>('.flow-map > svg')!;

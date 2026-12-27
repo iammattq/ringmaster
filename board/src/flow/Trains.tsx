@@ -416,7 +416,7 @@ function Moving({ trip, place, stops, map, done }: { trip: Trip; place: Place; s
 // Travel between observed stations only. Never infer a deployment or an
 // unobserved return from a missing card. Building handles its own returns.
 // A trip outlives the pushes that come while it runs: only its own card's next move changes it (T833).
-export function Transfers({ stops, phone, still, reduced }: { stops: Stops; phone: boolean; still: boolean; reduced: boolean }) {
+export function Transfers({ stops, phone, reduced }: { stops: Stops; phone: boolean; reduced: boolean }) {
   const layer = useRef<SVGGElement>(null);
   const map = useMap(phone), now = places(stops, map);
   const previous = useRef(now);
@@ -424,7 +424,6 @@ export function Transfers({ stops, phone, still, reduced }: { stops: Stops; phon
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = now;
-    if (still) { if (trips.length) setTrips([]); return; }
     const going = trips.filter(t => now.get(t.id)?.station === t.to);
     const moved = [...now.values()].filter(p => p.station > (before.get(p.card.id)?.station ?? Infinity));
     if (!moved.length && going.length === trips.length) return;
@@ -450,7 +449,7 @@ export function Transfers({ stops, phone, still, reduced }: { stops: Stops; phon
  *  team rule holds the card, apart from the red ones to the same card. Under the cards and the stations, cut where it would cross a station's name or caption, and never a click's. Its ends are read from the drawn
  *  chips, so it goes where they go; a card with no chip on the map (Queued's on the full map, one past its station's
  *  chips) is at its station. */
-export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: boolean; visible: boolean }) {
+export function WaitLines({ stops, phone }: { stops: Stops; phone: boolean }) {
   const which = useMap(phone), layer = useRef<SVGGElement>(null), mask = useId(), { width, height } = layout(which), all = places(stops, which);
   const lines = [...all.values()].flatMap(from => (from.card.waitsOn ?? []).flatMap(id => {
     const to = all.get(id);
@@ -463,7 +462,7 @@ export function WaitLines({ stops, phone, visible }: { stops: Stops; phone: bool
   const blockers = [...new Map(lines.map(l => [l.way, l.to]))].sort(([, p], [, q]) => p.station - q.station || right(p) - right(q));
   const apart = asides(which, blockers.length), ways = new Map(blockers.map(([way, p], k) => [way, { aside: apart[k], route: waitRoute(which, p.station, p.index, counts, apart[k]) }]));
   useLayoutEffect(() => {
-    if (!visible || !lines.length) return;
+    if (!lines.length) return;
     const g = layer.current!, map = g.ownerSVGElement!, paths = [...g.querySelectorAll<SVGPathElement>('[data-waits]')];
     const gaps = g.querySelector<SVGPathElement>('[data-gaps]')!, round = (n: number) => Math.round(n * 10) / 10;
     const labels = [...map.querySelectorAll<SVGGraphicsElement>('.station-label > text, .compact')];

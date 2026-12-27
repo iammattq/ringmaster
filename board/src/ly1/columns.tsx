@@ -1,10 +1,9 @@
-// The kanban's columns: one head for desktop and the phone (T109), and the phone's pills (an icon and a count).
-import { useState, type ReactNode } from 'react';
+// Ideas' two columns, the list and the chat: one head for desktop and the phone (T109), and the phone's pills.
+import type { ReactNode } from 'react';
 import { Column as LevainColumn, CountBadge } from '@levain/ui-react';
 import { motion as motionFor } from '@levain/tokens';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ChevronDown, Eye, Lightbulb } from 'lucide-react';
-import { progressCount } from '../counts';
+import { Lightbulb } from 'lucide-react';
 import { IDEAS } from './pageTitle';
 import { StatusIcon, type Status } from './status';
 
@@ -12,90 +11,48 @@ import { StatusIcon, type Status } from './status';
  * A column's glyph, on its head and its phone pill (the heads are the legend): its status glyph, decorative. Ideas' is
  * lucide's lightbulb (T145, as T141 made the pill's), the idea cards keep the small ring.
  */
-export function ColumnGlyph({ status, title }: { status: Status; title?: string }) {
-  // In review's (T540, the new shape's kanban) is lucide's Eye, as the PM strip's Reviewing icon, with the glyphs' class:
-  // their size and stroke, and the board's amber while a card there waits on the designer (its status then is `you`)
-  if (title === 'In review') return <Eye className="ic st" data-status={status} data-review-glyph="" aria-hidden />;
+function ColumnGlyph({ status, title }: { status: Status; title?: string }) {
   return title === IDEAS ? <Lightbulb className="ic st" data-status={status} aria-hidden /> : <StatusIcon status={status} decorative />;
 }
 
 /**
  * A column's count, levain's CountBadge (T88: its `className` adds the board's: `count`, and ` you` for the board's
- * amber, D-amber); with `pool` (In progress), "N / X": the pool size muted, and a name that says both (T58). `inherit`:
- * the figure takes its parent's colour (a phone pill's, lit when current), not levain's faint (GAPS.md).
+ * amber, D-amber). `inherit`: the figure takes its parent's colour (a phone pill's, lit when current), not levain's faint (GAPS.md).
  */
-export function Count({ n, pool, className = '', inherit }: { n: number; pool?: number; className?: string; inherit?: boolean }) {
-  const tone = inherit ? ' text-inherit' : '';
-  if (pool === undefined) return <CountBadge count={n} className={'count ' + className + tone} />;
-  const c = progressCount(n, pool);
-  return <span className={'count ' + className}><span aria-hidden><CountBadge count={n} className="text-inherit" /><span className="of">{c.ofPool}</span></span><span className="sr-only">{c.name}</span></span>;
+export function Count({ n, className = '', inherit }: { n: number; className?: string; inherit?: boolean }) {
+  return <CountBadge count={n} className={'count ' + className + (inherit ? ' text-inherit' : '')} />;
 }
 
 export interface ColumnSpec {
   /** `hideCount`: no number on the head (D-T406count: Ideas' Open line gives its counts); its phone pill and closed rail keep it */
-  title: string; glyph: Status; count: number; pool?: number; you?: boolean; marks?: ReactNode; action?: ReactNode; hideCount?: boolean
+  title: string; glyph: Status; count: number; /** the count is amber: something in the column waits on the designer */ you?: boolean; action?: ReactNode; hideCount?: boolean
 }
 
 /**
  * A column, levain's Column (T115, D-levainColumn; D245: in its own container, a quiet surface behind its head and its
- * cards, as tall as they are; the page scrolls, D242): its head (the board's glyph, 14 medium, the board's Count, amber
- * when it's waiting on you, then its marks and its action), then its cards. levain holds the measurements: the head is
+ * cards, as tall as they are; the page scrolls, D242): its head (the board's glyph, 14 medium, the board's Count, then its
+ * action), then its cards. levain holds the measurements: the head is
  * the stack's head (h-8, text centred) with the stack's room under it (3xs plus 4 px). The head's glyph and its action
  * line up with the cards' edges, as a column's empty line does (T135, over D-T67margin; board.css takes levain's px-md
  * off the head). `column` stays on the
- * section for board.css and the checks. The phone's columns have the same head (T109): its pill is only an icon and a
- * count.
+ * section for board.css and the checks. The phone's columns have the same head (T109): its pill has the same glyph, name
+ * and count.
  */
-export function Column({ title, glyph, count, pool, you, marks, action, hideCount, children }: ColumnSpec & { children: ReactNode }) {
+export function Column({ title, glyph, count, you, action, hideCount, children }: ColumnSpec & { children: ReactNode }) {
   return (
     <LevainColumn className="column" title={title} icon={<ColumnGlyph status={glyph} title={title} />}
-      count={hideCount ? undefined : <Count n={count} pool={pool} className={you && count > 0 ? 'you' : ''} />} marks={marks} action={action}>
+      count={hideCount ? undefined : <Count n={count} className={you && count > 0 ? 'you' : ''} />} action={action}>
       {children}
     </LevainColumn>
   );
 }
 
-/**
- * A column's pill on the phone (T109, for levain's ColumnStrip; T141: Ideas' is lucide's lightbulb, as the head's now, T145; the cards keep
- * the dashed ring, D250): its glyph and its count, no words; In progress keeps
- * "3 / 8" (T137: no + PM) and the exceptions' marks (a space before them, so the name doesn't run "8 workers1 waiting"). The words are in its name, "Queued, 7" (visually hidden), and on
- * the column's head under it. The new shape's In review and Done (T540) are pills as the rest: In review's eye and its
- * count, amber while a card waits on the designer; Done's check ring and its count of merged cards not released yet.
- */
+/** A column's pill on the phone (T109, for levain's ColumnStrip): its glyph, its name and its count, amber as its head's is. */
 export function pill(c: ColumnSpec): { label: ReactNode; count: ReactNode } {
   return {
-    label: <><ColumnGlyph status={c.glyph} title={c.title} /><span className="sr-only">{c.title}, </span></>,
-    count: c.pool === undefined
-      // amber while it waits on the designer (T540: In review's), as its head's count is
-      ? (c.you && c.count > 0 ? <Count n={c.count} className="you" /> : <Count n={c.count} inherit />)
-      : <><Count n={c.count} pool={c.pool} />{c.marks && <>{' '}{c.marks}</>}</>,
+    label: <span className="inline-flex items-baseline gap-2xs"><span className="inline-flex self-center"><ColumnGlyph status={c.glyph} title={c.title} /></span>{c.title}</span>,
+    count: c.you && c.count > 0 ? <Count n={c.count} className="you" /> : <Count n={c.count} inherit />,
   };
-}
-
-/** A flag the viewer turns on and off, kept in this browser under `key` ("1" when on); `initial` to start with, and when
- *  storage is out of reach. One that starts on (T406 step 3) keeps "0" when turned off. */
-function useStoredFlag(key: string, initial = false): [boolean, () => void] {
-  const [on, set] = useState(() => { try { const v = localStorage.getItem(key); return v === '1' ? true : v === '0' ? false : initial; } catch { return initial; } });
-  const toggle = () => set(c => {
-    try { if (!c === initial) localStorage.removeItem(key); else localStorage.setItem(key, c ? '0' : '1'); } catch { /* kept for this page only */ }
-    return !c;
-  });
-  return [on, toggle];
-}
-
-/** Whether a section is collapsed (T136): the viewer's own, kept in this browser; open to start with (or `shut`: Ideas'
- *  Parked and Done), and so when storage is out of reach. */
-export const useCollapsed = (name: string, shut = false) => useStoredFlag('ringmaster:collapsed:' + name, shut);
-
-/** A head's chevron (T136): down when its cards show, right when they're collapsed; it turns with the board's collapse motion. */
-export function Chevron({ name, collapsed, onToggle, controls }: { name: string; collapsed: boolean; onToggle: () => void; controls: string }) {
-  const reduce = useReducedMotion();
-  return (
-    <button type="button" aria-expanded={!collapsed} aria-controls={controls} aria-label={(collapsed ? 'Expand ' : 'Collapse ') + name} onClick={onToggle}
-      className="block rounded-full p-3xs text-[var(--color-text-muted)] hover:bg-[var(--color-state-hover)]">
-      <motion.span className="block" initial={false} animate={{ rotate: collapsed ? -90 : 0 }} transition={motionFor('collapse', reduce)}><ChevronDown size={18} /></motion.span>
-    </button>
-  );
 }
 
 /** A head's cards, collapsing to nothing and opening again with the board's collapse motion (none under reduced motion). */
@@ -104,39 +61,12 @@ export function Collapse({ id, collapsed, children }: { id: string; collapsed: b
   return (
     <AnimatePresence initial={false}>
       {!collapsed && (
-        <motion.div key="open" id={id} data-collapse={id} transition={motionFor('collapse', reduce)}
+        <motion.div key="open" id={id} transition={motionFor('collapse', reduce)}
           initial={{ height: 0, opacity: 0, overflow: 'hidden' }} animate={{ height: 'auto', opacity: 1, transitionEnd: { overflow: 'visible' } }}
           exit={{ height: 0, opacity: 0, overflow: 'hidden' }}>
           {children}
         </motion.div>
       )}
     </AnimatePresence>
-  );
-}
-
-/**
- * Queued's sections (T136, D-T136split; T134): New, the cards with no brief yet, then Briefed's lists. New's list is
- * always there, mounted first, so levain's SortableGroup (the last registered list in reach wins) keeps Briefed winning
- * the band between them, as under T136. What collapses (the board's collapse motion; none under reduced motion) is New's
- * label above it and the hairline with Briefed's label below it, so with no New cards Queued is any column: the Briefed
- * cards right under the head. They open when a card arrives in New. With no Briefed cards New is all there is: its
- * label with its cards, no hairline, Queued's empty line (`emptyLine`) when it's empty too. `newList` draws New's list
- * round its empty node.
- */
-export function QueuedSections({ fresh, briefed, newList, emptyLine, briefedLists }: {
-  fresh: number; briefed: number; newList: (empty: ReactNode) => ReactNode; emptyLine: ReactNode; briefedLists: ReactNode;
-}) {
-  const label = (key: string, text: string) => <h3 className="type-caption m-0 pb-2xs text-[var(--color-text-muted)]" data-queued-label={key}>{text}</h3>;
-  const open = fresh > 0;
-  const empty = briefed === 0 ? emptyLine : null;
-  return (
-    <div className="flex flex-col">
-      <Collapse id="queued-new" collapsed={!open}>{label('new', 'New')}</Collapse>
-      {newList(empty)}
-      <Collapse id="queued-divider" collapsed={!open || briefed === 0}>
-        <div data-queued-hairline="" className="mt-md border-t border-[var(--color-border-subtle)] pt-md" />{label('briefed', 'Briefed')}
-      </Collapse>
-      {briefed > 0 && <div data-briefed="">{briefedLists}</div>}
-    </div>
   );
 }

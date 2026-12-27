@@ -5,7 +5,7 @@
 // Each notice has a key (what it is) and a sig (which occurrence of it). A dismissed card stays dismissed, in this
 // browser, while its notice stays the same; a changed notice (a new sig: a new doorbell version, a different sync
 // failure) or one that clears and comes back shows again. The cards list newest first, by when each was first seen.
-// "N builds running" is no notice: the count is a quiet line in the In progress column (T77) and the header's tooltip.
+// "N builds running" is no notice: the count is in the header's tooltip.
 
 /** How many cards the bell lists before "+N more". */
 export const NOTICES_SHOWN = 3;

@@ -37,7 +37,7 @@ describe("the board's age format, on levain's formatSpan", () => {
 });
 
 describe("a card's time is levain's RelativeTime (T88)", () => {
-  it("an answer's card draws its age as a <time> in the board's format (T541: the kanban's cards show no age, T540; Later's note card went with the old shape)", () => {
+  it("an answer's card draws its age as a <time> in the board's format", () => {
     // levain's shared clock reads the real time: this one runs on it
     vi.useRealTimers();
     const at = new Date(Date.now() - 12 * 60_000).toISOString();

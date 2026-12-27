@@ -5,7 +5,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { motion as motionFor } from '@levain/tokens';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
-  ChartColumn, ChevronDown, Cpu, Factory, Flag, FileText, Gauge, Gem, GitMerge, Globe, MessagesSquare, MonitorSmartphone, Music, Palette, SquareKanban, Tag,
+  ChartColumn, ChevronDown, Cpu, Factory, Flag, FileText, Gauge, Gem, GitMerge, Globe, LayoutDashboard, MessagesSquare, MonitorSmartphone, Music, Palette, Tag,
   Users, Wrench, type LucideIcon,
 } from 'lucide-react';
 import { plural } from './DocView';
@@ -25,7 +25,7 @@ type Look = { Icon: LucideIcon; color: keyof typeof COLORS };
 /** Each domain's icon and colour, by its key. The same subject in two projects looks the same in both. */
 export const LOOKS: Record<string, Look> = {
   // a tool's
-  board: { Icon: SquareKanban, color: 'indigo' }, look: { Icon: Palette, color: 'purple' }, conversation: { Icon: MessagesSquare, color: 'rose' },
+  board: { Icon: LayoutDashboard, color: 'indigo' }, look: { Icon: Palette, color: 'purple' }, conversation: { Icon: MessagesSquare, color: 'rose' },
   team: { Icon: Users, color: 'terracotta' }, landing: { Icon: GitMerge, color: 'green' }, release: { Icon: Tag, color: 'teal' },
   machine: { Icon: Cpu, color: 'grey' }, cost: { Icon: ChartColumn, color: 'olive' }, reach: { Icon: Globe, color: 'blue' },
   // a game's

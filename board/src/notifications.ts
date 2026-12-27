@@ -93,6 +93,8 @@ export function useNotifications(project: string) {
 }
 
 const OPEN = 'rm-open';
+/** Opens item `id` as a notification's tap would (T1031). */
+export const openAsked = (id: string) => void window.dispatchEvent(new CustomEvent(OPEN, { detail: id }));
 /** The item a notification asked for: `?open=<id>` in the address (a new tab), or a tap while the board is open (the
  *  service worker's message): another project's board is shown first. Calls `onOpen` with the id. */
 export function useOpenRequests(onOpen: (id: string) => void) {

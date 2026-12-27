@@ -8,13 +8,15 @@ export function dropWords(l) {
   const parts = l.whole
     ? [l.chat ? "its chat" : "", l.studies.length ? `${many ? "its studies" : "its study"} ${and(l.studies.map(named))}` : ""].filter(Boolean)
     : [`the study ${named(l.studies[0])}`];
-  const pages = l.studies.filter(s => s.page && !s.stays).length, own = l.studies.filter(s => s.stays === "own"), unknown = l.studies.filter(s => s.stays === "unknown"), making = l.studies.filter(s => s.making);
+  const joined = (l.joined ?? []).filter(j => j.kind !== "decide"), ideas = joined.map(j => `${j.name ? `“${j.name}” (${j.id})` : j.id}`);
+  const pages = l.studies.filter(s => s.page && !s.stays).length, own = l.studies.filter(s => s.stays === "own"), unknown = l.studies.filter(s => s.stays === "unknown"), making = [...l.studies.filter(s => s.making), ...(l.runs ?? [])];
   if (pages) parts.push(l.whole && many ? `${pages === 1 ? "one page" : "their pages"}` : "its page");
   const s = (xs, one, more) => (xs.length === 1 ? one : more), left = (xs) => `the board stops listing ${s(xs, "it, and its file stays", "them, and their files stay")}.`;
   return {
-    title: l.whole ? "Drop this idea?" : "Drop this study?",
+    title: l.whole ? "Drop this idea?" : "Discard this study?",
     lines: [
       parts.length ? `This deletes ${and(parts)}.` : `This deletes the note ${l.id}.`,
+      joined.length ? `It is ${and([l.title ? `“${l.title}” (${l.id})` : l.id, ...ideas])}, joined into one: ${joined.length > 1 ? "all of them" : "both"} go.` : "",
       l.study && l.whole && l.id !== `study:${l.study}` ? "This study is all the idea has, so the idea goes with it." : "",
       making.length ? `${and(making.map(named))} ${s(making, "is", "are")} being made: that stops first.` : "",
       l.aside.length ? `${s(l.aside, "A task", "Tasks")} its Park took out of Queued ${s(l.aside, "goes", "go")} too (${l.aside.join(", ")}).` : "",
@@ -25,9 +27,10 @@ export function dropWords(l) {
       unknown.length ? `No record says the ${s(unknown, "page", "pages")} of ${and(unknown.map(named))} ${s(unknown, "is", "are")} this project’s: ${left(unknown)}` : "",
       l.kept.length ? `${and(l.kept)} and ${s(l.kept, "its", "their")} card chat${s(l.kept, "", "s")} stay: another study came from ${s(l.kept, "it", "them")} too.` : "",
       l.under.length ? `${and(l.under.map(named))}, made from it, ${s(l.under, "stays", "stay")} on the idea.` : "",
+      l.saved ? `A copy saved with an earlier Park or Done stays in the history of this project’s notes, on this computer.` : "",
       "Decisions you answered stay on record, and so do the team’s notes on the work: briefs, reports and what members wrote. This can’t be undone.",
     ].filter(Boolean),
-    button: "Drop",
+    button: l.whole ? "Drop" : "Discard",
   };
 }
 

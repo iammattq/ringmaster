@@ -3,18 +3,18 @@
 //
 // A card goes up by one link, the first of these it has:
 //   the chat that made it, or its own `question`   → that chat's idea, and the walk is over
-//   the idea it was put aside with (ideas.json)    → that idea
+//   the idea it was put aside with (ideas.json), or was joined to (T1031) → that idea
 //   its own `idea` (study:<page>)                  → that study, then the card that wrote it
 //   its `from` (the card it came out of)           → that card
 // So its own link wins over `from`, and a card has one idea. A link to what the board doesn't have is passed over for the
-// next one. A walk that meets no chat ends at the topmost study it passed, which is an idea of its own; with none, the card
-// is a quick task. Links that go round in a loop end the walk: the loop's first study by name is its idea, so every card and
+// next one. A walk that meets no chat ends at the topmost study it passed, which is an idea of its own, or its chat's when a
+// first message started one on it (T1030); with none, the card is a quick task. Links that go round in a loop end the walk: the loop's first study by name is its idea, so every card and
 // page in it agrees.
 import { shelvedOf } from "./idea-extras.mjs";
 import { byCode, finalCodes } from "./progress.mjs";
 
 /** @typedef {{ id?: string, question?: string, idea?: string, from?: string }} CardLinks  a record of todo.json, next.json, taken.json or unqueued.json */
-/** @typedef {{ name: string, card?: string }} StudyPage */
+/** @typedef {{ name: string, card?: string, decide?: string }} StudyPage */
 
 const STUDY = "study:";
 /** Every record of a card, the lists in the order a code used twice is read in: the first with a link has it. */
@@ -54,13 +54,16 @@ export function withPageCards(studies, f) {
  * @param {object} chats
  * @param {[string, string][]} chats.made  each card a chat made and the chat's idea, the oldest chat first
  * @param {Map<string, string>} chats.threads  each question of a chat that is an idea, and that idea
+ * @param {Map<string, string>} [chats.onStudy]  each study a chat was started on, by its name, and that chat's idea; and
+ *   each that followed a decide (followed.mjs), and the idea the decide is on, which may be another study
+ * @param {[string, string][]} [chats.notes]  each To do note the designer joined to an idea (T1031), and that idea
  * @param {(code: string) => boolean} [chats.research]  whether a card is a study's, by its own words
  * @returns {{ cardIdea: Record<string, string>, studyIdea: Map<string, string>, joined: Set<string>, studyOf: (code: string) => string }}  each card's idea, and each page's by its name (`study:<name>`, its own, when nothing is above it);
  *   `joined`: the cards on their idea only by what they came out of, not by a link of their own to it; `studyOf`: the study
  *   a card is on, the nearest one up its links (its name, or its card's code while it has no page), "" with none, or when
  *   the card it came from wrote several
  */
-export function ideaLinks(f, { made, threads, research = () => false }) {
+export function ideaLinks(f, { made, threads, onStudy = new Map(), notes = [], research = () => false }) {
   const records = recordsOf(f), pages = pagesOf(f), cardOf = pageCards(f);
   const page = new Map(pages.map(s => [STUDY + s.name, cardOf(s)]));
   // the page a card is on when it wrote several: the newest whose card was recorded, before one read from its address
@@ -74,7 +77,7 @@ export function ideaLinks(f, { made, threads, research = () => false }) {
   for (const [code, id] of made) put(direct, code, id);
   for (const t of records) put(direct, t.id, threads.get(t.question));
   const shelved = Object.entries(f.marks ?? {}).flatMap(([id, m]) => shelvedOf(m).map(c => [c.id, id]));
-  for (const [code, id] of shelved) if (id.startsWith(STUDY)) study(code, id); else put(direct, code, id);
+  for (const [code, id] of [...shelved, ...notes]) if (id.startsWith(STUDY)) study(code, id); else put(direct, code, id);
   for (const t of records) { study(t.id, t.idea); put(from, t.id, t.from); }
 
   /** The idea at the top, from a card, or from page `top` and its card. */
@@ -96,6 +99,13 @@ export function ideaLinks(f, { made, threads, research = () => false }) {
     return top;
   };
 
+  /** The idea of a walk that ended at `top`: a study's chat, when it has one. */
+  const ideaAt = (top, seen = []) => {
+    const on = top.startsWith(STUDY) && !seen.includes(top) ? onStudy.get(top.slice(STUDY.length)) : undefined;
+    if (!on) return top;
+    return page.has(on) ? ideaAt(walk(page.get(on), on), [...seen, top]) : on;
+  };
+
   const several = new Set(pages.map(cardOf).filter((c, i, all) => c && all.indexOf(c) !== i));
   const studyOf = (code) => {
     const seen = new Set();
@@ -113,10 +123,10 @@ export function ideaLinks(f, { made, threads, research = () => false }) {
   const cardIdea = {}, roots = [...wrote.keys()].filter(c => walk(c) === wrote.get(c));
   for (const code of [...direct.keys(), ...shelved.map(([c]) => c), ...roots, ...toStudy.keys(), ...from.keys(), ...wrote.keys()]) {
     if (!code || code in cardIdea) continue;
-    const id = walk(code);
+    const id = ideaAt(walk(code));
     if (id) cardIdea[code] = id;
   }
   const recorded = new Map(pages.map(s => [STUDY + s.name, s.card]));
   const joined = new Set(Object.keys(cardIdea).filter(c => !direct.has(c) && toStudy.get(c) !== cardIdea[c] && recorded.get(cardIdea[c]) !== c));
-  return { cardIdea, joined, studyOf, studyIdea: new Map([...page].map(([id, card]) => [id.slice(STUDY.length), walk(card, id)])) };
+  return { cardIdea, joined, studyOf, studyIdea: new Map([...page].map(([id, card]) => [id.slice(STUDY.length), ideaAt(walk(card, id))])) };
 }

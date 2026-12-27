@@ -22,10 +22,9 @@ describe("isState", () => {
 describe("the moves on an item already gone", () => {
   it("leave the board as it is", () => {
     const s = board();
-    expect(moves.queue(s, "T9", null)).toBe(s);
+    expect(moves.queue(s, "T9")).toBe(s);
     expect(moves.unqueue(s, "T9")).toBe(s);
     expect(moves.nudge(s, "T9")).toBe(s);
-    expect(moves.move(s, "T9", null)).toBe(s);
   });
   it("a second tap moves nothing twice", () => {
     const once = moves.unqueue(board(), "T4"), twice = moves.unqueue(once, "T4");
@@ -35,17 +34,12 @@ describe("the moves on an item already gone", () => {
 });
 
 describe("the moves", () => {
-  it("queue an idea before a card, or last", () => {
-    expect(moves.queue(board(), "T1", "T4").next.map(x => x.id)).toEqual(["T3", "T1", "T4"]);
-    expect(moves.queue(board(), "T2", null).next.map(x => x.id)).toEqual(["T3", "T4", "T2"]);
+  it("queue an idea last", () => {
+    expect(moves.queue(board(), "T2").next.map(x => x.id)).toEqual(["T3", "T4", "T2"]);
   });
   it("nudge a card to the top, its hold cleared", () => {
     const n = moves.nudge(board(), "T3").next;
     expect(n.map(x => x.id)).toEqual(["T3", "T4"]);
     expect(n[0]!.hold).toBeUndefined();
-  });
-  it("move an idea in the order shown (newest first)", () => {
-    // shown: T2, T1; T1 before T2
-    expect(moves.move(board(), "T1", "T2").todo.map(x => x.id)).toEqual(["T2", "T1"]);
   });
 });

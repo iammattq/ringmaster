@@ -72,15 +72,16 @@ describe("a folder that isn't in Git yet", () => {
     expect(posts).toEqual([]);
   });
 
-  it("is added, then says how to commit its files, leaving passwords out first", async () => {
+  it("is added, then offers to save its files (test/t1069-save-page.test.ts)", async () => {
     await open();
     await press(row("field-notes"));
-    added = async () => Response.json({ ok: true, project: "field-notes", files: "cd ~/Projects/field-notes && git add ." });
+    added = async () => Response.json({ ok: true, project: "field-notes", files: true });
     await press(button("Add field-notes"));
     expect(posts).toEqual([["/api/add-project", { in: "~/Projects", folder: "field-notes", start: true }]]);
     expect(title()).toBe("field-notes is set up");
-    expect(text()).toMatch(/can’t see your files until they’re committed\. Leave out passwords and keys first/);
-    expect(codes()).toEqual(["cd ~/Projects/field-notes && git add ."]);
+    expect(text()).toContain("Workers can’t see your files until they’re saved in Git.");
+    expect(button("Save my files")).toBeTruthy();
+    expect(codes()).toEqual([]);
     expect(document.activeElement).toBe(screen());
     await press(button("Open field-notes"));
     expect(new URLSearchParams(location.search).get("project")).toBe("field-notes");

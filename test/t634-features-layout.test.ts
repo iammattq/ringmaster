@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// T634, the desktop: Project is the kanban alone (no Features list beside it); the Features | Project switch is the
+// T634, the desktop: Project is the Flow map alone (no Features list beside it); the Features | Project switch is the
 // phone's, in a row under the header (Metrics stays in the bar); the Features list's width is the designer's: its right
 // edge dragged or keyed, held between 220 px and 30% of the window (it opens at 300, T644) (never over 420), kept in this browser.
 import { act, createElement } from "../board/node_modules/react";
@@ -11,7 +11,7 @@ import { IDEAS_MAX, IDEAS_MIN, IDEAS_W, IDEAS_W_KEY, IdeasEdge, clampIdeas, idea
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const shape = fs.readFileSync(path.join(import.meta.dirname, "../board/src/ly1/shape/Shape.tsx"), "utf8");
-const desk = shape.slice(shape.indexOf("<main ref={grid} hidden"), shape.indexOf("</main>", shape.indexOf("<main ref={grid} hidden")));
+const desk = shape.slice(shape.indexOf('<main ref={grid} className="rm-shell'), shape.indexOf("</main>", shape.indexOf('<main ref={grid} className="rm-shell')));
 const css = fs.readFileSync(path.join(import.meta.dirname, "../board/src/ly1/shape/shell.css"), "utf8");
 
 let host: HTMLDivElement, root: Root;
@@ -19,14 +19,11 @@ beforeEach(() => { host = document.createElement("div"); document.body.append(ho
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 
 describe("Project on the desktop", () => {
-  it("is the kanban at the full width: the Features list is in Features view's grid alone", () => {
-    const project = desk.slice(desk.indexOf("{shown === 'project' ? ("), desk.indexOf(") : (", desk.indexOf("{shown === 'project' ? (")));
-    expect(project).toContain("{kanban.map(column)}");
-    expect(project).toContain("gridTemplateColumns: 'repeat(4, minmax(0, 1fr))'");
-    expect(project).not.toMatch(/ideas/i);
+  it("is the map at the full width: the Features list is in Features view's grid alone, which isn't there under the map", () => {
+    expect(shape).toContain("const mapped = shown === 'project' && tasks;");
+    expect(shape).toContain('{!mapped && <main ref={grid} className="rm-shell');
     expect(desk.match(/data-pane="ideas"/g)).toHaveLength(1);
-    // the list wipes with the panes (it isn't in both views any more): the one wipe holds the whole grid
-    expect(desk.indexOf("<ProjectWipe")).toBeLessThan(desk.indexOf('data-pane="ideas"'));
+    expect(shape.match(/data-pane="ideas"/g)).toHaveLength(1);
   });
 });
 

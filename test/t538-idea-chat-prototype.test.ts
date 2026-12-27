@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// T872 (T853 card 11): the prototype's card in the chat, with the four verdict buttons and Change; side threads, opened
-// where This idea opens; and a prototype's look in For you, which has no verdict of its own and opens the idea at its card.
+// T872, T1030: a study's row in the list at the top of the chat, with its answers and Change; side threads, opened
+// where This idea opens; and a study's look in For you, whose dialog has the same answers and leads to its idea.
 // How a verdict is recorded is T867's (test/idea-verdict*), how a side thread is kept and answered T869's (test/idea-side*).
 import { act, createElement, Fragment, useState } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
@@ -46,26 +46,53 @@ const proto = { study: "wire-colours", title: "Wire colours: three palettes", ur
 const open = withIdea(STUDY, { prototype: proto }), given = (verdict: Any) => withIdea(STUDY, { prototype: { ...proto, look: undefined, verdict: { at: "2026-12-07T14:00:00.000Z", ...verdict } } });
 const verdicts = () => $$("[data-verdict]").map(b => b.textContent);
 
-describe("the prototype's card", () => {
-  it("names the prototype, opens its page, and has the four verdicts in one row", async () => {
+describe("a study's row in the list at the top", () => {
+  it("names the study, opens its page, and has its answers; with no chat, Proceed too, and the list is open", async () => {
     await draw(value(open, STUDY));
     expect($$("[data-prototype-card]")).toHaveLength(1);
     expect($("[data-prototype-card]")!.textContent).toContain("Wire colours: three palettes");
     expect($("[data-prototype-card] a")!.getAttribute("href")).toBe(proto.url);
-    expect(verdicts()).toEqual(["Proceed", "Refine", "Park", "Drop"]);
-    expect($$("[data-status-card-actions]").map(r => r.querySelectorAll("[data-verdict]").length)).toEqual([4]);
+    expect(verdicts()).toEqual(["Approve", "Refine", "Proceed", "Discard"]);
+    expect($("[data-answer-list]")!.dataset.answerList).toBe("open");
   });
-  it("is the same on an idea whose chat it was made for", async () => {
+  it("on an idea with a chat: the list is shut and says how many wait; open, no Proceed", async () => {
     await draw(value(withIdea("Q925", { prototype: proto }), "Q925"));
-    expect(verdicts()).toEqual(["Proceed", "Refine", "Park", "Drop"]);
+    expect([$("[data-answer-list]")!.dataset.answerList, $("[data-answer-toggle]")!.textContent, verdicts()]).toEqual(["shut", "1 study1 to answer", []]);
+    await press($("[data-answer-toggle]"));
+    expect(verdicts()).toEqual(["Approve", "Refine", "Discard"]);
     expect($("[data-chat-composer]")).not.toBeNull();
   });
-  it.each(["proceed", "park"])("%s goes in one press", async how => {
+  it("an approved one, on a Done idea too, takes another round: Refine and no Approve, sent by its name", async () => {
+    const settled = { name: "wire-colours", title: "Wire colours", url: "/p/", at: "2026-12-07T13:00:00.000Z", path: "", decided: { how: "go", at: "2026-12-07T14:00:00.000Z" } };
+    for (const state of ["active", "done"]) {
+      const s = withIdea("Q925", { state, prototype: undefined, studies: [{ name: "wire-colours", title: "Wire colours", url: "/p/" }] });
+      await draw(value({ ...s, studies: [], studiesDecided: [settled] }, "Q925"));
+      if ($("[data-answer-list]")!.dataset.answerList === "shut") await press($("[data-answer-toggle]"));
+      expect(verdicts().filter(v => v !== "Discard")).toEqual(["Refine"]);
+      expect($("[data-verdict-given]")!.textContent).toBe("Approved");
+    }
+    await press($("[data-verdict=refine]"));
+    await typeIn($("[data-refine] textarea"), "Bolder");
+    await press($("[data-refine-send]"));
+    expect(did("giveVerdict")).toEqual([["giveVerdict", "Q925", { study: "wire-colours" }, "refine", "Bolder", []]]);
+    await draw(value({ ...withIdea("Q925", { state: "done", dropped: true, prototype: undefined, studies: [{ name: "wire-colours", title: "Wire colours" }] }), studies: [], studiesDecided: [settled] } as Any, "Q925"));
+    expect($("[data-verdict=refine]")).toBeNull();
+  });
+  it("where its look was asked, the same buttons in the thread", async () => {
+    const events = [{ at: "2026-12-07T13:00:00.000Z", text: "Look asked: Wire colours", open: { kind: "look", id: "S31" }, you: true }];
+    await draw(value(withIdea("Q925", { prototype: proto, events }), "Q925"));
+    expect($$(".chat-transcript [data-verdict]").map(b => b.textContent)).toEqual(["Approve", "Refine", "Discard"]);
+    await press($(".chat-transcript [data-verdict=approve]"));
+    expect(did("giveVerdict")).toEqual([["giveVerdict", "Q925", { look: "S31" }, "approve", "", []]]);
+    await draw(value(withIdea("Q925", { events }), "Q925"));
+    expect($(".chat-transcript [data-message=event]")!.textContent).toContain("Look asked: Wire colours");
+  });
+  it.each(["approve", "proceed"])("%s goes in one press", async how => {
     await draw(value(open, STUDY));
     await press($(`[data-verdict=${how}]`));
-    expect(did("giveVerdict")).toEqual([["giveVerdict", STUDY, "S31", how, "", []]]);
+    expect(did("giveVerdict")).toEqual([["giveVerdict", STUDY, { look: "S31" }, how, "", []]]);
   });
-  it("Drop asks first, in the card (T1028)", async () => {
+  it("Discard asks first, in the row (T1028)", async () => {
     await draw(value(open, STUDY));
     await press($("[data-verdict=drop]"));
     expect(did("giveVerdict")).toEqual([]);
@@ -79,29 +106,29 @@ describe("the prototype's card", () => {
     expect(($("[data-refine-send]") as HTMLButtonElement).disabled).toBe(true);
     await typeIn($("[data-refine] textarea"), "Palette C too");
     await press($("[data-refine-send]"));
-    expect(did("giveVerdict")).toEqual([["giveVerdict", STUDY, "S31", "refine", "Palette C too", []]]);
+    expect(did("giveVerdict")).toEqual([["giveVerdict", STUDY, { look: "S31" }, "refine", "Palette C too", []]]);
   });
-  it("Proceed with words already in Refine's box sends them as its notes", async () => {
+  it("Approve with words already in Refine's box sends them as its notes", async () => {
     await draw(value(open, STUDY));
     await press($("[data-verdict=refine]"));
     await typeIn($("[data-refine] textarea"), "Use B");
-    await press($("[data-verdict=proceed]"));
-    expect(did("giveVerdict")).toEqual([["giveVerdict", STUDY, "S31", "proceed", "Use B", []]]);
+    await press($("[data-verdict=approve]"));
+    expect(did("giveVerdict")).toEqual([["giveVerdict", STUDY, { look: "S31" }, "approve", "Use B", []]]);
   });
-  it("Proceed with Refine's box closed sends no notes, and keeps what was typed there", async () => {
+  it("Approve with Refine's box closed sends no notes, and keeps what was typed there", async () => {
     await draw(value(open, STUDY));
     await press($("[data-verdict=refine]"));
     await typeIn($("[data-refine] textarea"), "Use B");
     await press($("[data-verdict=refine]"));
-    await press($("[data-verdict=proceed]"));
-    expect(did("giveVerdict")).toEqual([["giveVerdict", STUDY, "S31", "proceed", "", []]]);
+    await press($("[data-verdict=approve]"));
+    expect(did("giveVerdict")).toEqual([["giveVerdict", STUDY, { look: "S31" }, "approve", "", []]]);
     await press($("[data-verdict=refine]"));
     expect(($("[data-refine] textarea") as HTMLTextAreaElement).value).toBe("Use B");
   });
   it("focus stays on the card after a verdict, and goes back to a refused box", async () => {
     await draw(value(open, STUDY));
-    $("[data-verdict=park]")!.focus();
-    await press($("[data-verdict=park]"));
+    $("[data-verdict=approve]")!.focus();
+    await press($("[data-verdict=approve]"));
     expect(document.activeElement).toBe($("[data-prototype-card]"));
     answer = { ok: false, error: "no" };
     await press($("[data-verdict=refine]"));
@@ -113,7 +140,7 @@ describe("the prototype's card", () => {
   });
   describe("an image in Refine's box", () => {
     const real = globalThis.fetch, sent: unknown[] = [];
-    beforeEach(() => { sent.length = 0; globalThis.fetch = ((...a: unknown[]) => { sent.push(a); return new Promise(() => {}); }) as typeof fetch; });
+    beforeEach(() => { sent.length = 0; globalThis.fetch = ((...a: unknown[]) => { if (!String(a[0]).startsWith("/api/said-elsewhere")) sent.push(a); return new Promise(() => {}); }) as typeof fetch; });
     afterEach(() => { globalThis.fetch = real; });
     /** An image pasted while `on` has the focus; its upload never ends. */
     const paste = (on: HTMLElement) => act(async () => {
@@ -126,19 +153,18 @@ describe("the prototype's card", () => {
     it("is taken only while the focus is in the box", async () => {
       await draw(value(open, STUDY));
       await press($("[data-verdict=refine]"));
-      await paste($("[data-verdict=park]")!);
+      await paste($("[data-verdict=approve]")!);
       expect(sent).toHaveLength(0);
       await paste($("[data-refine] textarea")!);
       expect(sent).toHaveLength(1);
     });
-    it("holds Proceed and Refine while it uploads, and no longer once a Park closed the box and Change took it back", async () => {
+    it("holds every answer but Discard while it uploads, and no longer once Discard closed the box", async () => {
       await draw(value(open, STUDY));
       await press($("[data-verdict=refine]"));
       await paste($("[data-refine] textarea")!);
-      expect(off()).toEqual(["Proceed", "Refine"]);
-      await press($("[data-verdict=park]"));
-      await draw(value(given({ how: "park", asks: "why" }), STUDY));
-      await draw(value(open, STUDY));
+      expect(off()).toEqual(["Approve", "Refine", "Proceed"]);
+      await press($("[data-verdict=drop]"));
+      await press($("[data-drop-no]"));
       expect(off()).toEqual([]);
     });
   });
@@ -151,9 +177,9 @@ describe("the prototype's card", () => {
     expect($("[data-verdict-refused]")!.textContent).toContain("S31 is answered already");
     expect(($("[data-refine] textarea") as HTMLTextAreaElement).value).toBe("Palette C too");
   });
-  it("given: what it was and its words, no verdict buttons, and Change", async () => {
+  it("given: what it was and its words, Change, and Discard alone", async () => {
     await draw(value(given({ how: "refine", words: "Palette C too" }), STUDY));
-    expect(verdicts()).toEqual([]);
+    expect(verdicts()).toEqual(["Discard"]);
     expect($("[data-verdict-given]")!.textContent).toContain("Palette C too");
     await press($("[data-verdict-change]"));
     expect(did("changeVerdict")).toEqual([["changeVerdict", STUDY]]);
@@ -170,52 +196,61 @@ describe("the prototype's card", () => {
 });
 
 describe("an open study with no look up", () => {
-  it("has its card, with its page and Drop alone: the board refuses a Park on it, being Parked already", async () => {
+  it("has its row, answered by its name; the board refuses a Park on it, being Parked already", async () => {
     await draw(value(chat, STUDY));
     expect($$("[data-prototype-card]")).toHaveLength(1);
     expect($("[data-prototype-card] a")!.getAttribute("href")).toBe(proto.url);
-    expect($$("[data-prototype-card] button").map(b => b.textContent)).toEqual(["Drop"]);
+    expect(verdicts()).toEqual(["Approve", "Refine", "Discard"]);
+    await press($("[data-verdict=approve]"));
+    expect(did("giveVerdict")).toEqual([["giveVerdict", STUDY, { study: "wire-colours" }, "approve", "", []]]);
     expect(parkRefusal({ id: STUDY, state: "parked" }, "later")).toBe(`${STUDY} is parked already`);
   });
   it("has it while Active too, its card open (T1024); not once dropped and reopened by a fix", async () => {
     await draw(value(withIdea(STUDY, { state: "active", badge: "Building" }), STUDY));
     expect($("[data-prototype-card] a")!.getAttribute("href")).toBe(proto.url);
-    expect($$("[data-prototype-card] button").map(b => b.textContent)).toEqual(["Drop"]);
+    expect(verdicts()).toEqual(["Approve", "Refine", "Discard"]);
     await draw(value(withIdea(STUDY, { state: "active", badge: "Fix open", dropped: true }), STUDY));
-    expect($("[data-prototype-card]")).toBeNull();
+    expect(verdicts()).toEqual([]);
   });
-  it("Drop asks first, in the card (T1028)", async () => {
+  it("Discard asks first, in the row (T1028)", async () => {
     await draw(value(chat, STUDY));
-    await press($("[data-study-drop]"));
+    await press($("[data-verdict=drop]"));
     expect(did("askDrop")).toEqual([["askDrop", STUDY, "wire-colours"]]);
     expect($("[data-prototype-card] [data-drop-ask]")).not.toBeNull();
-    expect($("[data-study-drop]")).toBeNull();
+    expect($("[data-verdict=drop]")).toBeNull();
   });
 });
 
 describe("no verdict buttons outside the card", () => {
-  it("an idea with no prototype has none, a decided study's too", async () => {
-    for (const id of ["Q925", "study:pool-shapes"]) {
+  it("an idea with no prototype has none; a decided study's has Refine alone, for another round (T1030)", async () => {
+    for (const [id, has] of [["Q925", []], ["study:pool-shapes", ["Refine"]]] as const) {
       await draw(value(chat, id));
-      expect($$("button").map(b => b.textContent).filter(t => /^(Proceed|Refine|Park|Drop|Go ahead|Needs work)$/.test(t ?? ""))).toEqual([]);
+      expect($$("button").map(b => b.textContent).filter(t => /^(Proceed|Refine|Park|Drop|Go ahead|Needs work)$/.test(t ?? ""))).toEqual(has);
     }
   });
   it("a study's … menu: New task and New brainstorm, the study named and linked, then its moves (T1027)", async () => {
     await draw(value(open, STUDY));
     for (const [row, call] of [["New task", "newTask"], ["New brainstorm", "newIdea"]]) {
       await press($("[data-chat-more]"));
-      expect($$("[role=menuitem]").map(b => b.textContent)).toEqual(["New task", "New brainstorm", "Done"]);
+      expect($$("[role=menuitem]").map(b => b.textContent)).toEqual(["New task", "New brainstorm", "Rename", "Join to another idea", "Done"]);
       await press($$("[role=menuitem]").find(b => b.textContent === row)!);
       expect(calls.at(-1)).toEqual([call, expect.stringContaining("From the study “Wire colours: three palettes”")]);
     }
   });
   const look = { kind: "look", id: "S31", title: "Wire colours", l: { id: "S31", at: "", what: "Three palettes", link: proto.url, study: true } } as unknown as Item;
-  it("its look in For you offers no answer, on its card or in its dialog, which leads to the card", async () => {
+  it("its look in For you offers no Good: its dialog has the study's own answers, and leads to its idea", async () => {
     expect(choicesOf(look).map(c => c.label)).toEqual(["Good", "Needs work"]);
     expect(choicesOf({ ...look, prototype: STUDY } as Item)).toEqual([]);
     await act(async () => root.render(createElement(ShapeContext.Provider, { value: value(open, STUDY) }, createElement(ItemBody, { item: { ...look, prototype: STUDY } as Item, project: "p", answer: async () => true }))));
-    expect($$("button").map(b => b.textContent)).toEqual(["Go to its card"]);
-    await press($("button"));
+    // (the study has no chat, so Proceed is there too)
+    expect($$("[data-dialog-actions] button").map(b => b.textContent)).toEqual(["Approve", "Refine", "Proceed", "Discard", "Go to its idea"]);
+    // its page is the dialog's own Open the study, so the answers don't say Open again (T1030)
+    expect($("[data-dialog-actions] [data-study-open]")).toBeNull();
+    expect($("a[data-study]")!.getAttribute("href")).toBe(proto.url);
+    await press($("[data-dialog-actions] [data-verdict=approve]"));
+    expect(did("giveVerdict")).toEqual([["giveVerdict", STUDY, { look: "S31" }, "approve", "", []]]);
+    expect(did("setOpen")).toEqual([["setOpen", null]]);
+    await press($("[data-to-idea]"));
     expect(did("pickIdea")).toEqual([["pickIdea", STUDY]]);
   });
   it("its face in For you says no answers either, and that a press opens it", async () => {

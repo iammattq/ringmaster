@@ -20,6 +20,7 @@ import { cardChat } from '../api';
 import { CARD_DELTA, type CardDelta } from '../connection';
 import { DialogBody, useKeyboardLift } from '../dialog';
 import { money } from '../statsText';
+import { useReadWhileShown } from './useReadWhileShown';
 import { boxScroller, Bubble, Jumps, useFollow, when, type Message } from './QuestionThread';
 
 /** The member's state on a card (T452's memberState): running and busy, idle at its prompt, its session ended, or none
@@ -34,6 +35,7 @@ export type NoteStatus = CardNoteStatus;
 export type ChatLine = CardChatLine;
 export type CardAction =
   | { kind: 'card-chat'; id: string; text: string }
+  | { kind: 'question-read'; id: string }
   | { kind: 'card-note'; id: string; text: string; scope: boolean }
   | { kind: 'card-wake'; id: string }
   | { kind: 'card-stop'; id: string; words: string };
@@ -45,6 +47,11 @@ export const MAX_MESSAGE = 4000;
 
 /** A thread line's message key. */
 const keyOf = (l: ChatLine, i: number) => `${l.from}-${i}-${l.at}`;
+
+// a line of a card's chat asked for before its sheet is open (T1031, the Features list's search): `n` lines down its thread
+let asked: { id: string; n: number } | null = null;
+/** Card `id`'s chat opens on line `n` the next time its sheet does, and not on its newest. */
+export const openCardAt = (id: string, n: number) => { asked = { id, n }; };
 
 /** What a Task or Idea card was filed with (T482): its words and images, and when, from the + window. */
 export type Filed = { id: string; text: string; images?: string[]; at: string };
@@ -258,10 +265,15 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
 }) {
   const [picked, setPicked] = useState(() => pickCode(ids, chats));
   const id = ids.includes(picked) ? picked : pickCode(ids, chats);
-  const [shown, setShown] = useState(!narrow);
+  // asked for at a line (the search): the phone's chat is open at once, and it shows once the chat has loaded
+  const [line, setLine] = useState(() => (asked?.id === id ? asked.n : null));
+  useEffect(() => { asked = null; }, []);
+  const [shown, setShown] = useState(!narrow || line !== null);
   const open = shown || !narrow;
   const brief = chats?.[id] ?? null;
   const { lines, history, error, streamed } = useThread(id, open && !!id, brief, chats);
+  // on screen, it's read (T1031), on every device
+  useReadWhileShown(open && lines !== null && !!brief?.unread, () => void act({ kind: 'question-read', id }));
   const first = firstWords(id, history, filed);
   // the + conversation's fold (T506), open again on another card
   const [allTalk, setAllTalk] = useState(false);
@@ -281,6 +293,12 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
   // sent goes to the top and the host's answer fills in under it, never chased
   useLayoutEffect(() => { setStopping(false); }, [id]);
   const follow = useFollow(list, el => boxScroller(el.closest<HTMLElement>('[data-dialog-scroll]')), said, `${open}|${id}|${lines === null}`, { settle: 600 });
+  useEffect(() => {
+    if (line === null || !lines) return;
+    const l = lines[line], row = l && list.current?.querySelector<HTMLElement>(`[data-line="${CSS.escape(keyOf(l, line))}"]`);
+    setLine(null);
+    if (row) follow.toRow(row);
+  }, [line, lines]); // eslint-disable-line react-hooks/exhaustive-deps
   // the phone's tap: the chat comes into view under the details
   const openChat = useCallback(() => { setShown(true); }, []);
   const waiting = !!brief?.waiting || sending;
@@ -331,7 +349,7 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
           const l = noteOf.get(m.key);
           const note = l?.from === 'note' ? l : null;
           return (
-            <div key={m.key} role="listitem" className="flex flex-col" data-note={note?.status}>
+            <div key={m.key} role="listitem" className="flex flex-col" data-line={m.key} data-note={note?.status}>
               <Bubble m={m} />
               {note && <NoteMark l={note} />}
               {draft && m.key === draft.key && doneDraft !== draft.key && <DraftNote key={draft.key} id={id} draft={draft} brief={brief} act={act} onDone={() => setDoneDraft(draft.key)} />}

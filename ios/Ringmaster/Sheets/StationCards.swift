@@ -12,6 +12,9 @@ struct StationRow: Equatable, Identifiable {
     /// What it waits for, when its card doesn't say.
     var wait = ""
     var version: String?
+    /// In the queue: when it was put there, and its own words, which its short title comes from (QueuedCards.swift).
+    var queuedAt: String?
+    var text: String?
 }
 
 /// What each station of the Flow map holds (board/src/flow/model.ts stations): the map counts by the same rules.
@@ -32,8 +35,8 @@ struct StationCards: Equatable {
             let i = fallback == 0 ? 0 : at.map { Self.place($0.stage) ?? fallback } ?? fallback
             let info = CardInfo(id, in: s, now: now)
             let since = info?.stop?.at ?? [taken, h?.at ?? at?.since ?? taken, f?.doneAt ?? h?.at, f?.doneAt ?? f?.at ?? h?.at, way?.queuedAt ?? h?.at, nil][i]
-            let wait = switch i { case 0: way?.queue.last.map { $0.state.prefix(1).uppercased() + $0.state.dropFirst() } ?? "Ready for pickup"; case 1: "Building"; case 2: "Waiting for PM"; case 3: "Checking"; case 4: "Waiting for landing"; default: "Awaiting release" }
-            active[i].append(StationRow(id: id, card: info == nil ? nil : id, title: info?.title ?? text ?? id, member: info?.member ?? at?.who, age: CardLine.since(since, now: now, ago: false), info: info, wait: wait))
+            let wait = switch i { case 0: ""; case 1: "Building"; case 2: "Waiting for PM"; case 3: "Checking"; case 4: "Waiting for landing"; default: "Awaiting release" }
+            active[i].append(StationRow(id: id, card: info == nil ? nil : id, title: info?.title ?? text ?? id, member: info?.member ?? at?.who, age: CardLine.since(since, now: now, ago: false), info: info, wait: wait, queuedAt: i == 0 ? taken : nil, text: i == 0 ? text : nil))
         }
         s.next.forEach { add($0.id, $0.text, 0, $0.at) }
         started.forEach { add($0.id, $0.text, 1, $0.at) }

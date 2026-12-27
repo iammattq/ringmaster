@@ -68,7 +68,7 @@ struct VersionPlan: Equatable, Sendable {
     private static var summary: Regex<Substring> { /(?i)^v\d+(?:\.\d+)*\S*\s+released\b[:\s\-]*/ }
     static func isSummary(_ text: String) -> Bool { text.firstMatch(of: summary) != nil }
 
-    /// The word beside a planned version (board/src/ly1/shape/Kanban.tsx pillOf).
+    /// The word beside a planned version (board/src/flow/ReleaseCount.tsx pillOf).
     static func pill(_ v: Releases.Planned?, releasing: Bool) -> String {
         if releasing { return "releasing" }
         guard let v, v.status == "ready" else { return "planned" }

@@ -29,7 +29,7 @@ const press = (sel, wait = 900) => async p => { await p.locator(sel).filter({ vi
 const chat = id => async p => { await p.locator(`[data-pane="chat"][data-idea="${id}"]`).waitFor(); await pause(500); };
 const add = tab => async p => { await press('[data-fab-trigger]')(p); await p.locator('[data-add-tabs]').getByRole('radio', { name: tab, exact: true }).click(); await pause(700); };
 const shown = async p => { await p.getByRole('dialog').first().waitFor(); await pause(1200); };
-const flow = press('[data-flow-switch] [role="tab"] >> nth=1', 1500), kanban = press('[data-flow-switch] [role="tab"] >> nth=0', 1500), panel = async p => { await flow(p); await press('[data-pm-stop]', 1200)(p); };
+const panel = press('[data-pm-stop]', 1200);
 const S = (name, state, query, steps = [], opt = {}) => ({ name, state, query, steps, modes: ['light', 'dark'], width: 1440, ...opt });
 const L = { shots: ['light'] }, LD = { shots: ['light', 'dark'] };
 const screens = [
@@ -45,7 +45,7 @@ const screens = [
   S('pm-harness', 'ideas', 'tab=project', [panel, press('[data-pm-harness-trigger]')]),
   S('pool', 'ideas', 'tab=project', [panel, press('[data-pool-row]')]),
   S('concept', 'ideas', 'tab=idea&idea=Q715', [chat('Q715'), press('[data-track-item="concept"]')]),
-  S('project', 'ideas', 'tab=project'), S('first', 'first', ''), S('kanban', 'ideas', 'tab=project', [kanban]), S('flow', 'ideas', 'tab=project', [flow]), S('metrics', 'first', 'tab=metrics'),
+  S('project', 'ideas', 'tab=project'), S('first', 'first', ''), S('metrics', 'first', 'tab=metrics'),
   ...['Q930', 'Q924', 'Q923', 'Q910', 'Q909', 'T640'].map(id => S('chat-' + id, 'chat', 'tab=idea&idea=' + id, [chat(id)])),
   S('phone-project', 'ideas', 'tab=project', [], { width: 402 }), S('phone-chat', 'chat', 'tab=idea&idea=Q925', [chat('Q925')], { width: 402 }),
   S('phone-park', 'chat', 'tab=idea&idea=Q925', [chat('Q925'), press('[data-park]')], { width: 402 }), S('phone-look', 'ideas', 'tab=project&open=L8', [shown], { width: 402 }), S('decide', 'first', 'open=D13', [shown]),

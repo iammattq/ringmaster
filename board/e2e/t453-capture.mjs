@@ -3,22 +3,22 @@
 // with its sample state plus fixture/card-chats.json's briefs as cardChats (the threads come from GET /api/card-chat),
 // the frames at 1440 and 390, dark and light:
 //   node e2e/t453-capture.mjs <out> <dist> [before|after]
-//   idea-<size>-<theme>-<phase>.png      T4's idea sheet: its chat, the host's scope draft ("Changes the brief", Add to card)
 //   queued-<size>-<theme>-<phase>.png    T6's queued sheet: a question waiting on the host
 //   member-<size>-<theme>-<phase>.png    eng1's sheet (B3 · B4): the switch, a sent note, Stop
-//   done-<size>-<theme>-<phase>.png      T41's done line (F14) on Releases: the card's record
+//   done-<size>-<theme>-<phase>.png      T41's landed line (F14), in Release's details: the card's record
 //   stream-<size>-<theme>-after.png      T6 with the host's reply caught mid-stream (a card-chat-delta pushed)
 //   wake-<size>-<theme>-after.png        eng3's sheet (B6, idle at its prompt after its question): Send note and Wake · $0.38, a held note
 //   wakeask-<size>-<theme>-after.png     …Wake pressed: it asks first, with the price
 //   stop-<size>-<theme>-after.png        eng1's sheet, Stop pressed: the empty box
 //   review-<size>-<theme>-after.png      eng7's sheet (B8, done and in the PM's review): the draft goes to the PM, no Wake
 // On the phone each sheet is shot with its chat opened by a tap (the before shows the sheet as it is). The before
-// (main's build) takes the four sheets only. After only, PASS or FAIL each check; exits non-zero on a FAIL or page error.
+// (main's build) takes the three sheets only. After only, PASS or FAIL each check; exits non-zero on a FAIL or page error.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { details } from './flow-lib.mjs';
 
 const [outArg, distArg, phaseArg = 'after'] = process.argv.slice(2);
 if (!outArg || !distArg) { console.error('usage: t453-capture.mjs <out> <dist> [before|after]'); process.exit(2); }
@@ -35,6 +35,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 't453-'));
 const load = f => JSON.parse(fs.readFileSync(path.join(here, 'fixture', f), 'utf8'));
 const s = load('state.json');
 s.cardChats = load('card-chats.json').briefs;
+s.doneGroups = [{ version: 'v0.4.0', status: 'planned', count: 1, cards: [{ id: 'T41', text: 'Settings sections collapse and remember their state', at: s.recordedAt }] }];
 fs.writeFileSync(path.join(tmp, 'state.json'), JSON.stringify(s));
 
 const serve = () => {
@@ -49,22 +50,21 @@ const errors = [];
 // one clock for the server's shifted times and the page, so before and after read the same times
 const NOW = '2026-01-15T15:30:00.000Z';
 
-// each frame: [name, card to tap (data-id), the tab, phase(s), what to do once the sheet is open]
+// each frame: [name, card to tap, phase(s), what to do once the sheet is open]
 const FRAMES = [
-  ['idea', 'T4', 'work', true],
-  ['queued', 'T6', 'work', true],
-  ['member', 'B3', 'work', true],
-  ['done', 'F14', 'done', true],
-  ['stream', 'T6', 'work', false],
-  ['wake', 'B6', 'work', false],
-  ['wakeask', 'B6', 'work', false],
-  ['review', 'B8', 'work', false],
-  ['stop', 'B3', 'work', false],
+  ['queued', 'T6', true],
+  ['member', 'B3', true],
+  ['done', 'T41', true],
+  ['stream', 'T6', false],
+  ['wake', 'B6', false],
+  ['wakeask', 'B6', false],
+  ['review', 'B8', false],
+  ['stop', 'B3', false],
 ];
 
 const b = await chromium.launch({ executablePath: exe, headless: true });
 try {
-  for (const theme of ['dark', 'light']) for (const size of [1440, 390]) for (const [frame, id, tab, pair] of FRAMES) {
+  for (const theme of ['dark', 'light']) for (const size of [1440, 390]) for (const [frame, id, pair] of FRAMES) {
     if (!after && !pair) continue;
     const { w, h, scale, phone } = SIZES[size], name = `${frame}-${size}-${theme}`;
     const { srv, base } = await serve();
@@ -74,27 +74,13 @@ try {
     p.on('pageerror', e => errors.push(`${name}: ${e.message}`));
     const press = l => (phone ? l.tap() : l.click());
     try {
-      await p.goto(`${base}?mode=${theme}${tab === 'done' ? '&tab=done' : ''}`, { waitUntil: 'networkidle' });
+      await p.goto(`${base}?mode=${theme}&tab=project`, { waitUntil: 'networkidle' });
       await p.locator('#rm-startup').waitFor({ state: 'detached', timeout: 20000 }).catch(() => {});
       await p.evaluate(() => document.fonts.ready); await pause(800);
       if (!phone) await p.mouse.move(w - 4, h - 4);
-      // the card: on Releases its line; on the board its card, the phone's column paged to it first
-      let card;
-      if (tab === 'done') card = p.locator('[aria-label^="Settings sections collapse"]').first();
-      else {
-        card = p.locator(`[data-id="${id}"][data-open-on-tap], [data-id="${id}"][role="button"]`).first();
-        // ideas sit in Later, folded to its count: open it; the phone pages its columns to the card first
-        if (phone) for (const pill of ['Queued', 'In progress', 'Later']) {
-          if (await card.isVisible().catch(() => false)) break;
-          const t = p.getByRole('button', { name: new RegExp('^' + pill) }).first();
-          if (await t.count()) { await t.tap().catch(() => {}); await pause(900); }
-        }
-        // on a computer, Ideas is a rail closed to start with: open it
-        const rail = p.getByRole('button', { name: /^Open Ideas/ }).first();
-        if (!phone && !(await card.count()) && await rail.count()) { await rail.click(); await pause(900); }
-        const later = p.getByRole('button', { name: 'Expand ' + 'Later' }).first();
-        if (!(await card.count()) && await later.count()) { await later.scrollIntoViewIfNeeded(); await press(later); await pause(900); }
-      }
+      // the card: its row, in the details of the station it is at
+      const card = p.locator(`.flow-panel [data-row="${id}"]`).first();
+      for (let i = 0; i < 9 && !(await card.count()); i++) await details(p, i);
       if (!(await card.count())) { must(false, `${name}: card ${id} is there`); continue; }
       await card.evaluate(e => e.scrollIntoView({ block: 'center' })).catch(() => {});
       await pause(300);

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { pmPanel } from './flow-lib.mjs';
 
 const dist = path.resolve(process.argv[2] ?? 'board/dist'), root = path.resolve(new URL('../..', import.meta.url).pathname);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't954-live-')), repo = dir + '/proj';
@@ -33,10 +34,8 @@ try {
     p.on('pageerror', e => { console.error('page error', width, e.message); process.exitCode = 1; });
     await p.goto(url + '?mode=dark&tab=project', { waitUntil: 'load' });
     await p.locator('#rm-startup').waitFor({ state: 'detached' });
-    // a project with no task has no Kanban and Flow switch (T960), and Build and Deploy is Kanban
-    assert.equal(await p.locator('[data-flow-switch]').count(), 0);
-    if (small) await press(p.locator('[data-pill="In progress"]').first());
-    const strip = p.locator('[data-kanban-strip] [data-pm-log]').first();
+    await pmPanel(p, press);
+    const strip = p.locator('[data-pm-panel] [data-pm-log]').first();
     return { p, ctx, press, strip, start: strip.getByRole('button', { name: 'Start the PM', exact: true }), at: s => strip.locator(`[data-pm-start="${s}"]`).waitFor() };
   }));
   await phone.press(phone.start);

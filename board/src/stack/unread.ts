@@ -1,7 +1,9 @@
 // For you's unread items (T798): the bar shakes and pulses while any item in it is unread. An item is read once it
-// has been opened (its dialog) or shown as the front card of the open stack; the read keys (the stack's getKey) live in
-// this browser's localStorage, one list per `scope` (the project), so a reload doesn't start the nudge again for
-// items already read. An item answered or gone stops counting; its key leaves the list, so one that comes back is new.
+// has been opened (its dialog) or shown as the front card of the open stack; the read keys (the stack's getKey, or for an
+// answer its own readKey: its thread's next one is unread, T1048) live in this browser's localStorage, one list per
+// `scope` (the project), so a reload doesn't start the nudge again for items already read. An answer the board says was
+// opened, in Ideas or on another screen, is read too (T1048, CardStack's isRead).
+// An item answered or gone stops counting; its key leaves the list, so one that comes back is new.
 import { useEffect, useState } from 'react';
 
 export const unreadKey = (scope: string) => 'rm-foryou-read:' + scope;

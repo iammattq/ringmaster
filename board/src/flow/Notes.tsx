@@ -4,7 +4,7 @@ import { conceptBody } from '../ly1/QuestionThread';
 import { readConcept, type ConceptFile } from '../ly1/shape/ConceptDialog';
 import { Markdown } from '../markdown';
 
-/** T824: a version's release notes in Prod's panel, from the file the kanban's "release notes" link opens. */
+/** T824: a version's release notes in Prod's panel, from the version's own file. */
 export function Notes({ version }: { version: string }) {
   const slug = 'releases/' + version;
   const [got, setGot] = useState<{ slug: string; file: ConceptFile }>();

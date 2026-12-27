@@ -47,14 +47,16 @@ it("plans a follow-up separately when the second code already has its own line",
   expect(versionLines(plan[0], [next])).toEqual([next.text]);
 });
 
-it("shows the follow-up in its own planned version when the first version is full", () => {
+it("a landed follow-up planned into a later version joins the next one, each line listed once (T1072)", () => {
   const lines = ["Follow-up (T572, T564)", "First (T564)"].map(text => ({ text, release: null }));
-  const plan = autoPlan(lines, tags, [{ ...v, items: ["T564", ...Array.from({ length: 9 }, (_, i) => "T" + (i + 1))] }]);
-  expect(releaseState(lines, tags, plan).lines.map((l: { version: string }) => l.version)).toEqual(["v0.66.0", "v0.65.0"]);
-  expect(notesOf(plan[0], lines)).toBe("Features: First (T564)");
-  expect(versionLines(plan[0], lines)).toEqual(["First (T564)"]);
-  expect(notesOf(plan[1], lines)).toBe("Features: Follow-up (T572, T564)");
-  expect(versionLines(plan[1], lines)).toEqual(["Follow-up (T572, T564)"]);
+  const later = [{ ...v, items: ["T564"] }, { version: "v0.66.0", items: ["T572"], status: "planned" }];
+  // until the plan runs, each version's notes hold only its own line
+  expect(versionLines(later[0], lines)).toEqual(["First (T564)"]);
+  expect(versionLines(later[1], lines)).toEqual(["Follow-up (T572, T564)"]);
+  const plan = autoPlan(lines, tags, later);
+  expect(plan).toEqual([{ ...v, items: ["T564", "T572"] }]);
+  expect(releaseState(lines, tags, plan).lines.map((l: { version: string }) => l.version)).toEqual(["v0.65.0", "v0.65.0"]);
+  expect(versionLines(plan[0], lines)).toEqual(["First (T564)", "Follow-up (T572, T564)"]);
 });
 
 it("keeps a tagged hash authoritative and an untagged hash above the marker pending", () => {

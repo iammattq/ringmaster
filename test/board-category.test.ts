@@ -100,7 +100,7 @@ describe("the category in memory (T213: the preview build)", () => {
   });
 });
 
-describe("its home: the card's dialog markers (D-T464; T540 took it off the kanban face; T541)", () => {
+describe("its home: the card's dialog markers (D-T464), not its face (T540)", () => {
   // a merged member card's ticket has left taken.json's open cards, so a pick would fail: a plain label, or none
   const fixture = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../board/e2e/fixture/state.json"), "utf8"));
   const pick = () => () => {};

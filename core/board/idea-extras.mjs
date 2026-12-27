@@ -43,6 +43,16 @@ function lineIn(turns, a, what, pick) {
   return text.length > KEPT_TEXT_MAX ? { error: tooLong(text, what) } : { text, by: answered ? "answer" : "you" };
 }
 
+/** The longest title the designer can give a chat (T1031), as long as the agent's own. */
+export const TITLE_MAX = 60;
+/** `mark` with the designer's title `text` for its chat (T1031), or { error }: `title: { at, text }`, which stands over every
+ *  name the agent gives it. None gives the naming back to the agent. */
+export function giveTitle(mark, text, at = new Date().toISOString()) {
+  const { title: _t, ...rest } = mark ?? {}, words = flat(text);
+  if (words.length > TITLE_MAX) return { error: `A title is at most ${TITLE_MAX} characters (this one is ${words.length})` };
+  return { mark: words ? { ...rest, title: { at, text: words } } : rest };
+}
+
 /** An idea's kept lines, oldest first; [] when none are saved. */
 export const keptOf = (mark) => (Array.isArray(mark?.kept) ? mark.kept.filter(k => k?.id && k.text) : []);
 
@@ -97,7 +107,9 @@ export function dropSide(mark, id, back, at) {
 // was built), which ended the idea as their Done does now (`done`, in the mark: ideas.mjs settle).
 
 /** Each verdict's word. */
-export const VERDICTS = { proceed: "Proceed", refine: "Refine", park: "Park", drop: "Drop" };
+export const VERDICTS = { approve: "Approve", proceed: "Proceed", refine: "Refine", park: "Park", drop: "Drop" };
+/** The verdicts that go on with an idea (T1030: Approve settles its study and starts nothing, and leaves a Parked one Parked). */
+export const GOES_ON = ["approve", "proceed", "refine"];
 /** Whether a look's link opens study `name`: its page, on the tailnet (/preview/<name>/) or on localhost (/<name>/). */
 export function opensStudy(link, name) {
   let at;
@@ -109,16 +121,17 @@ export function opensStudy(link, name) {
  *  answer, not a bare option or Good. */
 export const ownWords = (it, text) => !!it && !!text && !/^good$/i.test(text) && pressedOption(it.options, text) !== text;
 
-/** `mark` with verdict `v` ({ how, at, ... } as above, no `before`), which parks, drops or lifts both, and a Done; `cards` those out of
+/** `mark` with verdict `v` ({ how, at, ... } as above, no `before`), which parks, drops or lifts both (Approve leaves them), and a Done; `cards` those out of
  *  Queued, the idea's still. One verdict stands at a time: the one before it is what Change goes back to. */
 export function giveVerdict(mark, v, cards = []) {
-  const { kept, sides, ...before } = mark ?? {}, { verdict: _v, parked: _p, dropped: _d, done: _e, cards: _c, ...rest } = before;
+  const { title, kept, sides, guides, ...before } = mark ?? {}, { verdict: _v, parked: _p, dropped: _d, done: _e, cards: _c, ...rest } = before;
   if (v.alone) return { ...mark, ...(cards.length ? { cards } : {}), verdict: { ...v, before } }; // the idea stays as it was
   if (v.how === "park" || v.how === "drop") delete rest.pickedUp;
+  const stays = v.how === "approve" ? { ...(_p ? { parked: _p } : {}), ...(_d ? { dropped: _d } : {}) } : {}; // it starts nothing (T1030)
   const aside = { at: v.at, ...(v.words ? { reason: v.words } : {}) };
   return {
-    ...rest, ...(kept ? { kept } : {}), ...(sides ? { sides } : {}),
-    ...(v.how === "park" ? { parked: aside } : v.how === "drop" ? { dropped: aside } : {}),
+    ...rest, ...(title ? { title } : {}), ...(kept ? { kept } : {}), ...(sides ? { sides } : {}), ...(guides ? { guides } : {}),
+    ...stays, ...(v.how === "park" ? { parked: aside } : v.how === "drop" ? { dropped: aside } : {}),
     ...(cards.length ? { cards } : {}),
     verdict: { ...v, before },
   };
@@ -133,15 +146,15 @@ export const shelvedOf = (m) => (Array.isArray(m?.cards) ? m.cards.filter(c => c
  *  the idea's own that isn't. The study's Park and Drop stay its own. */
 export function markOf(marks, id, names) {
   const own = marks[id], last = m => [m?.verdict?.at, m?.verdict?.reviewed?.at, m?.parked?.at, m?.dropped?.at, m?.pickedUp].filter(Boolean).sort().at(-1) ?? "";
-  const stands = v => ["proceed", "refine"].includes(v?.how) && !(v.reviewed && standingProceed(own?.verdict));
+  const stands = v => GOES_ON.includes(v?.how) && !(v.reviewed && standingProceed(own?.verdict));
   const key = names.map(n => `study:${n}`).filter(k => k !== id && stands(marks[k]?.verdict)).sort((a, b) => (last(marks[a]) < last(marks[b]) ? 1 : -1))[0];
   return key && last(marks[key]) > last(own) ? { mark: joinedMark(own, marks[key], key), key } : { mark: own };
 }
 /** Idea mark `own` with the verdict of `study` (the mark under `key`) as its newest; Change goes back to the one before it.
- *  It lifts a Park or Drop given before it. */
+ *  It lifts a Park or Drop given before it, but for an Approve, which starts nothing (T1030). */
 function joinedMark(own, study, key) {
-  const v = study.verdict, { parked, dropped, ...rest } = own ?? {}, later = aside => aside?.at > (v.reviewed?.at ?? v.at);
-  const { kept: _k, sides: _s, ...before } = bothMarks(own, v.before, key);
+  const v = study.verdict, { parked, dropped, ...rest } = own ?? {}, later = aside => aside && (v.how === "approve" || aside.at > (v.reviewed?.at ?? v.at));
+  const { title: _t, kept: _k, sides: _s, ...before } = bothMarks(own, v.before, key);
   return { ...rest, ...(later(parked) ? { parked } : {}), ...(later(dropped) ? { dropped } : {}), ...bothCards(own, study), verdict: { ...v, via: key, before } };
 }
 /** The cards two marks hold, each once, as a mark has them. */
@@ -150,9 +163,25 @@ const bothCards = (a, b) => { const all = [a, b].flatMap(shelvedOf).filter((c, i
  *  set going counts until a Reviewed under it (unreviewed). A Park or Drop the study had is left out. */
 function bothMarks(own, study, key) {
   const mine = own?.verdict, its = study?.verdict;
-  if (its && !["proceed", "refine"].includes(its.how)) return bothMarks(own, { ...its.before, ...bothCards(its.before, study) }, key);
+  if (its && !GOES_ON.includes(its.how)) return bothMarks(own, { ...its.before, ...bothCards(its.before, study) }, key);
   if (its && !(mine && (!mine.reviewed === !its.reviewed ? mine.at > its.at : its.reviewed))) return joinedMark(own, study, key);
   return { ...own, ...bothCards(own, study), ...(its ? { verdict: { ...mine, before: bothMarks(mine.before, study, key) } } : {}) };
+}
+/** The build guides queued on an idea, from its mark (T1030). */
+export const guidesIn = (mark) => (Array.isArray(mark?.guides) ? mark.guides.filter(g => g?.on) : []);
+/** The marks of two chats joined into one (T1031): `own`, the one that stays, with all that was kept, opened, queued or put
+ *  aside on `its`, whose id was `key`, and both their verdicts. Its title stays; a `seed` is of one chat alone, so it goes. */
+export function uniteMarks(own, its, key) {
+  const { seed: _s, ...mark } = bothMarks(own ?? {}, its ?? {}, key), by = (l) => [...l].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const all = { kept: by([own, its].flatMap(keptOf)), sides: by([own, its].flatMap(sidesOf)), guides: by([own, its].flatMap(guidesIn)) };
+  return { ...mark, ...Object.fromEntries(Object.entries(all).filter(([, l]) => l.length)), ...(own?.from ?? its?.from ? { from: own?.from ?? its.from } : {}) };
+}
+/** Idea mark `was` with its Park, Drop or Done lifted. A Park or Drop verdict on it is past changing (T867), so it goes; a
+ *  Proceed under it stays when it counts tasks (T909; `building`: the idea has some). */
+export function lifted(was, building) {
+  const { parked: _k, dropped: _d, done: _e, verdict, ...rest } = was, go = standingProceed(verdict);
+  const stands = verdict?.alone || !["park", "drop"].includes(verdict?.how) ? verdict : go?.own || building ? go : null;
+  return stands ? { ...rest, verdict: stands } : rest;
 }
 /** `marks` with the verdict under `key` (markOf's, or none) moved to idea `id`: what a press on it writes. */
 export function adoptMark(marks, id, key) {
@@ -170,14 +199,15 @@ export const standingProceed = (v) => unreviewed(v)[0];
  *  the first unreviewed Proceed's cards stay, with those since. Its cards are the idea's `cards` queued or started since the press: one already started then is the
  *  prototype's own work, which may stay in review long after. `where` says where a card is (ideas.mjs): one dropped or
  *  closed counts as landed ("done"); a To do note and one put aside aren't in it. */
-export function buildOf(v, cards, { where, takenAt }) {
-  const first = unreviewed(v).at(-1);
+export function buildOf(v, cards, { where, takenAt, guides = [] }) {
+  // a guide queued (T1030) sets tasks going as a Proceed does: the earliest of them all counts
+  const first = [unreviewed(v).at(-1), guides[0]].filter(Boolean).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
   if (!first) return null;
   const own = first.own ?? first.cards ?? [], since = c => (takenAt(c) ? takenAt(c) > first.at : where(c) === "queued");
   const its = cards.filter(c => (!own.includes(c) || since(c)) && !["saved", "shelved"].includes(where(c)));
   let of = v;
-  while (of.alone && of.before?.verdict) of = of.before.verdict; // a Drop of one study leaves the build as it was (T1026)
-  return its.length || of.own ? { landed: its.filter(c => where(c) === "done").length, total: its.length, cards: its } : null;
+  while (of?.alone && of.before?.verdict) of = of.before.verdict; // a Drop of one study leaves the build as it was (T1026)
+  return its.length || of?.own || guides.length ? { landed: its.filter(c => where(c) === "done").length, total: its.length, cards: its } : null;
 }
 /** The open looks of idea `i`'s studies (T1028): each has a card of its own, which gives its verdict. */
 export const looksOf = (i) => [i?.prototype, ...(i?.prototypes ?? [])].flatMap(x => (x?.look ? [x.look] : []));
@@ -188,21 +218,29 @@ export const isBuilt = (b) => !!b?.total && b.landed === b.total;
 export const stillWords = ({ build = 0, queued = 0, study = false }) => [[build, "being built"], [queued, "queued"]].filter(([n]) => n)
   .map(([n, w]) => `${n} ${n === 1 ? "task" : "tasks"} still ${w}`).concat(study ? ["a study still being made"] : []).join(", ");
 /** Build `b` in the Ideas list's words (T1027). */
-export const buildWords = (b) => (!b.total ? "Proceed: tasks being written" : isBuilt(b) ? `Shipped, ${b.total} ${b.total === 1 ? "task" : "tasks"}` : `Building ${b.landed} of ${b.total}`);
+export const buildWords = (b) => (!b.total ? "Tasks being written" : isBuilt(b) ? `Shipped, ${b.total} ${b.total === 1 ? "task" : "tasks"}` : `Building ${b.landed} of ${b.total}`);
 
-/** `mark` as it was before its verdict, what was kept, the side threads opened and the cards offered back since still there. */
+/** `mark` as it was before its verdict, the designer's title, what was kept, the guides queued, the side threads opened and the cards offered back since still there. */
 export function dropVerdict(mark, next = []) {
-  const { verdict, kept, sides } = mark, { cards: held = [], ...before } = verdict.before ?? {};
+  const { verdict, title, kept, sides, guides } = mark;
+  // an Approve left the idea where it was put (T1030), and where it was put since is the designer's too: only the verdict goes
+  if (verdict.how === "approve") {
+    const { parked: _p, dropped: _d, cards: _c, pickedUp: _u, ...was } = verdict.before ?? {}, { verdict: _v, ...now } = mark;
+    return { ...was, ...now };
+  }
+  const { cards: held = [], ...before } = verdict.before ?? {};
   // those the verdict put back in Queued leave it again, as they are there now; one taken off since isn't the idea's to hold
   const had = held.flatMap(c => (verdict.returned?.includes(c.id) ? next.filter(t => t.id === c.id).map(t => ({ ...t, at: c.at })) : [c]));
   const since = (mark.cards ?? []).filter(c => ![...had, ...(verdict.moved ?? [])].some(x => x.id === c.id));
-  return { ...before, ...(had.length || since.length ? { cards: [...had, ...since] } : {}), ...(kept ? { kept } : {}), ...(sides ? { sides } : {}) };
+  return { ...before, ...(had.length || since.length ? { cards: [...had, ...since] } : {}), ...(title ? { title } : {}), ...(kept ? { kept } : {}), ...(sides ? { sides } : {}), ...(guides ? { guides } : {}) };
 }
 
 /** Why verdict `v` can't be changed any more, or "": the PM has started on it. `cards` the idea's now, `takenAt` when each
  *  was started, `studyAt` when the study was last published, `look` the newer look of it. */
 export function verdictLocked(v, { cards = [], takenAt = () => "", studyAt = "", look = "" }) {
   const on = cards.filter(c => !v.cards.includes(c) || takenAt(c) > v.at);
-  const why = on.length ? `${on.join(", ")} ${on.length === 1 ? "is" : "are"} on it` : look ? `${look} is its next look` : studyAt > v.at ? "the next round is published" : "";
+  const why = on.length ? `${on.join(", ")} ${on.length === 1 ? "is" : "are"} on it` : look ? `${look} is its next look` : "";
+  // (a build worker's or a discovery worker's: T1042)
+  if (!why && studyAt > v.at) return "The next round is published";
   return why && `The PM has started: ${why}`;
 }

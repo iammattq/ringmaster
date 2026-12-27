@@ -72,14 +72,13 @@ export function releaseTimes(lines) {
 export const withGo = (rows, go, release = {}) => rows.map(r => ({ ...r, go: go[r.code] ?? null, release: release[r.code] ?? 0 }));
 
 /** Waiting now (T533 step 3): the queued cards (held-merges.json's entries) whose wait began more than `limit` minutes
- *  before `now` (one held for an earlier version's release, T658, never), longest first: { limit, cards: [{ code, on, since, mins }] }. A card with no `waiting` (queued before
+ *  before `now`, longest first: { limit, cards: [{ code, on, since, mins }] }. A card with no `waiting` (queued before
  *  T531) isn't counted. A card is named as the board's line names it (suite.mjs codesOf: its codes, else its branch's,
  *  never a decide's ID while its branch names the card, T550). */
 export function waitingNow(queue, limit, now = Date.now()) {
   const cards = (Array.isArray(queue) ? queue : []).flatMap(h => {
     const since = h?.waiting?.since, t = Date.parse(since);
-    // a card held for an earlier version's release (T658) isn't stuck: it waits by the plan, not on the queue
-    if (!h?.waiting?.on || h.waiting.on === "release" || !Number.isFinite(t) || now - t <= limit * 60_000) return [];
+    if (!h?.waiting?.on || !Number.isFinite(t) || now - t <= limit * 60_000) return [];
     const code = codesOf(h).join(", ");
     return [{ code, on: h.waiting.on, since, mins: Math.round((now - t) / 60_000) }];
   });

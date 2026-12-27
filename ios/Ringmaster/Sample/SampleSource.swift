@@ -4,12 +4,23 @@ import Foundation
 /// and what Connect's "Look around with sample data" opens. Nothing leaves the phone. A press changes only what is in memory.
 actor SampleSource: BoardSource {
     var board: BoardState
-    init() { board = Self.state }
+    init(_ board: BoardState = SampleSource.state) { self.board = board }
 
     static let state: BoardState = {
         guard let url = Bundle.main.url(forResource: "sample-state", withExtension: "json"), let data = try? Data(contentsOf: url) else { fatalError("the app has no sample-state.json") }
-        do { return try JSONDecoder().decode(BoardState.self, from: data) } catch { fatalError("sample-state.json: \(error)") }
+        do { return shown(try JSONDecoder().decode(BoardState.self, from: data)) } catch { fatalError("sample-state.json: \(error)") }
     }()
+    /// `-study look`: a study of Q9 is up to look at, too.
+    private static func shown(_ state: BoardState) -> BoardState {
+        var s = state
+        #if DEBUG
+        if Launch.text("study") == "look", let i = s.ideas?.firstIndex(where: { $0.id == "Q9" }) {
+            s.queue.look.insert(Look(id: "L-21", title: "A report with a photo", what: "A hiker can put one photo on a report. It fades with it.", link: "https://example.com/report-photo", study: true), at: 0)
+            s.ideas?[i].prototype = .init(look: "L-21", study: "report-photo", title: "A report with a photo", url: "https://example.com/report-photo")
+        }
+        #endif
+        return s
+    }
 
     func hello() -> Hello { Hello(version: board.version, release: board.release, computer: "studio", projects: board.projects.map { .init(name: $0.name, pmRunning: true) }) }
     func usage() -> Usage {

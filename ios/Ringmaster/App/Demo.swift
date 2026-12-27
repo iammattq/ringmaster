@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 enum Demo {
     static func play(_ name: String, _ session: Session) async {
+        if await shown(name, session) { return }
         await wait(3.2) // the launch screen has faded by then
         mark("start")
         switch name {
@@ -17,6 +18,10 @@ enum Demo {
         case "map-move", "map-pinch": await wait(9) // Product/Map/MapDemo.swift plays them
         case "ideas": await wait(1); session.nav.new(); await wait(2); session.nav.chat = false; await wait(1.2); session.nav.open(idea: "Q14"); await wait(1.6); session.nav.chat = false; await wait(1.4)
         case "answer": await wait(15) // Ideas/Played.swift does the pressing
+        case "guide": // read, then queued: what its Queue sends
+            guard let board = session.board, let idea = board.state?.ideas?.first(where: { $0.id == "Q9" }), let its = board.state?.questions?.first(where: { $0.id == "Q9" })?.guides.last, let digest = its.guide.digest else { return }
+            await wait(1.6); _ = await session.nav.answers.press(.guide(.queue, idea: idea.id, on: its.on, digest: digest), at: StudyDesk.key(idea.id, "guide-" + its.on, in: board.project), "", idea: idea.id, on: board) { _ in }
+            await wait(1.8); withAnimation(.snappy(duration: 0.2)) { session.nav.talk.lists[IdeaChat.Talk.key(idea, in: board.project)] = true }; await wait(2.4)
         case "approve": // two pressed on their cards, one taken out, the other sent
             guard let board = session.board else { return }
             let desk = session.nav.desk
@@ -31,6 +36,24 @@ enum Demo {
         default: break
         }
         mark("end")
+    }
+    /// The states of the sentence and of the queue that the sample isn't in: put there at once and left, for a picture.
+    private static func shown(_ name: String, _ session: Session) async -> Bool {
+        guard ["now-long", "now-old", "now-server", "queue"].contains(name) else { return false }
+        while session.board?.state == nil { await wait(0.05) }
+        guard let board = session.board, var state = board.state else { return true }
+        switch name {
+        case "now-long": state.nowLine?.text = "Some work waits for your PC: another project's timing runs have it until about 12:45 pm on Wednesday."
+        case "now-old": await wait(0.3); board.hear(.down, board.project) // with SETTLE=5: it says so 3 s later
+        case "now-server": state.nowLine = nil; state.queueCards = nil // a board from before both
+        default:
+            state.queueCards?["T47"]?.wait = .init(on: "cards", cards: ["T39", "T42", "T48"])
+            state.queueCards?["T48"]?.wait = .init(on: "cards", cards: ["T41", "T40"])
+            state.queueCards?["T49"]?.wait = .init(on: "you")
+            state.queueCards?["T46"]?.title = "Remind me to log a hike the day after, with the places I stopped at and the photos I took there"
+        }
+        if name != "now-old" { board.take(state, board.project) }
+        return true
     }
     private static func mark(_ s: String) { print("MARK \(s) \(Date().timeIntervalSince1970)"); fflush(stdout) }
     private static func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }

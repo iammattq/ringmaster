@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-// T828: a tap on a card on the Flow map holds its kanban face open, and a tap on the face opens its details; a gesture on
-// the face is the map's. A card whose member has left has a small dialog of its own, from the map's face and the Kanban.
+// T828: a tap on a card on the Flow map holds its face open, and a tap on the face opens its details; a gesture on
+// the face is the map's. A card whose member has left has a small dialog of its own, from the map's face.
 import fs from 'node:fs';
 import path from 'node:path';
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot } from '../board/node_modules/react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Flow } from '../board/src/flow/Flow';
-import { KanbanPartsContext, type KanbanParts } from '../board/src/ly1/shape/Kanban';
+import { AgentsContext } from '../board/src/ly1/shape/CardFace';
 import { ShapeContext, type ShapeValue } from '../board/src/ly1/shape/context';
 import { TrackOpenContext } from '../board/src/ly1/shape/Track';
 import type { BoardState } from '../core/types';
@@ -59,8 +59,8 @@ describe('the card held open on the map', () => {
     (SVGElement.prototype as unknown as { getScreenCTM: () => object }).getScreenCTM = () => ({ a: 1, e: 0, f: 100 });
     const m = { deployGo: noop, cut: null } as unknown as ShapeValue['m'];
     await render(createElement(TrackOpenContext.Provider, { value: { opened: null, keyOf: () => undefined, opens: t => t.id === 'T8' } },
-      createElement(ShapeContext.Provider, { value: { state: board, m, open } as unknown as ShapeValue }, createElement(KanbanPartsContext.Provider, { value: { agents: [], target: () => undefined } as unknown as KanbanParts },
-        createElement(Flow, { state: board, phone: true, visible: true })))) as never);
+      createElement(ShapeContext.Provider, { value: { state: board, m, open } as unknown as ShapeValue }, createElement(AgentsContext.Provider, { value: [] },
+        createElement(Flow, { state: board, phone: true })))) as never);
     await wait(20);
   });
   const face = () => document.querySelector<HTMLElement>('[data-flow-pinned]')!;
@@ -140,10 +140,19 @@ describe('the card held open on the map', () => {
 });
 
 describe('a card whose member has left, on the whole board', () => {
+  let under: string | undefined; // the card where the tests tap
   /** The ideas sample; T522's member, eng1, is gone from it. */
   async function show(change: (state: any) => void = noop) {
     vi.stubGlobal('fetch', async () => new Response('{}', { status: 500 }));
     localStorage.clear();
+    under = undefined;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const id = this.closest('[data-chip]')?.getAttribute('data-chip');
+      return !id ? new DOMRect(0, 100, 1440, 700) : id === under ? new DOMRect(175, 300, 14, 24) : new DOMRect(-900, -900, 14, 24);
+    });
+    const match = window.matchMedia; // Reduce Motion: every card is at its place at once
+    window.matchMedia = q => ({ ...match(q), matches: q.includes('reduce') });
+    Object.assign(SVGElement.prototype, { getTotalLength: () => 1000 }); // a lane long enough that a card on it is off its faded ends
     const { Ly1Board } = await import('../board/src/ly1/Board') as unknown as { Ly1Board: (p: object) => never };
     const state = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../board/e2e/fixture/ideas.json'), 'utf8'));
     state.work.people = state.work.people.filter((p: { who: string }) => p.who !== 'eng1');
@@ -151,45 +160,52 @@ describe('a card whose member has left, on the whole board', () => {
     const api = new Proxy({ switching: null } as Record<string, unknown>, { get: (t, k) => (k in t ? t[k as string] : async () => ({})) });
     const draw = () => render(createElement(Ly1Board, { board: api, state: { ...state }, live: null, dark: false, onTheme: noop, updated: false }) as never);
     await draw();
+    await wait(20);
     return { state, draw };
   }
-  const alone = () => document.querySelector('[data-alone="T522"] [role="button"]')!;
+  /** Holds the card open on the map, and presses its face. */
+  async function openCard(id: string) {
+    under = id;
+    await click(document.querySelector(`[data-chip="${id}"]`)!.closest('.lane-chip, .train')!.querySelector('.car')!);
+    await click(document.querySelector('[data-flow-pinned]')!);
+  }
   const dialog = () => document.querySelector('[role="dialog"][aria-modal="true"]');
 
-  it('the Kanban opens it, with why it stopped', async () => {
+  it('opens from the map, with why it stopped', async () => {
     await show(s => { s.waiting = { eng1: { kind: 'blocked', text: 'needs a key', at: '2026-12-07T14:48:00.000Z' } }; });
     expect(dialog()).toBeNull();
-    await click(alone());
+    await openCard('T522');
     expect(dialog()!.textContent).toContain('Show the dry input');
     expect(dialog()!.textContent).toContain('Stopped');
     expect(dialog()!.querySelector('[data-stopped] > p')!.textContent).toBe('eng1 blocked · needs a key');
     expect(dialog()!.querySelector('[data-stopped]')!.textContent).toContain('T522');
   });
 
-  it('one that isn\'t stopped has no stopped box, and says when it has left its column', async () => {
+  it('one that isn\'t stopped has no stopped box, and says when it has left the map', async () => {
     const { state, draw } = await show();
-    await press(alone(), 'Enter');
+    await openCard('T522');
     expect(dialog()!.textContent).toContain('Started');
     expect(dialog()!.querySelector('[data-stopped]')).toBeNull();
     state.progress = { ...state.progress, started: state.progress.started.filter((c: { id: string }) => c.id !== 'T522') };
     await draw();
-    expect(dialog()!.textContent).toContain('This card has left In progress and In review.');
+    expect(dialog()!.textContent).toContain('This card has left Build and Deploy.');
   });
 
   it('a card whose member is here still opens the member\'s dialog, on that card', async () => {
     await show(s => { s.waiting = {}; s.progress.stages.T516.checks = { state: 'failed' }; });
-    await click(document.querySelector('[data-id="T516"][role="button"]')!);
+    await openCard('T516');
     expect(dialog()!.textContent).toContain('eng3');
     expect(dialog()!.querySelector('[data-stopped]')?.textContent).toContain('PR checks failed');
   });
 
-  it.each([['In progress', '[data-id="T516"][role="button"]', 'T516', 'Faster level load'], ['In review, as the map\'s face does', '[data-review-card="T514"] [role="button"]', 'T514', '']])('a stuck card whose member is now on another opens as itself: %s', async (_, card, id, title) => {
+  it.each([['being built', 'T516', 'Faster level load'], ['in review', 'T514', '']])('a stuck card whose member is now on another opens as itself: %s', async (_, id, title) => {
     await show(s => {
       const who = s.progress.stages[id].who;
       s.waiting = {}; s.progress.members[who] = ['T900']; s.progress.stages[id].checks = { state: 'failed' };
       s.work.people.find((p: { who: string }) => p.who === who).now = 'T900: Another card';
+      under = id; // where it is as the map first draws: a chip off the canvas can't be tapped
     });
-    await click(document.querySelector(card)!);
+    await openCard(id);
     expect(dialog()!.textContent).toContain(id);
     expect(dialog()!.textContent).toContain(title);
     expect(dialog()!.textContent).not.toContain('Another card');

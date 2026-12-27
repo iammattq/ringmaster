@@ -263,7 +263,7 @@ describe("next queue refuses, changing nothing", () => {
     const was = files();
     refused(next("queue", "T5"), "usage: ringmaster next queue <todo-id> --decide <D-id>", was);
     refused(next("queue", "--decide", "D-go"), "usage: ringmaster next queue", was);
-    refused(next("take", "T1", "--decide", "D-go"), "--decide goes only on next pick", was);
+    refused(next("take", "T1", "--decide", "D-go"), "--decide goes only on next add", was);
     onBoard({}, "Yes");
     fs.appendFileSync(bellFile(), "{torn\n");
     refuses("the designer's answers can't be read whole");
@@ -271,14 +271,13 @@ describe("next queue refuses, changing nothing", () => {
 });
 
 describe("the board's Queue still works", () => {
-  it("moves a to-do before the line it names, with its guess and no decide", () => {
-    expect(press({ kind: "queue", id: "T6", before: "T1", decide: "D-forged" })).toBe("");
-    expect(ids("next.json")).toEqual(["T6", "T1"]);
+  it("moves a to-do to the end, with its guess and no decide", () => {
+    expect(press({ kind: "queue", id: "T6", decide: "D-forged" })).toBe("");
+    expect(ids("next.json")).toEqual(["T1", "T6"]);
     expect(ids("todo.json")).toEqual(["T5", "T634", "T667a"]);
-    expect(read(data("next.json"))[0]).toEqual({ id: "T6", text: "fix the rim", at, category: "fix", categoryBy: "board" });
+    expect(read(data("next.json"))[1]).toEqual({ id: "T6", text: "fix the rim", at, category: "fix", categoryBy: "board" });
     expect(bells().at(-1)).toMatchObject({ kind: "next", id: "T6" });
     expect(press({ kind: "queue", id: "T634", category: "feature" })).toBe("");
     expect(read(data("next.json")).at(-1)).toEqual({ id: "T634", text: "last", at, category: "feature", categoryBy: "board" });
-    expect(press({ kind: "queue", id: "T5", before: "T404" })).toBe("no Queued line T404");
   });
 });

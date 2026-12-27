@@ -12,6 +12,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 import { parseDoc, passageText } from '../../core/knowledge-docs.mjs';
+import { details } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT ?? '/tmp', before = process.argv.includes('--before'), side = before ? 'before' : 'after';
 const at = process.argv.indexOf('--shots'), only = at < 0 ? null : process.argv[at + 1].split(',');
@@ -55,7 +56,7 @@ const FRAMES = {
   pick: ['&tab=knowledge', async s => { await read(s); await pick(s, PICKED); if (!before) await offer(s, 'Idea').waitFor(); }],
   box: ['&tab=knowledge', async s => { await read(s); await pick(s, PICKED); if (before) return; await s.press(offer(s, 'Task')); await s.p.locator('[data-rule-box] textarea').fill('Draw the bolt bigger'); }],
   sent: ['&tab=knowledge', async s => { await read(s); if (s.phone) await s.press(s.p.locator('[data-doc-tabs] [role=tab]', { hasText: 'Contents' })); if (!before) assert.equal(await s.p.locator('[data-sent]').count(), 3); }],
-  card: ['&tab=project', async s => { await s.press(s.p.getByRole('tab', { name: 'Kanban' })); await s.press(s.p.locator('[data-card-title]', { hasText: 'Draw the bolt bigger' }).first()); await s.p.getByRole('dialog').first().waitFor(); if (!before) await s.p.locator('[data-from-rule] a').waitFor(); }],
+  card: ['&tab=project', async s => { await details(s.p, 0); await s.press(s.p.locator('.flow-panel [data-row]', { hasText: 'Draw the bolt bigger' }).first()); await s.p.getByRole('dialog').first().waitFor(); if (!before) await s.p.locator('[data-from-rule] a').waitFor(); }],
   link: [`&tab=knowledge&doc=${DOC}&rule=${LINKED}`, async s => { if (before) return; await s.p.locator('[data-doc-reader]').waitFor(); assert.equal(await s.p.evaluate(() => document.activeElement?.dataset.docRule), LINKED); assert.equal(await s.p.evaluate(() => CSS.highlights.get('rm-rule')?.size), 1); }],
 };
 async function shot([frame, width]) {

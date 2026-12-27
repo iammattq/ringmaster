@@ -92,11 +92,11 @@ describe('the moving cards', () => {
     host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   });
   afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-  async function push(cards: Record<string, string>, { still = false, reduced = false } = {}) {
+  async function push(cards: Record<string, string>, { reduced = false } = {}) {
     const stops = stations(board(cards));
     await act(async () => root.render(createElement('svg', {}, createElement('g', {},
       ...Object.keys(cards).map(id => createElement('g', { key: id + cards[id], className: 'lane-chip' }, createElement('g', { 'data-chip': id }))),
-      createElement(Transfers, { key: 'moves', stops, phone: false, still, reduced })))));
+      createElement(Transfers, { key: 'moves', stops, phone: false, reduced })))));
   }
   const pass = async (ms: number) => { for (let left = ms; left > 0; left -= 10) { clock += 10; await act(async () => { const due = [...frames.values()]; frames.clear(); due.forEach(draw => draw(clock)); }); } };
   const moving = () => [...host.querySelectorAll<SVGElement>('[data-moving]')].map(e => e.dataset.moving);
@@ -182,12 +182,5 @@ describe('the moving cards', () => {
     expect([leaving(), chip('T1').style.getPropertyValue('--arrive')]).toEqual([0, '0']);
     await pass(210);
     expect(host.querySelector('[data-leaving], [data-arriving]')).toBeNull();
-  });
-
-  it('a map that isn\'t shown moves nothing, then or when it shows again', async () => {
-    await push({ T1: 'review' }, { still: true });
-    await push({ T1: 'checks' }, { still: true });
-    await push({ T1: 'checks' });
-    expect(moving()).toEqual([]);
   });
 });

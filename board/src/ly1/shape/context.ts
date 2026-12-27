@@ -42,8 +42,14 @@ export interface ShapeValue {
   setView: (v: ShapeView) => void
   /** opens what a track item, an event or a card names, in today's dialogs; `plain`: opened plainly, not grown from
    *  the track's item (the chat's Open) */
-  open: (target: IdeaOpen, plain?: boolean) => void
+  /** `line`: a landed row's own words, since a card and its later fix can share a number (T1060); `version`: the one it's in,
+   *  since two old lines can share their words (T1064) */
+  open: (target: IdeaOpen & { line?: string; version?: string | null }, plain?: boolean) => void
 }
+
+/** The idea a pick names: its own id, the one it was joined to (T1031), or the To do note it was picked up from (T858), so
+ *  a note's chat stays on screen as the note becomes an idea. */
+export const pickedIdea = (picked: string | null, ideas: Idea[] = [], joined: Record<string, string> = {}) => (picked ? ideas.find(i => i.id === picked) ?? ideas.find(i => i.id === joined[picked]) ?? ideas.find(i => i.note === picked) : undefined);
 
 export const ShapeContext = createContext<ShapeValue | null>(null);
 export function useShapeContext(): ShapeValue {

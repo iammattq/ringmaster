@@ -18,15 +18,17 @@ const went = (from: Place, i: Idea) => ({
 
 /** What moved between two states of the board. A row that is gone is the idea it became (a picked-up note) or joined (a
  *  study's page), a card in Queued, or off To do. */
-export function movesOf(was: Idea[], now: Idea[], next: { id?: string }[] = [], dropped: string[] = []): Move[] {
+export function movesOf(was: Idea[], now: Idea[], next: { id?: string }[] = [], dropped: string[] = [], joined: Record<string, string> = {}): Move[] {
   return was.flatMap((o): Move[] => {
     const from = placeOf(o), same = now.find(i => i.id === o.id), move = { id: o.id, from, name: nameOf(o) };
     if (same) return placeOf(same) === from ? [] : [{ ...move, words: went(from, same), to: o.id }];
     // deleted (T1028): nothing to show, and no idea it went to
     if (dropped.includes(o.id)) return [{ ...move, words: 'dropped' }];
-    const became = now.find(i => i.note === o.id), joined = !became && now.find(i => o.cards.some(c => i.cards.includes(c)));
+    const into = now.find(i => i.id === joined[o.id]);
+    if (into) return [{ ...move, words: `joined to “${nameOf(into)}”`, to: into.id }]; // T1031
+    const became = now.find(i => i.note === o.id), shares = !became && now.find(i => o.cards.some(c => i.cards.includes(c)));
     if (became) return placeOf(became) === from ? [] : [{ ...move, words: went(from, became), to: became.id }];
-    if (joined) return [{ ...move, words: `now on “${nameOf(joined)}”`, to: joined.id }];
+    if (shares) return [{ ...move, words: `now on “${nameOf(shares)}”`, to: shares.id }];
     return [{ ...move, words: next.some(t => t.id === o.id) ? 'now in Queued' : o.from === 'todo' ? 'off To do' : 'no longer in Ideas' }];
   });
 }
@@ -40,7 +42,7 @@ export function useMoves(state: BoardState) {
   useLayoutEffect(() => {
     const was = seen.current;
     seen.current = ideas;
-    const moves = was === ideas ? [] : movesOf(was, ideas, state.next, state.dropped);
+    const moves = was === ideas ? [] : movesOf(was, ideas, state.next, state.dropped, state.joined);
     if (!moves.length) return;
     const moved = new Set(moves.map(x => x.id));
     setLines(at => ({ ...Object.fromEntries(Object.entries(at).filter(([, x]) => x && !moved.has(x.id) && !moved.has(x.to ?? ''))), ...Object.fromEntries(moves.map(x => [x.from, x])) }));

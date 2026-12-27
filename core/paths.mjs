@@ -119,7 +119,7 @@ export function harnessEnv(env = process.env) {
 export const HARNESS = trim(process.env.RINGMASTER_HARNESS || os.homedir() + "/.local/share/ringmaster");
 /** Where every project's state folder is, and what the machine keeps for all of them. Read at each call, not once at
  *  import: a process may set it later (the board's tests do). */
-const stateRoot = () => trim(process.env.RINGMASTER_STATE_ROOT || os.homedir() + "/.local/state/ringmaster");
+export const stateRoot = () => trim(process.env.RINGMASTER_STATE_ROOT || os.homedir() + "/.local/state/ringmaster");
 /** The feedback intake (T817, core/feedback.mjs): every project's reports about Ringmaster, R-<n>.json, outside every
  *  repo. Raw text: read by code and the designer only (tool-guard.mjs refuses the PM and members, rule feedback-read). */
 export const FEEDBACK = stateRoot() + "/feedback";

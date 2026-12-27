@@ -17,6 +17,7 @@ describe("closingOf", () => {
     ["name, then kind", `Grey.\n\n${NAMED}\nKind: other`],
     ["kind, then name", `Grey.\n\nKind: other\n${NAMED}`],
     ["bold, quoted and in code", "Grey.\n\n**Idea name:** \"Quieter dots\" | `You chose grey; the size is open`\n**Kind:** other\n"],
+    ["with its line broken before the bar", "Grey.\n\nIdea name: " + PAIR.name + "\n| " + PAIR.stand + "\nKind: other"],
   ])("%s", (_n, text) => expect(closingOf(text)).toEqual({ text: "Grey.", kind: "other", named: PAIR }));
   it("none: the text is as it came", () => {
     expect(closingOf("Grey.\n\nName: dots | grey")).toEqual({ text: "Grey.\n\nName: dots | grey", kind: "", named: null });

@@ -27,7 +27,7 @@ struct Composer: View {
     @State private var photos: [PhotosPickerItem] = []
     private enum Way: String, Identifiable { case photos, camera, files; var id: String { rawValue } }
 
-    static func canSend(_ draft: Draft, most: Int, alone: Bool = false) -> Bool { !(alone ? draft.isEmpty : draft.words.isEmpty) && draft.isReady && draft.words.count <= most }
+    static func canSend(_ draft: Draft, most: Int, alone: Bool = false) -> Bool { !(alone ? draft.isEmpty : draft.words.isEmpty) && draft.isReady && draft.words.utf16.count <= most }
 
     var body: some View {
         let can = Self.canSend(draft, most: most, alone: alone) && !busy
@@ -55,7 +55,7 @@ struct Composer: View {
     }
 
     static let types: [UTType] = [.png, .jpeg, .webP, .heic, .svg, .plainText] + [UTType(filenameExtension: "md")].compactMap { $0 }
-    private var over: Int { draft.words.count - most }
+    private var over: Int { draft.words.utf16.count - most }
     private var line: String? {
         draft.refused ?? (over > 0 ? "\(over) over the \(most.formatted()) characters it can take." : draft.isSending ? "Waiting for the \(draft.attached.count == 1 ? "file" : "files") to get there." : !alone && !draft.attached.isEmpty && draft.words.isEmpty ? "Write something to go with \(draft.attached.count == 1 ? "it" : "them")." : nil)
     }

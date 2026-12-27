@@ -40,11 +40,13 @@
 // (T982), so the opened idea shows the item its badge speaks of.
 import { memo } from "../memo.mjs";
 import { ideaLinks, pageCards, pagesOf } from "./idea-links.mjs";
-import { VERDICTS, buildOf, buildWords, keptOf, markOf, opensStudy, shelvedOf, stillWords, unreviewed, verdictLocked } from "./idea-extras.mjs";
+import { GOES_ON, VERDICTS, buildOf, buildWords, keptOf, markOf, opensStudy, shelvedOf, stillWords, unreviewed, verdictLocked } from "./idea-extras.mjs";
 import { byCode, finalCodes, namesCode } from "./progress.mjs";
 import { isStudy } from "../capture-limit.mjs";
 import { landingWaitWords } from "./holder.mjs";
 import { statusLine, span } from "./status-line.mjs";
+import { chatUnread, turnsOf } from "./unread.mjs";
+import { joinedInto, topOf } from "./idea-joins.mjs";
 
 /** The track's stages, in order. */
 export const IDEA_STAGES = ["Talk", "Review", "Concept", "Cards", "Build", "In review", "Done"];
@@ -82,7 +84,7 @@ export const isAsked = (q) => !!q && !q.brainstorm && !q.followUp && !q.makeIdea
   && !q.about && !q.cardAnswer && !q.dismissed;
 
 /** The turns of a Brainstorm's chat: its question and its responses (never a Make turn), each with its answer. */
-const turns = (q) => [q, ...(q.thread ?? []).filter(t => !t.makeIdea && !t.makeTask && !t.makeStudy && !t.makeConcept)];
+const turns = (q) => turnsOf(q).filter(t => t === q || (!t.makeIdea && !t.makeTask && !t.makeStudy && !t.makeConcept));
 const messagesOf = (q) => turns(q).reduce((n, t) => n + 1 + (t.answer ? 1 : 0), 0);
 /** The cards a Brainstorm made: its own and its thread's `ideas`, `tasks` and `studies`, in the order made; and the one
  *  idea, task and study an Ask question makes (T639: `idea`, `task`, `study`, kept by a thread grown into a Brainstorm). */
@@ -100,7 +102,7 @@ export const askedAfter = (it, at) => !at || Date.parse(it?.askedFirst ?? it?.as
  * The board's ideas and what hangs off them.
  * @param {object} f  the state's parts: `questions` (questionsFor: roots with their threads), `todo`, `next`, `taken`
  *   (taken.json), `studies` / `studiesArchived` / `studiesDecided`, `queue`, `answers`, `progress`, `completed`,
- *   `releases`, and `marks` (<data>/ideas.json); `completed.decisions` are the answered looks and decides (decided.md);
+ *   `releases`, `joins` (idea-joins.mjs), and `marks` (<data>/ideas.json); `completed.decisions` are the answered looks and decides (decided.md);
  *   `questionsFrom` (a capture's or a fixture's, older than the day T639 landed) in place of QUESTIONS_FROM, and `doneFrom` in place of DONE_FROM
  * @param {number} now  ms
  * @returns {{ ideas: import("../types").Idea[], cardIdea: Record<string, string>, itemIdea: Record<string, string>, ideaItems: Record<string, string>, studyIdeas: Record<string, string>, inReview: import("../types").InReviewCard[], doneGroups: import("../types").DoneGroup[] }}
@@ -125,9 +127,13 @@ export function ideasOf(f, now = Date.now()) {
   const textOf = (code) => inNext.get(code)?.text ?? inTaken.get(code)?.text ?? inTodo.get(code)?.text ?? shelvedText.get(code) ?? inUnqueued.get(code)?.text ?? "";
   const label = (code) => { const t = cut(textOf(code), CARD_TITLE); return t ? `${code} · ${t}` : code; };
   const decided = f.completed?.decisions ?? [];
+  const joins = f.joins ?? [];
+  /** Card or idea `code`, and the chats joined to it (T1031): what named one of them names it. */
+  const had = (code) => (joins.length && /^Q\d+$/.test(code) ? [code, ...joinedInto(joins, code).filter(j => j.kind === "chat").map(j => j.from)] : [code]);
   /** Whether an item's id is one of `code`'s, by decided.md's rule: D-T503chat, L-T498, D-Q715colour. */
-  const idOf = (itemId, code) => idWord(code).test(String(itemId ?? ""));
-  const names = namesIdea;
+  const idOf = (itemId, code) => had(code).some(c => idWord(c).test(String(itemId ?? "")));
+  /** Whether an item is `code`'s: by its words, or as one that something of the idea followed from, or that followed itself (T1030). */
+  const names = (it, code) => had(code).some(c => namesIdea(it, c)) || onDecide(it?.id) === code;
   const reviewLine = (code) => {
     const line = statusLine({ code }, state, now);
     const fact = progress.facts?.[code];
@@ -180,8 +186,14 @@ export function ideasOf(f, now = Date.now()) {
     research,
     made: [...talks.flatMap(q => madeBy(q).map(c => [c, q.id])), ...revived],
     threads: new Map(talks.flatMap(q => [q, ...(q.thread ?? [])].map(t => [t.id, q.id]))),
+    onStudy: new Map([...pagesOf(f).filter(s => talks.some(q => q.id === f.decides?.[s.decide]) || f.decides?.[s.decide]?.startsWith("study:")).map(s => [s.name, f.decides[s.decide]]), ...pagesOf(f).map(s => [s.name, topOf(joins, s.idea)]).filter(([, id]) => talks.some(q => q.id === id)), ...brainstorms.flatMap(q => turns(q).filter(t => t.onStudy).map(t => [t.onStudy, q.id])),
+      ...joins.filter(j => j.kind === "study").map(j => [j.from.slice(6), topOf(joins, j.into)])]),
+    notes: joins.filter(j => j.kind === "note").map(j => [j.from, topOf(joins, j.into)]),
   });
   const studies = pagesOf(f), ideaOfStudy = (s) => studyIdea.get(s.name);
+  /** The idea decide `id` was put on; a study's is its chat's once it has one. */
+  function onDecide(id) { const i = Object.hasOwn(f.decides ?? {}, id ?? "") ? f.decides[id] : undefined; return i?.startsWith("study:") ? studyIdea.get(i.slice(6)) ?? i : i; }
+  const began = new Map(brainstorms.flatMap(q => turns(q).filter(t => t.fromDecide).map(t => [t.fromDecide, q.id])));
   // a study with an idea above it is that idea's; any other is an idea
   const ownStudies = studies.filter(s => ideaOfStudy(s) === `study:${s.name}`), cardOfPage = pageCards(f);
   // a study's card: one a page names, or one queued as a study
@@ -200,6 +212,8 @@ export function ideasOf(f, now = Date.now()) {
     const before = v.before?.verdict ? { before: { ...v.before, verdict: knowing(v.before.verdict, cards, all || !!v.before.verdict.via) } } : {};
     return { ...v, cards: [...(v.cards ?? []), ...there], ...(v.own ? { own: [...v.own, ...started] } : {}), ...before };
   };
+  /** The title the designer gave idea `id` (T1031), over any the agent has: its own mark's, never one of a study that joined it. */
+  const titleOf = (id) => (marks[id]?.title?.text ? { name: marks[id].title.text, renamed: true } : {});
   /** What an idea's own mark and its studies' say (idea-extras.mjs markOf), as { mark, key? }. */
   const markFor = (id) => markOf(marks, id, studies.filter(s => ideaOfStudy(s) === id).map(s => s.name));
   /** The newest open look at a page of `of`, its studies: one a verdict clears. One with a branch, or paired with a merge decide, is a
@@ -235,7 +249,9 @@ export function ideasOf(f, now = Date.now()) {
     return card ?? (it && askedAfter(it, after) ? { kind: "look", it } : null);
   };
   /** What a Proceed on the idea set going (T909), or null. */
-  const buildFrom = (m, cards) => buildOf(knowing(m?.verdict, cards), cards, { where, takenAt: c => inTaken.get(c)?.at ?? "" });
+  const buildFrom = (m, cards) => buildOf(knowing(m?.verdict, cards), cards, { where, takenAt: c => inTaken.get(c)?.at ?? "", guides: m?.guides });
+  /** The tasks its queued build guides set going (T1030), as { landed, total, cards }, a study made since not among them; null with none queued. */
+  const guideBuild = (m, cards) => (m?.guides?.length ? buildOf(undefined, cards.filter(c => !studyCards.has(c)), { where, takenAt: c => inTaken.get(c)?.at ?? "", guides: m.guides }) : null);
   /** An idea's prototype, and `prototypes`: its other studies with an open look, a Proceed nobody has Reviewed, or the last verdict
    *  while another's look leads (T1028). Each Proceed has its own part of the build: the cards of its study, and any other card from
    *  the newest Proceed before it. */
@@ -305,12 +321,13 @@ export function ideasOf(f, now = Date.now()) {
       const when = it.verifiedAt ?? it.asked ?? at, answered = it.id in answers;
       const word = kind === "look" ? "Look" : "Decide", o = { kind, id: it.id };
       onQueue.add(it.id);
-      out.push({ at: when, text: `${word} asked: ${cut(it.title ?? it.what ?? it.q ?? code, CARD_TITLE)}`, open: o, ...(answered ? {} : { you: true }) });
-      if (answered) out.push({ at: when, text: `${word}: ${cut(answers[it.id], CARD_TITLE)}`, open: o });
+      // the one a chat began with is its first message
+      if (began.get(it.id) !== code) out.push({ at: when, text: `${word} asked: ${cut(it.title ?? it.what ?? it.q ?? code, CARD_TITLE)}`, open: o, ...(answered ? {} : { you: true }) });
+      if (answered) out.push({ at: when, text: `${word}: ${cut(answers[it.id], CARD_TITLE)}`, open: o, item: it.id });
     }
     // by its id, or (T552) by its title, as the queue's item was found: one named only in its title keeps its event
-    for (const d of decided) if (!onQueue.has(d.id) && (idOf(d.id, code) || namesCode({ title: d.title }, code)))
-      out.push({ at: d.at ?? d.date ?? "", text: `${d.id.startsWith("L-") ? "Look" : "Decide"}: ${cut(d.title, CARD_TITLE)} — ${cut(d.answer, CARD_TITLE)}` });
+    for (const d of decided) if (!onQueue.has(d.id) && (idOf(d.id, code) || namesCode({ title: d.title }, code) || onDecide(d.id) === code))
+      out.push({ at: d.at ?? d.date ?? "", text: `${d.id.startsWith("L-") ? "Look" : "Decide"}: ${cut(d.title, CARD_TITLE)} — ${cut(d.answer, CARD_TITLE)}`, item: d.id });
     return out;
   };
   /** The cards' events: queued (with its @ references), taken, asked, answered, shipped. */
@@ -330,10 +347,11 @@ export function ideasOf(f, now = Date.now()) {
     ...(m?.parked ? [{ at: m.parked.at, text: m.parked.reason ? `Parked: ${m.parked.reason}` : "Parked" }] : []),
     ...(m?.dropped ? [{ at: m.dropped.at, text: m.dropped.reason ? `Dropped: ${m.dropped.reason}` : "Dropped" }] : []),
     ...standing(m?.verdict).flatMap(v => [
-      ...(["proceed", "refine"].includes(v.how) ? [{ at: v.at, text: `${VERDICTS[v.how]}${v.words ? `: ${cut(v.words, CARD_TITLE)}` : ""}` }] : []),
+      ...(GOES_ON.includes(v.how) ? [{ at: v.at, text: `${VERDICTS[v.how]}${v.words ? `: ${cut(v.words, CARD_TITLE)}` : ""}`, ...(v.how === "refine" ? { item: `study:${v.study}` } : {}) }] : []),
       ...(v.alone ? [{ at: v.at, text: `Dropped the study ${cut(v.title, CARD_TITLE)}${v.words ? `: ${cut(v.words, CARD_TITLE)}` : ""}` }] : []),
       ...(v.reviewed ? [{ at: v.reviewed.at, text: "Reviewed" }] : []),
     ]),
+    ...(m?.guides ?? []).map((g, i) => ({ at: g.at, text: i ? "Changed build guide queued" : "Build guide queued" })),
     ...(m?.done ? [{ at: m.done.at, text: "Done" }] : []),
     ...(m?.pickedUp ? [{ at: m.pickedUp, text: "Picked up" }] : []),
   ];
@@ -392,13 +410,13 @@ export function ideasOf(f, now = Date.now()) {
     const its = (it) => !had.includes(it.id) && [id, ...cards].some(c => names(it, c));
     return (!!you && !had.includes(you.it.id) && askedAfter(you.it, at))
       || ["look", "decide"].some(kind => (queue[kind] ?? []).some(it => its(it) && askedAfter(it, at)))
-      || decided.some(d => d.at > at && !had.includes(d.id) && [id, ...cards].some(c => idOf(d.id, c) || namesCode({ title: d.title }, c)));
+      || decided.some(d => d.at > at && !had.includes(d.id) && [id, ...cards].some(c => idOf(d.id, c) || namesCode({ title: d.title }, c) || onDecide(d.id) === c));
   };
   /** Whether anything came to an idea after `at` (T1027), which makes a Done one Active: the designer wrote (`told`, their
    *  turns' times), picked it up, or gave a verdict that goes on with it; a card was made or started; a look or decide was asked. */
   const cameSince = (at, { id, m, cards, told = [], you }, had = {}) => {
     const v = ownVerdict(m);
-    return told.some(t => t > at) || m?.pickedUp > at || m?.back > at || (["proceed", "refine"].includes(v?.how) && v.at > at)
+    return told.some(t => t > at) || m?.pickedUp > at || m?.back > at || (GOES_ON.includes(v?.how) && v.at > at)
       || cards.some(c => !had.cards?.includes(c) && cardAt(c) > at) || askedSince(id, cards, at, you, had.items);
   };
   /** Whether a look or decide of an idea asked after `at` waits on the designer now. */
@@ -424,10 +442,12 @@ export function ideasOf(f, now = Date.now()) {
     // the tasks a Proceed set going finish under a Drop (T909); once they have, it is dropped
     if (m?.dropped) return build && (!build.total || build.cards.some(open)) ? { state: "active" } : { state: on || cards.some(open) ? "active" : "done", dropped: true, ...whyOf(m.dropped) };
     // a study dropped from its own card stays dropped while something of it is open, until they go on with it
-    const goesOn = m?.pickedUp > ended || (["proceed", "refine"].includes(v?.how) && v.at > ended);
+    const goesOn = m?.pickedUp > ended || (GOES_ON.includes(v?.how) && v.at > ended);
     const active = { state: "active", ...(was.dropped && !goesOn ? { dropped: true, ...whyOf(was) } : {}) };
     if (build || m?.done) return { state: "active" };
     if (on) return active;
+    // an approved study starts nothing (T1030), so its own row stays until their Done, though the study itself is decided by it
+    if (v?.how === "approve" && v.at >= ended) return { state: "active" };
     // from here on it is as the rules before DONE_FROM had it, until something comes
     let reviewed; // a Drop of one study may hold it (T1026)
     for (let x = m?.verdict; x && !reviewed; x = x.alone ? x.before?.verdict : null) reviewed = x.reviewed;
@@ -486,6 +506,9 @@ export function ideasOf(f, now = Date.now()) {
     const card = cards.find(c => studyOn(c, m));
     if (card) return page(card)?.round ?? 1;
     if (v?.how !== "refine") return 0;
+    // a page a discovery worker makes (T1042): its record says whether the next round is on its way
+    const run = questions.find(q => q.id === id)?.work?.findLast(r => r.name === v.study);
+    if (run) return ["waiting", "running"].includes(run.state) ? run.round : 0;
     const s = mine.find(x => x.name === v.study), up = s?.at > v.at || (queue.look ?? []).some(l => l.study === true && Date.parse(l.asked) > Date.parse(v.at) && opensStudy(l.link, v.study));
     return up && !cards.some(c => page(c) === s && open(c)) ? 0 : s?.round ?? 2;
   };
@@ -495,22 +518,32 @@ export function ideasOf(f, now = Date.now()) {
     return stillWords({ build: count("build", "review"), queued: count("queued"), study: cards.some(c => studyCards.has(c) && ["build", "queued"].includes(where(c)) && !answered(c, m)) });
   };
   /** How an Active idea stands, on its row. */
-  const badgeOf = ({ you, running, build, prototype, round }) => {
+  const badgeOf = ({ you, running, build, prototype, round, making }) => {
     // a study posted again while its first look is open: the look its card answers, the newest (prototypeOf)
     const card = you?.it.study === true && prototype?.look && opensStudy(you.it.link, prototype.study) ? queue.look.find(l => l.id === prototype.look) : null;
     const it = card ?? you?.it;
     if (you) return { badge: `Needs you: a ${you.kind}`, you: true, needs: { kind: you.kind, id: it.id, title: cut(it.title ?? it.what ?? it.q ?? it.id, CARD_TITLE) } };
     if (running) return { badge: "Fable review running" };
-    if (round) return { badge: `Round ${round} being made` };
+    if (round && !making) return { badge: `Round ${round} being made` };
+    if (making) return { badge: `${making.round > 1 ? `Round ${making.round}` : making.kind === "research" ? "Research" : "Prototype"} ${making.state === "waiting" && making.full ? "waiting" : "being made"}` };
     return { badge: build ? buildWords(build) : "Talking" };
   };
   /** What an idea's row says of its state `st`: an Active one's badge and tasks, another's what still goes on. */
   const rowOf = (st, { id, m, cards, you, prototype }, running = false) => {
     if (st.state !== "active") { const still = stillOf(cards, m); return still ? { still } : {}; }
     const build = tasksOf(m, cards);
-    return { ...badgeOf({ you, running, build, prototype, round: roundOf(id, m, cards) }), ...(build ? { build } : {}) };
+    return { ...badgeOf({ you, running, build, prototype, round: roundOf(id, m, cards), making: questions.find(q => q.id === id)?.work?.findLast(r => ["waiting", "running"].includes(r.state)) }), ...(build ? { build } : {}) };
   };
 
+  /** What was joined to idea `id` (T1031), oldest first: the last is the one an undo takes back. */
+  const joinsOn = (id) => {
+    const its = joins.filter(j => { const at = topOf(joins, j.into); return (at.startsWith("study:") ? studyIdea.get(at.slice(6)) ?? at : at) === id; });
+    return its.length ? { joins: its.map(j => ({ id: j.from, kind: j.kind, at: j.at, by: j.by, ...(j.name ? { name: j.name } : {}) })) } : {};
+  };
+  /** Each join in the chat's own words: who joined what (T1031). */
+  const joinEvents = (id) => (joinsOn(id).joins ?? []).map(j => ({
+    at: j.at, join: j.id, text: `${j.by === "pm" ? "The PM" : "You"} joined ${j.name ? `“${j.name}” (${j.id.replace(/^study:/, "")})` : j.id.replace(/^study:/, "")} to this${j.by === "pm" ? ", as you asked" : ""}`,
+  }));
   const ideas = [], back = []; // `back`: the ideas in Done that something brought back, with their Done mark's time or null (keepBack)
   // ---- Brainstorms, and the designer's questions (T639) ----
   for (const q of [...brainstorms, ...asked]) {
@@ -529,10 +562,10 @@ export function ideasOf(f, now = Date.now()) {
     // what came after its cards landed holds it Active (T632): a message, a review, a concept; a look or decide waiting
     const acts = [...turns(q).flatMap(t => [t.at, t.answer?.at]), ...(q.reviews ?? []).map(r => r.at), ...(q.concepts ?? []).map(c => c.at)];
     const activity = you ? null : acts;
-    const told = turns(q).slice(1).map(t => t.at), idea = { id: q.id, m, cards, you, prototype, told };
+    const told = turns(q).filter(t => t !== q).map(t => t.at), idea = { id: q.id, m, cards, you, prototype, told };
     // a question nothing was made from has no row of its own, but in the closed line at the foot (T1027)
     const aside = !q.brainstorm && !cards.length && !madeBy(q).length && !m?.parked && !m?.dropped && !m?.done && !m?.verdict && !you
-      && !q.writing && !q.writingTask && !q.writingStudy;
+      && !q.writing && !q.writingTask && !q.writingStudy && !q.work?.length;
     const { came, ...st } = settle(was, { ...idea, activity, acts, on: !!studyWaits(its, prototype, m?.parked?.at) || its.some(c => studyOn(c, m)), ended: newest(q.closed, q.archived, q.done), late: !aside });
     if (came || (m?.done && st.state === "active")) back.push({ id: q.id, done: m?.done?.at ?? null });
     const n = messagesOf(q), reviews = q.reviews ?? [], concepts = q.concepts ?? [];
@@ -558,33 +591,39 @@ export function ideasOf(f, now = Date.now()) {
         ...(r.answer ? [{ at: r.answer.at, text: r.answer.failed ? "Fable review failed" : `Fable review back · ${dollars(r.answer.cost ?? 0)}`, open: { kind: "review", id: r.id } }] : []),
       ]),
       ...concepts.filter(c => c.save?.saved || c.save?.branch).map(c => ({ at: c.save.saved?.at ?? c.save.branch?.at ?? c.save.at, text: `Concept saved: ${c.save.slug}.md`, open: { kind: "concept", id: c.id } })),
-      ...cardEvents(cards), ...itemEvents(q.id, q.at), ...markEvents(m),
+      ...cardEvents(cards), ...itemEvents(q.id, q.at), ...markEvents(m), ...joinEvents(q.id),
       // an item that names both the idea's Q and one of its cards is said once
     ].filter((e, i, all) => all.findIndex(x => x.text === e.text && x.at === e.at && x.open?.id === e.open?.id) === i));
     const shelved = shelvedOf(m).length ? shelvedOf(m).map(c => ({ id: c.id, text: c.text })) : undefined;
     // T864: the asker's name for it and where it stands, from the last answer that gave a good pair
-    const said = turns(q).findLast(t => t.answer?.name && t.answer.stand)?.answer;
+    // (an idea joined to it doesn't name it: only where nothing of its own does, T1031)
+    const others = new Set(joinedInto(joins, q.id).flatMap(j => j.moved ?? [])), names = turns(q).filter(t => t.answer?.name && t.answer.stand);
+    const said = (names.findLast(t => !others.has(`${t.id}@${t.at}`)) ?? names.at(-1))?.answer;
     const sum = summaries[q.id]?.summary ? summaries[q.id] : null, kept = keptOf(m);
     ideas.push({
-      id: q.id, title: first(q.text), ...(said ? { name: said.name, stand: said.stand } : {}), ...st, from: q.brainstorm ? "brainstorm" : "question",
+      id: q.id, title: first(q.text), ...(said ? { name: said.name, stand: said.stand } : {}), ...titleOf(q.id), ...st, from: q.brainstorm ? "brainstorm" : "question",
       at: newest(q.at, ...turns(q).flatMap(t => [t.at, t.answer?.at]), ...reviews.flatMap(r => [r.at, r.answer?.at]), ...concepts.map(c => c.at), m?.parked?.at, m?.dropped?.at, m?.verdict?.at, m?.verdict?.reviewed?.at, m?.done?.at, m?.pickedUp, q.closed, q.archived),
       ...rowOf(st, idea, reviews.some(r => r.running && !r.answer)), ...(aside ? { aside: "question" } : {}),
-      // T633: the PM's last answer in its chat not opened since (`read`, cleared by the designer's next response)
-      ...(st.state === "active" && turns(q).at(-1).answer && !q.read ? { unread: true } : {}),
+      // T633: something new in its chat, by the one rule there is (T1031, unread.mjs)
+      ...(chatUnread(q, st.state !== "active" && !aside) ? { unread: true } : {}),
       ...(m?.parked || (m?.dropped && st.state === "active") ? { held: true } : {}),
-      // T858: the To do note it was picked up from, so the note's open chat goes on as this one's
+      // T858: the To do note it was picked up from, or the study its first message was on (T1030), so what is open there
+      // goes on as this one's
       ...(m?.from ? { note: m.from } : {}),
       ...(doc ? { doc } : {}), ...(release ? { release } : {}),
       ...(sum ? { summary: { at: sum.at, upTo: sum.upTo, text: sum.summary, decisions: sum.decisions ?? [], topics: sum.topics ?? [] } } : {}),
       ...(kept.length ? { kept } : {}),
       ...(prototype ? { prototype } : {}), ...(prototypes ? { prototypes } : {}),
-      cards, messages: n, track, events, ...(shelved ? { shelved } : {}),
+      ...(m?.guides?.length ? { guideBuild: guideBuild(m, cards) } : {}),
+      cards, messages: n, track, events, ...(shelved ? { shelved } : {}), ...joinsOn(q.id),
     });
   }
   // ---- To do and Later notes: every one its own Parked row (T661), wherever it came from. One a Brainstorm or a
   // question made (`of`: that idea) stays on that idea's track too, and is no idea to park or pick up: Start and Drop ----
   for (const t of todo) {
     if (!t.id || ideas.some(i => i.id === t.id)) continue;
+    // one joined to an idea is that idea's alone (T1031)
+    if (joins.some(j => j.from === t.id) && (talks.some(q => q.id === cardIdea[t.id]) || cardIdea[t.id]?.startsWith("study:"))) continue;
     const of = cardIdea[t.id], m = marks[t.id]; // its mark holds: put aside while it was an idea of its own (T1026)
     const st = settle({ state: "parked", reason: "saved for later" }, { id: t.id, m, cards: [] });
     ideas.push({ id: t.id, title: first(t.text), ...st, from: "todo", ...(of ? { of } : {}), at: newest(t.at, m?.dropped?.at, m?.done?.at), cards: [], messages: 0, track: {}, events: sorted(markEvents(m)) });
@@ -610,10 +649,12 @@ export function ideasOf(f, now = Date.now()) {
     const aside = st.state !== "active" && !m?.parked && !m?.dropped && !m?.done && !m?.verdict?.reviewed
       && (!!decided || !!s.archived || cards.every(c => where(c) === "done"));
     ideas.push({
-      id, title: s.title || s.name, ...st, from: "study", at: newest(s.at, decided?.at, s.archived, m?.parked?.at, m?.dropped?.at, m?.verdict?.at, m?.verdict?.reviewed?.at, m?.done?.at, m?.pickedUp),
+      id, title: s.title || s.name, ...titleOf(id), ...st, from: "study", at: newest(s.at, decided?.at, s.archived, m?.parked?.at, m?.dropped?.at, m?.verdict?.at, m?.verdict?.reviewed?.at, m?.done?.at, m?.pickedUp),
       ...rowOf(st, idea), ...(aside ? { aside: "study" } : {}), ...(m?.parked || (m?.dropped && st.state === "active") ? { held: true } : {}),
       ...(prototype ? { prototype } : {}), ...(prototypes ? { prototypes } : {}),
-      doc: s.url, ...(release ? { release } : {}), cards, messages: 0, track, events: sorted([...cardEvents(cards), ...markEvents(m)]),
+      doc: s.url, ...(release ? { release } : {}), cards, messages: 0, track, events: sorted([...cardEvents(cards), ...markEvents(m), ...joinEvents(id)]), ...joinsOn(id),
+      // the cards its Park took out of Queued, which Pick up and a first message put back, as a chat's
+      ...(shelvedOf(m).length ? { shelved: shelvedOf(m).map(c => ({ id: c.id, text: c.text })) } : {}),
     });
   }
 
@@ -623,7 +664,7 @@ export function ideasOf(f, now = Date.now()) {
   const itemIdea = {}, ideaItems = {};
   for (const it of [...(queue.look ?? []), ...(queue.decide ?? [])]) {
     if (!it?.id) continue;
-    const of = talks.find(q => names(it, q.id))?.id ?? cardIdea[Object.keys(cardIdea).find(c => names(it, c)) ?? ""];
+    const of = [onDecide(it.id)].find(i => ideas.some(x => x.id === i)) ?? talks.find(q => names(it, q.id))?.id ?? cardIdea[Object.keys(cardIdea).find(c => names(it, c)) ?? ""];
     if (of) itemIdea[it.id] = of;
     // the same for those about the idea itself or a study on it, not a task of it: the ones whose answer goes on with it (T1027)
     const own = ideas.find(i => i.prototype?.look === it.id)?.id ?? of;

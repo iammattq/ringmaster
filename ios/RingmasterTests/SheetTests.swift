@@ -167,7 +167,7 @@ struct StationCardsTests {
         #expect(held.rows[2].map(\.card) == ["T39", "T41"] && held.rows[5].map(\.card) == ["T34"] && held.rows[8].map(\.card) == ["T29", "T30"])
     }
     @Test func theirWords() {
-        #expect(held.rows[0].first?.wait == "Ready for pickup" && plain(held.rows[1].first { $0.card == "T42" }?.age) == "8 min")
+        #expect(plain(held.rows[1].first { $0.card == "T42" }?.age) == "8 min")
         #expect(held.rows[6].first?.wait == "Planned for v1.5.0" && held.rows[7].first?.wait == "Tagged v1.4.0 · to deploy" && held.rows[8].first?.wait == "Deployed v1.3.0 · Dec 16")
         #expect(plain(held.rows[7].first?.age) == "38 h") // the tag's date is a day alone
     }

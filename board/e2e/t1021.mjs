@@ -14,7 +14,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 import { parseDoc } from '../../core/knowledge-docs.mjs';
-import { show } from './flow-lib.mjs';
+import { details, mapUp } from './flow-lib.mjs';
 
 const [dist, side] = process.argv.slice(2), flag = f => process.argv.includes(f);
 if (!dist || !['before', 'after'].includes(side)) { console.error('usage: t1021.mjs <dist> <before|after> [--list] [--shots] [--only <scene or picture,…>]'); process.exit(2); }
@@ -73,11 +73,10 @@ const addOn = tab => async s => {
 };
 const picture = async (s, root, n = 1) => { for (let i = 0; i < n; i++) { await s.p.locator(`${root} input[type=file]`).setInputFiles(PICTURE); await s.p.locator(`${root} button[aria-label^="Remove"]`).nth(i).waitFor(); } await pause(400); };
 const openCard = async (s, id) => {
-  const { p } = s, c = p.locator(`[data-id="${id}"][data-open-on-tap], [data-id="${id}"][role="button"]`).first();
-  await show(p, 'Kanban'); await pause(500);
-  if (s.touch) for (const pill of ['Queued', 'In progress']) { const b = await c.boundingBox(); if (b && b.x >= 0 && b.x < s.width) break; await s.press(p.getByRole('button', { name: new RegExp('^' + pill) }).first()); await pause(500); }
-  await c.evaluate(e => e.scrollIntoView({ block: 'center' })); await pause(200);
-  const at = { position: { x: 24, y: 16 } }; await (s.touch ? c.tap(at) : c.click(at)); await pause(1000);
+  const { p } = s, row = p.locator(`.flow-panel [data-row="${id}"]`);
+  await mapUp(p); await pause(500);
+  for (let i = 0; i < 9 && !await row.count(); i++) await details(p, i); // its row, in the details of the station it's at
+  await s.press(row.first()); await pause(1000);
 };
 const cardChat = id => async s => { await openCard(s, id); const b = s.p.locator('[data-card-chat-open]'); if (await b.count()) await s.press(b); await s.p.locator('[data-card-chat-foot]').waitFor(); await pause(700); };
 // a card made from a conversation: four turns of it, folded after two

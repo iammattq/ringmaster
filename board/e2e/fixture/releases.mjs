@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The sample project's release plan (T44), worked out by core/release.mjs from fixture/state.json so the preview shows
 // what a live board would: `base` for the sample as it is (its two unreleased lines planned into v0.4.0, with B3 in
-// progress and T6 queued), and samples with more lines landed: `12` (the release caution on Done's count, with Prep next
+// progress and T6 queued), and samples with more lines landed: `12` (the release caution on Release's count, with Prep next
 // release: T61, T635), `22` (past 20, Prep) and `23` (past 20; v0.4.0 is ready, so its box reads ready and there's no
 // Prep; T636: no Cut item in Your work). Invented lines, no real names.
 //   node board/e2e/fixture/releases.mjs      rewrites fixture/releases.json
@@ -52,7 +52,7 @@ function sample(count, ready = count > 20) {
   let plan = autoPlan(lines, tags, [{ version: "", items: ["B3", "T6"], status: "planned" }]);
   // past 20 the PM has made v0.4.0 ready: B3 and T6 moved on to the next version first (ready wants its lines landed)
   if (ready) {
-    plan = planInto(lines, tags, plan, plan[1].version, ["B3", "T6"], undefined);
+    plan = planInto(lines, tags, plan, "next", ["B3", "T6"], undefined);
     plan[0] = { ...plan[0], status: "ready" };
     plan = autoPlan(lines, tags, plan);
   }

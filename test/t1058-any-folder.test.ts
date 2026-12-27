@@ -178,7 +178,7 @@ describe("adding", () => {
   it("starts Git in a plain folder, commits Ringmaster's own files and none of theirs, and says how to commit those", async () => {
     const at = folder(P() + "/notes", "a.txt", "sub/b.txt", ".env");
     const r = await add("notes", { start: true });
-    expect(r).toEqual(having({ ok: true, root: at, files: `cd ~/Projects/notes && git add . && git commit -m "Add my files"` }));
+    expect(r).toEqual(having({ ok: true, root: at, files: true }));
     expect(r.commit).toBeUndefined();
     expect(commits(at)).toEqual(["Set up Ringmaster", "Start the project"]);
     expect(git(at, "ls-tree", "-r", "--name-only", "main").split("\n")).toEqual([".ringmaster/.gitignore", ".ringmaster/config.json", ".ringmaster/decided.md", ".ringmaster/knowledge/index.md", ".ringmaster/tasks/.gitkeep"]);
@@ -254,12 +254,11 @@ describe("adding", () => {
   });
 
   it("says how to commit what is in a repo with nothing committed, as an add that stopped halfway leaves one", async () => {
-    const files = (f: string) => `cd ~/Projects/${f} && git add . && git commit -m "Add my files"`;
     folder(P() + "/begun", "a.txt"); git(P() + "/begun", "init", "-q", "-b", "main");
     folder(P() + "/empty", "a.txt"); git(P() + "/empty", "init", "-q", "-b", "main"); git(P() + "/empty", "commit", "-q", "--allow-empty", "-m", "Start the project");
     for (const f of ["begun", "empty"]) {
       const r = await add(f);
-      expect(r, f).toEqual(having({ ok: true, files: files(f) }));
+      expect(r, f).toEqual(having({ ok: true, files: true }));
       expect(r.commit).toBeUndefined(); // that one command commits the settings too
       git(P() + "/" + f, "add", "."); git(P() + "/" + f, "commit", "-qm", "Add my files");
       expect(git(P() + "/" + f, "status", "--porcelain")).toBe("");
@@ -305,7 +304,7 @@ describe("adding", () => {
     folder(P() + "/shop/pgdata"); put(P() + "/shop/a.txt", "x"); fs.chmodSync(P() + "/shop/pgdata", 0);
     try {
       expect(addable([], home, {}, env()).folders).toEqual([{ folder: "shop" }]);
-      expect(await add("shop", { start: true })).toEqual(having({ ok: true, files: expect.stringContaining("git add .") }));
+      expect(await add("shop", { start: true })).toEqual(having({ ok: true, files: true }));
       repo(P() + "/deep/z/app"); folder(P() + "/deep/a/b"); fs.chmodSync(P() + "/deep/a/b", 0);
       expect((await add("deep", { start: true })).error).toContain("a Git repo in it, z/app");
     } finally { fs.chmodSync(P() + "/shop/pgdata", 0o755); if (fs.existsSync(P() + "/deep/a/b")) fs.chmodSync(P() + "/deep/a/b", 0o755); }
@@ -365,7 +364,7 @@ describe("adding", () => {
     expect(r.ok).toBe(true);
     // its config was there before, so it is one of theirs to commit
     expect(git(r.root, "status", "--porcelain")).toContain(".ringmaster/config.json");
-    expect(r.files).toContain("git add .");
+    expect(r.files).toBe(true);
     // told to, one of another computer's is set up here too
     expect((await add("away", { start: true, anyway: true })).ok).toBe(true);
   });

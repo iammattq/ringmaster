@@ -61,22 +61,22 @@ describe("one of its studies", () => {
   it("while it stops, the chat and the row name it, not the whole idea", async () => {
     const drops = { [ID]: { study: "dune", at: "2026-12-26T01:00:00.000Z" } };
     await page(withIdea({ studies: two }, { drops }));
-    expect($("[data-drop-state=going]")!.textContent).toBe("Dropping the study “The dune”…");
+    expect($("[data-drop-state=going]")!.textContent).toBe("Discarding the study “The dune”…");
     await act(async () => root.render(null));
     await page(withIdea({ studies: two }, { drops }), { view: "list" });
-    expect($("[data-drop-state=going]")!.textContent).toBe("Dropping the study “The dune”…");
+    expect($("[data-drop-state=going]")!.textContent).toBe("Discarding the study “The dune”…");
   });
-  it("a study-born idea with two and no look up shows its own once, with no Drop while there is a task on it", async () => {
+  it("a study-born idea with two and no look up shows its own once, with no Discard while there is a task on it", async () => {
     const own = { id: "study:reef", from: "study", state: "active", studies: two, tasks: [], cards: [], prototype: undefined, prototypes: undefined };
     const state = (more: Any = {}) => { const s = withIdea({ ...own, ...more }); return { ...s, studies: [{ name: "reef", title: "The reef", url: "/x", at: "2026-12-26T01:00:00.000Z" }] }; };
     const shown = async (s: Any) => { await act(async () => root.render(null)); return page(s, { over: { idea: s.ideas.find((i: Any) => i.id === "study:reef"), picked: "study:reef" } }); };
-    const drops = () => $$("[data-study-row]").map(r => [r.dataset.studyRow, !!r.querySelector("[data-study-act=drop]")]);
+    const drops = () => $$("[data-prototype-card]").map(r => [r.dataset.prototypeCard, !!r.querySelector("[data-verdict=drop]")]);
     await shown(state());
-    expect([drops(), $("[data-no-look]")]).toEqual([[["reef", true], ["dune", true]], null]);
+    expect(drops()).toEqual([["reef", true], ["dune", true]]);
     await shown(state({ tasks: ["T5"] }));
     expect(drops()).toEqual([["reef", false], ["dune", true]]);
     await shown(state({ studies: [two[0]] }));
-    expect([$("[data-study-list]"), !!$("[data-no-look]")]).toEqual([null, true]);
+    expect(drops()).toEqual([["reef", true]]);
   });
 });
 
@@ -176,31 +176,44 @@ describe("an idea's studies, each on its own", () => {
   const look = (name: string, id: string) => ({ study: name, title: `The ${name}`, url: `/api/study?name=x--${name}`, look: id, alone: [] });
   const two = () => withIdea({ studies: [study("reef", { look: "S1" }), study("dune", { look: "S2" }), study("moss"), study("fern", { tasks: ["T9"] }), study("kelp", { url: undefined, making: true })],
     prototypes: [look("reef", "S1")], prototype: look("dune", "S2") });
-  it("two open looks: Proceed, Refine, Park the idea and Drop on each, the press naming its own look", async () => {
+  const rows = () => $$("[data-prototype-card]").map(c => [c.dataset.prototypeCard, [...c.querySelectorAll("[data-verdict]")].map(b => b.textContent)]);
+  it("two open looks lead the list: Approve, Refine and Discard on each, the press naming its own look", async () => {
     const { sent, asked } = await page(two());
-    expect($$("[data-prototype-card]").map(c => [c.dataset.prototypeCard, [...c.querySelectorAll("[data-verdict]")].map(b => b.textContent)])).toEqual(["reef", "dune"].map(n => [n, ["Proceed", "Refine", "Park the idea", "Drop"]]));
+    expect($("[data-answer-toggle]")!.textContent).toBe("5 studies2 to answer");
+    await press($("[data-answer-toggle]"));
+    expect(rows().slice(0, 2)).toEqual(["reef", "dune"].map(n => [n, ["Approve", "Refine", "Discard"]]));
     await press($("[data-prototype-card=reef] [data-verdict=drop]"));
     expect(asked).toEqual([[ID, "reef"]]);
     await press($("[data-drop-no]"));
-    await press($("[data-prototype-card=reef] [data-verdict=proceed]"));
-    expect(sent).toMatchObject([{ kind: "idea-verdict", id: ID, look: "S1", verdict: "proceed" }]);
+    await press($("[data-prototype-card=reef] [data-verdict=approve]"));
+    expect(sent).toMatchObject([{ kind: "idea-verdict", id: ID, look: "S1", verdict: "approve" }]);
   });
-  it("a study with no open look: New task, New brainstorm and Drop; none to start from with no page, no Drop with a task", async () => {
-    const { made, asked, sent } = await page(two(), { asks: [{ ...LIST, whole: false }] });
-    const acts = (n: string) => texts(`[data-study-row=${n}] [data-study-act]`);
-    expect($$("[data-study-row]").map(r => r.dataset.studyRow)).toEqual(["moss", "fern", "kelp"]);
-    expect([acts("moss"), acts("fern"), acts("kelp")]).toEqual([["New task", "New brainstorm", "Drop"], ["New task", "New brainstorm"], ["Drop"]]);
-    await press($("[data-study-row=moss] [data-study-act=task]"));
-    await press($("[data-study-row=moss] [data-study-act=brainstorm]"));
-    expect(made).toEqual([["task", expect.stringContaining("The moss")], ["idea", expect.stringContaining("The moss")]]);
-    await press($("[data-study-row=moss] [data-study-act=drop]"));
-    expect(asked).toEqual([[ID, "moss"]]);
+  it("a study with no open look: answered by its name while the board lists it open; none being made, no Discard with a task", async () => {
+    const s = two(), open = { name: "moss", title: "The moss", url: "/api/study?name=x--moss", at: "2026-12-07T14:00:00.000Z" };
+    const { asked, sent } = await page({ ...s, studies: [open, { ...open, name: "kelp" }] }, { asks: [{ ...LIST, whole: false, button: "Discard" }] });
+    await press($("[data-answer-toggle]"));
+    expect(rows().slice(2)).toEqual([["moss", ["Approve", "Refine", "Discard"]], ["fern", []], ["kelp", ["Discard"]]]);
+    await press($("[data-prototype-card=moss] [data-verdict=drop]"));
+    expect([asked, $("[data-drop-yes]")!.textContent]).toEqual([[[ID, "moss"]], "Discard"]);
     await press($("[data-drop-yes]"));
     expect(sent).toEqual([{ ...DROP, study: "moss" }]);
+  });
+  it("an idea's only study goes with its idea: the button says Drop, as the ask over it does", async () => {
+    await page(two(), { asks: [LIST] });
+    await press($("[data-answer-toggle]"));
+    await press($("[data-prototype-card=reef] [data-verdict=drop]"));
+    expect([$("[data-drop-confirm]")!.textContent, $("[data-drop-yes]")!.textContent]).toEqual([expect.stringContaining("Drop this idea?"), "Drop"]);
+  });
+  it("one approved before a later verdict still says Approved", async () => {
+    const decided = { name: "moss", title: "The moss", url: "/u", at: "2026-12-07T14:00:00.000Z", decided: { how: "go", at: "2026-12-07T15:00:00.000Z" } };
+    await page({ ...two(), studiesDecided: [decided] });
+    await press($("[data-answer-toggle]"));
+    expect($("[data-prototype-card=moss] [data-verdict-given]")!.textContent).toBe("Approved");
   });
   it("two Proceeds: each says its own build", async () => {
     const going = (name: string, landed: number) => ({ study: name, title: `The ${name}`, url: "/u", verdict: { how: "proceed", at: "2026-12-07T14:00:00.000Z" }, build: { landed, total: 3, cards: ["T1", "T2", "T3"] } });
     await page(withIdea({ studies: [study("reef"), study("dune")], prototypes: [going("reef", 1)], prototype: going("dune", 2) }));
+    await press($("[data-answer-toggle]"));
     expect(texts("[data-proto-build]")).toEqual([expect.stringContaining("1 of 3"), expect.stringContaining("2 of 3")]);
   });
   it("the preview's own board: a verdict on the older look, then a Drop of one study and of the idea", () => {

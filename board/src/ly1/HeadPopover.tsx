@@ -1,8 +1,8 @@
-// A column head's small popover (MP1's worker count, T59's notifications): an icon button that opens a panel under
+// A head's small popover (T59's notifications, the usage button): an icon button that opens a panel under
 // it. It has the project switcher's feel (Switcher.tsx): one surface, always there, lies under the button and changes
 // shape into the popover (recipe.morph, a layout animation), its content following once there's room (contentIn);
 // closing runs it backwards and quicker (contentOut, then recipe.collapse). `side` is where it is anchored: "right"
-// opens leftwards from a button at a column's right edge, "left" rightwards from one beside a heading. Reduce Motion:
+// opens leftwards from a button at the right edge, "left" rightwards from one beside a heading. Reduce Motion:
 // it fades in and out where it is. Escape, Tab past its last control (Shift+Tab before its first), or a press elsewhere
 // closes it; focus goes back to the button.
 // levain has no Popover surface: this one is the board's own, as the switcher's (a design-system gap).
@@ -16,17 +16,15 @@ const s = (ms: number) => ms / 1000;
 const FOCUSABLE = 'input, button, select, textarea, a[href]';
 const RADIUS = 10;
 
-export function HeadPopover({ icon, label, title, side = 'right', menu = 'pool', onClose, children, ...data }: {
+export function HeadPopover({ icon, label, title, side = 'right', menu, children, ...data }: {
   icon: ReactNode
   /** the button's accessible name and tooltip */
   label: string
   /** the panel's accessible name */
   title: string
   side?: 'left' | 'right'
-  /** names the surface for the checks: data-<menu>-menu (the worker count's is data-pool-menu) */
-  menu?: string
-  /** before it closes (a pending value saved) */
-  onClose?: () => void
+  /** names the surface for the checks: data-<menu>-menu (the bell's is data-notify-menu) */
+  menu: string
   children: ReactNode
   [k: `data-${string}`]: string | boolean | undefined
 }) {
@@ -46,7 +44,6 @@ export function HeadPopover({ icon, label, title, side = 'right', menu = 'pool',
 
   const show = () => { setLift(getComputedStyle(wrap.current!).getPropertyValue('--elevation-3').trim()); setLifted(true); setGrown(true); setOpen(true); };
   const close = (by: 'key' | 'pointer' = 'key') => {
-    onClose?.();
     setOpen(false);
     if (!reduce) setGrown(false);
     const b = button.current;

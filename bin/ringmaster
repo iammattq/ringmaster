@@ -52,7 +52,7 @@
 #                                 --config applies to it alone)
 #   ringmaster previews           built previews for the phone: ~/.local/share/ringmaster-previews on 127.0.0.1:4790
 #                                 (machine config previewsDir, previewsPort), behind tailscale serve --set-path /preview
-#   ringmaster previews publish <name> <folder> [--card <id>] [--note "<what it found>"]   a study page (the folder holds index.html) into the previews folder as
+#   ringmaster previews publish <name> <folder> [--card <id>] [--decide <D-id>] [--note "<what it found>"]   a study page (the folder holds index.html) into the previews folder as
 #                                 <name>, replacing it; prints its address on the tailnet (T297); records the project and card (T399) and the note (T400)
 #   ringmaster previews note <name> "<what it found>"   adds or changes a study's one-line note (T400; "" removes it)
 #   ringmaster phone              the board on your phone (T956): sets up tailscale serve and remoteHost where they aren't yet, checks
@@ -74,9 +74,11 @@
 #   ringmaster show <id>                      one queue item (any kind) as JSON; its answer on stderr (core/show.mjs)
 #   ringmaster looks edit <id> [--title <t>] [--what <w>]   reword a look in place, nothing else changes (core/looks.mjs)
 #   ringmaster withdraw <id> '<why>'          take an unanswered decide, look or run item off the queue (core/withdraw.mjs)
-#   ringmaster next add '<text>' [--hold "<reason>"] [--category <name>]   a queued card from the PM
+#   ringmaster next add '<text>' [--hold "<reason>"] [--category <name>] [--decide <D-id>]   a queued card from the PM
 #   ringmaster next category [<n|id> <name> | --new <name> "<meaning>"]   list the categories, set a card's (queued or
 #                                 started), or add one (<data>/categories.json); take refuses a card with none (T213)
+#   ringmaster idea join <from> <into> | idea unjoin <id>   two ideas as one, or a decide on an idea, and back (T1031):
+#                                 the PM's, only when the designer asked for it (core/idea-cmd.mjs)
 #   ringmaster say <ID> "<text>"  the PM's reply about a card, on the card's thread (T503): its own bubble, labelled PM
 #   ringmaster feedback bug|request "<text>" [--card <ID>] [--cmd "<command>"] [--error "<output>"] [--cause "<guess>"] [--ask "<fix>"] [--repro "<commands>"]
 #                                 report a Ringmaster bug or request from any project (T817): files R-<n> with the installed
@@ -118,8 +120,9 @@
 #   ringmaster release status | plan [<v> <item…> [--notes "…"]] | ready <v> | tagged <v> | redate <v> [--with-next]
 #                    | unplan <v> <item…> | publish <v> [--dry] | deploy <v> | review <v> [--close]
 #                                                        the release plan (<data>/releases.json): the PM forecasts versions
-#                                                        (D278), ready puts "Cut <v>" in Your work, tagged marks it once the
-#                                                        designer's go has tagged it; nothing here tags; redate sets a
+#                                                        (D278); one stays open until the designer's Release or
+#                                                        ready <v>; tagged marks it once the designer's go has
+#                                                        tagged it; nothing here tags; redate sets a
 #                                                        tagged version's date from its tag and rebuilds its metrics
 #                                                        (--with-next: the next version's too); deploy runs
 #                                                        the config's deploy in a worktree at the tag; publish puts the tag on
@@ -690,6 +693,7 @@ case "$cmd" in
   sessions) exec node "$core/sessions.mjs" "$@" ;;
   report) exec "$core/report.sh" "$@" ;;
   say) exec node "$core/card-chat.mjs" say "$@" ;;
+  idea) exec node "$core/idea-cmd.mjs" "$@" ;;
   feedback) exec node "$core/feedback.mjs" "$@" ;;
   concept) exec node "$core/knowledge.mjs" "$@" ;;
   stats) exec node "$core/stats.mjs" "$@" ;;

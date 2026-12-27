@@ -63,6 +63,7 @@ struct ForYouCards: View {
         }
         .ignoresSafeArea() }
         .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal).accessibilityAction(.escape) { close() }
+        .confirmsDrop(nav.drop, on: board, here: nav.stack && nav.sheet == nil) // a study's Discard
         .onAppear { if Launch.text("play").isEmpty { fan() } }
         .onDisappear { nav.fanned = false; desk.finish(board) }
         .onChange(of: out) { nav.fanned = out }
@@ -172,6 +173,9 @@ struct ForYouCards: View {
 
 /// One card: what it is, its line, and the answers its sheet offers.
 private struct ForYouCard: View {
+    @Environment(Board.self) private var board
+    @Environment(Session.self) private var session
+    @Environment(\.openURL) private var openURL
     let item: ForYouItem
     let front: Bool
     /// Everything on it shows at once. Else it scrolls, and the cards behind are a tap away.
@@ -236,8 +240,20 @@ private struct ForYouCard: View {
             AnswerActions(question: q, off: off, act: act)
             if q.made == nil, !q.isWaiting { Button("Reply", action: open).buttonStyle(BrandButton(kind: .quiet, wide: true)).disabled(off) }
         case let .alarm(r): if r.dismiss != false { Button("Dismiss") { act(.mark(.dismiss, r.id), "Dismiss") }.buttonStyle(BrandButton(kind: .outline, wide: true)).disabled(off) }
+        case let .prototype(look, idea): if let row = board.state?.study(shownBy: look.id)?.row { study(row, idea) }
         // answered in full only
-        case .release, .prototype: EmptyView()
+        case .release: EmptyView()
+        }
+    }
+    /// A study's own answers. Refine is written in full.
+    private func study(_ row: StudyRow, _ idea: Idea) -> some View {
+        let busy = off || session.nav.drop.stands(idea.id, in: board.state) != nil || session.nav.answers.sending.contains(StudyDesk.key(idea.id, row.name, in: board.project))
+        return Wrapping() {
+            if row.buttons.contains(.open), let url = board.link(row.url) { Button("Open") { openURL(url) }.buttonStyle(BrandButton(kind: .outline)) }
+            if row.buttons.contains(.approve) { Button("Approve") { act(.verdict(idea: idea.id, on: row.shown, .approve, text: "", images: []), "Approve") }.buttonStyle(BrandButton()).disabled(busy) }
+            if row.buttons.contains(.refine) { Button("Refine") { session.nav.answers.refine = row.name; open() }.buttonStyle(BrandButton(kind: .outline)).disabled(busy) }
+            if row.buttons.contains(.proceed) { Button("Proceed") { act(.verdict(idea: idea.id, on: row.shown, .proceed, text: "", images: []), "Proceed") }.buttonStyle(BrandButton(kind: row.buttons.contains(.approve) ? .outline : .main)).disabled(busy) }
+            if row.buttons.contains(.discard) { Button("Discard") { Task { await session.nav.drop.ask(idea.id, study: row.name, on: board) } }.buttonStyle(BrandButton(kind: .outline)).disabled(busy) }
         }
     }
     private var needsWork: some View { Button("Needs work") { press(.needsWork) }.buttonStyle(BrandButton(kind: .outline, wide: true)).disabled(off) }
@@ -268,8 +284,9 @@ private struct ForYouCard: View {
 
 #if DEBUG
 /// What the pictures and the clip press, since nothing can press the Mac's simulator: `-only <codes>` leaves those waiting,
-/// `-front <code>` brings a card forward, `-tap <n>` presses its nth choice (`-after <s>` seconds later; with `-touch yes` its
-/// line shows and Safari stays closed; with `-fail yes` the stack closes and the press doesn't go), `-play stack` plays the clip.
+/// `-front <code>` brings a card forward, `-tap <n>` presses its nth choice (`-tap refine`: a study’s Refine) (`-after <s>` seconds later; with `-touch yes` its
+/// line shows and Safari stays closed; with `-fail yes` the stack closes and the press doesn't go), `-play stack` plays the clip,
+/// `-play stays` opens the card at the front, closes it and leaves the stack as that leaves it.
 extension ForYouCards {
     static func only(_ board: Board) async {
         let codes = Launch.text("only").split(separator: ",").map(String.init)
@@ -278,7 +295,7 @@ extension ForYouCards {
         // answered in the sample itself, so they stay away when it gives the whole board back after a press
         let others = all.filter { !codes.contains($0.code) }.map { Press.Answered(id: $0.id, text: "-") }
         guard var state = try? await source.press(.answers(others), signed: nil, project: board.project) else { return }
-        for q in state.questions ?? [] where q.answerWaits && !codes.contains(q.id) { state = (try? await source.press(.mark(.read, q.id), signed: nil, project: board.project)) ?? state }
+        for q in state.questions ?? [] where q.answerWaits && !codes.contains(q.id) { state = (try? await source.press(.mark(.putAway, q.id), signed: nil, project: board.project)) ?? state }
         board.take(state, board.project)
     }
     private func play() async {
@@ -290,6 +307,9 @@ extension ForYouCards {
             press(item.choices[n], item)
             if Launch.on("fail") { desk.fails = .noAnswer; await Self.wait(0.3); close() }
         }
+        // as its Refine does
+        if Launch.text("tap") == "refine", let item = desk.cards(board).first(where: { $0.id == front }), case let .prototype(look, _) = item.ask { await Self.wait(0.5); nav.answers.refine = board.state?.study(shownBy: look.id)?.row.name; open(item) }
+        if Launch.text("play") == "stays", let item = desk.cards(board).first(where: { $0.id == front }) { fan(); await Self.wait(0.8); open(item); await Self.wait(1.5); nav.sheet = nil; return }
         guard Launch.text("play") == "stack" else { return }
         await Self.wait(2.6); mark("start"); await Self.wait(0.5)
         fan(); await Self.wait(1.2)

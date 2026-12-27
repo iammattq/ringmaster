@@ -73,18 +73,14 @@ extension Idea {
 /// The list as the board groups it.
 struct IdeaGroups {
     let rows: [IdeaPlace: [Idea]], none: String?
-    init(_ ideas: [Idea], studies: [Study] = [], _ query: String = "") {
-        let words = query.lowercased().split(whereSeparator: \.isWhitespace)
-        let found = words.isEmpty ? ideas : ideas.filter { i in
-            let its = studies.filter { s in s.card.map { i.cards?.contains($0) == true } ?? false }
-            let text = ([i.name, i.stand, i.title, i.reason] + its.flatMap { [$0.title, $0.note] }).compactMap(\.self).joined(separator: " ").lowercased()
-            return words.allSatisfy { text.contains($0) }
-        }
+    /// `hits`: what a search found (IdeaIndex), for `query`. None: every idea.
+    init(_ ideas: [Idea], hits: [String: IdeaIndex.Hit]? = nil, _ query: String = "") {
+        let found = hits.map { hits in ideas.filter { hits[$0.id] != nil } } ?? ideas
         var rows = Dictionary(grouping: found, by: \.place)
         if let active = rows[.active] { rows[.active] = active.filter { $0.you == true } + active.filter { $0.you != true } }
         self.rows = rows
         none = ideas.isEmpty ? "No ideas yet. New starts one."
-            : words.isEmpty ? (rows[.active] == nil && rows[.parked] == nil ? "Nothing active or parked." : nil)
+            : hits == nil ? (rows[.active] == nil && rows[.parked] == nil ? "Nothing active or parked." : nil)
             : found.isEmpty ? "Nothing matches “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”." : nil
     }
     subscript(_ place: IdeaPlace) -> [Idea] { rows[place] ?? [] }

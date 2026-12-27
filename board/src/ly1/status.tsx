@@ -35,7 +35,7 @@ const ARCS: Partial<Record<Status, string>> = { todo: 'dashed', idle: 'idle', ac
 export function StatusIcon({ status, label, decorative }: { status: Status; label?: string; decorative?: boolean }) {
   const name = decorative ? undefined : label ?? STATUS_WORD[status];
   const arcs = ARCS[status];
-  // Queued's is its own, on its cards, its head, its pill and its dialog alike (D-T109cards: A): lucide's list-ordered,
+  // Queued's is its own, on its cards and their dialog alike (D-T109cards: A): lucide's list-ordered,
   // with the same class and data-status, so it takes the glyphs' size, stroke and colours (board.css `.ic.st`).
   if (status === 'queued') return (
     <ListOrdered className="ic st" data-status={status} role={name ? 'img' : undefined} aria-label={name} aria-hidden={name ? undefined : true}>

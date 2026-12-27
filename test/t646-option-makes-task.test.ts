@@ -197,12 +197,15 @@ describe("the server's Make from a picked option (T646)", () => {
     expect(q1.task).toMatch(/^T\d+$/);
     expect(q1.picks).toEqual([{ on: "Q1", option: OPTS[0], make: "task", at: turn.at, card: q1.task }]);
   });
-  it("a study from a Study: option, and an option not in the answer is refused", () => {
+  it("a study from a Study: option, and an option not in the answer is refused", async () => {
     mod.apply(root, { kind: "question", text: "layouts?" });
     answer("Q1", ANSWER);
+    // with the chat's agent off a study is a card, as before T1042 (test/t1042-discovery.test.ts has the worker's)
+    vi.stubEnv("RINGMASTER_ASKER", "off");
     expect(mod.apply(root, { kind: "question", makeStudy: "Q1", option: "Study: something else" })).toBe("That option isn't one of Q1's");
     expect(mod.apply(root, { kind: "question", makeStudy: "Q1", option: OPTS[1] })).toBe("");
-    expect(jobs.at(-1)!.text).toContain('write one study from option b of your last answer, which the designer picked ("Compare the two layouts on a phone")');
+    const { projectPaths } = await import("../core/paths.mjs");
+    expect(fs.readFileSync(mod.bellFile(projectPaths(root)), "utf8")).toContain('write one study from option b of your last answer, which the designer picked (\\"Compare the two layouts on a phone\\")');
   });
   it("a brainstorm's option is picked on the answer it came from", () => {
     mod.apply(root, { kind: "question", text: "the hunt", brainstorm: true });
@@ -227,6 +230,7 @@ describe("the server's Make from a picked option (T646)", () => {
     // a brainstorm makes any number of cards, but never the same option twice
     expect(mod.apply(root, { kind: "question", makeTask: "Q1", option: OPTS[0] })).toBe(`Option a of Q1 is already made into task ${card}`);
     expect(questions()).toHaveLength(n);
+    vi.stubEnv("RINGMASTER_ASKER", "off");
     expect(mod.apply(root, { kind: "question", makeStudy: "Q1", option: OPTS[1] })).toBe("");
   });
   it("the Stop guard counts the pick as the designer's answer to the choice", () => {

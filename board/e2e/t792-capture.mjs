@@ -102,16 +102,6 @@ async function check(url, phase, width, count, now) {
     await page.locator('[data-notify-foot]').first().waitFor();
     await page.keyboard.press('Escape');
     await page.waitForTimeout(550);
-    if (phone) {
-      await swipe(330, 410, -260, 0);
-      await page.waitForTimeout(950);
-      console.log('column after swipe', await page.locator('[data-pill][aria-current=true]').first().getAttribute('data-pill'));
-    }
-    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
-    await page.waitForTimeout(500);
-    const bottom = await page.evaluate(() => Math.max(...Array.from(document.querySelectorAll('.fab-room .card')).map(el => el.getBoundingClientRect()).filter(r => r.x >= 0 && r.x < innerWidth/2).map(r => r.bottom)));
-    console.log('last card', bottom, 'bar', (await bar.boundingBox()).y);
-    assert(bottom <= (await bar.boundingBox()).y);
   }
   assert.deepEqual(errors, []);
   await page.close();

@@ -1,6 +1,6 @@
-// What every layout of the board shares (the desktop columns and the phone): the designer's items, the lists, the
+// What every layout of the board shares (the computer's and the phone's): the designer's items, the lists, the
 // moves between To do and Queued, and the item dialog. Layouts only arrange these; the cards are ly1/faces.tsx.
-import { StatusCardDialog, type SortableMove } from '@levain/ui-react';
+import { StatusCardDialog } from '@levain/ui-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BoardAction, BoardQuestion, BoardState, ChatModel, Decision, Effort, FeaturePick, FeedbackAct, Idea, Live, OptionPick, Person, Sign, Todo, Verdict } from '../../core/types';
 import { looksOf } from '../../core/board/idea-extras.mjs';
@@ -10,7 +10,7 @@ import { followSlot, held, slotGone } from './gone';
 import { plainText } from './mdBlocks';
 import { slotIds } from './viewed';
 import { holdRev, pairEnded, pairUp, withRev, type ShownRev } from './pairs';
-import { apply as applyTo, lastOf } from './apply.mjs';
+import { apply as applyTo, lastOf, readCard } from './apply.mjs';
 import { ReleaseDialog, type ReleasePhase } from './Release';
 import { releaseItem } from '../../core/board/release-item.mjs';
 import { answerWaits } from './stack/waiting';
@@ -23,31 +23,10 @@ import { closes } from './windows';
 
 export const tag = (p: Person) => p.who.split(' ')[0] ?? p.who;
 
-/**
- * Queued's sections (T136, D-T136split; T51's held cards): New, the ready cards with no brief yet (progress stage
- * `queued`, or none: just queued, or an older server); Briefed, the ready cards with a brief, then the held ones (a hold is
- * the PM's triage, so a held card is below whatever its stage). Each keeps next.json's order.
- */
-export function splitQueued(queued: Todo[], stages?: NonNullable<BoardState['progress']>['stages']) {
-  const briefed = (t: Todo) => { const s = stages?.[t.id!]?.stage; return !!s && s !== 'queued'; };
-  return { fresh: queued.filter(x => !x.hold && !briefed(x)), ready: queued.filter(x => !x.hold && briefed(x)), waiting: queued.filter(x => x.hold) };
-}
-
-/** What a drag between the lists does: `todo` (Ideas), `queued` (New), `briefed` and `waiting` (held). */
-export type QueueMove = { kind: 'move' | 'queue'; id: string; before: string | null } | { kind: 'unqueue'; id: string } | null;
-/**
- * A SortableGroup's move as an action (T136): each list reorders among its own cards only; an idea dropped anywhere in
- * Queued lands in New (it has no brief yet); any Queued card dropped on Ideas goes back; across Queued's sections nothing
- * changes, so the card snaps back.
- */
-export function moveOf(m: SortableMove, l: { todo: Todo[]; fresh: Todo[]; ready: Todo[]; waiting: Todo[] }): QueueMove {
-  const lists: Record<string, Todo[]> = { todo: l.todo, queued: l.fresh, briefed: l.ready, waiting: l.waiting };
-  const inQueued = (x: string) => x === 'queued' || x === 'briefed' || x === 'waiting';
-  if (m.from === m.to && lists[m.to]) return { kind: 'move', id: m.key, before: lists[m.to]!.filter(x => x.id !== m.key)[m.index]?.id ?? null };
-  if (m.from === 'todo' && m.to === 'queued') return { kind: 'queue', id: m.key, before: l.fresh[m.index]?.id ?? null };
-  if (m.from === 'todo' && inQueued(m.to)) return { kind: 'queue', id: m.key, before: null };
-  if (inQueued(m.from) && m.to === 'todo') return { kind: 'unqueue', id: m.key };
-  return null;
+/** The queued card that is up next: the first in next.json's order with a brief (its progress stage is past `queued`) and no
+ *  hold (T51). None when every card waits for a brief or on something. */
+export function nextUp(queued: Todo[], stages?: NonNullable<BoardState['progress']>['stages']): Todo | undefined {
+  return queued.find(t => { const s = stages?.[t.id!]?.stage; return !t.hold && !!s && s !== 'queued'; });
 }
 
 /**
@@ -55,12 +34,9 @@ export function moveOf(m: SortableMove, l: { todo: Todo[]; fresh: Todo[]; ready:
  * push, a second tap): then nothing moves, and never is an undefined put in a list, which blanked the page (T62).
  */
 export const moves = {
-  queue(s: BoardState, id: string, before: string | null): BoardState {
+  queue(s: BoardState, id: string): BoardState {
     const t = s.todo.find(x => x.id === id);
-    if (!t) return s;
-    const next = [...s.next], i = before ? next.findIndex(x => x.id === before) : -1;
-    next.splice(i < 0 ? next.length : i, 0, t);
-    return { ...s, todo: s.todo.filter(x => x.id !== id), next };
+    return t ? { ...s, todo: s.todo.filter(x => x.id !== id), next: [...s.next, t] } : s;
   },
   unqueue(s: BoardState, id: string): BoardState {
     const it = s.next.find(x => x.id === id);
@@ -72,15 +48,6 @@ export const moves = {
     if (!it) return s;
     const { hold: _, ...rest } = it;
     return { ...s, next: [rest, ...s.next.filter(x => x.id !== id)] };
-  },
-  /** a To do or Queued line, before `before` in the order shown (To do: newest first) */
-  move(s: BoardState, id: string, before: string | null): BoardState {
-    const onTodo = s.todo.some(x => x.id === id), shown = onTodo ? [...s.todo].reverse() : s.next;
-    const it = shown.find(x => x.id === id);
-    if (!it) return s;
-    const rest = shown.filter(x => x.id !== id), i = before ? rest.findIndex(x => x.id === before) : -1;
-    rest.splice(i < 0 ? rest.length : i, 0, it);
-    return onTodo ? { ...s, todo: rest.reverse() } : { ...s, next: rest };
   },
 };
 
@@ -107,7 +74,7 @@ export function withAnswers(list: { id: string; text: string }[], ends = false) 
 export function useBoardModel(board: Board, state: BoardState, live: Live | null) {
   const { act, tell } = board;
   const [open, setOpenRaw] = useState<string | null>(null);
-  // the release dialog (T87): opened from Release… on Done's release box (T626; a pre-T636 "Cut" item in Your
+  // the release dialog (T87): opened from Release… in the map's Release details (T626; a pre-T636 "Cut" item in Your
   // work opens it too, by its card's id, so the card grows into it) or from the next version's Release in Upcoming; it keeps the last cut it showed, so it can say "Released" once tagged
   // (?release in a preview opens it on load, for the checks and captures)
   const [release, setRelease] = useState<string | null>(() => (DEMO && new URLSearchParams(location.search).has('release') ? 'release-sample' : null));
@@ -172,9 +139,6 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
 
   const todo = [...state.todo].reverse();
   const queued = state.next;
-  // Queued's New, then Briefed: its ready cards, then the held ones (T136, T51)
-  const { fresh, ready, waiting } = splitQueued(queued, state.progress?.stages);
-  const theirs = state.work.people.flatMap(p => (p.next ?? []).map(t => ({ who: tag(p), text: t, id: state.ids.queued[t] })));
   const working = state.work.people.filter(p => p.now);
   // the designer's questions (T49), oldest first; an older server or snapshot has none
   const allQuestions = state.questions ?? [];
@@ -186,7 +150,7 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const studiesArchived = state.studiesArchived ?? [];
   /** The studies Go ahead or Drop decided (T406), newest first; they fold under "Decided" below the open ones. */
   const studiesDecided = state.studiesDecided ?? [];
-  /** The answers in Your work: answered, not yet put away or back from the archive (core/board/questions.mjs answerOpen). */
+  /** The answers in For you: until the designer acts on one or dismisses it (T1048, core/board/unread.mjs). */
   const answered = questions.filter(answerWaits);
 
   /** An answer that needs the designer's key goes into the tray (T1011), of the project it was pressed in; its words stay a draft, for when it is taken out. */
@@ -206,11 +170,11 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
     } });
     for (const id of sent) dropDraft(name, id);
   };
-  const queue = (id: string, before: string | null) => act({ kind: 'queue', id, before }, s => moves.queue(s, id, before));
+  const queue = (id: string) => act({ kind: 'queue', id }, s => moves.queue(s, id));
   const unqueue = (id: string) => act({ kind: 'unqueue', id }, s => moves.unqueue(s, id));
   /** Nudge on a Queued line: to the top, hold cleared, the PM woken */
   const nudge = (id: string) => act({ kind: 'nudge', id }, s => moves.nudge(s, id));
-  const move = (id: string, before: string | null) => act({ kind: 'move', id, before }, s => moves.move(s, id, before));
+
   // off To do, and its Features row (T661) with it, at once
   const offTodo = (id: string) => (s: BoardState) => ({ ...s, todo: s.todo.filter(x => x.id !== id), ...(s.ideas ? { ideas: s.ideas.filter(i => !(i.from === 'todo' && i.id === id)) } : {}) });
   const start = (id: string) => act({ kind: 'start', id }, offTodo(id));
@@ -229,15 +193,17 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const assess = (id: string) => act({ kind: 'question', about: id });
   /** An idea's latest assessment (T99), answered or not; an earlier one stays in the archive. */
   const assessmentOf = (id: string) => allQuestions.findLast(q => q.about === id);
-  /** An Ask answer opened (T406 step 3): out of Your work, a line in Ask; the next response makes it unread again. */
-  const markRead = (id: string) => act({ kind: 'question-read', id }, setQ(id, q => ({ ...q, read: q.read ?? new Date().toISOString() })));
+  /** An answer opened (T406 step 3): no longer new, and still in For you (T1048); the next response makes it unread again.
+   *  A card's id reads its chat (T1031). */
+  const markRead = (id: string) => act({ kind: 'question-read', id }, /^Q\d+$/.test(id) ? setQ(id, q => ({ ...q, opened: new Date().toISOString() }))
+    : s => readCard(s, id));
 
   // an answered question (T69): Archive (Archive replaces T49's Done, D-T69done), back
-  // from the archive, Dismiss (gone), or Make an idea (a new idea from the designer's text; the question archived)
+  // from the archive, Dismiss (out of For you, its thread kept: T1048; one with no answer goes whole), or Make an idea (a new idea from the designer's text; the question archived)
   const setQ = (id: string, f: (q: BoardQuestion) => BoardQuestion | null) => (s: BoardState) => ({ ...s, questions: (s.questions ?? []).flatMap(q => (q.id === id ? [f(q)].filter(x => x !== null) : [q])) });
   const archive = (id: string) => act({ kind: 'question-archive', id }, setQ(id, q => ({ ...q, archived: q.archived ?? new Date().toISOString() })));
   const unarchive = (id: string) => act({ kind: 'question-unarchive', id }, setQ(id, ({ archived: _, ...q }) => ({ ...q, unarchived: new Date().toISOString() })));
-  const dismissQuestion = (id: string) => act({ kind: 'question-dismiss', id }, setQ(id, () => null));
+  const dismissQuestion = (id: string) => act({ kind: 'question-dismiss', id }, setQ(id, q => (q.answer ? { ...q, read: new Date().toISOString() } : null)));
   // an answer's option picked to make a card (T646), shown being written at once: on the answer it was picked on
   const pickOn = (q: BoardQuestion, from: string, option: string, make: OptionPick['make']): OptionPick =>
     ({ on: q.brainstorm && from !== q.id ? from : lastOf(q).id, option, make, at: new Date().toISOString(), writing: true });
@@ -267,10 +233,15 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
    *  if it had one. */
   const keepLine = (id: string, line: { on: string; by: 'you' | 'answer'; text: string; note?: string }) => keeping({ kind: 'idea-keep', id, ...line });
   const unkeepLine = (id: string, line: string) => keeping({ kind: 'idea-unkeep', id, line });
-  /** The verdict on an idea's prototype (T867, T872), on its look; Change takes back the latest. */
-  const giveVerdict = (id: string, look: string, verdict: Verdict, text = '', images: string[] = []) =>
-    keeping({ kind: 'idea-verdict', id, look, verdict, ...(text ? { text } : {}), ...(images.length ? { images } : {}) });
+  /** The verdict on one of an idea's studies (T867, T872): on its look, or by its name with none up (T1030); Change takes back the latest. */
+  const giveVerdict = (id: string, on: { look: string } | { study: string }, verdict: Verdict, text = '', images: string[] = []) =>
+    keeping({ kind: 'idea-verdict', id, ...on, verdict, ...(text ? { text } : {}), ...(images.length ? { images } : {}) });
+  /** Stop on what a discovery worker is making (T1042), by its run. */
+  const stopMaking = (id: string) => keeping({ kind: 'discovery-stop', id });
   const changeVerdict = (id: string) => keeping({ kind: 'idea-change', id });
+  /** Queue and Discard on the build guide of turn `on` in an idea's chat (T1030), its words as shown named by `digest`. */
+  const queueGuide = (id: string, on: string, digest: string) => keeping({ kind: 'guide-queue', id, on, digest });
+  const discardGuide = (id: string, on: string, digest: string) => keeping({ kind: 'guide-discard', id, on, digest });
   /** Done (T1027), the only thing that ends an idea: it moves to Done at once, whatever still goes on under it. */
   const doneIdea = (id: string) => outcome({ kind: 'idea-done', id });
   /** Park from the idea's row or its chat's "…" (T1027): no reason asked, shown at once. */
@@ -287,6 +258,11 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   const bringBack = (id: string, side: string) => keeping({ kind: 'idea-side-back', id, side });
   const removeSide = (id: string, side: string) => keeping({ kind: 'idea-side-remove', id, side });
   const keeping = (a: BoardAction) => tell(a, s => (applyTo(s, a) as { state?: BoardState }).state ?? s);
+  /** The designer's title for a chat (T1031), or "" for the agent's again. Resolves to why it was refused, or "". */
+  const renameIdea = (id: string, title: string) => keeping({ kind: 'idea-rename', id, title });
+  /** Joins idea `id` to `into`, and takes the newest join of idea `id` back (T1031). Each resolves as renameIdea. */
+  const joinIdea = (id: string, into: string) => keeping({ kind: 'idea-join', id, into });
+  const unjoinIdea = (id: string) => keeping({ kind: 'idea-unjoin', id });
   /** The model that answers an idea's chat from its next reply on (T900). A pick that doesn't go puts back the last model
    *  the board took (`kept`: two can be on their way), unless a later pick is shown. `picking`: the ideas with one on its
    *  way, whose chat sends nothing till it's in: a reply is answered by the model the board has when it gets there. */
@@ -308,7 +284,7 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
    *  link itself (T873). Says why when it is refused; core/types has no `passage`. */
   const sendFromRule = (kind: SentKind, text: string, { doc, rule }: RuleAt) =>
     tell({ kind: kind === 'task' ? 'task' : 'question', text, ...(kind === 'idea' ? { brainstorm: true } : {}), passage: { doc, rule } } as BoardAction);
-  /** New task (T251, T408, T414): straight to Queued's New, numbered; never in Ideas. */
+  /** New task (T251, T408, T414): straight to Queued, numbered; never in Ideas. */
   const addTask = (text: string, images: string[] = [], pick?: { agent?: 'claude' | 'agy' | 'codex'; model?: string; effort?: Effort }) => act({
     kind: 'task',
     text,
@@ -321,13 +297,6 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
    *  (T669: a long paste kept as a file), those go with it. */
   const respond = (id: string, text: string, images: string[] = []) => act({ kind: 'question', text, followUp: id, ...(images.length ? { images } : {}) });
 
-  /** A SortableGroup's move between or within Ideas and Queued's lists (moveOf). */
-  const onMove = (m: SortableMove) => {
-    const a = moveOf(m, { todo, fresh, ready, waiting });
-    if (a?.kind === 'move') void move(a.id, a.before);
-    else if (a?.kind === 'queue') void queue(a.id, a.before);
-    else if (a?.kind === 'unqueue') void unqueue(a.id);
-  };
   const releasePhase: ReleasePhase = !shownCut ? 'ready' : state.releases?.latest === shownCut.version ? 'released'
     : state.releases?.cut?.version === shownCut.version && state.releases.cut.go ? 'releasing' : 'ready';
   /** Release, confirmed (T87): the designer's go; the PM tags it (D319). */
@@ -373,5 +342,5 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   /** What the designer does with a feedback report (T820): how it went, with the board's own words when it is refused. */
   const feedback = (id: string, how: FeedbackAct, text?: string) => tell({ kind: 'feedback', id, act: how, ...(text ? { text } : {}) });
 
-  return { trayView, sendTray, feedback, failed, setFailed, pickUpIdea, talkOnNote, settleIdea, keepLine, unkeepLine, setIdeaModel, picking, sendFromRule, items, slots, todo, queued, fresh, ready, waiting, theirs, working, allQuestions, studies, studiesArchived, studiesDecided, giveVerdict, changeVerdict, doneIdea, parkIdea, askDrop, dropIdea, keepIdea, openSide, saySide, bringBack, removeSide, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, onMove, queue, unqueue, nudge, move, start, drop, dismiss, answer, answerAll, dialog };
+  return { trayView, sendTray, feedback, failed, setFailed, pickUpIdea, talkOnNote, settleIdea, keepLine, unkeepLine, renameIdea, joinIdea, unjoinIdea, setIdeaModel, picking, sendFromRule, items, slots, todo, queued, working, allQuestions, studies, studiesArchived, studiesDecided, giveVerdict, changeVerdict, stopMaking, queueGuide, discardGuide, doneIdea, parkIdea, askDrop, dropIdea, keepIdea, openSide, saySide, bringBack, removeSide, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, queue, unqueue, nudge, start, drop, dismiss, answer, answerAll, dialog };
 }

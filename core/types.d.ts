@@ -63,7 +63,10 @@ export type Todo = { at: string; text: string; /** Its category for the metrics 
   /** The model a New task card asks for (T408): e.g. 'opus', 'sonnet' on Claude, or 'gemini-4-neon', 'gemini-4-carbon'
    *  on agy; omitted for default. Copied to taken.json by `next take`, dropped by Unqueue. */ model?: string
   /** The effort level a New task card asks for (T408): omitted for default; 'max' is Claude-only. Copied to taken.json
-   *  by `next take`, dropped by Unqueue. */ effort?: Effort }
+   *  by `next take`, dropped by Unqueue. */ effort?: Effort
+  /** The answered decide this card followed (T1030: `next add --decide`); taken.json keeps it. */ followed?: string }
+/** Which idea each decide is on, once something followed from it or it followed another (T1030, <data>/idea-decides.json): ids only. */
+export type IdeaDecides = Record<string, string>
 /** The board's card numbers: the last handed out of each kind (T: to-dos and Queued lines, which keep theirs in todo.json
  * and next.json; Q: lines in people's own `next` in team-status.json; F: done lines), and Q and F numbers by their text. */
 export type Ids = { last: { T: number; Q: number; F: number }; queued: Record<string, string>; done: Record<string, string> }
@@ -77,13 +80,18 @@ export type Question = { id: string; at: string; text: string; done?: string
   /** Archived (T69): out of the list, in the archive (Archive, or Make an idea). */ archived?: string
   /** The idea (a To do's T#) it was made into (T69). */ idea?: string
   /** The task (a Queued card's T#) it was made into (T251, Make a task); a question takes one idea and one task. */ task?: string
-  /** Dismissed (T69): removed from the board, no archive; kept in questions.json. */ dismissed?: string
+  /** Dismissed (T69) with no answer, or before T1048: removed from the board, no archive; kept in questions.json. */ dismissed?: string
   /** Unarchived (T69): back in the Questions list, its answer read (not in Your work again). */ unarchived?: string
-  /** Read (T406 step 3): its last answer opened; out of Your work, a line in Ask; cleared by a response; a Brainstorm's when its idea's chat is opened (T633). */ read?: string
+  /** The later of `read` and `opened` when their last response cleared them (T1031): a page a worker left before that was seen (core/board/unread.mjs). */ seen?: string
+  /** They did something with its last answer, or dismissed it (T1048): out of For you; cleared by a response. Before T1048, opening it. */ read?: string
+  /** Its last answer opened, in For you or its chat (T1048): no longer new, still in For you; cleared by a response. */ opened?: string
   /** Assess (T99): the To do idea (T#) this question asks a feasibility read on; its text was built by the server. */ about?: string
   /** Respond (T105): a response in the thread of this question (always the thread's first); it shows under it. */ followUp?: string
   /** Make an idea (T105): a turn asking the PM for an idea from this thread's last answer (the thread's first question);
    *  never shown; its reply becomes the idea (`idea` set on both), or `failed` when it can't. */ makeIdea?: string; failed?: string
+  /** A chat started by the first message on a study with none (T1030): the study's name; the study is on this idea from then. */ onStudy?: string
+  /** It came with the board page's or the app's key (T1042): only such a message starts a discovery worker. */ designer?: true
+  /** The answered decide this chat began from, once something followed from it (T1030). */ fromDecide?: string
   /** Make a task (T251): as `makeIdea`, its reply queued as a card in Queued (`task` set on both). */ makeTask?: string
   /** Make a study (T406): as `makeTask`, its reply queued as a research card that says it is a study (`study` set on both). */ makeStudy?: string; study?: string
   /** A brainstorm (T339, D-T339): a thread on its own list, kept until dismissed or archived; making an
@@ -108,6 +116,7 @@ export type Question = { id: string; at: string; text: string; done?: string
   /** A Summarize to doc turn on brainstorm `makeConcept` (T508): its answer is a concept draft, never a card. */ makeConcept?: string }
 /** The answers to board questions, by question id: the /ask turn's final reply, saved by the doorbell at turn end. */
 export type QuestionAnswers = Record<string, { at: string; text: string; /** the Claude session that answered (the asker's or the PM's) */ session?: string
+  /** "board" when no agent wrote it: the first line of a chat a decide began (T1030) */ by?: string
   /** the idea's name and where it stands, from the asker's reply (T864) */ name?: string; stand?: string
   /** a Fable review's result (T507, keyed by the review's id): `kind: "review"`, its real cost in dollars (past its cap
    *  too), its time, its cap, and `stopped` when its cap or the clock stopped it */ kind?: string; model?: string; cost?: number; ms?: number; cap?: number; stopped?: 'cap' | 'time'; failed?: boolean }>
@@ -115,13 +124,19 @@ export type QuestionAnswers = Record<string, { at: string; text: string; /** the
 export type BoardReview = { id: string; at: string; cap: number; answer?: { at: string; text: string; model?: string; cost: number; ms: number; stopped?: 'cap' | 'time'
   /** the call failed (an error, no review): its text says why */ failed?: true }
   /** still running: no result yet, started under JOBS.ms ago (one with neither didn't come back) */ running?: true }
+/** A build guide in an answer (T1030, core/board/guide.mjs): its title and where in the answer's text it is; `digest` names its
+ *  words as they are; `queued`: when the designer queued those words; `discarded`: when they took it out, its words gone. */
+export type BuildGuide = { title: string; from: number; to?: number; digest?: string; queued?: string; discarded?: string }
 /** A question as the board shows it: with its answer once there is one. */
-export type BoardQuestion = Question & { answer?: { at: string; text: string; /** the idea's name and where it stands (T864) */ name?: string; stand?: string }
+export type BoardQuestion = Question & { answer?: { at: string; text: string; by?: string; /** the idea's name and where it stands (T864) */ name?: string; stand?: string; guide?: BuildGuide; /** the idea what was asked for is on (T1031) */ found?: string }
   /** The thread's responses (T105), oldest first, each with its answer once there is one. */ thread?: BoardQuestion[]
   /** What the model is doing on this turn while it waits (T899): "reading core/asker.mjs", "writing". */ activity?: string
   /** A Make an idea turn on it is being written (T105): when it was asked. */ writing?: string
   /** A Make a task turn on it is being written (T251): when it was asked. */ writingTask?: string
   /** A Make a study turn on it is being written (T406): when it was asked. */ writingStudy?: string
+  /** What discovery workers make or made here (T1042), oldest first. */ work?: DiscoveryRun[]
+  /** A chat's newest card of each kind made since the designer's last message in it (T1053), while it stands: that Make waits for the next message. */ madeSince?: { idea?: string; task?: string; study?: string }
+  /** A discovery worker makes or made this chat a study since that message (T1042), and it stands: Make a study waits too. */ studySince?: true
   /** An idea's side threads (T869), oldest first; absent with none. */ sides?: SideThread[]
   /** The asker has asked the PM on this thread and waits on the reply (T444, an open ask in asker-asks.jsonl). */ asking?: true
   /** A Brainstorm's jobs' spend (T507): the finished reviews' real cost, its limit, and what's left. */ jobs?: { spent: number; limit: number; left: number }
@@ -129,7 +144,13 @@ export type BoardQuestion = Question & { answer?: { at: string; text: string; /*
   /** The answers' options picked: to make a card (T646), made (`card`) or being written; or to settle the idea (T858). */ picks?: OptionPick[] }
 /** An answer's option picked to make a card (T646), or to park or drop its idea, or on an old answer decide it (T858: done as it's pressed,
  *  so no `card` or `writing`): `on` the answer's question, `option` its text. */
-export type OptionPick = { on: string; option: string; make: 'idea' | 'task' | 'study' | 'park' | 'drop' | 'decided'; at: string; card?: string; writing?: true }
+export type OptionPick = { on: string; option: string; make: 'idea' | 'task' | 'study' | 'park' | 'drop' | 'decided'; at: string; card?: string; writing?: true; /** the discovery worker's run that makes it (T1042) */ run?: string }
+/** What a discovery worker makes or made in a chat (T1042, core/discovery.mjs), a round each: `ask` the message, option or Refine
+ *  it was asked in, `name` its page. `full`: how many are made at once, while it waits for one of them; `why`: why it stopped;
+ *  `url`: its page, one that stopped at its hour too when it had one. */
+export type DiscoveryRun = { id: string; ask: string; kind: 'prototype' | 'research'; title: string; name: string; round: number; state: 'waiting' | 'running' | 'done' | 'stopped'; at: string
+  startedAt?: string; endedAt?: string; full?: number; why?: string; url?: string; note?: string
+  /** the designer stopped it, so its end is no news (T1031) */ pressed?: true }
 /** A concept draft as the board shows it (T508): being written, back (`draft`, shaped by core/knowledge.mjs draftOf, and
  *  `slug` from its title), or lost (never came back); `save` once Saved (<data>/concepts.json's entry): waiting on the
  *  PM, then `saved` (private: in <data>/knowledge/) or `branch` (public: on knowledge/<slug>), or `error`. */
@@ -159,9 +180,6 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   /** Approvals given without a touch, confirmed with one (T803): `text` names them, `press` is its row in the press record */
   | { kind: 'confirm'; text: string; press?: string }
   | { kind: 'cancel'; text: string; whose: string; id?: string; /** the project the card came off (T782 round 4): a pick matches a cancel by project and card */ project?: string }
-  /** moved a To do or Queued line up or down past `other` (the line it now sits above or below, as the board shows
-   *  the list); `list` names which (lines before it was added are Queued) */
-  | { kind: 'move'; text: string; other: string; how: 'up' | 'down'; whose: string; id?: string; otherId?: string; list?: 'todo' | 'queued' }
   /** changed a To do line's text (`text` is the new one) */
   | { kind: 'edit'; id: string; text: string; list: 'todo'; images?: string[]; question?: string }
   /** answered a watchdog alarm (a watch.json run) "Not now": `text` is its title; it stays hidden while it is the same,
@@ -212,7 +230,7 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   | { kind: 'concept'; id: string; question: string; project: string; slug: string; where: 'public' | 'private'; text: string }
   /** an idea parked, dropped or picked up (T535): `text` says it whole, with its reason and the queued cards that left
    *  Queued or went back (each of those rings its own `cancel` or `next` line too) */
-  | { kind: 'idea'; id?: string; uid?: string; how: 'later' | 'no' | 'pickup' | 'proceed' | 'change' | 'drop'; text: string; cards?: string[] }
+  | { kind: 'idea'; id?: string; uid?: string; how: 'later' | 'no' | 'pickup' | 'approve' | 'proceed' | 'change' | 'drop' | 'join' | 'unjoin'; text: string; cards?: string[]; /** What was joined to `id`, or taken out of it (T1031). */ from?: string }
 )
 
 /** One line of a member's inbox (core/report.sh). `hash` comes with `done`. `answer` is the PM's reply (core/reply.mjs):
@@ -578,9 +596,9 @@ export type Progress = {
 export type QueueCard = { title?: string; wait: { on: 'next' | 'ready' | 'you' | 'cards' | 'version' | 'place' | 'other'; cards?: string[]; version?: string } }
 /** One version in the PM's release plan, releases.json (core/release.mjs). Items are task IDs, done-line card numbers
  * (F12) or commit hashes. A planned version's number is a forecast, renumbered from its items (D278); ready freezes it
- * and its Done box reads ready (T636: no "Cut <version>" in Your work); tagged once the designer's go has tagged it. */
+ * and the map's Release details read ready (T636: no "Cut <version>" in Your work); tagged once the designer's go has tagged it. */
 export type PlannedRelease = { version: string; items: string[]; notes?: string; status: 'planned' | 'ready' | 'tagged'; at?: string
-  /** Held open (Keep adding, T307): a planned version new work joins however full, never readied by `release plan`; when. */
+  /** Held open (Keep adding, T307): a planned version new work joins before any other; when. */
   held?: string } & DeployState
 /** A tagged version's deploy (T170), in releases.json: when it went out (`ringmaster release deployed`), when the
  *  designer pressed Deploy and the PM is running it (cleared by deployed or deploy-failed), its last failure
@@ -593,8 +611,8 @@ export type Releases = {
   latest: string | null
   /** Unreleased done lines (release lines left out): past 10, `warning` (T635). */
   count: number
-  /** The release caution (T635, core/release.mjs releaseWarning): past 10 unreleased lines the Done column's release
-   *  count turns amber with a caution icon whose tooltip reads `what`. `prep`: the release box's "Prep next release"
+  /** The release caution (T635, core/release.mjs releaseWarning): past 10 unreleased lines the map's Release
+   *  count turns amber with a caution icon whose tooltip reads `what`. `prep`: "Prep next release"
    *  (T61), the version it asks the PM for and its lines; `asked` (when) once pressed, until the Cut item lands or the
    *  count moves on; absent while a version is ready. Absent under the threshold. */
   warning?: { title: string; what: string; prep?: { version: string; count: number; asked?: string } }
@@ -630,7 +648,7 @@ export type Releases = {
     go?: string
     /** Its Mac run (T511 r2): while it goes or after it failed, a go waits */
     mac?: MacCheck
-    /** A ready cut's eval offer when one is due (T183, core/eval/score.mjs evalOffer): the Release dialog says it (T636). */
+    /** The cut's eval offer when one is due (T183, core/eval/score.mjs evalOffer): the Release dialog says it (T636). */
     eval?: string
   } | null
 }
@@ -653,6 +671,9 @@ export type PmLogLine = { at: string; text: string; kind: PmLogKind }
  *  publish recorded it, else index.html's modified time, ISO; `path` its index.html on disk; `url` its address. */
 export type Study = {
   name: string; title: string; project?: string; card?: string; at: string; path: string; url: string
+  /** The answered decide it followed (T1030: `previews publish --decide`). */
+  decide?: string
+  /** The chat a discovery worker made it in (T1042), and `research` for what nobody has checked. */ idea?: string; research?: true
   /** What it found, one line (T400: `previews publish --note`, `previews note`). */
   note?: string
   /** A project study (T400): the folder inside its project; `url` is the board's link that copies it into the previews folder. */
@@ -675,8 +696,17 @@ export type IdeaOpen = { kind: 'review' | 'concept' | 'card' | 'look' | 'decide'
 /** One thing on a stage of the track: its words, its live line ("done · $0.84", a T510 status line), what it opens, and
  *  `you` when it waits on the designer. */
 export type IdeaItem = { text: string; line?: string; open?: IdeaOpen; you?: true }
-/** Something that happened to an idea, from what is already recorded: the chat's boxed lines, oldest first. */
-export type IdeaEvent = { at: string; text: string; open?: IdeaOpen; you?: true }
+/** Something that happened to an idea, from what is already recorded: the chat's boxed lines, oldest first. `item`: the look or
+ *  decide, or the study ("study:<name>"), these are the designer's words on, whole in that item's own row (T1030). */
+export type IdeaEvent = { at: string; text: string; open?: IdeaOpen; you?: true; item?: string; /** The join (T1031) it tells of: the id that was joined. */ join?: string }
+/** A join in <data>/idea-joins.json (T1031, core/board/idea-join.mjs): `from`, a chat, a study's page, a To do note or a
+ *  decide, is on idea `into`. The rest is what an undo needs: a chat's messages (`moved`, each id@at), what was on its first
+ *  message and its mark, and `into`'s own as they were and as the join wrote them. */
+export type IdeaJoin = {
+  from: string; into: string; kind: 'chat' | 'study' | 'note' | 'decide'; at: string; by: 'designer' | 'pm'; name?: string
+  moved?: string[]; root?: Record<string, unknown>; mark?: Record<string, unknown>
+  was?: { root?: Record<string, unknown>; mark?: Record<string, unknown> }; wrote?: { root?: Record<string, unknown>; mark?: Record<string, unknown> }
+}
 /** An idea (T506: "the idea owns the conversation; cards hang off it"). `id`: a Brainstorm's or an Ask question's (T639) Q number, a To do or Later
  *  note's T number, a study's "study:<name>". `at`: its newest activity (ISO). `from`: what it is read from. `badge`: an
  *  Active idea's one-line need. `reason`: a Parked idea's why, a Done idea's conclusion or drop reason. `doc`: its study
@@ -693,7 +723,7 @@ export type SideThread = {
   back?: { at: string; text: string; by: 'agent' }; bringing?: string; removed?: string
 }
 /** A verdict on an idea's prototype (T867). */
-export type Verdict = 'proceed' | 'refine' | 'park' | 'drop'
+export type Verdict = 'approve' | 'proceed' | 'refine' | 'park' | 'drop'
 /** An idea's prototype (T867): the study its newest open study look links, else the one its last verdict was on. `look`:
  *  the open look a verdict clears, absent with none open. `verdict`: the last one, with its words; `locked` why it can't be
  *  changed any more; `reviewed` the Reviewed that ended it before the designer's Done did (T909, T1027). */
@@ -703,8 +733,8 @@ export type Idea = {
   badge?: string; you?: true; reason?: string; doc?: string; release?: string; dropped?: true
   cards: string[]; messages: number; track: Partial<Record<IdeaStage, IdeaItem[]>>; events: IdeaEvent[]
   /** The asker's short name for it and where it stands, one line (T864): the last good pair an answer gave; absent until
-   *  an answer has (`title` stays the question's first line). */
-  name?: string; stand?: string
+   *  an answer has (`title` stays the question's first line). `renamed`: the name is the designer's own (T1031). */
+  name?: string; stand?: string; renamed?: true
   /** What its last quiet spell's run wrote (T864, core/idea-summary.mjs), covering the chat up to `upTo`: each decision
    *  the designer's own words (`quote`) and what they decided, each topic with the message (`on`, a Q#) it is from. */
   summary?: { at: string; upTo: string; text: string; decisions: { on: string; quote: string; what: string }[]; topics: { on: string; title: string }[] }
@@ -719,6 +749,7 @@ export type Idea = {
   /** The tasks an Active idea set going (T909, T1027): how many of them have landed. `total` 0 after a Proceed, before the
    *  first is queued. */
   build?: { landed: number; total: number; cards: string[] }
+  /** The tasks its queued build guides set going (T1030), none written yet at first. */ guideBuild?: { landed: number; total: number; cards: string[] }
   /** Done because its cards were before the designer's Done was the only end (T632, T1027: DONE_FROM). */
   cardsDone?: true
   /** A Park of the designer's is on it, or it is Active over a Drop of theirs (T1027): the next they go on with it lifts that. */
@@ -727,8 +758,8 @@ export type Idea = {
   still?: string
   /** In the closed line at the list's foot, not in a group (T1027): a question nothing was made from, or a study's page nobody is on. */
   aside?: 'question' | 'study'
-  /** An Active Brainstorm (or question, T639) whose last answer the designer hasn't opened (T633): its question's `read` unset. Opening
-   *  the chat sets it; the designer's next response clears it, so the answer to that is unread again. */
+  /** An Active Brainstorm (or question, T639) whose last answer the designer hasn't opened (T633): by unread.mjs. Opening
+   *  the chat reads it; the designer's next response clears it, so the answer to that is unread again. */
   unread?: true
   /** A parked Brainstorm's queued cards (T535): out of Queued, still the idea's, offered back at Pick up. */
   shelved?: { id: string; text: string }[]
@@ -741,6 +772,8 @@ export type Idea = {
   tasks?: string[]
   /** Every study on it (T1028), its page up or not. */
   studies?: IdeaStudy[]
+  /** What was joined to it (T1031), oldest first; `undo` on the last while it can still be taken back. */
+  joins?: { id: string; kind: IdeaJoin['kind']; at: string; by: IdeaJoin['by']; name?: string; undo?: true }[]
 }
 /** GET /api/idea-drop (T1028): what a Drop of an idea, or of one study on it, deletes now, in the confirm's words, and the key the press carries. */
 export type DropAsk = { ok: true; id: string; whole: boolean; key: string; title: string; lines: string[]; button: string }
@@ -811,8 +844,8 @@ export type BoardState = {
   work: Work
   todo: Todo[]
   next: Todo[]
-  /** The designer's questions (T49), oldest first, the archived ones too (marked); a done one only for a day after, a
-   *  dismissed one never. */
+  /** The designer's questions (T49), oldest first, the archived ones too (marked); a done one only for a day after, one
+   *  `dismissed` never. */
   questions: BoardQuestion[]
   /** Each card's chat in brief (T451), by card id; absent from a server before it. */
   cardChats?: Record<string, CardChatBrief>
@@ -823,7 +856,7 @@ export type BoardState = {
   studiesArchived?: Study[]
   /** The studies Go ahead or Drop decided (T406, <data>/studies-outcomes.json), newest first; a dropped one is archived too. */
   studiesDecided?: Study[]
-  ids: Ids
+  /** The numbers given so far and the done lines' (F); those of `queued` stay in the file (T1061). */ ids: Omit<Ids, 'queued'>
   /** Each person's latest inbox line, by name. */
   inbox: Record<string, InboxLine>
   watch: Watch | null
@@ -851,7 +884,7 @@ export type BoardState = {
   pmConfig?: PmConfig
   /** Which PM-capable harnesses are installed on this machine (core/pm-config.mjs); absent from older servers. */
   harnesses?: Harnesses
-  /** The PM's last status lines (T137, core/pm-log.mjs), newest first, at most 5: the strip at the top of In progress.
+  /** The PM's last status lines (T137, core/pm-log.mjs), newest first: the PM's panel shows them.
    *  Absent from a server before it. */
   pmLog?: PmLogLine[]
   progress: Progress
@@ -883,6 +916,8 @@ export type BoardState = {
   /** The ideas (T535, core/board/ideas.mjs ideasOf): Active first (the ones waiting on the designer, then newest
    *  activity), then Parked, then Done, each newest first. Absent from a server before it. */
   ideas?: Idea[]
+  /** The ideas joined to another (T1031): id → the idea it is now, which its links open. */
+  joined?: Record<string, string>
   /** The ids a Drop deleted (T1028): ideas, their messages, notes and study cards, and study:<name>. A link to one says so. */
   dropped?: string[]
   /** Those of them that went with one study's own Drop, its idea still there. */
@@ -998,6 +1033,20 @@ export type CardChatLine = ({ at: string; from: 'you' | 'host'; text: string; mo
   | { at: string; from: 'pm'; text: string })
   /** T503: read from the id the card had before `next take --as` renamed it (taken.json's `was`): shown, never acted on */
   & { was?: string }
+/** One thing said about an idea outside its chat (T1030, core/board/said-elsewhere.mjs): where (`place` and its `id`: the
+ *  card, the look or decide, the study's name), that place's title, whose words, and the words. */
+export type SaidElsewhere = { at: string; place: 'card' | 'look' | 'decide' | 'study'; id: string; title: string; who: 'you' | 'agent' | 'pm'; text: string; images?: string[]; card?: string; rec?: string; url?: string; look?: string }
+/** The words a search found (T1031, core/board/find.mjs), with a little of what is round them, on one line. */
+export type FindWords = { before: string; match: string; after: string }
+/** What a search matched on an idea, when it isn't the idea's own title: a task, a study's page, or a message (`key` the page's own
+ *  for it; `near` the line a side thread's hangs on, where it opens from). */
+export type FindHit = { kind: 'task'; id: string; title?: string } | { kind: 'study'; title: string } | ({ kind: 'message'; key: string; who: 'you' | 'agent'; near?: string; side?: string } & FindWords)
+/** A card's chat a search found: the newest line with the words, `n` lines down its thread. */
+export type FoundChat = { id: string; title: string; n: number; who: 'you' | 'host' | 'pm' } & FindWords
+/** GET /api/find-cards?q= (T1031): the cards whose words hold the search, and the cards' chats that do. */
+export type FindCardsReply = { ok: true; tasks: { id: string; title: string }[]; chats: FoundChat[] } | { ok: false; error: string }
+/** GET /api/said-elsewhere?id=<idea> (T1030), read when an idea's chat is open. */
+export type SaidElsewhereReply = { ok: true; id: string; rows: SaidElsewhere[] } | { ok: false; error: string }
 /** A card's history (T503, core/card-chat.mjs cardHistory), read at request time from the records that already exist:
  *  filed, the card's own words and images (the thread's first message); taken, into work; decide and look, a board
  *  question or look the designer answered (`id` its item), asked, one still open; started, question, done, rebased,
@@ -1013,7 +1062,8 @@ export type CardNoteStatus = 'sent' | 'held' | 'cancelled' | 'card' | 'pm'
  *  aside). T452: its builder, its state (working mid-turn, idle between turns, exited, none: no one yet or merged),
  *  whether it is on this card, what a Wake costs in US dollars (null when nothing would wake), the held notes, and
  *  `reviewing` while its done is in the PM's review (Wake refused, a note goes to the PM). */
-export type CardChatBrief = { n: number; lastAt: string; waiting: boolean; /** the host has asked the PM and waits on the reply (T444) */ asking?: true; member?: string | null; state?: 'working' | 'idle' | 'exited' | 'none'; onCard?: boolean; price?: number | null; held?: number; reviewing?: true }
+export type CardChatBrief = { n: number; lastAt: string; waiting: boolean; /** the host has asked the PM and waits on the reply (T444) */ asking?: true; member?: string | null; state?: 'working' | 'idle' | 'exited' | 'none'; onCard?: boolean; price?: number | null; held?: number; reviewing?: true
+  /** an answer in it the designer hasn't opened (T1031), with the card's first line and the answer's for its row */ unread?: true; title?: string; said?: string }
 /** GET /api/card-chat?project=&id= */
 /** Who has a card now (T570, core/board/holder.mjs holderOf): `lead` its words ("eng2 building", "PM reviewing"), `at`
  *  since when; `of` its usual minutes (landing, checks), `late` the minutes past which it turns red, `red` red at once. */
@@ -1033,7 +1083,7 @@ export type CardChatReply = { ok: true; id: string; lines: CardChatLine[]; /** T
  *   todo     a new line on todo.json, numbered T#                          no bell
  *   drop     removes to-do `id` from todo.json                             no bell
  *   start    to-do `id` leaves todo.json (the bell line carries it)        bell: start
- *   queue    to-do `id` moves into next.json, before Queued line `before` (null or left out: the end)   bell: next
+ *   queue    to-do `id` moves to the end of next.json   bell: next
  *   task     a new line at the end of next.json, numbered T# (New task, T251)   bell: next
  *   unqueue  Queued line `id` moves back to todo.json                      bell: cancel (whose "PM")
  *   nudge    Queued line `id` moves to the top of next.json, its hold cleared   bell: nudge
@@ -1045,10 +1095,10 @@ export type CardChatReply = { ok: true; id: string; lines: CardChatLine[]; /** T
  *   question-done  question `id`'s answer dismissed (Done)               no bell
  *   question-read  Ask thread `id`'s answer opened (T406 step 3)         no bell
  *   question-archive / question-unarchive  answered question `id` into or out of the archive (T69)   no bell
- *   question-dismiss  answered question `id` removed, no archive (T69)  no bell
+ *   question-dismiss  answered question `id` out of For you, its thread kept (T1048); an unanswered one removed (T455)  no bell
  *   study-archive / study-unarchive  study `name` into or out of <data>/studies-archived.json (T400)   no bell
  *   question-idea  a new to-do from `text`, linked to answered question `id`; the question archived, linked to it (T69)   no bell
- *   release-prep   "Prep next release" on the release box (T635): <state>/release-prep.json, once while it stands   bell: release-prep
+ *   release-prep   "Prep next release" (T635): <state>/release-prep.json, once while it stands   bell: release-prep
  *   restart  Restart PM (T50): <state>/pm-restart.json `asked`, for the doorbell to carry out; refused while a member's
  *            question or blocker is unanswered, with no PM or an old doorbell, or while one runs   no bell
  *   pm-restart-force  Restart anyway (T172): a stuck PM's Claude ended and a fresh `ringmaster pm` window opened, its steps in
@@ -1062,9 +1112,7 @@ export type CardChatReply = { ok: true; id: string; lines: CardChatLine[]; /** T
  *   deploy-go      Deploy on a released version (T170): `version` must be the newest tag, the project must name a `deploy`
  *                  command, and it mustn't be deploying already; `command` must be the one the confirm showed (Releases.deploy.next);
  *                  releases.json marks it `deploying`   bell: deploy-go
- *   move     To do or Queued line `id` moves before line `before` of the same list, in the order the board shows (To do:
- *            newest first, todo.json reversed; null: the end)   bell: move (list "todo", whose "designer"; list "queued", whose "PM")
- * Lines are named by id, never by position: the PM may take one off Queued in the same second the designer drags.
+ * Lines are named by id, never by position: the PM may take one off Queued in the same second the designer presses.
  */
 export type BoardAction =
   /** `images` (T396, after T382): paths UploadReply gave, up to 4, images only, on any answer but a permission prompt's;
@@ -1085,11 +1133,10 @@ export type BoardAction =
   | { kind: 'card-stop'; id: string; words: string }
   | { kind: 'drop'; id: string }
   | { kind: 'start'; id: string }
-  | { kind: 'queue'; id: string; before?: string | null }
+  | { kind: 'queue'; id: string }
   /** New task (T251): straight to the end of Queued, numbered; never in To do. Bell: next */
   | { kind: 'task'; text: string; images?: string[]; agent?: WorkerAgent; model?: string; effort?: Effort }
   | { kind: 'unqueue'; id: string }
-  | { kind: 'move'; id: string; before: string | null }
   /** a To do line's new text; it keeps its time, number and place */
   | { kind: 'edit'; id: string; text: string; /** left out: the line keeps its images; a list (empty too) replaces them */ images?: string[] }
   /** "Not now" on a watchdog alarm `id` (a watch.json run): hidden until it clears and comes back */
@@ -1140,7 +1187,7 @@ export type BoardAction =
   /** Done on an answer: the question is marked done */
   | { kind: 'question-done'; id: string }
   | { kind: 'question-read'; id: string }
-  /** an answered question into or out of the archive, or removed (T69) */
+  /** an answered question into or out of the archive (T69), or out of For you (T1048) */
   | { kind: 'question-archive' | 'question-unarchive' | 'question-dismiss'; id: string }
   /** a brainstorm's own response `from` marked as its pick (T406 step 2): the conclusion line */
   | { kind: 'brainstorm-pick'; id: string; from: string }
@@ -1157,16 +1204,24 @@ export type BoardAction =
   /** Pick up a parked, done or dropped idea (T535, T1027): Active again, same id and chat; its next turn starts a fresh model session
    *  from its concept and conclusion. A To do idea starts a Brainstorm from its words (a new Q number). `cards`: the
    *  offered cards to put back in Queued (none are re-queued without it) */
-  /** `text`, `images` (T858): on a To do note, its chat's first message, sent with the note's words. */
+  /** `text`, `images` (T858): on a To do note, its chat's first message, sent with the note's words; on a study with no chat
+   *  (T1030), the message that starts its chat. */
   | { kind: 'idea-pickup'; id: string; cards?: string[]; text?: string; images?: string[] }
   /** An answer's "Park: …" or "Drop: …" option pressed (T858): `on` the answered question in idea `id`'s chat, `option` its
    *  whole text; its words are the reason. "Decided: …", on an answer from before T1027, does what Done does. Once: a second press is refused. */
   | { kind: 'idea-option'; id: string; on: string; option: string }
   /** The verdict on idea `id`'s prototype (T867), in one press: recorded once and its open look `look` cleared. `text`:
-   *  Refine's words (required), Proceed's notes, or a line on a Park or Drop. `idea-change` takes the latest verdict back and puts its look up again, until the PM has started on it. Both
+   *  Refine's words (required), Approve's or Proceed's notes, or a line on a Park or Drop. Approve (T1030) settles the study
+   *  and starts nothing. `study`, in place of `look`: an open study of the idea with no look up, which takes Approve and Refine. `idea-change` takes the latest verdict back and puts its look up again, until the PM has started on it. Both
    *  need the board page's key. */
-  | { kind: 'idea-verdict'; id: string; look: string; verdict: Verdict; text?: string; images?: string[] }
+  | { kind: 'idea-verdict'; id: string; look?: string; study?: string; verdict: Verdict; text?: string; images?: string[] }
   | { kind: 'idea-change'; id: string }
+  /** Queue or Discard on a build guide in idea `id`'s chat (T1030): `on` the turn whose answer has it, `digest` its words as
+   *  the page showed them. Queue hands the newest one to the PM as the go for its cards, once: the same words again do
+   *  nothing. Discard takes the words out for good, of one not queued. Both need the board page's key. */
+  | { kind: 'guide-queue' | 'guide-discard'; id: string; on: string; digest: string }
+  /** Stop what a discovery worker is making (T1042): `id` its run. Needs the board page's key. */
+  | { kind: 'discovery-stop'; id: string }
   /** Done (T1027), which alone ends an idea, whatever still goes on under it. Needs the board page's key. `idea-reviewed` is
    *  what an app or a tab from before it sends, with fields nothing reads now. */
   | { kind: 'idea-done' | 'idea-reviewed'; id: string }
@@ -1176,6 +1231,12 @@ export type BoardAction =
   | { kind: 'idea-unkeep'; id: string; line: string }
   /** The model that answers idea `id`'s chat from its next reply on (T900). */
   | { kind: 'idea-model'; id: string; model: ChatModel }
+  /** The designer's title for idea `id`'s chat (T1031), over the agent's; "" gives the naming back to the agent. Needs the board page's key. */
+  | { kind: 'idea-rename'; id: string; title: string }
+  /** Join idea `id`, or the decide `id`, to the idea `into` (T1031); and take the newest join of idea `id` back, until
+   *  something new is said in it. Both need the board page's key. */
+  | { kind: 'idea-join'; id: string; into: string }
+  | { kind: 'idea-unjoin'; id: string }
   /** A side thread on a line of idea `id`'s chat (T869): `line` its words as they stand in turn `on`, `text` the first
    *  message, if any. Then, on side thread `side`: another message; Bring back, which has the thread's own agent write its
    *  conclusion in one line for the main chat; and removing it, with or without messages (a line it brought back stays). */

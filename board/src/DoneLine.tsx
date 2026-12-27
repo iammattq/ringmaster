@@ -1,7 +1,8 @@
 // A done line's dialog (D217, T40, T453): a card's time, tokens and cost in full, and its card's chat, the record of the
-// card from idea to done. The kanban's Done column (T540) and the idea's track (T539) open it. The Releases page that
+// card from idea to done. The idea's track (T539), the chat and the Flow map's released cards open it. The Releases page that
 // held it (and its past-card search, T406 step 4) went with the switch to the board's shape (T541); its numbers are
 // Metrics' Shipping (Metrics.tsx).
+import type { ReactNode } from 'react';
 import { StatusCardDialog, type StatusMarker } from '@levain/ui-react';
 import type { DoneLine, TaskStats } from '../../core/types';
 import { DialogBody } from './dialog';
@@ -13,7 +14,8 @@ import { day } from './time';
 import { closes } from './windows';
 
 /** A done line's key: its dialog's id, and the morph its card shares with it. */
-export const lineKey = (l: DoneLine) => 'done-' + (l.id ?? l.text);
+/** Two lines with no number can have the same words, in two versions (T1064). */
+export const lineKey = (l: DoneLine) => 'done-' + (l.id ?? [l.text, l.release].filter(Boolean).join(' '));
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-CA', { hour: '2-digit', minute: '2-digit', hour12: false });
 
 function Row({ label, value }: { label: string; value: string }) {
@@ -63,18 +65,19 @@ function StatsBody({ s }: { s: TaskStats }) {
 }
 
 /** A done line's card chat (T453): the chats' briefs, the board's act, and whether it's the phone. */
-export type CompletedChat = { chats?: Record<string, ChatBrief>; act: CardAct; narrow?: boolean };
+type CompletedChat = { chats?: Record<string, ChatBrief>; act: CardAct; narrow?: boolean };
 
 /**
  * A done line's dialog: its stats in full and its card's chat (T453), when the board gives one: the record of the card
- * from idea to done. Exported (T540) so the new shape's Done column opens the same one, and the idea's track (T539: a done
- * card under a stage); in the Done column a line with no stats kept opens too, and says so above its chat.
+ * from idea to done. Exported (T540) so the map and the idea's track open the same one (T539: a done
+ * card under a stage); a line with no stats kept opens too, and says so above its chat.
  */
-export function DoneLineDialog({ line, open, onClose, chat, id: key, markers, plain }: { line: DoneLine; open: boolean; onClose: () => void; chat?: CompletedChat; /** the opening card's id when it isn't the line's own key (the kanban's done cards, T540), so the card morphs into it */ id?: string; markers?: StatusMarker[]; /** not grown from a line or an item (T539: the chat's Open) */ plain?: boolean }) {
+export function DoneLineDialog({ line, open, onClose, chat, markers, plain, more }: { line: DoneLine; open: boolean; onClose: () => void; chat?: CompletedChat; markers?: StatusMarker[]; /** not grown from a line or an item (T539: the chat's Open) */ plain?: boolean; /** what else the board has about it (T1064): its release, its History */ more?: ReactNode }) {
   const id = line.stats?.id ?? line.id;
-  const body = line.stats ? <StatsBody s={line.stats} /> : <p data-no-stats="" className={'type-body-sm ' + muted}>No time or cost was kept for this card.</p>;
+  const stats = line.stats ? <StatsBody s={line.stats} /> : <p data-no-stats="" className={'type-body-sm ' + muted}>No time or cost was kept.</p>;
+  const body = more ? <>{stats}{more}</> : stats;
   return (
-    <StatusCardDialog id={(key ?? lineKey(line)) + (plain ? '-plain' : '')} open={open} onClose={closes('done', onClose)} number={[line.id, line.stats?.id].filter(Boolean).join(' · ')}
+    <StatusCardDialog id={lineKey(line) + (plain ? '-plain' : '')} open={open} onClose={closes('done', onClose)} number={[line.id, line.stats?.id].filter(Boolean).join(' · ')}
       kind={{ label: <StatusLabel status="done" /> }} title={line.text} markers={markers}>
       {chat && id
         ? <CardChat key={'chat-' + id} ids={[id]} chats={chat.chats} act={chat.act} narrow={chat.narrow}>{body}</CardChat>

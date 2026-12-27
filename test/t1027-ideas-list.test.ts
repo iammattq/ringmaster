@@ -102,7 +102,7 @@ describe("the groups", () => {
     expect(ids("done")).toHaveLength(DONE_SHOWN + 5);
   });
   it("an unread answer in the closed line shows its dot on the line's head", async () => {
-    await page(board([ideas[0], { ...ideas[6], unread: true }]));
+    await page(board([ideas[0], ideas[6]], { questions: [{ id: "Q6", at: AT, text: "The idea Q6", answer: { at: AT, text: "an answer" } }] }));
     expect($("[data-fold=line] .rm-idea-unread")).not.toBeNull();
     expect($("[data-ideas=active] h3 .rm-idea-unread")).toBeNull();
   });

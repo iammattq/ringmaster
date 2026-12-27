@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { answer, KIND_ASK, askerOn, askOf, ASK_WAIT_MS, CALL_MS, JOB_MS, LOCK_STALE_MS, RERING_MS, callClaude, claudeArgs, gitContext, studiesContext, openAsks, PROMPT_FILE, replyAsk, SETTINGS, sessionsFile, asksFile, threadSession, harnessDir, askerEnv, taskOf, tasksFile, pendingTasks } from "../core/asker.mjs";
+import { answer, IDEA_ASK, KIND_ASK, NO_TASK, askerOn, askOf, ASK_WAIT_MS, CALL_MS, JOB_MS, LOCK_STALE_MS, RERING_MS, callClaude, claudeArgs, gitContext, studiesContext, openAsks, PROMPT_FILE, replyAsk, SETTINGS, sessionsFile, asksFile, threadSession, harnessDir, askerEnv, taskOf, tasksFile, pendingTasks } from "../core/asker.mjs";
 import { askerDenies } from "../core/tool-guard.mjs";
 
 let dir: string;
@@ -409,6 +409,13 @@ describe("Make a task (T442)", () => {
     expect(text).toBe("Done: it waits in To do until you start it.\n\nAdded to your To do: Show the PC's load on the board.");
     expect(read(p.questionAnswers).Q4).toMatchObject({ text, kind: "other" });
     expect(pendingTasks(p)).toEqual([{ at: NOW, text: "Show the PC's load on the board.", thread: "Q3" }]);
+  });
+  it("in an idea's chat (T1030) its line makes nothing, and the answer says what does; each turn there says so first", async () => {
+    fs.writeFileSync(qfile(), JSON.stringify([{ id: "Q3", text: "A rail?", brainstorm: true }, { id: "Q4", text: "yes, do it", followUp: "Q3" }]));
+    const s = stub("Good.\n\nMake a task: Fold the rail.\nKind: other");
+    expect(await answer(p, { id: "Q4", thread: "Q3", text: "yes, do it" }, s.deps)).toBe(`Good.\n\n${NO_TASK}`);
+    expect(pendingTasks(p)).toEqual([]);
+    expect(s.calls[0].prompt).toContain(IDEA_ASK);
   });
   it("a Kind line before the task line is still read", async () => {
     fs.writeFileSync(qfile(), JSON.stringify([{ id: "Q1", text: "make it" }]));

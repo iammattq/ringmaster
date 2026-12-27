@@ -34,6 +34,10 @@
 // for a parked member, and for a card waiting on the designer, queued to land or with no member on it.
 // The idle alarm (T728) leaves out a card a real limit holds (T905, limitOf); with only such cards waiting it's quiet, and the
 // next check-in's lines say why once: "idle: eng1, eng2; every waiting card is held by a real limit: T21 same core/x.mjs as T20".
+// Another project's bench holding the whole PC while a job of ours waits (T1066) rings at the first check-in that sees it,
+// not after our own bench's 30 minutes: whose it is, since when, its end from that project's own past runs of the same label
+// (runEnd; "no end time known" without them), how many more of its whole-PC runs wait to start, and which of ours wait. Once
+// per spell (alerts.taken): runs back to back are one, until the PC was open to us again.
 // Two running cards whose branches change the same files (T765, tiers.mjs overlapAlarms) ring once per pair, and again
 // when a new file joins; what rang is kept in the snapshot's alerts.overlaps. A card stacked on the other is quiet, and so
 // is a test or a guide both change (T1039).
@@ -55,15 +59,16 @@
 import { spawn } from "node:child_process";
 import { codexReplyChoices } from "./member-bell.mjs";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ANSWERS, BOARD, CONFIG, DATA, INBOX, NEXT, PROJECT, projectPaths, QUEUE, STATE, TAKEN, WATCH, needProject, treeAt } from "./paths.mjs";
+import { ANSWERS, BOARD, CONFIG, DATA, INBOX, NEXT, PROJECT, projectPaths, QUEUE, STATE, TAKEN, WATCH, findProject, needProject, stateFor, treeAt } from "./paths.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { cardCode, leadingCodes, progressFor } from "./board/progress.mjs";
 import { ideasOf } from "./board/ideas.mjs";
-import { addRun, isMain, pastBand, readJson, stateFile, writeJson } from "./queue-lib.mjs";
+import { addRun, isMain, localIso, pastBand, readJson, stateFile, writeJson } from "./queue-lib.mjs";
 import { READY_RUNG, blockerDone, briefOf, finishedCodes, folderOverlap, harnessRoom, holdKey, isCapacityHold, onHarnessLine, outsideReason, overlapAlarms, ownFiles, parseTouches, pmHold, refreshHolds, rungHold, runningBranches, runningCards, startWords, startableHolds } from "./tiers.mjs";
-import { flowWatch } from "./flow-watch.mjs";
+import { flowWatch, runEnd } from "./flow-watch.mjs";
 import { dirtyCount } from "./pool.mjs";
 import { isTree, treeGit } from "./tree-git.mjs";
 import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks, publicResult } from "./publish.mjs";
@@ -124,11 +129,33 @@ export function limitOf(facts = {}) {
   };
 }
 
+const ANOTHER = "another project";
+/** The PC sample's jobs with whose each foreign bench is (T1066), read from the job's own card (heavy.mjs noteJob: its
+ *  folder is the machine's, shared by every project; read only, as heavy's `jobs` would clear cards). `project` is
+ *  ANOTHER's words when its card or folder is gone. One of this project's (a closed member's worktree) is no other's:
+ *  `ours`, and `own` while it runs. A bench waiting for its overnight window is left as it is. */
+export function withProjects(jobs = []) {
+  const dir = `${process.env.HEAVY_LOCK_DIR || `/tmp/claude-${os.userInfo().uid}`}/heavy-jobs`;
+  return jobs.map(j => {
+    if (j.own || j.kind !== "bench" || (j.later && j.state !== "running")) return j;
+    const card = readJson(`${dir}/${j.pid}.json`, null);
+    const root = card?.tree && card.label === j.label ? findProject(card.tree) : "";
+    if (root && root === PROJECT) return { ...j, ours: true, own: j.state === "running" };
+    return { ...j, project: (root && projectPaths(root).name) || ANOTHER };
+  });
+}
+/** A project's past runs (heavy-times.jsonl), [] for one that can't be told or read. */
+function runsOf(project) {
+  if (!project || project === ANOTHER) return [];
+  try { return lines(`${process.env.HEAVY_STATE || stateFor(project)}/heavy-times.jsonl`).map(parse).filter(Boolean); } catch { return []; }
+}
+
 // PM-only alarms. Keep identity separate from the words: a blocker moving
 // into review or a new job joining the line must not ring an old alarm.
 // `limit` (limitOf's, T905): the idle alarm leaves out the cards a real limit holds; with nothing else waiting it's quiet, and
 // `waits` is the line that says why, for a check-in the PM runs or one that rings for something else.
-export function queueAlerts({ now, list, idleSince = {}, jobs = [], cut: release, landing = new Set(), prs = {}, facts = {}, limit = () => "" }, previous = {}) {
+// `past` gives a project's past runs, asked only when its bench rings; `ranAt` is when our latest finished PC run started.
+export function queueAlerts({ now, list, idleSince = {}, jobs = [], past = () => [], ranAt = 0, cut: release, landing = new Set(), prs = {}, facts = {}, limit = () => "" }, previous = {}) {
   const lines = [], seen = {};
   let waits = "";
   const idle = Object.keys(idleSince).filter(name => now - idleSince[name] > 20 * 60000);
@@ -176,16 +203,32 @@ export function queueAlerts({ now, list, idleSince = {}, jobs = [], cut: release
   const warned = (previous.pc ?? []).filter(entry => live.has(entry.id));
   for (const j of jobs) {
     const wait = waitingForPc(j);
-    if (!wait && (j.state !== "running" || j.kind !== "bench")) continue;
+    if (!j.own || (!wait && (j.state !== "running" || j.kind !== "bench"))) continue; // another project's: below
     const id = jobId(j);
     if (!(now - Date.parse(j.since) > (wait ? 15 : 30) * 60000)) continue;
-    if (!j.own && (wait || !waiting.some(w => w.own))) continue;
     if (warned.some(entry => entry.id === id && entry.state === j.state)) continue;
     warned.push({ id, state: j.state });
     const behind = wait ? waiting.slice(waiting.indexOf(j) + 1) : waiting;
     lines.push(`alarm: ${name(j)} ${wait ? "waiting for the PC over 15 min" : "holding the whole PC over 30 min"}. Behind it: ${behind.map(name).join(", ") || "nothing"}`);
   }
   if (warned.length) seen.pc = warned;
+  // another project's bench (T1066): once per spell. Between two of its runs the PC isn't ours yet while a job still waits;
+  // it was open to us once one of ours runs, or ran since the ring, between two samples (not since this one was taken: its
+  // holder is gone by then, and the same sample would ring at each check-in)
+  const theirs = jobs.filter(j => !j.own && !j.ours && j.kind === "bench"), ours = waiting.filter(j => j.own);
+  const holder = theirs.find(j => j.state === "running");
+  const between = !jobs.some(j => j.own && j.state === "running") && (ours.length || theirs.some(waitingForPc));
+  const ran = ranAt > previous.taken?.at && ranAt <= now;
+  if (previous.taken && !ran && (holder || between)) seen.taken = previous.taken;
+  else if (holder && ours.length) {
+    seen.taken = { at: now };
+    const project = holder.project ?? ANOTHER, card = holder.later || branchCodes(holder.branch).join(", ");
+    const more = theirs.filter(j => waitingForPc(j) && (j.project ?? ANOTHER) === project).length;
+    const end = runEnd(holder, past(project), now), clock = t => localIso(new Date(t)).slice(11, 16);
+    lines.push(`alarm: ${project} has the whole PC: ${cut(holder.label, 60)}${card ? ` (${card})` : ""}, since ${clock(holder.since)}; `
+      + (end ? `ends about ${clock(end.at)}, from its last ${end.runs === 1 ? "run" : `${end.runs} runs`}` : "no end time known")
+      + `. ${more || "No"} more of its whole-PC runs ${more === 1 ? "waits" : "wait"} to start. Ours waiting: ${ours.map(name).join(", ")}`);
+  }
   const item = releaseItem(list, release);
   if (item) {
     seen.release = item.title;
@@ -269,7 +312,8 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   const facts = { taken, finished, inbox: boxes };
   const { seen, lines: alarms, waits } = queueAlerts({
     now: Math.min(now, sample.at ?? now), list: queued, landing, facts, limit: limitOf(facts), prs: readPrs(),
-    idleSince: stale ? {} : idleSince, jobs: stale || sample.blind ? [] : sample.pcJobs,
+    idleSince: stale ? {} : idleSince, jobs: stale || sample.blind ? [] : withProjects(sample.pcJobs),
+    past: runsOf, ranAt: Math.max(0, ...times.slice(-50).map(parse).filter(r => r?.machine === "pc" && Number.isFinite(r.secs)).map(r => Date.parse(r.at) - r.secs * 1000).filter(Number.isFinite)),
     cut: releaseCut,
   }, previous);
   if (releaseUnknown && previous.release) seen.release = previous.release;
@@ -277,7 +321,7 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
     seen.holds = previous.holds;
     seen.idle = previous.idle;
   }
-  if ((sample.blind || stale) && previous.pc) seen.pc = previous.pc;
+  for (const k of ["pc", "taken"]) if ((sample.blind || stale) && previous[k]) seen[k] = previous[k];
   // a job, card or worktree well past its own history (T767)
   // a card rings only while a member works on it: one done and waiting, its member moved on, has had its own ring
   const on = id => Object.keys(people).find(who => who !== "PM" && leadingCodes(people[who]).includes(id));
@@ -392,7 +436,7 @@ export function macRuns(gh = process.env.RINGMASTER_GH || "gh", state = STATE, n
 }
 
 /** The finished Mac runs (`mac`, macRuns') settled (T511): the lines to ring, one per run. A pass says the version is
- *  ready on the board's release box while `plan` (releases.json) has it ready (T636: no Cut item in Your work), or, the
+ *  ready in the map's Release details while `plan` (releases.json) has it ready (T636: no Cut item in Your work), or, the
  *  designer having said go, rings the tag command (its record's Cut, at the tested commit) for the PM. Each one's record leaves
  *  STATE/mac-runs.json, the plan's `mac` says how it ended, and its dev branch is deleted. A verdict read from another
  *  record than the one there now (its `sha` or `at` differ) is skipped: the next check-in reads the new one. */
@@ -410,7 +454,7 @@ export function settleMac(mac, { state = STATE, plan = `${DATA}/releases.json`, 
     const url = x.url || rec.url || `${MAC_FILE} on ${rec.repo}, branch ${rec.branch}`;
     if (x.state === "pass") {
       if (pv?.status === "ready" && pv.go) out.push(`release ${v}: Mac run passed (${url}): the designer said go, so tag it now: ${rec.cut?.commands?.[0] ?? "(no tag command kept: ringmaster release ready " + v + ")"}; then ringmaster release tagged ${v}`);
-      else if (pv?.status === "ready") out.push(`release ${v}: Mac run passed (${url}): the board's release box reads ${v} ready; its Release… is the designer's go`);
+      else if (pv?.status === "ready") out.push(`release ${v}: Mac run passed (${url}): the board's Release details read ${v} ready; its Release… is the designer's go`);
       else out.push(`release ${v}: Mac run passed (${url}), but ${v} is no longer ready (held or renumbered): nothing to say ready`);
     }
     if (x.state === "fail") out.push(`release ${v}: Mac run failed at ${x.failed} (${url}): no tag; the fix is a card: once it lands, ringmaster release plan ${v} <its card> moves the cut to it and starts a new run`);

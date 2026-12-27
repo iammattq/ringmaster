@@ -200,35 +200,29 @@ describe("what each queued card waits on (T531 step 3)", () => {
 
 describe("the stuck ring (T531 step 4)", () => {
   it("T690: T431 waits quietly behind T425, even when main moves into a conflict", async () => {
-    const base = card(`base${n}`, "T425", "a.txt", "base change\n", ago(70));
+    const base = card(`base${n}`, "T425", "a.txt", "base change\n", ago(5));
     const top = { ...base, branch: `top${n}`, codes: ["T431"], args: [`top${n}`, "--fix"] };
     git("checkout", "-qb", top.branch, base.branch);
     commit("top.txt", "polish\n", "T431");
     git("checkout", "-q", "main");
     git("config", `branch.${top.branch}.ringmasterBase`, base.branch);
     queue([base, top]);
-    const plan = [{ version: "v0.53.0", items: [] }, { version: "v0.54.0", items: ["T425"] }];
-    put(".ringmaster/taken.json", JSON.stringify([{ id: "T431" }])); // unplanned, but a card the board knows (T884)
     // Its one reported check passed. The gate still returns exit 4 for the missing scan.
     const { checksState } = await import("../core/publish.mjs");
     const checks = checksState([{ name: "Test suite", bucket: "pass" }]);
     expect(checks.pending).toEqual(["Private-data scan"]);
     const checkOf = (h: Card) => ({ pending: true, why: `guard: ${h.branch}'s PR #1 has checks still to pass: ${checks.pending.join(", ")}` });
-    await S.round(quiet, { checkOf, plan });
+    await S.round(quiet, { checkOf });
     expect(held().map(h => h.waiting)).toMatchObject([
-      { on: "release", versions: ["v0.53.0"] },
-      { on: "card", card: "T425", versions: ["v0.53.0"] },
+      { on: "checks" },
+      { on: "card", card: "T425" },
     ]);
     expect(bell()).toBe("");
     commit("a.txt", "main moved\n", "main");
-    await S.round(quiet, { checkOf, plan });
-    expect(held()[1].waiting).toMatchObject({ on: "card", card: "T425", versions: ["v0.53.0"], files: ["a.txt"] });
-    expect(rounds().at(-1).why).toContain("T431 on T425 (which waits for v0.53.0 to be released) and a conflict with main in a.txt");
-    expect(S.ringStuck(Date.now() + 61 * 60_000)).toEqual([]);
-
-    // After release only the base rings, naming the file. Its child still waits quietly.
-    await S.round(quiet, { checkOf, plan: [] });
-    expect(held()[1].waiting.versions).toBeUndefined();
+    await S.round(quiet, { checkOf });
+    expect(held()[1].waiting).toMatchObject({ on: "card", card: "T425", files: ["a.txt"] });
+    expect(rounds().at(-1).why).toContain("T431 on T425 and a conflict with main in a.txt");
+    // Only the base rings, naming the file. Its child still waits quietly.
     expect(S.ringStuck(Date.now() + 61 * 60_000).map(h => h.branch)).toEqual([base.branch]);
     expect(bell()).toContain("on a conflict with main in a.txt");
     expect(bell()).not.toContain("its PR's checks");

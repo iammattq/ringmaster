@@ -31,23 +31,28 @@ const draw = (v: ShapeValue) => act(async () => root.render(createElement(ShapeC
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
 const $$ = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)];
 describe("(b) a study's line", () => {
-  it("an open study: its note and round, and Pick up alone (T1027); no box", async () => {
+  it("an open study: its note and round, Pick up, and the box whose first message starts its chat (T1030)", async () => {
     await draw(value(chat, "study:wire-colours"));
     expect($("[data-study-line]")!.textContent).toBe("Study: B reads best at night · Round 2");
-    expect($$("[data-chat-foot] button").map(b => b.textContent)).toEqual(["Pick up"]);
-    expect($("[data-chat-composer]")).toBeNull();
+    expect($$("[data-chat-rest] button").map(b => b.textContent)).toEqual(["Pick up"]);
+    const box = $("[data-chat-composer=note] textarea") as HTMLTextAreaElement;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "in blue?"); box.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    expect(calls.at(-1)!.slice(0, 3)).toEqual(["talkOnNote", "study:wire-colours", "in blue?"]);
   });
-  it("an Active one, its card open: the same line (T1024); its build's, or a fix on a dropped one, has none", async () => {
+  it("an Active one, its card open: the same line (T1024); its build has it too; a fix on a dropped one has no chat and no box", async () => {
     const as = (over: Any) => ({ ...chat, ideas: chat.ideas.map((i: Any) => (i.id === "study:wire-colours" ? { ...i, state: "active", badge: "Building", ...over } : i)) });
     await draw(value(as({}), "study:wire-colours"));
     expect($("[data-chat-rest]")!.textContent).toBe("Study: B reads best at night · Round 2");
-    expect($$("[data-chat-foot] button")).toEqual([]);
+    expect($$("[data-chat-rest] button")).toEqual([]);
     await draw(value(as({ reason: undefined }), "study:wire-colours"));
     expect($("[data-chat-rest]")!.textContent).toBe("An open study · Round 2");
-    for (const over of [{ dropped: true, reason: "not needed" }, { prototype: { verdict: { how: "proceed" } } }]) {
-      await draw(value(as(over), "study:wire-colours"));
-      expect($("[data-chat-rest]")!.textContent).toBe("This feature has no chat to respond to.");
-    }
+    await draw(value(as({ prototype: { verdict: { how: "proceed" } } }), "study:wire-colours"));
+    expect($("[data-chat-rest]")!.textContent).toBe("Study: B reads best at night · Round 2");
+    expect($("[data-chat-composer=note]")).not.toBeNull();
+    await draw(value(as({ dropped: true, reason: "not needed" }), "study:wire-colours"));
+    expect($("[data-chat-rest]")!.textContent).toBe("This feature has no chat to respond to.");
+    expect($("[data-chat-composer]")).toBeNull();
   });
   it("a decided study: what was decided", async () => {
     await draw(value(chat, "study:pool-shapes"));

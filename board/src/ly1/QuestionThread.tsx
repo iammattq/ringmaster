@@ -10,12 +10,13 @@
 import { Button, ChatInput, TextArea, TextInput } from '@levain/ui-react';
 import { ArrowDown, ArrowUp, ExternalLink } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import type { BoardConcept, BoardQuestion, BoardReview, IdeaEvent, OptionPick } from '../../../core/types';
+import type { BoardConcept, BoardQuestion, BoardReview, IdeaEvent, OptionPick, SaidElsewhere } from '../../../core/types';
 import { knowledgeUrl, project } from '../api';
 import { CARD_DELTA, type CardDelta } from '../connection';
 import { DialogBody } from '../dialog';
 import { Markdown } from '../markdown';
 import { settles } from '../../../core/board/options.mjs';
+import { turnsOf } from '../../../core/board/unread.mjs';
 import { readHeader, splitHeader } from '../../../core/okf.mjs';
 import { AnswerOptions, parseOptions, type ActKind, type MakeKind, type OptionActs } from '../options';
 import { lastOf } from '../apply.mjs';
@@ -31,6 +32,7 @@ import './shape/chat.css';
  *  any, the words streamed so far: T453). `label` names the left side when it isn't the PM (a card chat's "Host"). */
 export type Message = { key: string; from: 'you' | 'pm' | 'review' | 'concept' | 'event'; at: string; text: string; images?: string[]; waiting?: boolean; label?: string
   /** something that happened to an idea (T538), drawn by the thread's host (ThreadList's `line`), never as a bubble */ event?: IdeaEvent
+  /** what was said in one other place (T1030), drawn by the thread's host too */ said?: SaidElsewhere[]
   /** a waiting turn the asker answers (T899): its question's id, the model on it, and what that was doing when the board was read */ turn?: { id: string; model: string; activity?: string }
   /** the question's Knowledge rule (T874) */ passage?: Passage
   /** a waiting turn whose answerer has asked the PM and waits on the reply (T444) */ asking?: boolean
@@ -76,10 +78,10 @@ export const answererOf = (q?: BoardQuestion, turn?: BoardQuestion) =>
 const picksOn = (q: BoardQuestion, id: string) => { const picks = q.picks?.filter(p => p.on === id); return picks?.length ? { picks } : {}; };
 
 export function messagesOf(q: BoardQuestion): Message[] {
-  const answering = [q, ...(q.thread ?? [])].find(t => !t.answer)?.id; // turns are answered in order: the PM is asked for this one
-  const turns = [q, ...(q.thread ?? [])].flatMap((t): Message[] => [
+  const said = turnsOf(q), answering = said.find(t => !t.answer)?.id; // turns are answered in order: the PM is asked for this one
+  const turns = said.flatMap((t): Message[] => [
     { key: t.id, from: 'you', at: t.at, text: t.text, ...(t.images?.length ? { images: t.images } : {}), ...(passageOf(t) ? { passage: passageOf(t) } : {}) },
-    t.answer ? { key: t.id + '-answer', from: 'pm', at: t.answer.at, text: t.answer.text, of: t, ...picksOn(q, t.id) } : { key: t.id + '-waiting', from: 'pm', at: t.at, text: '', waiting: true, ...(q.asking && t.id === answering ? { asking: true } : {}), turn: { id: t.id, model: answererOf(q, t), ...(t.activity ? { activity: t.activity } : {}) } },
+    t.answer ? { key: t.id + '-answer', from: 'pm', ...(t.answer.by === 'board' ? { label: 'The board' } : {}), at: t.answer.at, text: t.answer.text, of: t, ...picksOn(q, t.id) } : { key: t.id + '-waiting', from: 'pm', at: t.at, text: '', waiting: true, ...(q.asking && t.id === answering ? { asking: true } : {}), turn: { id: t.id, model: answererOf(q, t), ...(t.activity ? { activity: t.activity } : {}) } },
   ]);
   // a review (T507) or a concept (T508) goes in before the first turn that came after it; a turn still waiting stays last
   return [...reviewMessages(q), ...conceptMessages(q)].reduce((l, r) => {
@@ -459,6 +461,14 @@ export function useFollow(list: RefObject<HTMLElement | null>, scrollerOf: (el: 
     mode.current = 'free';
     go(s, s.pos() + row.getBoundingClientRect().top - s.viewTop(), glides());
   };
+  // a line asked for (T1031): it goes to the top, and what lands or grows meanwhile moves nothing
+  const toRow = (row: HTMLElement) => {
+    const s = scroller();
+    if (!s) return;
+    mode.current = 'free';
+    go(s, s.pos() + row.getBoundingClientRect().top - s.viewTop());
+    look();
+  };
   const streaming = () => now.current.some(m => m.waiting);
 
   // open (or another idea, a loaded chat): on the newest, nothing pinned, no room added
@@ -512,16 +522,30 @@ export function useFollow(list: RefObject<HTMLElement | null>, scrollerOf: (el: 
   }, [swap]); // eslint-disable-line react-hooks/exhaustive-deps
   /** whether the caller's own following (the phone's page) holds off: pinned, read up, or an answer streaming */
   const held = () => mode.current !== 'end' || streaming();
-  return { behind, above, toEnd: () => toEnd(glides()), toReply, held };
+  return { behind, above, toEnd: () => toEnd(glides()), toReply, toRow, held };
 }
 
+/** The buttons of an idea's answers in its chat: a study's, a build guide's (T1030). */
+const ANSWERS = '[data-chat-scroll] .study-acts :is(button, a)';
 /** The thread's arrows (T619), over its foot: "↑ Top of reply" while the latest reply's start is above the view,
  *  beside "Newest ↓" while something newer is below (`newest: false` leaves that one out: the phone's idea chat). In a
  *  dialog's body they ride a sticky dock at the box's foot (`dock`); the idea chat's pane places them itself. */
 export function Jumps({ behind, above, toEnd, toReply, newest = true, dock = false }: { behind: boolean; above: boolean; toEnd: () => void; toReply: () => void; newest?: boolean; dock?: boolean }) {
-  const down = newest && behind;
-  const jumps = (above || down) && (
-    <div className="chat-jumps" data-chat-jumps>
+  const down = newest && behind, shown = above || down;
+  // gone while an answer's button is under it (T1030)
+  const pill = useRef<HTMLDivElement>(null), [over, setOver] = useState(false);
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const look = () => {
+      const r = pill.current?.getBoundingClientRect();
+      setOver(!!r && Array.from(document.querySelectorAll(ANSWERS), b => b.getBoundingClientRect()).some(b => b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top));
+    };
+    look();
+    window.addEventListener('scroll', look, { passive: true, capture: true }); window.addEventListener('resize', look);
+    return () => { window.removeEventListener('scroll', look, { capture: true }); window.removeEventListener('resize', look); };
+  }, [shown, above, down]);
+  const jumps = shown && (
+    <div ref={pill} className="chat-jumps" data-chat-jumps data-over={over || undefined}>
       {above && <button type="button" className="chat-jump" data-chat-top-of-reply onClick={toReply}><ArrowUp size={12} aria-hidden /> Top of reply</button>}
       {down && <button type="button" className="chat-jump" data-chat-newest onClick={toEnd}>Newest <ArrowDown size={12} aria-hidden /></button>}
     </div>

@@ -2,7 +2,7 @@
 //   node e2e/t820.mjs <main's dist> [--check | '--only=<regexp on the file names>']
 // Pictures (22): switch-{1440,390}-{dark,light}-{before,after}.png, main's beside this branch's; then, new so with no before,
 // {list,report,held}-{1440,390}-{dark,light}-after.png, words-390-dark-after.png and menu-320-dark-after.png.
-// Checks, at 1440, 390 and 320 in both themes: the switch's own two tabs, its row and Kanban | Flow where main has them,
+// Checks, at 1440, 390 and 320 in both themes: the switch's own two tabs, and its row where main has them,
 // nothing cut or touching, 44 px to touch, no sideways scroll; and the view's list, report, quote, held view and its actions.
 // The reports are made up; /api/feedback is stubbed here, the fixture server has none.
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { board, show } from './flow-lib.mjs';
+import { board, mapUp } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT, pictures = !process.argv.includes('--check');
 const only = process.argv.find(a => a.startsWith('--only='))?.slice(7);
@@ -68,7 +68,7 @@ async function open(url, width, mode, tab, asked) {
   });
   await p.goto(`${url}/?mode=${mode}&tab=${tab}`, { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  if (tab === 'project') await show(p, 'Kanban'); else await p.waitForSelector('[data-in-market]');
+  if (tab === 'project') await mapUp(p); else await p.waitForSelector('[data-in-market]');
   await p.evaluate(() => document.fonts.ready);
   await p.waitForTimeout(1500);
   return p;
@@ -76,8 +76,8 @@ async function open(url, width, mode, tab, asked) {
 const row = p => p.evaluate(() => {
   const r = e => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right }; };
   const hit = e => { const b = e.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2; let h = 0; for (let i = -40; i < 40; i++) if (e.contains(document.elementFromPoint(x, y + i + 0.5))) h++; return h; };
-  const sw = document.querySelector('[data-view-switch]'), left = sw.querySelector('[role=tablist]'), pair = sw.querySelector('[data-flow-switch] [role=tablist]');
-  return { row: r(sw), left: r(left), pair: pair && r(pair), wide: document.documentElement.scrollWidth - innerWidth,
+  const sw = document.querySelector('[data-view-switch]'), left = sw.querySelector('[role=tablist]');
+  return { row: r(sw), left: r(left), wide: document.documentElement.scrollWidth - innerWidth,
     tabs: [...left.querySelectorAll('[role=tab]')].filter(t => t.checkVisibility()).map(t => ({ ...r(t), name: t.textContent, hit: hit(t), cut: t.scrollWidth > t.clientWidth + 1 })) };
 });
 // scrolls to the page's end; the report's buttons that something else (For you, +) covers there
@@ -112,10 +112,10 @@ try {
       await p.close();
     }
     const a = got.after, b = got.before;
-    console.log(where, JSON.stringify({ tabs: a.tabs.map(t => [t.name, t.x, t.w, t.hit]), switchEnds: a.left.r, pairStarts: a.pair.x }));
+    console.log(where, JSON.stringify({ tabs: a.tabs.map(t => [t.name, t.x, t.w, t.hit]), switchEnds: a.left.r }));
     check(where, 'the third option (at 320 the menu has it)', () => assert.deepEqual(a.tabs.map(t => t.name), ['Knowledge and Ideas', 'Build and Deploy', ...(width === 320 ? [] : ['In-market6, 1 held, 5 new'])]));
-    check(where, 'main’s two tabs, its row and Kanban | Flow haven’t moved', () => { for (const i of [0, 1]) for (const k of ['x', 'y', 'w', 'h']) near(a.tabs[i][k], b.tabs[i][k]); for (const k of ['x', 'y', 'w', 'h']) { near(a.row[k], b.row[k]); near(a.pair[k], b.pair[k]); } });
-    check(where, 'nothing cut, clear of Kanban | Flow, no sideways scroll', () => { assert.ok(a.tabs.every(t => !t.cut)); assert.ok(a.pair.x - a.left.r >= 4, `${a.pair.x - a.left.r} px between`); assert.equal(a.wide, 0); });
+    check(where, 'main’s two tabs and its row haven’t moved', () => { for (const i of [0, 1]) for (const k of ['x', 'y', 'w', 'h']) near(a.tabs[i][k], b.tabs[i][k]); for (const k of ['x', 'y', 'w', 'h']) near(a.row[k], b.row[k]); });
+    check(where, 'nothing cut, no sideways scroll', () => { assert.ok(a.tabs.every(t => !t.cut)); assert.equal(a.wide, 0); });
     if (phone) check(where, '44 px to touch', () => { for (const t of a.tabs) assert.ok(t.hit >= 43 && t.w >= 32, `${t.name}: ${t.w} x ${t.hit}`); });
     if (width === 320) return;
 

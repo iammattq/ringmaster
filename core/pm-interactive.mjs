@@ -51,7 +51,6 @@ export function formatBellLine(b, items = {}, agent, unsigned = "") {
     case "next": return `Queued by the designer: ${b.text ?? ""}`;
     case "start": return `Start todo: ${b.text ?? ""}`;
     case "cancel": return `Designer cancelled ${short(b.text)} for ${b.whose === "PM" ? "you (your queue)" : b.whose}: it is back on their to-do list.`;
-    case "move": return `Designer reordered ${short(b.text)} ${b.how} ${short(b.other)}.`;
     case "edit": return `Designer edited their to-do ${b.id}: "${String(b.text ?? "").trim()}".`;
     case "member":
       if (agent === "codex") return `${b.who} ${b.said === "blocked" ? "is blocked" : "asks"}: "${String(b.text ?? "").trim()}". ${codexReplyChoices(b.who)}`;

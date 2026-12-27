@@ -305,7 +305,7 @@ describe("the confirm's words", () => {
   });
   it("one study alone: that one, and what stays", () => {
     const w = words("Q1", "t10-fold"), said = w.lines.join(" ");
-    expect(w.title).toBe("Drop this study?");
+    expect(w.title).toBe("Discard this study?");
     expect(said).toContain("This deletes the study “How kites fold” (T10) and its page.");
     expect(said).toMatch(/\(T12\), made from it, stays on the idea/);
     expect(said).not.toContain("chat");
@@ -406,7 +406,7 @@ describe("the delete", () => {
   it("stopped after any step and run again, it ends the same", () => {
     start("Q1"); run();
     const whole = left();
-    for (const step of ["stop", "record", "answers", "board", "words", "pages"]) {
+    for (const step of ["stop", "record", "answers", "board", "words", "folder", "pages"]) {
       sample(); everywhere();
       start("Q1");
       expect(() => run({ after: (s: string) => { if (s === step) throw new Error("killed"); } })).toThrow("killed");
@@ -419,7 +419,7 @@ describe("the delete", () => {
   it("each step run a second time, its end not kept, ends the same", () => {
     start("Q1"); run();
     const whole = left();
-    for (const step of ["record", "answers", "board", "words", "pages"]) {
+    for (const step of ["record", "answers", "board", "words", "folder", "pages"]) {
       sample(); everywhere();
       start("Q1");
       const f = path.join(stateFor("sample"), "drops.json");
@@ -629,6 +629,7 @@ describe("a study its chat's own records say it made", () => {
     made({ brainstorm: undefined, study: "T11", studies: ["T10"], archived: at(5) });
     start("Q1", "t11-fly"); expect(run()).toBe("done");
     expect(read("questions.json")[0].archived).toBeUndefined();
+    expect(read("questions.json")[0].read).toBe(at(7)); // acted on once, so its answer isn't back in For you (T1048)
     expect((idea("Q1") as unknown as { state: string }).state).not.toBe("done");
   });
   it("a Brainstorm the designer archived stays archived", () => {

@@ -32,7 +32,6 @@ try {
     await p.route('**/api/flow*', r => r.fulfill({ json: { cards: {}, last: null } }));
     await p.goto(url + '/?mode=dark', { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    await p.getByRole('tab', { name: 'Flow', exact: true }).click();
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(2500);
     const cdp = await p.context().newCDPSession(p);

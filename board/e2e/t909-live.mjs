@@ -89,7 +89,7 @@ async function run(width) {
     await until('Needs work on disk', () => mark(id).verdict?.how === 'refine'); await badge('Round 2 being made');
     publish(width, 2); await badge('Needs you: a look');
     await press(p.locator('[data-verdict=proceed]'));
-    await until('Proceed on disk', () => mark(id).verdict?.how === 'proceed'); await badge('Proceed: tasks being written');
+    await until('Proceed on disk', () => mark(id).verdict?.how === 'proceed'); await badge('Tasks being written');
     const add = words => { next('add', words, '--category', 'feature', '--idea', id); const card = read('next.json').at(-1).id; pm('new-task', card, 'hum', words, '--body', brief); return card; };
     const one = add(`Hum step 1 at ${width}`), two = add(`Hum step 2 at ${width}`);
     await badge('Building 0 of 2');

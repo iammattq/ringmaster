@@ -43,6 +43,10 @@
 //   POST /api/add-project             AddFolder (core/setup/folders.d.ts), from that list or a new one's name: `ringmaster init`
 //                                     in it, with Git started first where there is none; Added. A repo's own commands come back
 //                                     first (T975). Needs x-board-key once a project is served
+//   POST /api/save-files              { project } (T1069): what is in that project's folder and not saved in Git yet, SaveList
+//                                     (core/setup/folders.d.ts); with its `seen`, saves that list: Saved. Refused as an add is
+//   POST /api/github                  { project } (T1069): what putting it on GitHub would do, GitHubLook; with { name, account, head }
+//                                     from that, makes a private repo and uploads what is saved: GitHubDone. Refused as an add is
 //   POST /api/pair                    { code, subscription?, touch? } (T957): approves this browser with `ringmaster phone`'s code,
 //                                     once; its cookie comes with the reply. `subscription`: the notifications it has on
 //                                     already; `touch`: its screen takes several fingers (an iPad says it's a Mac). The
@@ -121,11 +125,14 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { FEEDBACK, HARNESS, MACHINE, MACHINE_FILE, PROJECT, lookAt, projectPaths, stateFor } from "../paths.mjs";
 import { recentSteps } from "./worker.mjs";
+import { saidElsewhere } from "./said-elsewhere.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
 import { set as setMachine } from "../machine.mjs";
 import { chosen, networkNames, suggestion, usedNames } from "../setup/computer.mjs";
 import { browse, place, problem, projectsFolder, unknownWho } from "../setup/folders.mjs";
 import { UNREADABLE, addProject, addable, listed } from "../setup/projects.mjs";
+import { putOnGitHub } from "../setup/github.mjs";
+import { saveFiles } from "../setup/save.mjs";
 import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, WENT_WRONG, applyOnce, imageFile, imageKind, isPlainText, isText, pageWords, pressedBefore, saveImage, saveText, tooBig, touchOf, videoKind } from "./actions.mjs";
 import { keysShown, newKey, touch } from "./press-touch.mjs";
 import { openShown } from "./press-open.mjs";
@@ -145,6 +152,7 @@ import { PORT as JOBS_PORT, saveKinds } from "../join/jobs.mjs";
 import { joinPage, systemFor } from "../join/page.mjs";
 import { removals } from "../join/removal.mjs";
 import { askerOn, sweepAskers } from "../asker.mjs";
+import { sweepWork } from "../discovery.mjs";
 import { pmSession } from "./pm.mjs";
 import { machine, projects, readState, releaseOf, warmUp } from "./state.mjs";
 import { askDrop, dropWords } from "./idea-drop.mjs";
@@ -164,7 +172,7 @@ import { rowsScanner } from "./usage-days.mjs";
 import { currentVersion, ownVersion } from "../version.mjs";
 import { execFile, spawn } from "node:child_process";
 import { capture, forwarded, fromLaptop, openTerminal, PM_WATCH, sshCache } from "./screen.mjs";
-import { CARD_ID, cardHistory, chatsDir, parsedLines, streamDir, threadOf } from "../card-chat.mjs";
+import { CARD_ID, cardHistory, cardsSaying, chatsDir, parsedLines, streamDir, threadOf } from "../card-chat.mjs";
 import { cardStory, verdictOf } from "./holder.mjs";
 import { leadingCodes } from "./progress.mjs";
 import { knowledgeFile } from "../knowledge.mjs";
@@ -365,7 +373,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     if (readOnly) return;
     try {
       const p = projectPaths(root);
-      if (askerOn(p)) sweepAskers(p);
+      if (askerOn(p)) { sweepAskers(p); sweepWork(p); }
     } catch (e) { console.error("board: asker recovery failed:", e); }
     goOnDropping(root);
   };
@@ -800,6 +808,8 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       }
       if (url.pathname === "/api/folders" && (req.method === "GET" || req.method === "POST")) return foldersApi(req, res, url);
       if (url.pathname === "/api/add-project" && req.method === "POST") return addApi(req, res);
+      if (url.pathname === "/api/save-files" && req.method === "POST") return addedApi(req, res, (v) => (v.seen === undefined ? "A project’s files are being looked through" : "Files are being saved"), (root, v) => saveFiles(root, v.seen === undefined ? undefined : { seen: v.seen, take: v.take, leave: v.leave }));
+      if (url.pathname === "/api/github" && req.method === "POST") return addedApi(req, res, (v) => (v.name === undefined ? "A project is being looked at for GitHub" : "A project is being put on GitHub"), (root, v) => putOnGitHub(root, v.name === undefined ? undefined : { name: v.name, account: v.account, head: v.head }));
       const proj = pick(url);
       if (!proj) return json(res, 404, { ok: false, error: "no such project" });
       // done to main for the project (T525): Metrics' Releases tile and Month chart; Month's window (`end`, `month`)
@@ -833,6 +843,13 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         if (!CARD_ID.test(id)) return json(res, 400, { ok: false, error: "no such card" });
         const pp = projectPaths(proj.root);
         return json(res, 200, { ok: true, id, lines: threadOf(pp, id), history: cardHistory(pp, id) });
+      }
+      // the Features list's search on the cards' words and chats (T1031), which the board's state hasn't got (FindCardsReply)
+      if (url.pathname === "/api/find-cards" && req.method === "GET") return json(res, 200, { ok: true, ...cardsSaying(projectPaths(proj.root), (url.searchParams.get("q") ?? "").slice(0, 200)) });
+      // what was said about an idea outside its chat (T1030), read where it is stored, once the chat is open (SaidElsewhereReply)
+      if (url.pathname === "/api/said-elsewhere" && req.method === "GET") {
+        const id = url.searchParams.get("id") ?? "";
+        return json(res, 200, { ok: true, id, rows: saidElsewhere(projectPaths(proj.root), id) });
       }
       // a card's story (T570): Watch on a card whose member isn't working on it now
       if (url.pathname === "/api/story" && req.method === "GET") {
@@ -1137,7 +1154,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     });
   }
 
-  let adding = false;
+  let adding = ""; // what is being done now, in words: one at a time
   /** Why this board, serving `served`, adds no projects, and so lists no repos either (T959): [status, words], or null when it does. */
   const addsNone = (served) => {
     if (readOnly) return [403, "the board is read-only"];
@@ -1168,7 +1185,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       const served = all(), not = addsNone(served);
       if (not) return json(res, not[0], { ok: false, error: not[1] });
       if (served.length && !keys.has(String(req.headers["x-board-key"] ?? ""))) return json(res, 403, { ok: false, error: "Projects are added on the board. Reload it and try again" });
-      if (adding) return json(res, 409, { ok: false, error: "Another project is being added. Try again in a moment" });
+      if (adding) return json(res, 409, { ok: false, error: `${adding}. Try again in a moment` });
       take(v, served);
     });
   }
@@ -1187,12 +1204,12 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     json(res, not ? not[0] : said.ok ? 200 : 400, said);
   }
   /** Add a project (T959): POST /api/add-project { folder, in?, start?, make?, who?, computer?, anyway?, agree? } (core/setup/folders.d.ts), a name
-   *  from GET /api/repos or a new one's (T1058). Replies { ok, project, warning?, commit?, files? }, its name on the board, which serves it at once: the
+   *  from GET /api/repos or a new one's (T1058). Replies { ok, project, warning?, commit?, files?, github? }, its name on the board, which serves it at once: the
    *  machine's config is read anew each time; or { ok: false, error }, with { commands, agree } for a repo that brings commands of
    *  its own (T975), until `agree` is sent back. */
   function addApi(req, res) {
     addPress(req, res, (v, served) => {
-      adding = true;
+      adding = "Another project is being added";
       inFlight++; taken++; // a hand-over waits for it, whether or not the page does
       addProject(v?.folder, served, { in: v?.in, start: v?.start === true, make: v?.make === true, who: v?.who, computer: v?.computer, anyway: v?.anyway === true, agree: v?.agree }).then((r) => {
         if (!r.ok) return json(res, 400, r);
@@ -1200,9 +1217,29 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         if (!now) return json(res, 500, { ok: false, error: "It was set up, but the board can’t open it: its log says why" });
         outdate();
         for (const root of clients.keys()) push(root); // every open board's project menu
-        json(res, 200, { ok: true, project: now.name, ...(r.warning ? { warning: r.warning } : {}), ...(r.commit ? { commit: r.commit } : {}), ...(r.files ? { files: r.files } : {}) });
+        json(res, 200, { ok: true, project: now.name, ...(r.warning ? { warning: r.warning } : {}), ...(r.commit ? { commit: r.commit } : {}), ...(r.files ? { files: true } : {}), ...(r.github ? { github: true } : {}) });
       }).catch((e) => { if (!res.headersSent) json(res, 500, { ok: false, error: pageWords(e, WENT_WRONG) }); })
-        .finally(() => { adding = false; inFlight--; });
+        .finally(() => { adding = ""; inFlight--; });
+    });
+  }
+  /** A press on the screen after an add (T1069): JSON { project, … }, a served project's name, whose folder `work` gets with the rest.
+   *  A long one is sent spaces while it runs, which JSON allows: a phone gives up on a reply that stays silent for a minute. */
+  function addedApi(req, res, words, work) {
+    addPress(req, res, (v, served) => {
+      const at = served.find((p) => p.name === v?.project);
+      if (!at) return json(res, 404, { ok: false, error: "no such project" });
+      const doing = words(v);
+      adding = doing;
+      inFlight++; taken++;
+      const beat = setInterval(() => {
+        if (res.destroyed) return;
+        if (!res.headersSent) res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        res.write(" ");
+      }, 20_000);
+      const say = (code, r) => { clearInterval(beat); if (res.headersSent) res.end(JSON.stringify(r)); else json(res, code, r); };
+      Promise.resolve(work(at.root, v)).then((r) => say(r.ok ? 200 : 400, r))
+        .catch((e) => { console.error(`board: ${doing}: ${e.message}`); say(500, { ok: false, error: pageWords(e, WENT_WRONG) }); })
+        .finally(() => { clearInterval(beat); adding = ""; inFlight--; });
     });
   }
 

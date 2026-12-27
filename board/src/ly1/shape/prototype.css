@@ -1,11 +1,26 @@
-/* the prototype's card in the chat (T872, PrototypeCard.tsx): levain's StatusCard draws the card; this is what is in it */
-.rmb .proto-card { margin-top: var(--spacing-sm); border-radius: var(--radius-lg, 0.5rem); }
-.rmb .proto-card:focus { outline: none; }
-.rmb .proto-card:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
-.rmb .proto-body { display: flex; flex-direction: column; gap: var(--spacing-xs); padding-top: var(--spacing-2xs); }
+/* a study's answers in its idea's chat (T1030, StudyAnswers.tsx): the list at the top, and a row where its look was asked */
+/* open, at most half the chat, scrolling inside: the thread keeps the rest (chat.css .chat-body) */
+.rmb .answer-list { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 2.25rem; max-height: 50%; border-bottom: 1px solid var(--color-border-default); }
+.rmb .answer-head { display: flex; flex: none; width: 100%; align-items: center; justify-content: space-between; gap: var(--spacing-sm); min-height: 2.25rem; padding: var(--spacing-2xs) var(--spacing-xs); border: 0; background: none; color: var(--color-text-default); text-align: left; cursor: pointer; }
+.rmb .answer-head:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.rmb .answer-head > svg { flex: none; transition: transform var(--rm-quick) var(--rm-ease-out); }
+.rmb .answer-head[aria-expanded='true'] > svg { transform: rotate(180deg); }
+.rmb .answer-waits { margin-left: var(--spacing-xs); color: var(--color-text-muted); }
+.rmb .answer-list ul { margin: 0; padding: 0 var(--spacing-xs); min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.rmb .chat-pane[data-phone] .answer-list { flex: none; max-height: none; }
+.rmb .chat-pane[data-phone] .answer-list ul { overflow: visible; }
+.rmb .answer-list li { padding-block: var(--spacing-sm); border-top: 1px solid var(--color-border-default); }
+.rmb .study-answer { display: flex; flex-direction: column; gap: var(--spacing-xs); min-width: 0; border-radius: var(--radius-lg, 0.5rem); }
+.rmb .study-answer:focus { outline: none; }
+.rmb .study-answer:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.rmb .chat-transcript .study-answer { padding: var(--spacing-sm); border: 1px solid var(--color-border-default); }
+/* a build guide (T1030, BuildGuide.tsx): whole in the answer it is in, one row in the list */
+.rmb .chat-transcript .build-guide { margin-block: var(--spacing-sm); background: var(--color-surface-elevated); }
+.rmb .build-guide .study-stands { gap: 0 var(--spacing-xs); }
+.rmb .guide-cards { display: flex; flex-direction: column; min-width: 0; }
+.rmb .study-stands { display: flex; flex-wrap: wrap; gap: 0 var(--spacing-2xs); margin: 0; overflow-wrap: anywhere; }
+.rmb .study-stands > span { min-width: 0; white-space: pre-line; }
 .rmb .proto-link { align-self: flex-start; color: var(--color-text-link); font-size: var(--rm-xs); text-underline-offset: 2px; }
-.rmb .proto-given { display: flex; flex-wrap: wrap; gap: 0 var(--spacing-2xs); margin: 0; overflow-wrap: anywhere; }
-.rmb .proto-given > span { min-width: 0; white-space: pre-line; }
 .rmb .proto-quiet { margin: 0; color: var(--color-text-muted); }
 .rmb .proto-refine { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2xs); }
 .rmb .proto-refine > :not(button) { width: 100%; }
@@ -24,19 +39,14 @@
 .rmb .drop-line { color: var(--color-text-muted); }
 .rmb .drop-acts { display: flex; flex-wrap: wrap; gap: var(--spacing-xs); }
 
-/* an idea's studies with no look open: each has its own New task, New brainstorm and Drop */
-.rmb .study-list { margin-top: var(--spacing-sm); }
-.rmb .study-list-head { margin: 0 0 var(--spacing-2xs); color: var(--color-text-muted); }
-.rmb .study-list ul { margin: 0; padding: 0; list-style: none; }
-.rmb .study-list li { padding-block: var(--spacing-xs); border-top: 1px solid var(--color-border-default); }
-.rmb .study-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--spacing-xs); margin: 0; overflow-wrap: anywhere; }
-.rmb .study-name .proto-link { font-size: inherit; }
-.rmb .study-making { color: var(--color-text-muted); }
-.rmb .study-acts { display: flex; flex-wrap: wrap; gap: var(--spacing-2xs) var(--spacing-md); margin-top: var(--spacing-2xs); }
+.rmb .study-note { margin: 0; overflow-wrap: anywhere; }
+.rmb .study-name { margin: 0; font-weight: var(--font-weight-medium, 500); overflow-wrap: anywhere; }
+.rmb .study-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-xs); }
+.rmb .study-acts > .proto-link { align-self: center; margin: 0 var(--spacing-2xs) 0 0; }
 .rmb [data-dropped-link] { color: var(--color-text-muted); }
 @media (pointer: coarse) {
-  .rmb :is(.drop-acts button, .study-act) { position: relative; overflow: visible; }
-  .rmb :is(.drop-acts button, .study-act)::after { position: absolute; inset: min(0px, calc(50% - 1.375rem)); content: ''; }
+  .rmb .drop-acts button { position: relative; overflow: visible; }
+  .rmb .drop-acts button::after { position: absolute; inset: min(0px, calc(50% - 1.375rem)); content: ''; }
   .rmb .drop-acts button > span { border-radius: inherit; }
   .rmb :is(.drop-acts, .study-acts) { row-gap: var(--spacing-md); padding-block: var(--spacing-xs); }
 }

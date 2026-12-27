@@ -5,11 +5,11 @@ import { useLayoutEffect, useRef } from 'react';
 import { Button } from '@levain/ui-react';
 import type { GuideAt } from '../../guide';
 
-/** A step's words. What a task uses is said in step 3, before the press: a feature's chat makes one only from an option. */
+/** A step's words. What the tasks use is said in step 3, before the press: a feature's chat queues work only by Queue on its build guide (T1030). */
 export function guideWords(at: GuideAt, first: boolean): { title: string; line: string } {
   if (at.step === 1) return { title: 'Say what you want', line: 'One thing you’d like your project to do, in your own words.' };
-  if (at.step === 2) return { title: 'Talk it through', line: at.waiting ? 'The PM is reading what you wrote. Its answer comes in the chat.' : 'Answer the PM, or ask your own question. When it’s clear, the PM offers to make it a task.' };
-  if (at.step === 3) return { title: 'Make it a task', line: at.waiting ? 'The PM is writing the task.' : 'Press Make a task to queue it. The PM then starts an agent on it, which uses your Claude plan.' };
+  if (at.step === 2) return { title: 'Talk it through', line: at.waiting ? 'The PM is reading what you wrote. Its answer comes in the chat.' : 'Answer the PM, or ask your own question. When it’s clear, ask for a build guide: one page on what you want.' };
+  if (at.step === 3) return { title: 'Queue the build guide', line: at.waiting ? 'The PM is writing its tasks.' : 'Read it, change it by saying so, then press Queue. The PM then writes its tasks and starts agents on them, which use your Claude plan.' };
   return { title: first ? 'Your first task is made' : 'Your task is made', line: 'Turn on the bell, and this device tells you when there’s something to look at or decide.' };
 }
 

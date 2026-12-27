@@ -2,7 +2,7 @@
 // real browser: board/e2e/t69-check.mjs, on the PC.
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { QuestionActions } from "../board/src/ly1/QuestionActions";
 
 const noop = () => {};
@@ -80,5 +80,59 @@ describe("Make a study (T406)", () => {
     expect(h).not.toContain("<textarea");
     expect(buttons(html({ archived: "t", study: "T82" }))).toEqual(["Save for later", "Make a task", "Unarchive"]);
     expect(buttons(html({ archived: "t", idea: "T80", task: "T81", study: "T82" }))).toEqual(["Unarchive"]);
+  });
+});
+
+describe("a chat shows the card it made until the designer's next message (T1053)", () => {
+  const chat = (q: object, more: object = {}) => renderToStaticMarkup(createElement(QuestionActions, {
+    q: { id: "Q3", at: "t", text: "kites?", brainstorm: true, answer: { at: "t", text: "They could." }, ...q } as any,
+    onOpenIdea: noop, archive: noop, unarchive: noop, dismiss: noop, makeIdea: noop, makeTask: noop, makeStudy: noop, respond: async () => true, ...more,
+  }));
+  const rest = ["Archive", "Dismiss"];
+  it("made a task: its Make is gone and the link to it shows in its place; the other kinds and the reply box stay", () => {
+    const openCard = vi.fn(() => noop), h = chat({ madeSince: { task: "T81" } }, { openCard });
+    expect(buttons(h).slice(0, 5)).toEqual(["Save for later", "Make a study", ...rest, "task T81"]);
+    expect(h).toContain('data-question-made="task"');
+    expect(h).toContain("<textarea");
+    expect(openCard).toHaveBeenCalledWith("T81");
+    // off the board: named, not linked
+    const off = chat({ madeSince: { task: "T81" } }, { openCard: () => undefined });
+    expect(buttons(off)).not.toContain("task T81");
+    expect(off).toContain("Made into task T81");
+  });
+  it("one of each kind: no Make left", () => {
+    const h = chat({ madeSince: { idea: "T80", task: "T81", study: "T82" } }, { openCard: () => noop });
+    expect(buttons(h).slice(0, 5)).toEqual([...rest, "feature T80", "task T81", "study T82"]);
+  });
+  it("after a new message, or once the card is gone (nothing made since): every Make is back", () => {
+    expect(buttons(chat({})).slice(0, 5)).toEqual(["Save for later", "Make a task", "Make a study", ...rest]);
+    expect(chat({})).not.toContain("data-question-made");
+    // a plain question's card, from before it became a chat: its link stays, beside the Make for the next one
+    const grown = chat({ task: "T7" });
+    expect(buttons(grown)).toContain("Make a task");
+    expect(grown).toContain("Made into task T7");
+    const next = chat({ task: "T7", madeSince: { task: "T81" } });
+    expect(buttons(next)).not.toContain("Make a task");
+    expect(next).toContain("Made into task T81");
+  });
+  it("a study a discovery worker makes or made since (T1042): no Make a study, the rest stays", () => {
+    expect(buttons(chat({ studySince: true })).slice(0, 4)).toEqual(["Save for later", "Make a task", ...rest]);
+  });
+  it("while it's being written: Writing…, off, and no link yet", () => {
+    const h = chat({ writingTask: "t" });
+    expect(tags(h).slice(0, 3).map(x => [x.label, x.attrs.includes(' disabled=""')])).toEqual([["Save for later", false], ["Writing…", true], ["Make a study", false]]);
+    expect(h).not.toContain("data-question-made");
+  });
+  it("an option's letter is off once it made its card, and says which; the answer's others stay on", () => {
+    const text = "Two ways.\n\nOptions:\na. Study: how fast the kites climb\nb. Study: which colours read at dusk";
+    const letters = (picks: object[]) => tags(chat({ answer: { at: "t", text }, picks })).filter(x => x.attrs.includes("data-letter="));
+    const pick = { on: "Q3", option: "Study: how fast the kites climb", make: "study", at: "t", card: "T82" };
+    const [a, b] = letters([pick]);
+    expect(a!.attrs).toContain('aria-label="Made into study T82 (option a): how fast the kites climb"');
+    expect(a!.attrs).toContain(' disabled=""');
+    expect(b!.attrs).toContain('aria-label="Make a study (option b): which colours read at dusk"');
+    expect(b!.attrs).not.toContain(' disabled=""');
+    // another answer's pick is not this one's
+    expect(letters([{ ...pick, on: "Q2" }])[0]!.attrs).not.toContain(' disabled=""');
   });
 });

@@ -34,12 +34,12 @@ describe("an action the network lost", () => {
     expect(lostLine({ kind: "question", text: "and?", followUp: "Q3" }, "offline")).toMatch(/^Your response on Q3 didn't go through.*kept/);
   });
   it("claims nothing kept where nothing was typed, or the dialog took it with it", () => {
-    for (const a of [{ kind: "move", id: "T4", before: null }, { kind: "question", about: "T5" }, { kind: "question", makeIdea: "Q3" }, { kind: "question", makeTask: "Q3" }, { kind: "edit", id: "T4", text: "x" }] as const) {
+    for (const a of [{ kind: "nudge", id: "T4" }, { kind: "question", about: "T5" }, { kind: "question", makeIdea: "Q3" }, { kind: "question", makeTask: "Q3" }, { kind: "edit", id: "T4", text: "x" }] as const) {
       const line = lostLine(a, "offline");
       expect(line).toContain("didn't go through: the board can't be reached.");
       expect(line).not.toContain("kept");
     }
-    expect(lostLine({ kind: "move", id: "T4", before: null }, "offline")).toBe("That change didn't go through: the board can't be reached. Try again once the board is back.");
+    expect(lostLine({ kind: "category", id: "T4", category: "fix" }, "offline")).toBe("That change didn't go through: the board can't be reached. Try again once the board is back.");
   });
   it("no answer in time: it may have landed, so check before sending again", () => {
     expect(lostLine({ kind: "answer", id: "D12", text: "Ship it" }, "timeout")).toBe("Your answer to D12 may not have gone through: the board didn't answer. What you typed is kept; check the board before sending it again.");

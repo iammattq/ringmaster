@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { board, show } from './flow-lib.mjs';
+import { board, mapUp } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT, before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
 const state = board([['building', 'eng1'], ['building', 'eng2'], ['review', 'eng5'], ['checks', 'eng7'], ['landing', 'eng9']]);
@@ -47,7 +47,7 @@ async function run(width, theme, fn) {
   } finally { await context.close(); server.kill(); }
 }
 async function openPanel(p, phone) {
-  await show(p, 'Flow');
+  await mapUp(p);
   const stop = p.locator('[data-pm-stop]');
   await stop.waitFor(); await p.waitForTimeout(1200);
   await (phone ? stop.tap() : stop.click());
@@ -94,17 +94,8 @@ try {
       await p.keyboard.press('Escape');
     }
     await p.locator('[data-pm-panel]').waitFor({ state: 'detached' }); await p.waitForTimeout(500);
-    // In progress's button shows it, and what it changes shows in the panel
-    await show(p, 'Kanban');
-    if (phone) { await p.locator('[data-pill="In progress"]').first().tap(); await p.waitForTimeout(900); }
-    const menu = p.locator('[data-pool-menu]:has([data-worker-harness])');
-    await press(p.locator('.pool-button[aria-label="Workers"]').first()); await p.waitForTimeout(900);
-    assert.equal(await menu.locator('input[type=range]').inputValue(), '10');
-    assert.equal(await menu.locator('[data-worker-harness="agy"]').getAttribute('aria-pressed'), 'true');
-    await menu.locator('input[type=range]').focus(); await p.keyboard.press('Home'); await p.waitForTimeout(700);
-    await p.keyboard.press('Escape'); await p.waitForTimeout(700);
     await openPanel(p, phone);
-    await reads('Workers 1 · Gemini');
+    await reads('Workers 10 · Gemini'); // it kept them
   })), run(1440, 'dark', p => shot(p, 'panel-1440-dark'))]);
   for (const d of done) if (d.status === 'rejected') throw d.reason;
   console.log(`t856 ${tag}: ok`);

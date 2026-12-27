@@ -4,8 +4,8 @@
 // and name). The conversation's cost so far is in the button's name and title only, never on the line (T625; none for
 // an unpriced model). The timer ticks here, in the page, from the server's `since`.
 //
-// Where (T139, over D313): the head of the PM's strip at the top of In progress (PmLog.tsx), on desktop and the phone
-// alike, no longer the header. The column has room for the whole line at both widths, so the header's icon form and its
+// Where (T139, over D313): the head of the PM's strip in its panel (PmLog.tsx), on desktop and the phone
+// alike, no longer the header. The panel has room for the whole line at both widths, so the header's icon form and its
 // popover are gone. "PM", its glyph, word and timer are one button that opens the PM's dialog; the ring follows.
 // With no reading (no PM running) the head is "PM" alone, still opening the dialog; StartPm.tsx, under it, says so (T954).
 //
@@ -13,8 +13,8 @@
 // has just finished. A stuck PM (T172) has Restart anyway there; between PMs (a forced restart's window opening) the
 // line reads "not running".
 //
-// Watch (T346): after the vitals, when the PM runs in its tmux session (`ringmaster pm`, the board's `hidden`), as a
-// hidden member's card has it (faces.tsx WatchButton): it opens WatchPanel on the PM's screen.
+// Watch (T346): after the vitals, when the PM runs in its tmux session (`ringmaster pm`, the board's `hidden`) (faces.tsx
+// WatchButton): it opens WatchPanel on the PM's screen.
 import { formatSpan } from '@levain/ui-react';
 import { useEffect, useState } from 'react';
 import type { Harnesses, PmConfig, PmVitals as Vitals } from '../../../core/types';

@@ -1,5 +1,5 @@
 // T109: the phone's strip is levain's ColumnStrip (v0.5.0+): its pills and swipe paging replace the board's own snap
-// strip, scroll listener and height-follows-the-column code. Paging in a browser: board/e2e/t109-check.mjs, on the PC.
+// strip, scroll listener and height-follows-the-column code.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 
@@ -10,17 +10,17 @@ const phone = shape.slice(shape.indexOf("{narrow ? ("));
 
 describe("the phone's strip is levain's ColumnStrip (T109)", () => {
   it("the Phone pages through ColumnStrip, controlled by the column in view, with no strip of its own", () => {
-    expect(phone).toMatch(/<ColumnStrip key=\{shown\} label="Columns" (className="[^"]*" )?current=\{at\} onCurrentChange=\{setAt\}/);
+    expect(phone).toMatch(/<ColumnStrip label="Columns" className="flex flex-1 flex-col" current=\{ideaAt\} onCurrentChange=\{setIdeaAt\}/);
     expect(phone).not.toMatch(/snap-x|snap-mandatory|scrollLeft|scrollTo\(|ResizeObserver|addEventListener\('scroll'/);
   });
-  it("no held-card paging is wired (T118: nothing drags on the phone)", () => {
+  it("no held-card paging is wired: nothing drags (T118)", () => {
     for (const src of [board, shape]) expect(src).not.toMatch(/useColumnStrip|drag=\{|pageable=/);
   });
   it("each pill is its column's icon and count (columns.tsx pill), and the strip has no + of its own", () => {
     expect(phone).toContain("key: c.title, ...pill(c),");
     expect(phone).not.toMatch(/pillsEnd|addNote/);
   });
-  it("each page is positioned, so its absolute boxes (sr-only words, the pool menu) can't widen the page", () => {
+  it("each page is positioned, so its absolute boxes (sr-only words) can't widen the page", () => {
     expect(phone).toContain('<div className="fab-room relative px-sm pt-sm pb-lg">{column({ body, ...c })}</div>');
   });
 });
@@ -34,7 +34,7 @@ describe("the strip fills the space under a short column (T157)", () => {
     expect(strip).toMatch(/data-strip=""[\s\S]{0,200}className="[^"]*\bgrow\b/);
   });
   it("the ColumnStrip is a flex column filling the rest of the Phone", () => {
-    expect(phone).toMatch(/<ColumnStrip key=\{shown\} label="Columns" className="flex flex-1 flex-col" current=\{at\}/);
+    expect(phone).toMatch(/<ColumnStrip label="Columns" className="flex flex-1 flex-col" current=\{ideaAt\}/);
   });
   it("the Phone is a flex column a screen tall at least, no taller", () => {
     expect(shape).toContain("<div className={'flex min-h-[100dvh] flex-col' + (narrow ? ' select-none' : '')}");

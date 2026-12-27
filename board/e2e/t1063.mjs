@@ -53,8 +53,6 @@ for (const [w, high] of SIZES) checks[`same-${w}`] = async say => {
     await approve(s); await rest(s); const there = await three(p); for (const n of Object.keys(THREE)) assert.ok(there[n], `${n} is on Build and Deploy`);
     const same = async (what, gone = []) => { await rest(s); const now = await three(p); say(`${what}: ${JSON.stringify(now)}`); for (const [n, sel] of Object.entries(THREE)) { if (gone.includes(n)) continue; assert.deepEqual(now[n], there[n], `${what}: ${n}`); assert.ok(await onTop(p, sel), `${what}: nothing is over ${n}`); } assert.ok(await wide(p) <= 0, `${what}: nothing off the side`); };
     await same('Build and Deploy, its map');
-    await s.press(p.getByRole('tab', { name: 'Kanban' }).first(), 1200); await same('Build and Deploy, its columns');
-    await s.press(p.getByRole('tab', { name: 'Flow' }).first(), 1200);
     await s.section('Ideas'); await same('Ideas');
     await s.pick(LOOKED); await s.press(p.locator('[data-this-idea]'), 1000); await same('Ideas, This idea open'); await s.press(p.locator(w < 1024 ? '[data-side-panel] [aria-label=Close]' : '[data-this-idea]'), 1000);
     await s.press(p.getByRole('tab', { name: /In-market/ }).first(), 1200); await same('In-market');

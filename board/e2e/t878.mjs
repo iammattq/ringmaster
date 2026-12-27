@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { board, ringOf, show } from './flow-lib.mjs';
+import { board, mapUp, ringOf } from './flow-lib.mjs';
 
 const [, , dist, mode = 'both'] = process.argv, out = process.env.HEAVY_OUT, timed = mode === 'trace', before = timed || mode === 'before' || mode === 'both', after = mode !== 'before', pictures = !timed && mode !== 'check';
 const many = (n, stage, from, held) => Array.from({ length: n }, (_, i) => [stage, held ? undefined : 'eng' + (from + i), held]);
@@ -54,7 +54,7 @@ async function open(url, { motion = 'reduce', places, still } = {}) {
 }
 async function ready(p) {
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  await show(p, 'Flow');
+  await mapUp(p);
   await p.evaluate(() => document.fonts.ready);
   await p.waitForTimeout(1500);
 }

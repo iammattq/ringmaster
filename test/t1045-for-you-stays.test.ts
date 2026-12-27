@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T1045: a For you item opens where you are. The whole board, its real stack: from Build and Deploy (or Ideas), an item
 // that belongs to an idea opens over the section, and the section, the idea picked and the address stay as they were, open
-// and closed. A prototype's look opens in its dialog too, and only its "Go to its card" goes to Ideas. The sizes and the
+// and closed. A study's look opens in its dialog too, and only its "Go to its idea" goes to Ideas. The sizes and the
 // circle's place on a real page are board/e2e/t1045.mjs's.
 import { readFileSync } from "node:fs";
 import { act, createElement } from "../board/node_modules/react";
@@ -103,13 +103,13 @@ describe("a For you item opens over the section you are in", () => {
     expect(dialog()?.textContent).toContain("The wire on the bench");
     expect(place()).toEqual(was);
   });
-  it("a prototype's look keeps Go to its card, the one press that goes to Ideas, at its idea, with the stack out of the way", async () => {
+  it("a study's look is answered there; Go to its idea is the one press that goes to Ideas, at its idea, with the stack out of the way", async () => {
     await draw("?tab=project&idea=Q1");
     await click(await front("L-P7"));
-    expect([...dialog()!.querySelector("[data-dialog-actions]")!.querySelectorAll("button")].map(b => b.textContent)).toEqual(["Go to its card"]);
-    await click(button("Go to its card", dialog()!));
+    expect([...dialog()!.querySelector("[data-dialog-actions]")!.querySelectorAll("button")].map(b => b.textContent)).toEqual(["Approve", "Refine", "Proceed", "Discard", "Go to its idea"]);
+    await click(button("Go to its idea", dialog()!));
     expect(place().want).toBe("idea");
-    await vi.waitFor(() => expect($("[data-prototype-card=wires] [data-verdict=proceed]")).toBeTruthy());
+    await vi.waitFor(() => expect($("[data-answer-list] [data-prototype-card=wires] [data-verdict=approve]")).toBeTruthy());
     expect(picked()).toBe("Q2");
     expect($(".fy-floating[data-open=true]")).toBeNull();
   });
@@ -232,10 +232,10 @@ describe("For you on Ideas", () => {
     await draw("?tab=idea&idea=Q1", state);
     expect($(".fy-floating[data-gone]")).toBeTruthy();
   });
-  it("Go to its card, pressed on Ideas itself, puts the stack away too", async () => {
+  it("Go to its idea, pressed on Ideas itself, puts the stack away too", async () => {
     await draw("?tab=idea");
     await click(await front("L-P7"));
-    await click(button("Go to its card", dialog()!));
+    await click(button("Go to its idea", dialog()!));
     await vi.waitFor(() => expect(picked()).toBe("Q2"));
     expect($(".fy-floating[data-open=true]")).toBeNull();
   });

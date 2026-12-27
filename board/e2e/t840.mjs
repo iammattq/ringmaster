@@ -1,14 +1,12 @@
-// T840: the PM's log reads newest first, 20 lines in the PM's panel and 5 in In progress's strip, with a clear gap
-// between lines. Run from board/ on the PC (t840-pc.sh, which builds both). `--before` (FIXTURE_DIST: main's build)
+// T840: the PM's log reads newest first, 20 lines in the PM's panel, with a clear gap between lines. Run from board/ on the PC (t840-pc.sh, which builds both). `--before` (FIXTURE_DIST: main's build)
 // takes the before frames alone, with the same board, sizes and theme.
-// Frames, each {before,after}, dark, each view as it opens:
-//   panel-390 (the sheet, 390 x 844), panel-1440 and strip-1440 (1440 x 900)
+// Frames, each {before,after}, dark, as it opens: panel-390 (the sheet, 390 x 844) and panel-1440 (1440 x 900)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { board } from './flow-lib.mjs';
+import { board, mapUp } from './flow-lib.mjs';
 
 const out = process.env.HEAVY_OUT, before = process.argv.includes('--before'), tag = before ? 'before' : 'after';
 const state = board([['building', 'eng1'], ['building', 'eng2'], ['review', 'eng5'], ['checks', 'eng7'], ['landing', 'eng9']]);
@@ -19,7 +17,7 @@ const LINES = [
   ['started', 'Started T832: The text response should match the formatting of the question it answers'],
   ['released', 'Released v0.57.0'],
   ['other', 'Took T830 off the queue: Done by the PM: tagged v0.56.1 directly (answered on the board: Done: I tagged v0.56.1 and pushed it)'],
-  ['merged', 'Merged T825: Fix: Release… opens the release window again, on Kanban and Flow'],
+  ['merged', 'Merged T825: Fix: Release… opens the release window again'],
   ['started', 'Started T829: The whole app needs to condense, stepping down the font size scale. It is too large today. Spacing too'],
   ['waiting', "Asked the designer D-T829where: Smaller text everywhere (T829): the board only, or Levain's type scale too?"],
   ['started', "Started T827: I can't tap the interview cards on the line"],
@@ -50,15 +48,9 @@ async function open(width) {
   await p.goto(url + '/?mode=dark&tab=project', { waitUntil: 'networkidle' });
   await p.evaluate(() => document.fonts.ready);
   await p.waitForSelector('#rm-startup', { state: 'detached' });
-  if (!await p.locator('[data-flow-switch]').count()) await p.getByRole('radio', { name: 'Project' }).click();
+  await mapUp(p);
   return p;
 }
-const view = async (p, flow) => {
-  await p.getByRole('tab', { name: flow ? 'Flow' : 'Kanban', exact: true }).click();
-  if (flow) await p.locator('[data-pm-stop]').waitFor();
-  await p.waitForTimeout(1500);
-};
-
 /** The log as drawn: its lines, the space between one line's words and the next's, a line's own rows, and what's in view. */
 async function check(p, root, what, count) {
   const r = await p.locator(`${root} [data-pm-log]`).first().evaluate(log => {
@@ -97,11 +89,6 @@ try {
   // the two sizes at once
   const done = await Promise.allSettled([390, 1440].map(async width => {
     const p = await open(width), phone = width === 390;
-    await view(p, false);
-    if (phone) { await p.locator('[data-pill="In progress"]').first().tap(); await p.waitForTimeout(900); }
-    await check(p, '[data-column]', `strip ${width}`, 5);
-    if (!phone) await shot(p, 'strip-1440');
-    await view(p, true);
     if (phone) await p.locator('[data-pm-stop]').tap(); else await p.locator('[data-pm-stop]').click();
     await p.locator('[data-pm-panel]').waitFor();
     await p.waitForTimeout(1200);

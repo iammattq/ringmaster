@@ -1,7 +1,6 @@
 // T137/T139: the PM's strip drawn alone. Its head holds the vitals and opens the PM's dialog; Restart PM shows at its
 // right end only when offered (red, turning, with T76's rays: board.css) or while a restart runs, never otherwise; the
-// lines carry their kind's icon, at most 5, newest first (T840). The strip is a
-// recessed well (a hairline, a ground below the column's); the newest line's icon loops in its kind's way, in CSS alone.
+// lines carry their kind's icon, at most 20, newest first (T840); the newest line's icon loops in its kind's way, in CSS alone.
 // Reduced motion stills every loop (the global rule in board.css).
 import fs from "node:fs";
 import path from "node:path";
@@ -9,7 +8,7 @@ import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PmVitals } from "../core/types";
-import { CI_QUEUE, PmStrip, pmLines, PM_KINDS } from "../board/src/ly1/PmLog";
+import { CI_QUEUE, LandingLine, PmStrip, pmLines, PM_KINDS } from "../board/src/ly1/PmLog";
 
 const noop = () => {};
 const draw = (pm: PmVitals | null, log = [{ at: new Date().toISOString(), text: "Reviewing T5", kind: "reviewing" as const }]) =>
@@ -49,29 +48,20 @@ describe("the PM's strip", () => {
     expect(css).not.toMatch(/--rm-pm-tint: #/);
     expect(css).not.toMatch(/\.pm-text \{[^}]*--rm-pm-tint/);
   });
-  it("T517: the landing queue's line is pinned under the PM's lines as its own kind, CI queue, outside the 5, its words whole on hover", () => {
+  it("T517: the landing queue's line is its own kind, CI queue, its words whole on hover", () => {
     const line = "Landed T310, T313 · T311 sent back: 2 tests failed (test/fog.test.ts, test/lamp.test.ts)";
-    const five = Array.from({ length: 7 }, (_, i) => ({ at: "2026-11-24T12:00:00Z", text: `l${i}`, kind: "other" as const }));
-    const h = renderToStaticMarkup(createElement(PmStrip, { log: five, landing: line, pm: pm(), onOpen: noop }));
+    const h = renderToStaticMarkup(createElement(LandingLine, { landing: line }));
     expect(CI_QUEUE.word).toBe("CI queue");
-    expect(h.match(/<li /g)).toHaveLength(6);
-    // the PM's 5 in their list, then the CI queue line in its own, last: its kind, word and lucide icon, its text as its title, no age
-    expect(h).toMatch(/<\/ol><ol class="pm-lines" data-landing="true"><li data-kind="ci-queue"><span class="pm-kind" role="img" aria-label="CI queue" title="CI queue"><svg[^>]*lucide-list-ordered[^>]*>.*?<\/svg><\/span><span class="pm-text" title="Landed T310, T313 · T311 sent back: 2 tests failed \(test\/fog.test.ts, test\/lamp.test.ts\)">Landed T310[^<]*<\/span><\/li><\/ol><\/section>$/);
-    // still shown with no PM lines; none with no line
-    expect(renderToStaticMarkup(createElement(PmStrip, { landing: line, pm: null, onOpen: noop }))).toContain('data-kind="ci-queue"');
-    expect(draw(pm())).not.toContain("data-landing");
-    // its tint from levain's tokens, and no loop of its own (the PM's newest keeps the strip's one loop)
+    expect(h).toMatch(/<li data-kind="ci-queue"><span class="pm-kind" role="img" aria-label="CI queue" title="CI queue"><svg[^>]*lucide-list-ordered/);
+    expect(h).toContain(`title="${line}"`);
+    // its tint from levain's tokens, and no loop of its own (the PM's newest keeps the one loop)
     expect(css).toMatch(/li\[data-kind='ci-queue'\] \{ --rm-pm-tint: var\(--color-info-fg\); \}/);
     expect(css).not.toMatch(/li\[data-kind='ci-queue'\][^{]*\{ --rm-pm-loop/);
   });
-  it("T517: the top bar no longer carries the landing line", () => {
-    // T541: the bar is the shape's; the landing line is In review's (T540), never the PM strip's or the bar's
+  it("T517: the top bar doesn't carry the landing line; Landing CI's details do", () => {
     const shape = fs.readFileSync(path.join(__dirname, "../board/src/ly1/shape/Shape.tsx"), "utf8");
     for (const header of shape.match(/<header ref=\{bar\}[\s\S]*?<\/header>/g)!) expect(header).not.toMatch(/landing/);
-    const board = fs.readFileSync(path.join(__dirname, "../board/src/ly1/Board.tsx"), "utf8");
-    expect(board).not.toMatch(/<PmStrip [^>]*landing=/);
-    const kanban = fs.readFileSync(path.join(__dirname, "../board/src/ly1/shape/Kanban.tsx"), "utf8");
-    expect(kanban).toContain("<LandingLine landing={state.landing} progress={state.landingProgress} />");
+    expect(fs.readFileSync(path.join(__dirname, "../board/src/flow/Flow.tsx"), "utf8")).toContain("<LandingLine landing={state.landing} progress={state.landingProgress} />");
   });
   it("with no PM running, the head says so, still a button", () => {
     const h = draw(null);
@@ -84,14 +74,14 @@ describe("the PM's strip", () => {
     expect(h).toContain('class="pm-age"');
     expect(Object.keys(PM_KINDS).sort()).toEqual(["answered", "back", "merged", "other", "released", "reviewing", "started", "waiting"]);
   });
-  it("shows the newest 5 lines, newest first (T840), else the PM's now alone as a plain dot, else none", () => {
-    const seven = Array.from({ length: 7 }, (_, i) => ({ at: "2026-11-24T12:00:00Z", text: `l${i}`, kind: "other" as const }));
-    expect(pmLines(seven).map(l => l.text)).toEqual(["l0", "l1", "l2", "l3", "l4"]);
+  it("shows the newest 20 lines, newest first (T840), else the PM's now alone as a plain dot, else none", () => {
+    const many = Array.from({ length: 24 }, (_, i) => ({ at: "2026-11-24T12:00:00Z", text: `l${i}`, kind: "other" as const }));
+    expect(pmLines(many).map(l => l.text)).toEqual(many.slice(0, 20).map(l => l.text));
     expect(pmLines([], "Tidying", "2026-11-24T12:00:00Z")).toEqual([{ at: "2026-11-24T12:00:00Z", text: "Tidying", kind: "other" }]);
     expect(pmLines(undefined)).toEqual([]);
     expect(draw(pm(), [])).not.toContain("<ol");
     // drawn in that order, under the head
-    expect(draw(pm(), seven)).toMatch(/data-pm-head[\s\S]*>l0<[\s\S]*>l1<[\s\S]*>l4</);
+    expect(draw(pm(), many)).toMatch(/data-pm-head[\s\S]*>l0<[\s\S]*>l1<[\s\S]*>l19</);
   });
 });
 

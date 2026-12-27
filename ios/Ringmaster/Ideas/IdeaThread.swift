@@ -2,25 +2,28 @@ import SwiftUI
 
 /// A chat as it is read: what was said and what happened, in the order they came.
 struct IdeaThread {
-    struct Said: Identifiable, Equatable { var id: String; var you: Bool; var who: String; var text: String; var at: String?; var images: [String] = [] }
+    struct Said: Identifiable, Equatable { var id: String; var you: Bool; var who: String; var text: String; var at: String?; var images: [String] = []; var guide: Answer.Guide? }
     enum Line: Identifiable, Equatable {
-        case said(Said), event(Int, Idea.Event)
-        var id: String { switch self { case let .said(s): s.id + (s.you ? "" : "-answer"); case let .event(n, _): "event-\(n)" } }
-        var at: Date? { switch self { case let .said(s): s.at.flatMap(When.date); case let .event(_, e): When.date(e.at) } }
+        /// `made`: a study made in the chat has come, or was stopped.
+        case said(Said), event(Int, Idea.Event), made(Question.Making)
+        var id: String { switch self { case let .said(s): s.id + (s.you ? "" : "-answer"); case let .event(n, _): "event-\(n)"; case let .made(r): "made-\(r.id)" } }
+        var at: Date? { switch self { case let .said(s): s.at.flatMap(When.date); case let .event(_, e): When.date(e.at); case let .made(r): When.date(r.endedAt ?? r.at) } }
     }
     private(set) var lines: [Line]
     /// Who the last words wait on.
     let waitingFor: String?
+    /// The answer that has the newest build guide, one taken out aside.
+    var guide: String?
 
     init(_ q: Question, events: [Idea.Event] = []) {
         var said: [Line] = []
         func turn(_ id: String, _ text: String, _ at: String?, _ images: [String]?, _ answer: Answer?, _ model: String?) {
             said.append(.said(Said(id: id, you: true, who: "You", text: text, at: at, images: images ?? [])))
-            if let answer { said.append(.said(Said(id: id, you: false, who: Question.name(model) ?? q.answerer, text: answer.text, at: answer.at))) }
+            if let answer { said.append(.said(Said(id: id, you: false, who: Question.name(model) ?? q.answerer, text: answer.text, at: answer.at, guide: answer.guide))) }
         }
-        turn(q.id, q.text, q.at, q.images, q.answer, q.model)
-        for t in q.thread ?? [] { turn(t.id, t.text, t.at, t.images, t.answer, t.model) }
-        lines = Self.merge(said, events)
+        for t in q.turns { turn(t.id, t.text, t.at, t.images, t.answer, t.model) }
+        lines = Self.merge(said, events, (q.work ?? []).filter { !$0.isLive })
+        guide = q.newestGuide
         waitingFor = q.isWaiting ? q.answerer : nil
     }
     /// An idea with no chat of its own: its first words, and what happened to it.
@@ -30,14 +33,16 @@ struct IdeaThread {
     }
 
     /// What was said keeps its order; an event goes before the first words that came after it.
-    private static func merge(_ said: [Line], _ events: [Idea.Event]) -> [Line] {
-        var out: [Line] = [], rest = events.enumerated().map { Line.event($0.offset, $0.element) }.sorted { ($0.at ?? .distantPast) < ($1.at ?? .distantPast) }
+    private static func merge(_ said: [Line], _ events: [Idea.Event], _ made: [Question.Making] = []) -> [Line] {
+        var out: [Line] = [], rest = (events.enumerated().map { Line.event($0.offset, $0.element) } + made.map { .made($0) }).sorted { ($0.at ?? .distantPast) < ($1.at ?? .distantPast) }
         for line in said {
             if let at = line.at { while let next = rest.first, (next.at ?? .distantPast) < at { out.append(next); rest.removeFirst() } }
             out.append(line)
         }
         return out + rest
     }
+    /// Where a look was last put up: its study's buttons are there.
+    var asked: [String: String] { lines.reduce(into: [:]) { all, line in if case let .event(_, e) = line, e.open?.kind == "look", let look = e.open?.id { all[look] = line.id } } }
 
     /// How many lines a summary stands for: those up to its time. An answer not read yet stays in sight.
     func folded(by summary: Idea.Summary?, unread: Bool) -> Int {
@@ -55,11 +60,13 @@ extension Question {
         return ["Opus", "Sonnet", "Haiku", "Fable"].first { model.lowercased().contains($0.lowercased()) } ?? model
     }
     /// Who answers it: a model picked for the chat, else the one the board asks.
-    var answerer: String { Self.name((thread?.last?.model) ?? model) ?? (brainstorm == true ? "Opus" : "Sonnet") }
+    var answerer: String { Self.name(turns.last?.model ?? model) ?? (brainstorm == true ? "Opus" : "Sonnet") }
 }
 
 struct SaidView: View {
     let said: IdeaThread.Said
+    /// The build guide in it, as its own card where it stands in the answer.
+    var guide: AnyView?
     var body: some View {
         if said.you {
             VStack(alignment: .trailing, spacing: 8) {
@@ -68,10 +75,12 @@ struct SaidView: View {
             }
             .padding(.leading, 44).frame(maxWidth: .infinity, alignment: .trailing).accessibilityElement(children: .contain).accessibilityLabel("You")
         } else {
-            let read = Options.read(said.text)
+            let around = guide == nil ? nil : said.guide?.around(in: said.text), read = Options.read(around?.after ?? said.text)
             VStack(alignment: .leading, spacing: 8) {
                 Text(said.who).font(.inter(12, .medium)).foregroundStyle(Color.muted)
-                MarkdownText(read.body)
+                if let before = around?.before, !before.isEmpty { MarkdownText(before) }
+                if let guide { guide.padding(.vertical, 4) }
+                if !read.body.isEmpty { MarkdownText(read.body) }
                 if !read.after.isEmpty { MarkdownText(read.after) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -83,7 +92,8 @@ struct SaidView: View {
 struct OptionButtons: View {
     let question: Question
     let options: [String]
-    /// Task, Study and Idea options make a card here. Elsewhere they are replies.
+    /// Task, Study and Idea options make a card here. Elsewhere they are replies, and so is Task in an idea's chat:
+    /// its work is queued from its build guide.
     var canMake: Bool
     /// The idea that Park and Drop settle.
     var idea: Idea?
@@ -93,7 +103,7 @@ struct OptionButtons: View {
     static func press(_ i: Int, _ option: String, of q: Question, canMake: Bool, idea: Idea?) -> Press {
         let does = Options.does(option).does, last = q.last.on
         switch does {
-        case let .make(made) where canMake: return .make(made, from: q.brainstorm == true ? last : q.id, option: option)
+        case let .make(made) where canMake && !(made == .task && q.brainstorm == true): return .make(made, from: q.brainstorm == true ? last : q.id, option: option)
         case let .settle(how): if let idea, idea.place != .done, !(how == "park" && idea.state == "parked") { return .settle(idea: idea.id, on: last, option: option) }
         default: break
         }

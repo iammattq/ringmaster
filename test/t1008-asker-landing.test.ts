@@ -61,13 +61,13 @@ beforeEach(() => {
 });
 
 describe("the block's words", () => {
-  it("lists each queued card with its look and what it waits on, sent back with why, held for a release", async () => {
+  it("lists each queued card with its look and what it waits on, sent back with why; one an old version held for a release takes the next round (T1072)", async () => {
     queue(entry("T1", waits("pc")), entry("T2", { back: { at: "2026-12-25T09:02:00.000Z", why: "2 tests failed (test/a.test.ts)", head: "abc" }, ...waits("member") }),
       entry("T3", waits("release", { versions: ["v0.76.0"] })), entry("T4", waits("checks")), entry("T5", waits("card", { card: "T2" })), entry("T6"));
     landing({ state: "idle" });
     const t = await block();
     expect(t).toMatch(/^The landing queue, read just now /);
-    for (const s of ["T1 (L-T1) (ready)", "T2 (L-T2) (sent back: 2 tests failed (test/a.test.ts))", "T3 (L-T3) (waiting for the release of v0.76.0)",
+    for (const s of ["T1 (L-T1) (ready)", "T2 (L-T2) (sent back: 2 tests failed (test/a.test.ts))", "T3 (L-T3) (waiting for the next round)",
       "T4 (L-T4) (waiting for its PR's checks)", "T5 (L-T5) (waiting for T2)", "T6 (L-T6) (waiting for the next round)"]) expect(t).toContain(s);
     expect(t).toContain("the runner is not going");
   });
@@ -110,11 +110,12 @@ describe("the block's words", () => {
       expect(await block(), f).toMatch(/: it couldn't be read\. Say so/);
     }
   });
-  it("a wait that is over is never shown: a new go after a send-back, a resumed pause; a base card's release names it", async () => {
+  it("a wait that is over is never shown: a new go after a send-back, a resumed pause, a release (T1072)", async () => {
     queue(entry("T1", waits("member")), entry("T2", waits("paused")), entry("T3", waits("release", { versions: ["v0.76.0"], card: "T4" })));
     const t = await block();
     expect(t).toContain("T1 (L-T1) (waiting for the next round); T2 (L-T2) (waiting for the next round)");
-    expect(t).toContain("T3 (L-T3) (waiting for the release of v0.76.0 (it holds T4's commits))");
+    expect(t).toContain("T3 (L-T3) (waiting for the next round)");
+    expect(t).not.toContain("v0.76.0");
   });
   it("a send-back over failed PR checks keeps its reason and loses the PR's link", async () => {
     const why = "feature/t1-x's PR #7 failed tests (https://github.com/o/private/pull/7): fix it, ringmaster pr open feature/t1-x again";

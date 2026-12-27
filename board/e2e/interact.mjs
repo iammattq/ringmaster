@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Every board interaction in a real browser, against the fixture server (fixture-server.mjs), checked through
-// /api/state, on the board's one shape (T541: Project view, where it opens): Queued by keyboard and drag, a waiting
-// card's snap-back and reorder, Nudge (T51), Park from a queued card's dialog; New task in the + window, the
+// /api/state, from Build and Deploy's map, where it opens (Queued's cards are in its station's details): Nudge (T51), Park
+// from a queued card's dialog; New task in the + window, the
 // 2,000-character cap, its images (T23: paste, the picker, the limits, ×, the bell's paths, the card's dialog); the
 // designer's stack (D240, compact cards D241): decides answered in their dialogs, look and run items; the retry after a
-// 503; drafts surviving a reload; the reload rules on a new harness version (UP1); the phone layout below md; the project
+// 503; drafts surviving a reload; the reload rules on a new harness version (UP1); the project
 // switcher on the real data layer (LY4: a pick loads the other project's state and socket in place), and one registered
 // project's name as plain text.
 // Prints PASS or FAIL per check and exits 1 on any FAIL. Run it on the PC (see README).
@@ -12,7 +12,7 @@
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import { openAdd, closeAdd, isOpen, sendOf, TRIGGER } from './add-menu.mjs';
-import { show } from './flow-lib.mjs';
+import { details, mapUp } from './flow-lib.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4791/';
 const exe = [process.env.CHROMIUM, '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium', '/usr/bin/google-chrome'].find(p => p && fs.existsSync(p));
@@ -32,41 +32,20 @@ const b = await chromium.launch({ executablePath: exe, headless: true });
 try {
   const p = await b.newPage({ viewport: { width: 1440, height: 1800 } });
   const errors = []; p.on('pageerror', e => errors.push(e.message));
-  await p.goto(base, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(800);
-  const card = id => p.locator('[role="listitem"]', { hasText: id }).first();
-  const centre = async loc => { const bb = await loc.boundingBox(); return { x: bb.x + bb.width / 2, y: bb.y + bb.height / 2 }; };
+  await p.goto(base, { waitUntil: 'networkidle' }); await mapUp(p); await pause(800);
+  // Queued's cards, in its station's details
+  const card = id => p.locator(`.flow-panel button[data-row="${id}"]`);
+  const queued = async () => { if (!await p.locator('.flow-panel').count()) await details(p, 0); };
 
   const draftOf = () => p.evaluate(() => Object.entries(localStorage).filter(([k]) => /D13|L7|R4/.test(k)).map(([, v]) => v));
 
-  // Project view (T541: the board's only shape; it opens there): Queued is the kanban's first column, today's sections and drag
-  const openCard = async id => { await card(id).locator('[data-card-title]').click(); await pause(900); };
+  const openCard = async id => { await queued(); await card(id).click(); await pause(900); };
   // New task, in the + window (T482's Task tab; T541: the + offers Task and Ask, an idea starts from New)
   const task = () => p.locator('[data-add-form="task"]');
   const box = () => p.locator('#add-task-text');
   const queueTask = async text => { await openAdd(p, 'task'); await box().fill(text); await sendOf(p, 'task').click(); await pause(1100); };
-  const drag = async (from, to) => { await p.mouse.move(from.x, from.y); await p.mouse.down(); for (let i = 1; i <= 25; i++) { await p.mouse.move(from.x + (to.x - from.x) * i / 25, from.y + (to.y - from.y) * i / 25); await pause(16); } await pause(200); await p.mouse.up(); await pause(1100); };
-  const at = (list, id) => ids(list).indexOf(id);
 
-  // keyboard in Queued: T9 up past T6 among the held ones (each of Queued's lists, New, Briefed and the held ones,
-  // reorders among its own cards only: T136, model.tsx moveOf)
-  const held = async () => ids((await state()).next.filter(x => x.hold));
-  { await card('T9').focus(); await p.keyboard.press('Space'); await p.keyboard.press('ArrowUp'); await p.keyboard.press('Space'); await pause(900);
-    check('keyboard moves T9 before T6 among the held cards', JSON.stringify(await held()) === '["T9","T6"]', await held()); }
-
-  // T51: a waiting card (T9) dragged above the separator snaps back: no hold cleared, no move out of the waiting group
-  { const a = await centre(card('T9')), t = await card('T7').boundingBox(), before = JSON.stringify((await state()).next);
-    await drag(a, { x: t.x + t.width / 2, y: t.y + 6 });
-    const n = (await state()).next;
-    check('a waiting card dragged above the separator changes nothing (hold kept)', JSON.stringify(n) === before && !!n.find(x => x.id === 'T9').hold, ids(n));
-    const y = async id => (await card(id).boundingBox()).y;
-    check('…and it sits below T7 and T8 still', (await y('T9')) > (await y('T7')) && (await y('T9')) > (await y('T8')), null); }
-  // T51: a waiting card dragged under its sibling reorders among the waiting
-  { const a = await centre(card('T9')), t = await card('T6').boundingBox();
-    await drag(a, { x: t.x + t.width / 2, y: t.y + t.height - 6 });
-    check('waiting cards reorder among themselves by a drag (T9 back under T6)', JSON.stringify(await held()) === '["T6","T9"]', ids((await state()).next));
-    check('…and no dialog opens after the drag', (await p.getByRole('dialog').count()) === 0, null); }
-
-  // T51: Nudge clears the hold and lands the card at the top of the ready group
+  // T51: Nudge clears the hold and lands the card at the top of Queued
   { await openCard('T9');
     await p.getByRole('dialog').getByRole('button', { name: 'Nudge' }).click(); await pause(1100);
     const n = (await state()).next, y = async id => (await card(id).boundingBox()).y;
@@ -87,7 +66,7 @@ try {
   // New task: Queue puts it at the end of Queued; the 2,000-character cap; Escape closes
   { await queueTask('A task queued by the test');
     const n = (await state()).next, made = n.at(-1);
-    check('New task (the + window) queues a numbered card at the end of Queued', made?.text === 'A task queued by the test' && !!made.id && (await card(made.id).count()) === 1, ids(n));
+    check('New task (the + window) queues a numbered card at the end of Queued', made?.text === 'A task queued by the test' && !!made.id && (await queued(), await card(made.id).count()) === 1, ids(n));
     await openAdd(p, 'task');
     await box().fill('x'.repeat(2001)); await p.keyboard.press('Control+Enter'); await pause(700);
     // levain's ChatInput keeps Queue enabled past the cap (levain-ds PR #57): the words say so and a press (Ctrl+Enter
@@ -189,7 +168,7 @@ try {
   // a draft survives a reload
   { await p.getByText('Onboarding, second pass').first().click(); await pause(900);
     await p.getByRole('dialog').locator('textarea').fill('Keep this while the page reloads');
-    await p.reload({ waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(800);
+    await p.reload({ waitUntil: 'networkidle' }); await mapUp(p); await pause(800);
     await p.getByText('Onboarding, second pass').first().click(); await pause(900);
     check('a comment draft survives a reload', (await p.getByRole('dialog').locator('textarea').inputValue()) === 'Keep this while the page reloads', null);
     // …and a look's Good takes that draft with it (D268)
@@ -210,19 +189,9 @@ try {
     await awayAndBack(p); await pause(3500);
     check('…and reloads once the page has been away and back', await p.evaluate(() => window.__before !== true), null); }
 
-  // below md the board is the phone layout: column pills, and the real lists
-  { await p.reload({ waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(700);
-    await p.setViewportSize({ width: 390, height: 844 }); await pause(900);
-    // T109: each pill is an icon and a count, named "Queued, 7"
-    // T541: Project view's four columns on the phone's strip
-    const names = await p.getByRole('navigation', { name: 'Columns' }).getByRole('button').evaluateAll(bs => bs.map(b => (b.getAttribute('aria-label') ?? b.textContent).replace(/\s+/g, ' ').trim()));
-    check('a phone-width window shows the phone layout: Queued, In progress, In review and Done pills with counts', await p.getByRole('navigation', { name: 'Columns' }).isVisible() && /^Queued, \d+/.test(names[0] ?? '') && /^In progress, /.test(names[1] ?? '') && /^In review, \d+/.test(names[2] ?? '') && /^Done, \d+/.test(names[3] ?? ''), names);
-    await p.setViewportSize({ width: 1440, height: 900 }); await pause(900);
-    check('…and a wide one the desktop columns again', (await p.getByRole('navigation', { name: 'Columns' }).count()) === 0, null); }
-
   // the project switcher (LY4) on the served page: a pick loads the other project's state and socket in place, and an
   // action lands on the project shown; one registered project leaves the name plain text
-  { await p.goto(base, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(800);
+  { await p.goto(base, { waitUntil: 'networkidle' }); await mapUp(p); await pause(800);
     await p.evaluate(() => { window.__stay = true; });
     const button = p.locator('header .switcher-button').first();
     await button.click(); await pause(900);
@@ -233,7 +202,7 @@ try {
     const site = await (await api('/api/state?project=sample-site')).json();
     check('…and an action there lands on sample-site, not the project left', site.next.some(t => t.text === 'Queued on the site') && !(await state()).next.some(t => t.text === 'Queued on the site'), ids(site.next));
     await api('/__fixture/solo', { method: 'POST' });
-    await p.goto(base, { waitUntil: 'networkidle' }); await show(p, 'Kanban'); await pause(800);
+    await p.goto(base, { waitUntil: 'networkidle' }); await mapUp(p); await pause(800);
     check('one registered project: the name is plain text, no button', (await p.locator('header .switcher-button').count()) === 0 && (await p.locator('header').first().innerText()).includes('sample-app')); }
 
   if (errors.length) results.push('FAIL page errors: ' + [...new Set(errors)].join(' | '));

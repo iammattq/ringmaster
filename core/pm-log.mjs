@@ -4,7 +4,7 @@
 // The PM writes nothing new for it. It fills from what already happens: each `ringmaster status` that sets the PM's
 // `now` adds that line (its kind read from the words, kindOf), and the commands that already run add theirs with the
 // kind set by the command (merge: merged, reply --back: back, next take: started, ask: waiting, release tagged:
-// released). A line set again replaces its older copy; past 30, the oldest drops (In progress's strip shows the newest 5, the PM's panel them all). Nothing reads it but the board.
+// released). A line set again replaces its older copy; past 30, the oldest drops (the PM's panel shows them all). Nothing reads it but the board.
 import fs from "node:fs";
 import { DATA, MACHINE } from "./paths.mjs";
 import { readJson } from "./queue-lib.mjs";

@@ -1,20 +1,27 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
-import { Button } from '@levain/ui-react';
+import { createPortal } from 'react-dom';
+import { Button, Tooltip } from '@levain/ui-react';
+import { Move } from 'lucide-react';
 import type { BoardState } from '../../../core/types';
 import { cardAt, chipOf, Fold, LaneChip, named, Train, Transfers, WaitLines } from './Trains';
 import { Arranged, Grid, NoRoom, reason, useArrange } from './Arrange';
 import { DEMO } from '../api';
+import { maybeThrow } from '../boundary';
 import { SignalLine } from './Signal';
-import { HistoryFold, Queued } from './Queued';
+import { StopList } from './StopList';
 import { useCamera } from './camera';
 import { carry, chipsOf, codeOf, elapsed, landingCaption, seated, stations, versionsOf, type Card, type Feed, type Tag } from './model';
 import { DeployActions, GREEN } from '../Release';
+import { LandingLine } from '../ly1/PmLog';
+import { ThinkingMark } from '../ly1/ThinkingMark';
 import { releaseLine } from '../release-lists';
-import { kanbanCardOf, pillOf } from '../ly1/shape/Kanban';
+import { cardOf } from '../ly1/shape/CardFace';
 import { useShapeContext } from '../ly1/shape/context';
 import { day } from '../time';
 import { bend, branch, chipSpots, lane, layout, morePlace, returnsPlace, rounded, type Which } from './layout';
 import { Notes } from './Notes';
+import { NowLine } from './NowLine';
+import { MoreCards, pillOf, ReleaseCount, warnedGroup } from './ReleaseCount';
 import { CardsContext, Peek, Pinned, useCards } from './Peek';
 import { PmStop, type FlowPm } from './PmStop';
 import './flow.css';
@@ -36,7 +43,7 @@ function TimeLeft({ round, queued }: { round: BoardState['landingProgress']; que
   return landingCaption(round, queued, now);
 }
 
-function useFeed(state: BoardState, visible: boolean) {
+function useFeed(state: BoardState) {
   const [feed, setFeed] = useState<Feed>();
   const [offline, setOffline] = useState(false);
   const project = state.project.name;
@@ -56,7 +63,7 @@ function useFeed(state: BoardState, visible: boolean) {
   const signature = stages.join(',');
   const query = params.toString();
   useEffect(() => {
-    if (!visible || DEMO) return;
+    if (DEMO) return;
     const controller = new AbortController();
     let timer: number;
     async function refresh() {
@@ -75,7 +82,7 @@ function useFeed(state: BoardState, visible: boolean) {
     }
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [query, visible, signature, state.landing]);
+  }, [query, signature, state.landing]);
   return { feed, offline };
 }
 
@@ -83,15 +90,17 @@ function useFeed(state: BoardState, visible: boolean) {
 const arrows: Record<string, [number, number]> = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] };
 const words = (n: number) => n + (n === 1 ? ' card' : ' cards');
 
-export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: boolean; visible: boolean; pm?: FlowPm }) {
-  const { feed, offline } = useFeed(state, visible);
-  const reduced = useSyncExternalStore(observeMotion, () => matchMedia(motionQuery).matches, () => false), instant = reduced || !visible;
+/** `arrangeAt`: the place for Arrange's button, in the row above the map (Shape.tsx). */
+export function Flow({ state, phone, pm, arrangeAt }: { state: BoardState; phone: boolean; pm?: FlowPm; arrangeAt?: HTMLElement | null }) {
+  maybeThrow('map');
+  const { feed, offline } = useFeed(state);
+  const reduced = useSyncExternalStore(observeMotion, () => matchMedia(motionQuery).matches, () => false);
   // T834: where each card was at the last push, so this one never moves it back
   const last = useRef<ReturnType<typeof stations>>(undefined), now = Date.now();
   const stops = carry(last.current, stations(state, feed, now), now);
   useLayoutEffect(() => { last.current = stops; });
   // T846: the computer's map is the one arranged in this browser, if there is one
-  const box = useRef<HTMLDivElement>(null), arranging = useArrange(box, phone, visible), { size } = arranging;
+  const box = useRef<HTMLDivElement>(null), arranging = useArrange(box, phone), { size } = arranging;
   const map: Which = arranging.map ?? phone, { tracks, fans, stops: positions } = layout(map);
   // T815: Review, PR checks and Landing CI fan out as Building does, a lane per card; T878: on a short line the last can be a count
   const seats = stops.map((s, i) => i >= 1 && i <= 4 ? seated(map, i, s.cards) : { cards: [], folded: [], count: 0 }), lanes = seats.map((s, i) => i > 1 ? s.count : 0);
@@ -100,7 +109,7 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
   /** The builds that were in the count: one that has a lane again is at its place, it doesn't set out from Building. */
   const folded = useRef(new Set<string>());
   useEffect(() => { folded.current = new Set(seats[1].folded.map(c => c.id)); });
-  const { svg, still, level, zoom, home, nudge, tapped, grab } = useCamera(phone, instant, size, arranging.canvas);
+  const { svg, still, level, zoom, home, nudge, tapped, grab } = useCamera(phone, reduced, size, arranging.canvas);
   // T823: the station whose details are open, and the side of the map they sit on: the one its station isn't
   const [panel, setPanel] = useState<{ station: number; left: boolean }>();
   const selected = stops[panel?.station ?? 0];
@@ -119,7 +128,7 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
   const opens = level > 0, peek = still && opens && !arranging.on;
   const cards = useCards(), { chip, pinned, unpin } = cards;
   // T827: a card held open goes once the map moves under it, or its card or the map does
-  const pin = pinned && still && visible && !arranging.on && kanbanCardOf(state, pinned) ? pinned : undefined;
+  const pin = pinned && still && !arranging.on && cardOf(state, pinned) ? pinned : undefined;
   useEffect(() => { if (pinned && !pin) unpin(); }, [pinned, pin, unpin]);
   const seat = stops.find(s => s.cards.some(c => c.id === pin));
   const place = seat ? [stops.indexOf(seat), seat.cards.findIndex(c => c.id === pin), seat.cards.length].join() : '';
@@ -141,19 +150,22 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
   function away(e: MouseEvent) {
     if (panel && !(e.target as Element).closest('.stop, .pm-stop, .line-reach, .lane-chip, [data-chip], .member, .fold')) close();
   }
+  // T1064: what had the focus left the details and no other card took it (its list is empty now): the close button does, so
+  // that Escape still closes them; once a window over them has closed, as in StopList
+  const inPanel = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (!panel) inPanel.current = null;
+    else if (inPanel.current && !inPanel.current.isConnected && document.activeElement === document.body) box.current?.querySelector<HTMLElement>('.flow-close')?.focus({ preventScroll: true });
+  });
   const listed = returnsPlace(map), { m, open } = useShapeContext();
-  const v = versionsOf(state);
+  const v = versionsOf(state), loose = state.doneGroups?.find(g => g.status === 'none');
   // T835: Prod's node is a check; the version it holds is in its label, its age in one unit ("3d") so the longest fits the map
   const inProd = v.live && `${v.live.tag} · deployed ${elapsed(Math.max(0, Date.now() - Date.parse(v.live.deploy!.deployedAt!)) / 60000).split(' ')[0]}`;
-  const row = (c: Card, key: string = c.id) => <Peek key={key} id={c.id} reason={c.reason} on={peek} placement={phone ? 'bottom' : 'left'}><article tabIndex={0} data-row={c.id}>
-    {(!c.plain || c.member || elapsed(c.age)) && <small>{!c.plain && <b>{c.id}</b>} {c.member} {elapsed(c.age)}</small>}
-    {c.title.length > 160 ? <details className="full-title"><summary>{c.title.slice(0,150)}…</summary>{c.title}</details> : <p>{c.title}</p>}
-    {c.reason && <small className="flow-reason" data-rule={c.rule}>{c.reason}</small>}
-    {(!c.reason || c.waitsOn && !c.rule) && c.wait && <small>{c.wait}</small>}
-    {c.context && <SignalLine {...c.context} />}
-    <HistoryFold history={c.history} />
-  </article></Peek>;
-  const rowsOf = (version: string | null) => selected.rows.filter(c => (c.version ?? null) === version).map((c,j) => row(c, c.id + ' ' + j));
+  /** T1064: a version's cards, under its head. */
+  const list = (cards: Card[], of: string, lead = false) => !!cards.length && <StopList state={state} station={panel!.station} cards={cards} of={of} lead={lead} />;
+  /** The first of a stop's versions with a card listed: its list takes the focus. */
+  const first = (versions: (string | null)[]) => versions.find(x => selected.rows.some(c => (c.version ?? null) === x));
+  const listOf = (version: string | null, lead = false) => list(selected.rows.filter(c => (c.version ?? null) === version), version ?? 'Not in a release yet', lead);
   // T800: a tag's head, its summary line as its heading (never a card), its count without that line, its deploy
   const tagHead = (t: Tag, pill: string) => <>
     <div className="flow-version-head"><h3>{t.tag}</h3><span className="flow-pill">{pill}</span></div>
@@ -161,18 +173,19 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
     <small data-release-count>{words(t.lines.length)}</small>
     <DeployActions version={t.tag} deploy={v.deploy} onDeploy={m.deployGo} />
   </>;
-  // T824: a planned version's head; the next one's has the kanban's own Release…: the release dialog, its ReleaseActions
+  // T824: a planned version's head; the next one's has Release…: the release dialog, its ReleaseActions
   const planHead = (g: NonNullable<typeof v.next>, next = false) => {
     const pv = state.releases?.versions.find(x => x.version === g.version);
-    const releasing = !!(pv?.go ?? (next ? state.releases?.cut?.go : undefined));
+    const pill = pillOf(pv, !!(pv?.go ?? (next ? state.releases?.cut?.go : undefined)));
     return <>
-      <div className="flow-version-head"><h3>{g.version}</h3><span className="flow-pill" data-release-pill>{pillOf(pv, releasing).label}</span>
-        {next && <Button size="sm" variant="primary" className={GREEN} data-release-open disabled={releasing || !m.cut}
+      <div className="flow-version-head"><h3>{g.version}</h3><span className="flow-pill" data-release-pill title={pill.title}>{pill.busy && <ThinkingMark />}{pill.label}</span>
+        {next && <Button size="sm" variant="primary" className={GREEN} data-release-open disabled={pill.status === 'releasing' || !m.cut}
           onClick={() => open({ kind: 'release', id: g.version! })}>Release…</Button>}</div>
-      <small data-release-count>{words(g.count)}</small>
+      <ReleaseCount g={g} state={state} />
     </>;
   };
-  return <CardsContext.Provider value={cards}><Arranged.Provider value={arranging.map}><main data-phone={phone || undefined} className="rm-flow" hidden={!visible} aria-label="Flow">
+  return <CardsContext.Provider value={cards}><Arranged.Provider value={arranging.map}><main data-phone={phone || undefined} className="rm-flow" aria-label="Flow">
+    <NowLine state={state} phone={phone} />
     <div ref={box} className="flow-map" data-dense={dense || undefined} data-level={level} data-arranging={arranging.on || undefined}>
       <svg ref={svg} tabIndex={0} onClickCapture={tap} onClick={away} onKeyDown={e => {
         if (e.altKey || e.ctrlKey || e.metaKey) return; // the browser's own: back, its zoom
@@ -199,9 +212,9 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
           {!building && <path className="rail" data-tone="idle" d={branch(map,0,1).d} />}
           {builds.map((card,index) => <path key={'rail-'+card.id} className="rail branch" data-tone={card.failed ? 'stop' : 'good'} d={branch(map,index,building).d} />)}
           {!!seats[1].folded.length && <path className="rail branch" data-tone={seats[1].folded.some(c => c.failed) ? 'stop' : 'good'} d={branch(map,building-1,building).d} />}
-          <WaitLines stops={stops} phone={phone} visible={visible} />
+          <WaitLines stops={stops} phone={phone} />
           {builds.map((card,index) => <Train key={card.id} card={card} phone={phone} index={index}
-            count={building} instant={instant || arranging.on} placed={folded.current.has(card.id)} arranging={arranging.on} ready={!!feed || offline || DEMO} peek={peek} opens={opens} />)}
+            count={building} instant={reduced || arranging.on} placed={folded.current.has(card.id)} arranging={arranging.on} ready={!!feed || offline || DEMO} peek={peek} opens={opens} />)}
           {stops.map(({ name, cards, tone, caption: word, count }, i) => {
             const [x,y,lx,ly,anchor] = positions[i];
             const prod = i === 8, caption = prod && inProd || word;
@@ -221,12 +234,12 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
               {phone && <text className="compact" x={x+5} y={y+29}>{name}</text>}
               <g className="station-label" transform={`translate(${lx} ${ly})`} textAnchor={anchor}>
                 <text>{name}</text>
-                <text className="caption" y={phone ? 18 : 24}>{i === 4 && caption.startsWith('Running') && visible
+                <text className="caption" y={phone ? 18 : 24}>{i === 4 && caption.startsWith('Running')
                   ? <TimeLeft round={state.landingProgress} queued={cards.length} /> : caption}</text>
               </g>
               {i === 1 && !!seats[1].folded.length && <g className="lanes">{fold(1)}</g>}
               {!!lanes[i] && <g className="lanes" data-dense={packed(i,lanes[i]) || undefined}>{seats[i].cards.map((c,j) =>
-                <LaneChip key={c.id} card={c} tone={c.failed ? 'stop' : stops[i].rest} phone={phone} station={i} index={j} count={lanes[i]} instant={instant || arranging.on} peek={peek} opens={opens} />)}
+                <LaneChip key={c.id} card={c} tone={c.failed ? 'stop' : stops[i].rest} phone={phone} station={i} index={j} count={lanes[i]} instant={reduced || arranging.on} peek={peek} opens={opens} />)}
                 {fold(i)}
                 {!seats[i].folded.length && cards.length > lanes[i] && <text className="more" textAnchor={fans[i]!.upright ? 'start' : 'middle'} dy=".35em"
                   transform={`translate(${morePlace(map,i)})`}>+{cards.length - lanes[i]} more</text>}</g>}
@@ -243,7 +256,7 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
           })}
           {pm && <PmStop pm={pm} phone={phone} radius={radius} />}
           {/* over the stations: a moving card stops at each it passes */}
-          <Transfers key={phone ? 'phone' : 'desktop'} stops={stops} phone={phone} still={!visible} reduced={reduced} />
+          <Transfers key={phone ? 'phone' : 'desktop'} stops={stops} phone={phone} reduced={reduced} />
           {!!returns.length && <g className="signals" textAnchor={listed.anchor} transform={`translate(${listed.at.join(' ')})`}>
             <text fill="var(--muted)">{returns.some(c => c.history?.backs.at(-1)?.notice) ? 'Returns & notices' : 'Sent back'}</text>
             {returns.slice(0,4).map((c,i) => <text fill="var(--stop)" key={c.id} y={(i+1)*22}>{c.id} · {c.history?.backs.at(-1)?.notice ? 'auto rebase' : c.history?.backs.at(-1)?.why ?? 'unclassified'}</text>)}
@@ -252,41 +265,50 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
       </svg>
       {/* T842: no landing notice here: Landing CI's details have the whole line */}
       {offline && <p className="flow-corner" role="status">History unavailable</p>}
-      {!phone && <div className="flow-arrange">
-        {arranging.on && <span role="status" data-refused={!!arranging.no || undefined}>{arranging.no ? reason(arranging.no.why, [...stops.map(s => s.name), 'PM']) : 'Drag a station to move it'}</span>}
-        {arranging.on && <button type="button" disabled={!arranging.moved} onClick={arranging.reset}>Reset</button>}
-        <button type="button" aria-pressed={arranging.on} onClick={() => { setPanel(undefined); arranging.setOn(!arranging.on); }}>Arrange</button>
+      {arranging.on && <div className="flow-arrange">
+        <span role="status" data-refused={!!arranging.no || undefined}>{arranging.no ? reason(arranging.no.why, [...stops.map(s => s.name), 'PM']) : 'Drag a station to move it'}</span>
+        <button type="button" disabled={!arranging.moved} onClick={arranging.reset}>Reset</button>
       </div>}
-      {panel && <aside key={panel.station} className="flow-panel" data-left={panel.left || undefined} aria-label="Station details">
+      {panel && <aside key={panel.station} className="flow-panel" data-left={panel.left || undefined} aria-label="Station details"
+        onFocus={e => { if (e.currentTarget.contains(e.target)) inPanel.current = e.target; }}
+        // from anything in it; not from a window opened over it, whose keys come through here too
+        onKeyDown={e => { if (e.key === 'Escape' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.defaultPrevented && e.currentTarget.contains(e.target as Element)) { e.preventDefault(); close(); } }}>
         <header>Details · {panel.station === 8 && !v.live ? 'no version' : words(selected.rows.length)}<h2>{selected.name}</h2>
           <button type="button" className="flow-close" aria-label="Close details" title="Close details" onClick={close}>×</button>
         </header>
         <div className="flow-panel-body">
-        {panel.station === 4 && state.landing && <p>{state.landing}</p>}
+        {panel.station === 4 && state.landing && <div className="flow-round"><LandingLine landing={state.landing} progress={state.landingProgress} /></div>}
         {panel.station === 4 && feed?.last && <SignalLine station={4} label={feed.last.outcome} kind="Info" at={feed.last.at} />}
         {panel.station === 5 ? <>
           {!selected.rows.length && !v.later.length && <p>No cards here.</p>}
-          {rowsOf(null)}
+          {loose && warnedGroup(state) === loose ? <section className="flow-version" data-version="none">
+            <div className="flow-version-head"><h3>Not in a release yet</h3></div>
+            <ReleaseCount g={loose} state={state} />
+            {listOf(null, true)}
+          </section> : listOf(null, true)}
+          {loose && <MoreCards g={loose} />}
           {v.later.map(g => <section key={g.version} className="flow-version" data-version={g.version}>
             {planHead(g)}
-            {rowsOf(g.version!)}
+            {listOf(g.version!, g.version === first([null, ...v.later.map(x => x.version)]))}
+            <MoreCards g={g} />
           </section>)}
         </> : panel.station === 6 ? <>
           {v.next ? <section className="flow-version" data-version={v.next.version}>
             {planHead(v.next, true)}
-            {rowsOf(v.next.version!)}
+            {listOf(v.next.version!, true)}
+            <MoreCards g={v.next} />
           </section> : <p>Nothing to release.</p>}
         </> : panel.station === 7 ? <>
           {!v.waiting.length && <p>Nothing to deploy.</p>}
           {v.waiting.map(t => <section key={t.tag} className="flow-version" data-version={t.tag}>
             {tagHead(t, 'tagged' + (t.date ? ' ' + day(t.date) : ''))}
-            {rowsOf(t.tag)}
+            {listOf(t.tag, t.tag === first(v.waiting.map(x => x.tag)))}
           </section>)}
         </> : panel.station === 8 ? <>
           {v.live ? <section className="flow-version" data-version={v.live.tag}>
             {tagHead(v.live, 'deployed ' + day(v.live.deploy!.deployedAt!))}
             <Notes version={v.live.tag} />
-            {!!v.live.lines.length && <details className="flow-shipped"><summary>{words(v.live.lines.length)}</summary>{rowsOf(v.live.tag)}</details>}
+            {!!v.live.lines.length && <details className="flow-shipped"><summary>{words(v.live.lines.length)}</summary>{listOf(v.live.tag)}</details>}
           </section> : <p>{v.deploy ? 'Nothing deployed yet.' : 'Which version is in production isn’t recorded: this project has no deploy command.'}</p>}
           {!!v.past.length && <section className="flow-past" aria-label="Past versions">
             <h3>Past versions</h3>
@@ -295,17 +317,22 @@ export function Flow({ state, phone, visible, pm }: { state: BoardState; phone: 
               {t.heading && <p className="flow-version-heading">{t.heading}</p>}
               {/* the newest tag, when an older one was put back over it: it can go out again */}
               {v.deploy?.next?.version === t.tag && <DeployActions version={t.tag} deploy={v.deploy} onDeploy={m.deployGo} />}
-              {t.lines.map((l,j) => { const code = codeOf(l.text);
-                return row({ id: code ?? l.id ?? t.tag + ' ' + j, plain: !code || undefined, title: releaseLine(l.text).text, wait: '', age: NaN }, t.tag + j); })}
+              {list(t.lines.map((l,j) => { const code = codeOf(l.text);
+                return { id: code ?? l.id ?? t.tag + ' ' + j, plain: !code || undefined, title: releaseLine(l.text).text, wait: '', age: NaN, version: t.tag }; }), t.tag)}
             </details>)}
           </section>}
         </> : <>
           {!selected.cards.length && <p>No cards here.</p>}
-          {panel.station ? selected.cards.map(c => row(c)) : !!selected.cards.length && <Queued state={state} cards={selected.cards} onClose={close} />}
+          {!!selected.cards.length && <StopList state={state} station={panel.station} cards={selected.cards} />}
         </>}
         </div>
       </aside>}
     </div>
+    {/* T1064: as high as the tabs it is beside. No tooltip while it's on: an open one takes the Escape that ends Arrange */}
+    {!phone && arrangeAt && createPortal(<Tooltip content={arranging.on ? '' : 'Arrange'} placement="left">
+      <Button size="icon" variant="ghost" Icon={Move} iconOnly className="h-8 w-8" active={arranging.on} aria-pressed={arranging.on} aria-label="Arrange"
+        onClick={() => { setPanel(undefined); arranging.setOn(!arranging.on); }} />
+    </Tooltip>, arrangeAt)}
     {pin && <Pinned key={pin + phone} id={pin} grab={face => grab.current(face)} reason={seat?.cards.find(c => c.id === pin)?.reason} place={place} at={() => chipOf(svg.current!, pin)} />}
   </main></Arranged.Provider></CardsContext.Provider>;
 }

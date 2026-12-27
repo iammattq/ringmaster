@@ -103,7 +103,7 @@ extension BoardState {
             let ask: ForYouItem.Ask? = switch w.kind {
             case .decide: queue.decide.first { $0.id == w.id }.map { .decide($0) }
             case .look: queue.look.first { $0.id == w.id }.map { look in
-                if let idea = ideas?.first(where: { $0.prototype?.look == look.id }) { return .prototype(look, idea: idea) }
+                if let idea = ideas?.first(where: { $0.shown.contains { $0.look == look.id } }) { return .prototype(look, idea: idea) }
                 // a decide that is an item by itself isn't this look's; one answered already isn't either
                 let decide = look.for.flatMap { id in queue.decide.first { $0.id == id && answers[id] == nil && !mine.contains(id) && !paired.contains(id) } }
                 if let decide { paired.insert(decide.id) }
@@ -121,7 +121,7 @@ extension BoardState {
 
 extension Question {
     /// Its last answer, and the turn it is on.
-    var last: (on: String, answer: Answer?) { (thread?.last).map { ($0.id, $0.answer) } ?? (id, answer) }
+    var last: (on: String, answer: Answer?) { turns.last.map { ($0.id, $0.answer) } ?? (id, answer) }
     var isWaiting: Bool { last.answer == nil }
     /// Made into a card already (a brainstorm never is: it goes on).
     var made: String? { brainstorm == true ? nil : task ?? study ?? idea }

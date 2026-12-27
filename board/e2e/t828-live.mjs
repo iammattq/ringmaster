@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { show } from './flow-lib.mjs';
+import { mapUp } from './flow-lib.mjs';
 
 const dist = path.resolve(process.argv[2] ?? 'board/dist'), root = path.resolve(new URL('../..', import.meta.url).pathname);
 const exe = [process.env.CHROMIUM, '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => p && fs.existsSync(p));
@@ -47,7 +47,7 @@ try {
     p.on('pageerror', e => { console.error(e); process.exitCode = 1; });
     await p.goto(new URL('?mode=dark&tab=project', base).href, { waitUntil: 'networkidle' });
     await p.waitForSelector('#rm-startup', { state: 'detached' });
-    await show(p, 'Flow');
+    await mapUp(p);
     await p.waitForSelector('.flow-map .stop');
     await p.waitForTimeout(3000);
     const press = async l => { const r = await l.boundingBox(), at = [r.x + r.width / 2, r.y + r.height / 2]; await (phone ? p.touchscreen.tap(...at) : p.mouse.click(...at)); };

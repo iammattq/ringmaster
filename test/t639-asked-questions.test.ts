@@ -158,13 +158,13 @@ describe("the question's chat", () => {
       setView: () => {}, pickIdea: () => {}, open: () => {}, chatSeen: true } as unknown as ShapeValue,
   }, createElement(IdeaChat))));
 
-  it("its answer is Sonnet's; the composer takes a response; its last answer's options make the task or study (T868); its … menu has Park and Drop alone (T1027)", async () => {
+  it("its answer is Sonnet's; the composer takes a response; its last answer's options make the task or study (T868); its … menu has Rename, Join, Park and Drop alone (T1027, T1031)", async () => {
     const q: Any = asked("Q743");
     expect(paneMessages(ideaOf() as Any, q as Any).map(x => `${x.from}:${x.label}`)).toEqual(["you:You", "pm:Sonnet"]);
     await draw(q, ideaOf({ unread: true }));
     expect(host.querySelector("[data-reply-box]")).not.toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>("[data-chat-more]")!.click());
-    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Park", "Drop"]);
+    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Rename", "Join to another idea", "Park", "Drop"]);
     // the chat on screen reads it (T633)
     expect(calls.filter(c => c[0] === "markRead")).toEqual([["markRead", "Q743"]]);
     const respond = host.querySelector<HTMLTextAreaElement>("[data-reply-box] textarea, textarea[data-reply-box]");
@@ -184,6 +184,9 @@ describe("the question's chat", () => {
   it("one from before QUESTIONS_FROM, in the closed line (T1027), takes a message like any other", async () => {
     await draw(asked("Q5", { at: before(60) }), ideaOf({ id: "Q5", state: "done", reason: "asked before questions were features", aside: "question" }));
     expect(host.querySelector("[data-reply-box]")).not.toBeNull();
-    for (const none of ["[data-chat-rest]", "[data-chat-more]", "[data-chat-done]"]) expect(host.querySelector(none), none).toBeNull();
+    for (const none of ["[data-chat-rest]", "[data-chat-done]"]) expect(host.querySelector(none), none).toBeNull();
+    // its … menu, there since T1031
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-chat-more]")!.click());
+    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Rename", "Join to another idea"]);
   });
 });

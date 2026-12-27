@@ -162,7 +162,7 @@ describe("the composer", () => {
     expect(box()!.disabled).toBe(true);
     expect(box()!.placeholder).toBe("Waiting for Opus…");
     await act(async () => { $("[data-chat-more]")!.click(); });
-    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Park", "Drop"]);
+    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Rename", "Join to another idea", "Park", "Drop"]);
   });
   it.each([
     [{ agent: "codex", model: "gpt-6.3-astra", effort: "high" }, "Codex · Astra 6.3"],
@@ -256,18 +256,21 @@ describe("Parked and Done", () => {
     expect(box()).not.toBeNull();
     expect($("[data-chat-done]")).toBeNull();
     await act(async () => { $("[data-chat-more]")!.click(); });
-    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Done"]);
-    await act(async () => { $("[role=menuitem]")!.click(); });
+    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Rename", "Join to another idea", "Done"]);
+    await act(async () => { document.querySelector<HTMLElement>("[data-move=done]")!.click(); });
     expect(calls.at(-1)).toEqual(["doneIdea", "Q910"]);
     expect($("[data-chat-rest]")!.textContent).toBe("Parked: waits for netcodePick up");
     await act(async () => { $("[data-pick-up]")!.click(); });
     expect(calls.at(-1)).toEqual(["pickUpIdea", "Q910", ["T530"]]);
   });
-  it("a Done idea has its composer under Pick up (T1027), and no … menu; a dropped one has none of them", async () => {
+  it("a Done idea has its composer under Pick up (T1027) and Rename and Join alone in its … menu; a dropped one has none of them", async () => {
     await draw(value(chat, "Q909"));
     expect($("[data-chat-rest]")!.textContent).toBe("Shipped in v0.35.0Pick up");
     expect(box()).not.toBeNull();
-    expect([$("[data-chat-more]"), $("[data-chat-done]")]).toEqual([null, null]);
+    expect($("[data-chat-done]")).toBeNull();
+    // its "…" holds Rename and Join alone (T1031)
+    await act(async () => { $("[data-chat-more]")!.click(); });
+    expect([...document.querySelectorAll("[role=menuitem]")].map(b => b.textContent)).toEqual(["Rename", "Join to another idea"]);
     await act(async () => { $("[data-pick-up]")!.click(); });
     expect(calls.at(-1)!.slice(0, 2)).toEqual(["pickUpIdea", "Q909"]);
     await draw(value(chat, "Q908"));

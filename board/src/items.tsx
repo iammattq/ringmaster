@@ -23,6 +23,7 @@ import { ImageField } from './ly1/TodoDialog';
 import { ShapeContext } from './ly1/shape/context';
 import { IdeaChip } from './ly1/shape/IdeaChip';
 import { toPrototype, type Carried } from './ly1/shape/arriving';
+import { StudyAnswer, studyRows } from './ly1/shape/StudyAnswers';
 import { closes } from './windows';
 
 /** A run, with the machine its commands run on ("your Mac", T841), when the PM named one. */
@@ -426,8 +427,9 @@ const optionsOf = (d: Decision) => (d.options?.length ? d.options : ['Yes', 'No'
 export type Choice = { label: string; answer: string | null; letter?: string; rec?: boolean };
 /** A For you press that didn't go (T804), said on its full card: refused or lost (`why`), or withdrawn by opening the
  *  card while it waited. `key` is the stack's key (an item's id, or answer-<id>). */
-export type Failed = { key: string; label: string; why: string; withdrawn?: boolean };
-export const failedText = (f: Failed) => f.withdrawn ? `“${f.label}” wasn’t sent. Answer it here.` : `“${f.label}” didn’t go: ${f.why} Answer again here.`;
+/** `turn`: a Make in a chat's window (T1053), pressed on that turn: its notice goes once the chat has a newer one. */
+export type Failed = { key: string; label: string; why: string; withdrawn?: boolean; turn?: string };
+export const failedText = (f: Failed) => f.withdrawn ? `“${f.label}” wasn’t sent. Answer it here.` : `“${f.label}” didn’t go: ${f.why}${f.turn ? '' : ' Answer again here.'}`;
 const NEEDS_WORK = 'Needs work';
 export function choicesOf(it: Item): Choice[] {
   const lettered = (options: string[], rec: string | undefined, sends: (o: string) => string | null) => {
@@ -584,6 +586,27 @@ export function RunVerify({ r, className }: { r: RunItem; className: string }) {
   return <p className={className} data-run-verify>Done also runs <code className="whitespace-pre-wrap font-mono [overflow-wrap:anywhere]">{r.verify}</code></p>;
 }
 
+/** A study's look (T1030): the study's own answers, the same as in its idea's chat (T872: never Good, which would close the
+ *  look with no verdict). An option of the look's takes its words to Refine's box (T933). */
+function StudyLook({ item, idea: id, project, gone, said }: { item: Extract<Item, { kind: 'look' }>; idea: string; project: string; gone?: ReactNode; said?: ReactNode }) {
+  const { state, m, pickIdea } = useContext(ShapeContext)!;
+  const [carried, setCarried] = useState<Carried>();
+  const idea = state.ideas?.find(i => i.id === id), row = !gone && idea ? studyRows(state, idea).find(r => r.look === item.id) : undefined;
+  const lead = idea?.prototype?.look === item.id, talks = state.questions?.some(q => q.id === id);
+  return (
+    <>
+      <DialogBody><LookContent item={item} says={gone ? '' : 'An option goes in Refine’s box, to change or send.'} onPick={row ? o => setCarried({ words: o === NEEDS_WORK ? '' : o, of: item.l.options ?? [] }) : undefined} /></DialogBody>
+      <div className="space-y-sm" data-dialog-actions>
+        {said}
+        {gone ?? <>
+          {idea && row && <StudyAnswer idea={idea} row={row} project={project} proceeds={!talks} titled={false} carried={carried} onAnswered={() => m.setOpen(null)} />}
+          <Button size="sm" variant="ghost" onClick={() => { m.setOpen(null); pickIdea(id, true); toPrototype(id, lead ? undefined : item.id); }} data-to-idea>Go to its idea</Button>
+        </>}
+      </div>
+    </>
+  );
+}
+
 /** An item's whole content in its dialog, with its answers. `answer` posts and reports success. Every answer (a button,
  *  an option, the box's Send) carries the images under the notes (T396), and waits while one is still uploading. */
 /** With `gone` (T292: the item left the queue while open), its words stay and the note takes the answers' place. */
@@ -641,19 +664,7 @@ export function ItemBody({ item, answer, project, gone, failed }: {
       </>
     );
   }
-  if (item.kind === 'look' && item.prototype && shape) {
-    const idea = item.prototype;
-    const lead = shape.state.ideas?.find(i => i.id === idea)?.prototype?.look === item.id;
-    const toCard = (carried?: Carried) => { shape.m.setOpen(null); shape.pickIdea(idea, true); toPrototype(idea, carried, lead ? undefined : item.id); };
-    return (
-      <>
-        {/* its answer is its verdict, which its card gives: an option takes its words there (T933). Answered here, the look
-            would close and the card would go with it */}
-        <DialogBody><LookContent item={item} says={gone ? '' : 'An option takes its words to the card, for your verdict.'} onPick={gone ? undefined : o => toCard({ words: o === NEEDS_WORK ? '' : o, of: item.l.options ?? [] })} /></DialogBody>
-        {actions(<div><Button size="sm" variant="primary" onClick={() => toCard()}>Go to its card</Button></div>)}
-      </>
-    );
-  }
+  if (item.kind === 'look' && item.prototype && shape) return <StudyLook item={item} idea={item.prototype} project={project} gone={gone} said={didntGo} />;
   if (item.kind === 'look') {
     return (
       <>

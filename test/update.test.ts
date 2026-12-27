@@ -106,7 +106,7 @@ describe("when an open page reloads", () => {
     expect(at({ now: t0 + QUIET_MS - 1 })).toBe("wait");
     expect(at({ now: t0 + QUIET_MS })).toBe("reload");
     // mid-action, however long ago the last input: a note, never a reload
-    for (const busy of [{ dialog: true }, { drag: true }, { unsent: true }]) expect(at({ ...busy, now: t0 + 60_000 })).toBe("note");
+    for (const busy of [{ dialog: true }, { unsent: true }]) expect(at({ ...busy, now: t0 + 60_000 })).toBe("note");
     // the action ends: the next check reloads once it's quiet
     expect(at({ dialog: false, lastInputAt: t0 + 60_000, now: t0 + 60_000 + QUIET_MS })).toBe("reload");
     expect(draftKey("proj", "D12")).toBe("ringmaster.draft.proj.D12");

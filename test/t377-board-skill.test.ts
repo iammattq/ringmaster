@@ -40,10 +40,8 @@ describe("the board's skill (T377)", () => {
     for (const l of links) expect(fs.existsSync(`${ROOT}/${l}`), l).toBe(true);
   });
 
-  it("names the board's views, columns and the add menu's items as the board does", () => {
-    // T541: the new shape's columns (Kanban.tsx) and Features view's panes (ideaColumns.tsx; T866: the list and the chat, with This idea opened from the chat's head)
-    const kanban = fs.readFileSync(`${ROOT}/board/src/ly1/shape/Kanban.tsx`, "utf8");
-    for (const c of ["Queued", "In progress", "In review", "Done"]) { expect(kanban).toContain(`title: '${c}'`); expect(text).toContain(`**${c}**`); }
+  it("names the board's views, panes and the add menu's items as the board does", () => {
+    // Ideas' panes (ideaColumns.tsx; T866: the list and the chat, with This idea opened from the chat's head)
     const panes = fs.readFileSync(`${ROOT}/board/src/ly1/shape/ideaColumns.tsx`, "utf8");
     expect(panes).toContain("export const CHAT = 'Chat';");
     expect(fs.readFileSync(`${ROOT}/board/src/ly1/shape/Track.tsx`, "utf8")).toContain("ABOUT = 'This idea'");
