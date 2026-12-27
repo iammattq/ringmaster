@@ -7,12 +7,12 @@ struct StationSheet: View {
     let name: String
     @State private var feed: FlowFeed?
     @State private var noHistory = false
-    private enum Page: Equatable { case card(String), release(ReleaseView) }
+    private enum Page: Equatable { case row(StationRow, name: String), release(ReleaseView) }
     @State private var page: Page?
 
     var body: some View {
         ZStack {
-            Sheet(title: name) { if let i = WaySign.stations.firstIndex(of: name), let s = board.state { Holds(station: i, state: s, held: StationCards(s, feed: feed, now: board.now), feed: feed, noHistory: noHistory, release: { if let v = ReleaseView(s.releases) { show(.release(v)) } }) { show(.card($0)) } } else { Quiet("The board has no station by this name.") } }
+            Sheet(title: name) { if let i = WaySign.stations.firstIndex(of: name), let s = board.state { Holds(station: i, state: s, held: StationCards(s, feed: feed, now: board.now), feed: feed, release: { if let v = ReleaseView(s.releases) { show(.release(v)) } }) { show(.row($0, name: $1)) } } else { Quiet("The board has no station by this name.") } }
                 .accessibilityHidden(page != nil)
             if let page {
                 Sheet(title: title(page)) {
@@ -20,7 +20,7 @@ struct StationSheet: View {
                         Button { show(nil) } label: { HStack(spacing: 4) { Icon("chevron-right", 16).rotationEffect(.degrees(180)); Text(name).font(.inter(15)) }.foregroundStyle(Color.muted).frame(minHeight: 44).contentShape(.rect) }
                             .buttonStyle(.plain).accessibilityLabel("Back to \(name)")
                         switch page {
-                        case .card(let id): if let info = board.state.flatMap({ CardInfo(id, in: $0, now: board.now) }) { CardDetails(card: info, way: feed?.cards[id], noHistory: noHistory) { show(nil) } } else { Quiet("This card isn’t on the board any more.") }
+                        case .row(let row, _): if let s = board.state { StopPage(was: row, state: s, held: StationCards(s, feed: feed, now: board.now), feed: feed, noHistory: noHistory) { show(nil) } }
                         case .release(let v): ReleasePage(view: v) { show(nil) }
                         }
                     }
@@ -33,25 +33,23 @@ struct StationSheet: View {
             do { feed = try await board.source.flow(project: board.project, ids: []); noHistory = false } catch is CancellationError {} catch { noHistory = feed == nil }
         }
     }
-    private func title(_ page: Page) -> String { switch page { case .card(let id): id; case .release(let v): "Release \(v.version)" } }
+    private func title(_ page: Page) -> String { switch page { case .row(_, let name): name; case .release(let v): "Release \(v.version)" } }
     private func show(_ next: Page?) { withAnimation(.snappy(duration: 0.28)) { page = next } }
 }
 
 private struct Holds: View {
     @Environment(Board.self) private var board
-    let station: Int, state: BoardState, held: StationCards, feed: FlowFeed?, noHistory: Bool
+    let station: Int, state: BoardState, held: StationCards, feed: FlowFeed?
     let release: () -> Void
-    let open: (String) -> Void
+    /// A row, and its page's title.
+    let open: (StationRow, String) -> Void
     private var plan: VersionPlan { held.plan }
     private var rows: [StationRow] { held.rows[station] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             if station != 8 || plan.live != nil { Text(VersionPlan.cards(rows.count)).font(.inter(14)).foregroundStyle(Color.muted).padding(.bottom, -12) }
-            // the queue's cards have no history here: each one's own sheet has it
-            if noHistory, station != 0 { Quiet("History unavailable") }
             switch station {
-            case 0: if rows.isEmpty { Quiet("No cards here.") } else { QueuedList(cards: rows.map { QueuedCard($0, in: state, now: board.now) }, open: open) }
             case 5:
                 if rows.isEmpty, plan.later.isEmpty { Quiet("No cards here.") }
                 list(nil)
@@ -72,7 +70,11 @@ private struct Holds: View {
 
     @ViewBuilder private func list(_ version: String?) -> some View {
         let some = rows.filter { $0.version == version }
-        if !some.isEmpty { StationList(rows: some, feed: feed, state: state, open: open) }
+        if !some.isEmpty { cards(some) }
+    }
+    private func cards(_ rows: [StationRow]) -> some View {
+        let cards = rows.map { QueuedCard($0, at: station, in: state, now: board.now) }
+        return QueuedList(cards: cards) { id in if let row = rows.first(where: { $0.id == id }) { open(row, row.card ?? (row.landed == nil ? id : "Finished work")) } }
     }
     @ViewBuilder private var landing: some View {
         if let words = state.landing { Quiet(words) }
@@ -98,7 +100,7 @@ private struct Holds: View {
             VStack(alignment: .leading, spacing: 16) {
                 TagHead(tag: live, pill: "deployed " + (live.deploy?.deployedAt.flatMap(CardInfo.day) ?? ""))
                 VersionNotes(version: live.tag)
-                if !live.lines.isEmpty { Fold(VersionPlan.cards(live.lines.count)) { list(live.tag) } }
+                if !live.lines.isEmpty { Fold(VersionPlan.cards(live.lines.count), open: Launch.on("lines")) { list(live.tag) } }
             }
         } else { Quiet(plan.deploy != nil ? "Nothing deployed yet." : "Which version is in production isn’t recorded: this project has no deploy command.") }
         if !plan.past.isEmpty {
@@ -109,7 +111,7 @@ private struct Holds: View {
                         if let h = t.heading { Quiet(h) }
                         if plan.deploy?.next?.version == t.tag { DeployActions(version: t.tag) }
                         Fold("Release notes") { VersionNotes(version: t.tag) }
-                        if !t.lines.isEmpty { StationList(rows: StationCards.rows(of: t), feed: feed, state: state, open: open) }
+                        if !t.lines.isEmpty { cards(StationCards.rows(of: t, in: state, now: board.now)) }
                     }
                 }
             }
@@ -148,35 +150,24 @@ struct DeployLine: View {
     }
 }
 
-private struct StationList: View {
-    let rows: [StationRow], feed: FlowFeed?, state: BoardState
-    let open: (String) -> Void
+/// A row's own page: its card's details with what the row leaves out, or a landed line's words in full.
+private struct StopPage: View {
+    let was: StationRow, state: BoardState, held: StationCards, feed: FlowFeed?, noHistory: Bool
+    let close: () -> Void
     @Environment(Board.self) private var board
-    var body: some View { Rows { ForEach(rows) { row($0) } } }
-    private func row(_ r: StationRow) -> some View {
-        let opens = r.card.flatMap { r.info ?? CardInfo($0, in: state, now: board.now) } != nil, way = r.card.flatMap { feed?.cards[$0] }
-        return VStack(alignment: .leading, spacing: 0) {
-            Button { if let id = r.card { open(id) } } label: {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        if r.card != nil || !r.age.isEmpty {
-                            HStack(spacing: 8) {
-                                if let id = r.card { Text(id).font(.inter(13, .medium)).foregroundStyle(Color.ink) }
-                                Text([r.member, r.age].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")).font(.inter(13)).foregroundStyle(Color.muted)
-                            }
-                            .monospacedDigit()
-                        }
-                        Text(r.title).font(.inter(16)).foregroundStyle(Color.ink).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                        if let c = r.info, c.line != nil || c.stop?.tone == .red { CardLines(card: c) } else if !r.wait.isEmpty { Text(r.wait).font(.inter(14)).foregroundStyle(Color.muted) }
-                    }
-                    Spacer(minLength: 0)
-                    if opens { Icon("chevron-right", 16).foregroundStyle(Color.faint) }
-                }
-                .padding(.horizontal, 14).padding(.vertical, 12).contentShape(.rect)
-            }
-            .buttonStyle(.plain).disabled(!opens).accessibilityElement(children: .combine).accessibilityHint(opens ? "Shows its details" : "")
-            if let way, !way.isEmpty { Fold("History · \(way.returns)", open: Launch.on("history")) { WayLines(way: way) }.padding(.horizontal, 14).padding(.top, -10).padding(.bottom, 2) }
-        }
+    /// The card whose chat is open, over its page: closing it is back here.
+    @State private var chat: String?
+    var body: some View { page.sheet(isPresented: Binding { chat != nil } set: { if !$0 { chat = nil } }) { if let chat { talk(chat) } } }
+    private func talk(_ id: String) -> some View {
+        NavigationStack { CardChatPage(id: id) { chat = nil }.containerBackground(Color.section, for: .navigation) }
+            .tint(.ink).presentationDragIndicator(.visible).presentationBackground(Color.section)
+    }
+    @ViewBuilder private var page: some View {
+        // a card that has moved on since is found at its new stop
+        let at = held.row(was, in: state, now: board.now), facts = at.map { $0.row.facts(at: $0.station, in: state, now: board.now) } ?? []
+        if let card = at?.row.shown ?? was.card.flatMap({ CardInfo($0, in: state, now: board.now) }) { CardDetails(card: card, facts: facts, way: feed?.cards[card.id], noHistory: noHistory, chat: CardChatRow(id: card.id, chat: state.cardChats?[card.id]) { chat = card.id }, close: close) }
+        else if let at { LineDetails(row: at.row, title: at.row.text ?? QueuedCard(at.row, at: at.station, in: state, now: board.now).title, facts: facts, way: at.row.card.flatMap { feed?.cards[$0] }, noHistory: noHistory) }
+        else { Quiet("This card isn’t on the board any more.") }
     }
 }
 

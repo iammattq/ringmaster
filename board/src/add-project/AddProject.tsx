@@ -4,7 +4,8 @@
 // the page has said what is left to do. One that runs on another computer (T961) gets a page that says so first,
 // and one that brings commands of its own (T975) a page that lists them. Since T1058 the list also has the folders that aren't
 // in Git yet, the folder it looks in can be changed (Folders.tsx), and a new project can be made there. A name typed also finds
-// the folders that can't be added, each with why (T1068).
+// the folders that can't be added, each with why (T1068). A project on the board with no remote has a second press in its row,
+// Put it on GitHub (T1075), which opens the page that has that.
 import { Button, CommandBlock, Notice, Stack, TextInput } from '@levain/ui-react';
 import { Check, Folder, FolderGit2, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -24,7 +25,7 @@ const OPEN = 'rm-add-project';
 /** Opens the screen, from the welcome, the project menu or the phone's menu. */
 export const openAddProject = () => { window.dispatchEvent(new Event(OPEN)); };
 
-type Row = FoldersReply['folders'][number] & { project?: string | null };
+type Row = FoldersReply['folders'][number] & { project?: string | null; github?: boolean };
 /** What an add says of the folder in a row: a link's is where it leads. */
 const at = ({ folder, leads }: Row, where: string): AddFolder => (leads === undefined ? { in: where, folder } : { in: leads.slice(0, leads.lastIndexOf('/')) || '/', folder });
 const pathOf = (r: Row, where: string) => r.leads ?? `${where}/${r.folder}`;
@@ -51,7 +52,7 @@ function Screen({ onClose }: { onClose: () => void }) {
   const [who, setWho] = useState({ name: '', email: '' }); // for Git, when it doesn't know
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState(''); // why the last add didn't go
-  const [added, setAdded] = useState<Added & { ask: AddFolder } | null>(null); // set up, with more to say
+  const [added, setAdded] = useState<Added & { ask: AddFolder; before?: boolean } | null>(null); // set up, with more to say; `before`: it was already
   const [away, setAway] = useState<{ ask: AddFolder; runsOn: string } | null>(null); // the picked one that runs on another computer
   // on the page that says it's set up: what is under way, whether its files are saved, and whether GitHub is the next press
   const [busy, setBusy] = useState<Busy>(''), [saved, setSaved] = useState(false), [offer, setOffer] = useState(false);
@@ -131,7 +132,7 @@ function Screen({ onClose }: { onClose: () => void }) {
   useEffect(() => { screen.current?.querySelector('.add-project-asks')?.closest('li')?.scrollIntoView?.({ block: 'nearest' }); }, [picked]);
   const rows = (all: Row[], label: string) => <ul className="add-project-list" aria-label={label}>{all.map(r => {
     const path = pathOf(r, where), Icon = r.project === undefined ? Folder : FolderGit2;
-    return <li key={path}>
+    return <li key={path} className={r.github ? 'two' : undefined}>
       <button type="button" className="type-body" disabled={adding} aria-pressed={r.project || r.runsOn ? undefined : r === pick}
         onClick={() => (r.project ? open(r.project) : r.runsOn ? see({ ask: { ...at(r, where), ...(r.project === undefined && { start: true }) }, runsOn: r.runsOn }) : (setPicked(path), setError('')))}>
         <Icon aria-hidden size={18} />
@@ -140,6 +141,7 @@ function Screen({ onClose }: { onClose: () => void }) {
         {r.runsOn && <span className={'end ' + small}>Runs on {r.runsOn}</span>}
         {r === pick && <Check aria-hidden size={16} />}
       </button>
+      {r.project && r.github && <button type="button" className="more type-body-sm font-medium" disabled={adding} aria-label={`Put it on GitHub: ${r.project}`} onClick={() => { setSaved(false); setOffer(false); setAdded({ ok: true, project: r.project!, github: true, before: true, ask: at(r, where) }); turn(); }}>Put it on GitHub</button>}
       {r === pick && asking}
     </li>;
   })}</ul>;
@@ -152,7 +154,7 @@ function Screen({ onClose }: { onClose: () => void }) {
         {added.warning && <Said tone="caution">{added.warning}</Said>}
         {added.commit && <div className="add-project-commit"><p role="status" className="type-body">{added.ask.start || added.ask.make ? 'Ringmaster’s own settings couldn’t be committed for you. Run this:' : 'Commit this, then push, so your other computers know:'}</p><CommandBlock commands={[added.commit]} /></div>}
         {added.files && <Save project={added.project} busy={busy} onBusy={setBusy} onDone={() => setSaved(true)} />}
-        {added.github && <GitHub project={added.project} now={!added.files || saved} busy={busy} onBusy={setBusy} onOffer={setOffer} />}
+        {added.github && <GitHub project={added.project} now={!added.files || saved} asked={added.before} busy={busy} onBusy={setBusy} onOffer={setOffer} />}
         <footer><Button variant={(added.files && !saved) || offer ? 'outline' : 'primary'} disabled={busy === 'now'} onClick={() => open(added.project)}>Open {added.project}</Button></footer>
       </main> : looking ? <Folders computer={computer} make={view === 'new'} back={() => { setLooking(false); turn(); }} looked={looked} />
       : theirs ? <main>

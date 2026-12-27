@@ -93,12 +93,12 @@ export const SECRETS = [
 const PLACEHOLDER = /^(?:x+|\*+|\.+|change[-_]?me|password|secret|redacted|your[-_]|<)|test|fake|mock|dummy|example|placeholder|sample/i;
 const literal = (v) => !PLACEHOLDER.test(v) && !/^[-_.]*[a-z]+(?:[-_.]+[a-z]+)*$/i.test(v) && (/\d/.test(v) && /[A-Za-z]/.test(v) || v.length >= 16);
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/g;
+export const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/g;
 // not a person's address: a no-reply sender, git's ssh user, a reserved domain (RFC 2606), a file name ("logo@2x.png")
 const NOT_PERSONAL = /^(?:no-?reply|do-?not-?reply|git)@|@users\.noreply\.github\.com$|@(?:[^@]+\.)?(?:example\.(?:com|org|net)|example|test|invalid|localhost)$|\.(?:png|jpe?g|gif|svg|webp|avif|ico|js|mjs|cjs|ts|tsx|jsx|css|json|md|html?|txt|ya?ml)$/i;
 // a home folder: "/home/<user>" at the start of a path (not "components/home/Hero.tsx"), then "/" or the path's end; a
 // hit only when <user> is one of `homeUsers` (D-fakehome: this machine's own user; made-up ones like /home/a pass)
-const HOME_PATH = /(?<![\w.~-])\/(?:home|Users)\/([A-Za-z0-9_-][A-Za-z0-9._-]*)(?=\/|[\s"'`),;:\]}]|$)(?<!\.(?:tsx?|jsx?|mjs|md|json|css|html?))/g;
+export const HOME_PATH = /(?<![\w.~-])\/(?:home|Users)\/([A-Za-z0-9_-][A-Za-z0-9._-]*)(?=\/|[\s"'`),;:\]}]|$)(?<!\.(?:tsx?|jsx?|mjs|md|json|css|html?))/g;
 
 /** This machine's own user names (D-fakehome): the login name and the last part of the home folder. */
 export function ownUsers() {
@@ -106,7 +106,7 @@ export function ownUsers() {
   try { login = os.userInfo().username; } catch {}
   return [...new Set([login, path.basename(os.homedir())].filter(u => u && u !== "/" && u !== "."))];
 }
-const TAILNET = /\b[a-z0-9-]+\.tail[0-9a-f]+\.ts\.net\b/gi;
+export const TAILNET = /\b[a-z0-9-]+\.tail[0-9a-f]+\.ts\.net\b/gi;
 
 /** The machine config's host names (`pc`, `remoteHost`; a user@ and a :port taken off), each with its first label when
  *  it has dots ("box.lan" → "box.lan", "box"). */

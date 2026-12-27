@@ -1,9 +1,10 @@
 // Put it on GitHub, on the page that says a project with no remote is set up (T1069): whose account, the repo's name and that
 // it's private, with what may not belong there pointed out, then one press makes the repo and uploads what is saved. What
-// Ringmaster's push check would stop is named in place of the button (core/setup/github.mjs): what kind it is, never the thing.
+// Ringmaster's push check would stop is listed (core/setup/github.mjs). A secret is named in place of the button: what kind it is,
+// never the thing. Names, addresses, paths and computers are each shown, and the press can let those through (T1075).
 import { Button, CommandBlock, Stack, TextInput } from '@levain/ui-react';
 import { useEffect, useRef, useState } from 'react';
-import type { GitHubLook, GitHubReady, GitHubRefusal, GitHubRepo } from '../../../core/setup/folders';
+import type { GitHubFound, GitHubLook, GitHubReady, GitHubRefusal, GitHubRepo } from '../../../core/setup/folders';
 import { putOnGitHub } from '../api';
 import { type Busy, count, Said, size, small } from './parts';
 
@@ -12,8 +13,23 @@ const Rows = ({ label, rows, more }: { label: string; rows: { key: string; name:
   {!!more && <li className="type-body"><span className="name">{count(more, 'more', 'more')}</span></li>}
 </ul>;
 
-/** `now`: nothing is left to save before it, so it looks by itself; until then a press has it look. `onOffer`: whether its button is the next thing to press. */
-export function GitHub({ project, now, busy, onBusy, onOffer }: { project: string; now: boolean; busy: Busy; onBusy: (busy: Busy) => void; onOffer: (offer: boolean) => void }) {
+const WHAT: Record<GitHubFound['kind'], string> = { 'private name': 'a private project’s name', email: 'someone’s email address', 'home path': 'your home folder’s path', host: 'one of your computers' };
+/** What it is, how many places it's in, and one of them. */
+const placed = ({ kind, n, files, where }: GitHubFound) =>
+  `${WHAT[kind]} · ${count(n, 'place')}${n > 1 && files ? ` in ${count(files, 'file')}` : ''}${n > 1 ? ', such as' : ':'} ${where.line ? `line ${where.line} of ` : ''}${files ? where.name : where.name[0]!.toLowerCase() + where.name.slice(1)}, commit ${where.commit.slice(0, 7)}`;
+const FEW = 8;
+/** Each thing found, all of them once opened: what is let through can be read first. */
+function Found({ found }: { found: GitHubFound[] }) {
+  const [all, setAll] = useState(false);
+  return <ul className="add-project-list kept points found" aria-label="Names and addresses in it">
+    {(all ? found : found.slice(0, FEW)).map(f => <li key={`${f.kind} ${f.value}`} className="type-body"><span className="name">{f.value}<small className={small}>{placed(f)}</small></span></li>)}
+    {found.length > FEW && <li><Button size="sm" variant="ghost" aria-expanded={all} onClick={() => setAll(!all)}>{all ? `Show the first ${FEW}` : `Show all ${found.length.toLocaleString('en-CA')}`}</Button></li>}
+  </ul>;
+}
+
+/** `now`: nothing is left to save before it, so it looks by itself; until then a press has it look. `onOffer`: whether its button is the next thing to press. `asked`: it was opened for this,
+ *  so it answers for a project that has a remote by now too. */
+export function GitHub({ project, now, asked, busy, onBusy, onOffer }: { project: string; now: boolean; asked?: boolean; busy: Busy; onBusy: (busy: Busy) => void; onOffer: (offer: boolean) => void }) {
   const [look, setLook] = useState<GitHubLook | null>(null);
   const [typed, setTyped] = useState<string | null>(null); // the repo's name, once it's changed
   const [doing, setDoing] = useState<Busy>('');
@@ -25,13 +41,13 @@ export function GitHub({ project, now, busy, onBusy, onOffer }: { project: strin
   const send = async (press?: GitHubReady, byHand = true) => {
     const as: Busy = press ? 'now' : 'look';
     setDoing(as); onBusy(as); setNo(null);
-    const r = await putOnGitHub({ project, ...(press && { name: name.trim(), account: press.account, head: press.head }) });
+    const r = await putOnGitHub({ project, ...(press && { name: name.trim(), account: press.account, head: press.head, ...(press.found.length && { anyway: press.found.map(({ kind, value }) => ({ kind, value })) }) }) });
     if (!here.current) return;
     setDoing(''); onBusy('');
     if (!r.ok) {
       setNo(r);
-      // the repo is there now, so the next press uploads to it; or it's gone, so the next one makes it
-      if (press && (r.made || r.forget)) setLook({ ...press, made: r.made });
+      // the repo is there now, with what was let through kept for it, so the next press uploads to it; or it's gone, so the next one makes it
+      if (press && (r.made || r.forget)) setLook({ ...press, made: r.made, ...(r.made && { found: [] }) });
     } else if ('done' in r) setDone({ repo: r.done, unsaved: r.unsaved, early: !now });
     else setLook(r);
     if (!byHand) return;
@@ -59,16 +75,20 @@ export function GitHub({ project, now, busy, onBusy, onOffer }: { project: strin
     {now ? again : <Button variant="outline" disabled={!!busy} onClick={() => void send()}>{doing ? 'Looking at what’s saved…' : 'See what would go'}</Button>}
     {wait}
   </>);
-  if ('remote' in look) return look.changed ? wrap(<p role="status" className="type-body">This project is linked to a repo now, so there’s nothing left to do here.</p>) : null;
+  if ('remote' in look) return look.changed || asked ? wrap(<p role="status" className="type-body">This project is linked to a repo now, so there’s nothing left to do here.</p>) : null;
   if ('missing' in look) return wrap(<><p className="type-body">{look.missing.why} {look.missing.commands.length > 1 ? 'Run these' : 'Run this'}, then look again:</p><CommandBlock commands={look.missing.commands} />{refused}{again}{wait}</>);
   if (!look.head) return wrap(<><p className="type-body">Nothing is saved in Git here yet, so there’s nothing to upload.</p>{refused}{again}{wait}</>);
 
-  const { stops, points } = look;
+  const { stops, points, found } = look;
   return wrap(<>
     {look.changed && <Said tone="caution">Something changed after this was shown, so nothing was uploaded. This is how it is now.</Said>}
     {stops.length > 0 && <Stack gap="xs">
-      <p className="type-body">Ringmaster checks every upload, and stops one with private things in it. It would stop this one. Your PM can take these out, or allow one on purpose.</p>
+      <p className="type-body">What looks like a password or key always stops an upload, in an earlier version too. Your PM can take {stops.length === 1 && !look.moreStops ? 'this' : 'these'} out of what’s saved.</p>
       <Rows label="What stops it" more={look.moreStops} rows={stops.map((s, i) => ({ key: `${i}`, name: s.name, why: [s.why, `commit ${s.commit.slice(0, 7)}`, s.line && `line ${s.line}`, s.n > 1 && `${s.n} places`].filter(Boolean).join(' · ') }))} />
+    </Stack>}
+    {found.length > 0 && <Stack gap="xs">
+      <p className="type-body">{stopped ? stops.length ? 'It has these too. Once what’s above is gone, you can choose to upload with them.' : `Ringmaster found these in what’s saved.${look.lfs ? '' : ' Once what’s below is gone, you can choose to upload with them.'}` : 'Ringmaster found these in what’s saved. “Upload anyway” lets them through now, and in later uploads to this repo.'}</p>
+      <Found found={found} />
     </Stack>}
     {points.length > 0 && <Stack gap="xs">
       {look.lfs && <p className="type-body">Git LFS keeps some of these files, and Ringmaster can’t send those to GitHub, so it can’t put this project there. Your PM can do it another way.</p>}
@@ -87,7 +107,8 @@ export function GitHub({ project, now, busy, onBusy, onOffer }: { project: strin
     {look.unsaved > 0 && <Said role="status" tone="caution">{count(look.unsaved, 'file')} here {look.unsaved === 1 ? 'isn’t' : 'aren’t'} saved in Git, so {look.unsaved === 1 ? 'it doesn’t' : 'they don’t'} go.</Said>}
     {look.made && !no && <p className="type-body">{look.made.name} was made before, and the upload didn’t finish. This uploads to it.</p>}
     {refused}
-    {stopped ? again : <Button variant={now ? 'primary' : 'outline'} disabled={!!busy || !name.trim()} onClick={() => void send(look)}>{doing === 'now' ? 'Uploading…' : look.made ? 'Try again' : 'Put it on GitHub'}</Button>}
+    {!stopped && found.length > 0 && <p className="type-body">These go into a private repo. If you ever make it public, anyone could read them.</p>}
+    {stopped ? again : <Button variant={now ? 'primary' : 'outline'} disabled={!!busy || !name.trim()} onClick={() => void send(look)}>{doing === 'now' ? 'Uploading…' : found.length ? 'Upload anyway' : look.made ? 'Try again' : 'Put it on GitHub'}</Button>}
     {wait}
   </>);
 }

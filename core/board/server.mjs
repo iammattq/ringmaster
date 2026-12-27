@@ -130,7 +130,7 @@ import { isMain, readJson } from "../queue-lib.mjs";
 import { set as setMachine } from "../machine.mjs";
 import { chosen, networkNames, suggestion, usedNames } from "../setup/computer.mjs";
 import { browse, place, problem, projectsFolder, unknownWho } from "../setup/folders.mjs";
-import { UNREADABLE, addProject, addable, listed } from "../setup/projects.mjs";
+import { UNREADABLE, addProject, addable, listed, withGitHub } from "../setup/projects.mjs";
 import { putOnGitHub } from "../setup/github.mjs";
 import { saveFiles } from "../setup/save.mjs";
 import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, WENT_WRONG, applyOnce, imageFile, imageKind, isPlainText, isText, pageWords, pressedBefore, saveImage, saveText, tooBig, touchOf, videoKind } from "./actions.mjs";
@@ -330,7 +330,7 @@ const APP = "x-board-app";
 /** Whether a request has what a browser adds and the app never does. */
 const browserLike = (req) => ["origin", "cookie", "referer"].some(k => req.headers[k] !== undefined) || Object.keys(req.headers).some(k => k.startsWith("sec-fetch-"));
 /** All the app may ask for, beside its socket: what its screens read, answering, and its notifications with their Silence. */
-const APP_ROUTES = new Set([...["hello", "state", "usage", "flow", "knowledge", "knowledge-docs", "month", "landed", "devices", "computers", "press-keys", "file", "attachment", "feedback", "feedback-quote", "idea-drop"].map(r => `GET /api/${r}`),
+const APP_ROUTES = new Set([...["hello", "state", "usage", "flow", "knowledge", "knowledge-docs", "month", "landed", "devices", "computers", "press-keys", "file", "attachment", "feedback", "feedback-quote", "idea-drop", "card-chat"].map(r => `GET /api/${r}`),
   "POST /api/action", "POST /api/touch", "POST /api/press-keys", "POST /api/upload", "POST /api/app-push", "POST /api/silence"]);
 /** `line` (/api/computers) starts a program here and `save` (/api/press-keys) writes a root command: for the page alone. A key
  *  the app sends there is only shown, until the designer saves it on the page and as root (T1013). */
@@ -512,6 +512,8 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     try { ws.push(fs.watch(HARNESS, (_e, f) => { if (f === "sync.json") soon(); })); } catch {}
     // Launcher activity changes independently of the inbox, including during a PC job.
     try { if (!readOnly) fs.mkdirSync(activity, { recursive: true }); ws.push(fs.watch(activity, soon)); } catch {}
+    // an approval held until the PM's turn ends, or let go (T1080): the card's line comes and goes with it
+    try { ws.push(fs.watch(stateFor(p.name), (_e, f) => { if (f === "bell-pending.json") soon(); })); } catch {}
     // a study published (T399): its folder renamed into the previews folder, or the manifest written
     // made first (even read-only: it is ours, not the project's) so a missing folder doesn't drop the watch for good
     try { fs.mkdirSync(previewsDir(), { recursive: true }); ws.push(fs.watch(previewsDir(), soon)); } catch {}
@@ -809,7 +811,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       if (url.pathname === "/api/folders" && (req.method === "GET" || req.method === "POST")) return foldersApi(req, res, url);
       if (url.pathname === "/api/add-project" && req.method === "POST") return addApi(req, res);
       if (url.pathname === "/api/save-files" && req.method === "POST") return addedApi(req, res, (v) => (v.seen === undefined ? "A project’s files are being looked through" : "Files are being saved"), (root, v) => saveFiles(root, v.seen === undefined ? undefined : { seen: v.seen, take: v.take, leave: v.leave }));
-      if (url.pathname === "/api/github" && req.method === "POST") return addedApi(req, res, (v) => (v.name === undefined ? "A project is being looked at for GitHub" : "A project is being put on GitHub"), (root, v) => putOnGitHub(root, v.name === undefined ? undefined : { name: v.name, account: v.account, head: v.head }));
+      if (url.pathname === "/api/github" && req.method === "POST") return addedApi(req, res, (v) => (v.name === undefined ? "A project is being looked at for GitHub" : "A project is being put on GitHub"), (root, v) => putOnGitHub(root, v.name === undefined ? undefined : { name: v.name, account: v.account, head: v.head, anyway: v.anyway }), 2e7); // what is let through can be a long list
       const proj = pick(url);
       if (!proj) return json(res, 404, { ok: false, error: "no such project" });
       // done to main for the project (T525): Metrics' Releases tile and Month chart; Month's window (`end`, `month`)
@@ -1170,15 +1172,15 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     const ask = chosen(m) ? {} : await networkNames(m).then((names) => ({ ask: suggestion(m, names, { used: usedNames(m, projectsFolder(m, home)) }) }));
     const who = await unknownWho((cmd, args) => new Promise((done) => execFile(cmd, args, { encoding: "utf8", timeout: 10_000 }, (e, out) => done({ code: e ? 1 : 0, out: String(out) }))));
     const stuck = spot.error ? "" : problem(path.join(spot.at, "new"), "new", { machine: m, home });
-    return { ok: true, computer: computer(), where: spot.where, ...(spot.missing && { missing: true }), ...(spot.error && { problem: spot.error }), ...(stuck && { stuck: `Git can’t be started in a folder here: ${stuck}` }), ...ask, ...(who.length && { who }), ...addable(served, home, m, process.env, spot) };
+    return { ok: true, computer: computer(), where: spot.where, ...(spot.missing && { missing: true }), ...(spot.error && { problem: spot.error }), ...(stuck && { stuck: `Git can’t be started in a folder here: ${stuck}` }), ...ask, ...(who.length && { who }), ...(await withGitHub(addable(served, home, m, process.env, spot), served)) };
   }
   /** The body of a press on the Add a project screen, given to `take` with the served projects: JSON from the board's page. With a
    *  project served the page has a live key, and must send it; with none (the welcome) there is no socket to have sent one,
-   *  and addsNone lets only a computer that lists no project past. */
-  function addPress(req, res, take) {
+   *  and addsNone lets only a computer that lists no project past. `most`: the longest it can be. */
+  function addPress(req, res, take, most = 1e4) {
     if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) { req.resume(); return json(res, 415, { ok: false, error: "JSON only" }); }
     let body = "";
-    req.on("data", (d) => { body += d; if (body.length > 1e4) req.destroy(); });
+    req.setEncoding("utf8").on("data", (d) => { body += d; if (body.length > most) req.destroy(); });
     req.on("end", () => {
       let v;
       try { v = JSON.parse(body); } catch { return json(res, 400, { ok: false, error: "bad request" }); }
@@ -1224,7 +1226,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
   }
   /** A press on the screen after an add (T1069): JSON { project, … }, a served project's name, whose folder `work` gets with the rest.
    *  A long one is sent spaces while it runs, which JSON allows: a phone gives up on a reply that stays silent for a minute. */
-  function addedApi(req, res, words, work) {
+  function addedApi(req, res, words, work, most) {
     addPress(req, res, (v, served) => {
       const at = served.find((p) => p.name === v?.project);
       if (!at) return json(res, 404, { ok: false, error: "no such project" });
@@ -1240,7 +1242,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
       Promise.resolve(work(at.root, v)).then((r) => say(r.ok ? 200 : 400, r))
         .catch((e) => { console.error(`board: ${doing}: ${e.message}`); say(500, { ok: false, error: pageWords(e, WENT_WRONG) }); })
         .finally(() => { clearInterval(beat); adding = ""; inFlight--; });
-    });
+    }, most);
   }
 
   /** The phone's subscriptions (T59): GET /api/push?project= { on, key, desktop: whether the laptop shows them itself,

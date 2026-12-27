@@ -17,10 +17,10 @@ private struct MaybeQueueCard: Decodable { let value: QueueCard?; init(from deco
 
 /// What a queued card waits for, by the web's rules (board/src/flow/Queued.tsx waitOf): a change there is a change here.
 /// Two tags at most, those furthest from done first, for they decide when it can start.
-struct QueuedWait: Equatable {
-    /// Not started; being built; built and on its way in, or a version that is ready; the designer.
-    enum Tone: Equatable { case grey, blue, green, amber }
-    struct Tag: Equatable { var name: String; var tone: Tone; var said: String }
+struct QueuedWait: Equatable, Sendable {
+    /// Not started; being built; built and on its way in, or a version that is ready; the designer; stopped.
+    enum Tone: Equatable, Sendable { case grey, blue, green, amber, red }
+    struct Tag: Equatable, Sendable { var name: String; var tone: Tone; var said: String }
     var words: String?
     var tags: [Tag] = []
     /// The tags behind the "+".
@@ -42,7 +42,7 @@ extension QueuedWait {
             if all.isEmpty { self.init(own: "On hold", .grey) } else { self.init(words: "Waits for", tags: Array(all.prefix(2)), more: Array(all.dropFirst(2)), said: "Waits for " + all.map(\.said).joined(separator: "; ")) }
         }
     }
-    private init(own: String, _ tone: Tone) { self.init(tags: [Tag(name: own, tone: tone, said: own)], said: own) }
+    init(own: String, _ tone: Tone) { self.init(tags: [Tag(name: own, tone: tone, said: own)], said: own) }
 
     /// How far a card waited for has come, least first. Any other stage is not started, and so is a card still in the queue.
     private static let way: [(stage: Stage, said: String)] = [(.building, "being built"), (.review, "in review"), (.checks, "in its PR checks"), (.you, "waiting for you"), (.landing, "landing")]
@@ -79,20 +79,26 @@ private extension BoardState {
     }
 }
 
-/// A queued card's four things: its number, how long it has been queued, a short title and what it waits for.
+/// A card's four things in a stop's list: its number, how long it has been there, a short title and its one status.
 struct QueuedCard: Equatable, Identifiable {
     let id: String
+    /// None for a landed line that names no card.
+    let number: String
     /// "2 h", and "2 hours" for VoiceOver.
     let time: String, timeSaid: String
+    /// "Queued for", before the time in VoiceOver.
+    let lead: String
     let title: String
     let wait: QueuedWait
     /// It has a sheet of its own.
     let opens: Bool
-    var label: String { "\(id), \(title). \(wait.said)" }
+    var label: String { (number.isEmpty ? "" : "\(number), ") + title + (wait.said.isEmpty ? "" : ". \(wait.said)") }
+}
 
+extension QueuedCard {
     init(_ row: StationRow, in s: BoardState, now: Date) {
-        id = row.id; opens = row.info != nil
-        (time, timeSaid) = Self.time(row.queuedAt, now: now)
+        id = row.id; number = row.id; opens = row.info != nil; lead = "Queued for"
+        (time, timeSaid) = Self.time(row.since, now: now)
         let known = s.queueCards?[row.id], held = s.next.contains { $0.id == row.id && $0.hold != nil }
         title = known?.title.flatMap { $0.isEmpty ? nil : $0 } ?? Self.start(row.text == row.id ? nil : row.text)
         // taken, and no one on it: the map has it here, but it isn't ready for anyone
@@ -102,7 +108,8 @@ struct QueuedCard: Equatable, Identifiable {
 
     /// One unit: minutes, then hours, then days.
     static func time(_ at: String?, now: Date) -> (String, String) {
-        guard let at = at.flatMap(When.date) else { return ("", "") }
+        // a release's date is a day alone
+        guard let at = at.flatMap({ When.date($0) ?? MapTime.date($0) }) else { return ("", "") }
         let m = max(0, Int(now.timeIntervalSince(at) / 60))
         let (n, short, long) = m < 60 ? (m, "min", "minute") : m < 24 * 60 ? (m / 60, "h", "hour") : (m / 1440, "d", "day")
         return ("\(n)\u{a0}\(short)", "\(n) \(long)\(n == 1 ? "" : "s")")
@@ -117,7 +124,7 @@ struct QueuedCard: Equatable, Identifiable {
     }
 }
 
-/// The queue's cards one under the other, each with its four things. A press opens the card's own sheet, which has the rest.
+/// A stop's cards one under the other, each with its four things. A press opens the card's own sheet, which has the rest.
 struct QueuedList: View {
     let cards: [QueuedCard]
     let open: (String) -> Void
@@ -126,7 +133,7 @@ struct QueuedList: View {
             ForEach(cards) { card in
                 Button { open(card.id) } label: { QueuedFace(card: card) }
                     .buttonStyle(.plain).disabled(!card.opens)
-                    .accessibilityLabel(card.label).accessibilityValue(card.timeSaid.isEmpty ? "" : "Queued for \(card.timeSaid)").accessibilityHint(card.opens ? "Shows its details" : "")
+                    .accessibilityLabel(card.label).accessibilityValue(card.timeSaid.isEmpty ? "" : "\(card.lead) \(card.timeSaid)").accessibilityHint(card.opens ? "Shows its details" : "")
             }
         }
     }
@@ -138,10 +145,12 @@ private struct QueuedFace: View {
         BrandCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 // one line; where the words are larger, the wait has its own, and then its tags theirs
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { name; Spacer(minLength: 0); HStack(spacing: 6) { words; tags } }.frame(minHeight: 22) // as high with words alone as with a tag
-                    VStack(alignment: .leading, spacing: 8) { name; HStack(spacing: 6) { words; tags } }
-                    VStack(alignment: .leading, spacing: 8) { name; words; tags }
+                if !(card.number + card.time + card.wait.said).isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { name; Spacer(minLength: 0); HStack(spacing: 6) { words; tags } }.frame(minHeight: 22) // as high with words alone as with a tag
+                        VStack(alignment: .leading, spacing: 8) { name; HStack(spacing: 6) { words; tags } }
+                        VStack(alignment: .leading, spacing: 8) { name; words; tags }
+                    }
                 }
                 Text(card.title).font(.inter(16)).foregroundStyle(Color.ink).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
@@ -150,7 +159,7 @@ private struct QueuedFace: View {
     }
     private var name: some View {
         HStack(spacing: 8) {
-            Text(card.id).font(.inter(13, .medium)).foregroundStyle(Color.ink)
+            if !card.number.isEmpty { Text(card.number).font(.inter(13, .medium)).foregroundStyle(Color.ink) }
             Text(card.time).font(.inter(13)).foregroundStyle(Color.muted)
         }
         .monospacedDigit().lineLimit(1).fixedSize()
@@ -175,6 +184,6 @@ private struct WaitTag: View {
         Text(name).font(.inter(12, .medium)).monospacedDigit().foregroundStyle(ink).lineLimit(1).padding(.horizontal, 9).padding(.vertical, 3)
             .background(ground, in: .capsule).overlay { if tone == .grey { Capsule().strokeBorder(Color.line) } }.fixedSize()
     }
-    private var ink: Color { switch tone { case .grey: .muted; case .blue: .info; case .green: .good; case .amber: .pair(0x8A5700, 0xD09945) } }
-    private var ground: Color { switch tone { case .grey: .section; case .blue: .pair(0xB9EFFF, 0x000815); case .green: .pair(0xCDF0CD, 0x000A00); case .amber: .pair(0xFDE0B9, 0x120200) } }
+    private var ink: Color { switch tone { case .grey: .muted; case .blue: .info; case .green: .good; case .amber: .pair(0x8A5700, 0xD09945); case .red: .red } }
+    private var ground: Color { switch tone { case .grey: .section; case .blue: .pair(0xB9EFFF, 0x000815); case .green: .pair(0xCDF0CD, 0x000A00); case .amber: .pair(0xFDE0B9, 0x120200); case .red: .pair(0xFFD6D1, 0x170000) } }
 }

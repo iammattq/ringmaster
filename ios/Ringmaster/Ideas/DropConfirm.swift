@@ -64,7 +64,7 @@ final class DropAsking {
         if board.project != t.project || board.state?.wasDropped(t.id) == true { return keep() }
         shown = next
     }
-    private static func sentence(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() + (s.last.map { ".!?".contains($0) } == true ? "" : ".") }
+    static func sentence(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() + (s.last.map { ".!?".contains($0) } == true ? "" : ".") }
 }
 
 extension View {

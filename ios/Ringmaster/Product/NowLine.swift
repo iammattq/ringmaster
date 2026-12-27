@@ -7,6 +7,13 @@ struct NowLine: Decodable, Equatable, Sendable {
     /// When the server last saw the work move, and when it lost sight of it.
     var seen: String?
     var blind: String?
+    // T1076, for the stops' lists (Sheets/StopCards.swift)
+    /// What each card from Building to Landing CI waits for: work, pm, pmLate, pc, you, checks, other, stop or limit.
+    var waits: [String: String]?
+    /// The cards in the landing queue, in the order they are taken.
+    var turns: [String]?
+    /// Finished work can't go in: "paused" by somebody, or the project's own tests are "failing".
+    var landing: String?
 
     /// The app says itself that the board is offline. The sentence is old too when the server has not seen the work for this
     /// long, by its own clock when it wrote it or by the phone's since (now-line.mjs `old`).

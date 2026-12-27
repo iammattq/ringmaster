@@ -31,8 +31,7 @@
 //                                          designer share one GitHub account, which can't approve its own PR: the
 //                                          designer's board answer is the approval, which the merge records on it)
 //   ringmaster pr close <branch> [--why '<words>']   closes the PR unmerged
-//   ringmaster pr status [<branch>]        the PRs recorded here, their checks as last seen, and each open PR's (or the
-//                                          named branch's) open CodeRabbit findings, asked of GitHub (T486)
+//   ringmaster pr status [<branch>]        the PRs recorded here (or the named branch's) and their checks as last seen
 //
 // `ringmaster merge` (core/merge.mjs) asks `gate` before merging: the branch's PR is open at the commit being merged
 // and both required checks passed (asked of GitHub once, then). After the local --no-ff merge it comments the approval
@@ -44,10 +43,7 @@
 // has a run to watch from), and a watch that gave up.
 //
 // Record: STATE/prs.json { <branch>: { number, url, head, codes, title, opened, state: open | merged | closed,
-// suite?: { head, state: running | green | red | unrun, at, log?, skipped?: "concept" (D-T508save: no run), rerun?: { files, results, code, green }, why?, firstUnrun?, retried?, ring?: { why, retried }, pid? }, checks?: { state, failed, pending, at, head, passedAt?, failedAt? },
-// findings?: { at, head, list: [{ id, kind?, file, line, severity, title, commit, older, outdated, at, url }] } } }
-// (`findings`: CodeRabbit's open ones, as the check-in last read them, T486: its unresolved threads, then the ones only in
-// its review bodies, `kind` "outside the diff" or "architecture"; cleared when the branch gets another PR).
+// suite?: { head, state: running | green | red | unrun, at, log?, skipped?: "concept" (D-T508save: no run), rerun?: { files, results, code, green }, why?, firstUnrun?, retried?, ring?: { why, retried }, pid? }, checks?: { state, failed, pending, at, head, passedAt?, failedAt? } }
 // (`suite.firstUnrun`: the why of the first not-run check at its head, kept through a restart at that head, so the check-in
 // rings it once per head; `retried`: when the check-in started it again for that, once per head, T543; `ring`: the not-run
 // check the PM is rung for, once per head: after its retry also didn't run, or at once when no retry is possible, T592;
@@ -64,7 +60,7 @@ import { ANSWERS, CONFIG, DATA, HARNESS, MACHINE, PROJECT, STATE, TASKS, harness
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { handoffs } from "./board/progress.mjs";
 import { branchCodes } from "./board/origins.mjs";
-import { ghRepo, ghTimeout, prChecks, REQUIRED } from "./publish.mjs";
+import { ghRepo, prChecks, REQUIRED } from "./publish.mjs";
 import { checker, mask } from "./private-check.mjs";
 import { branchNames, namesRefusal, optionsFor, repoKey } from "./pre-push.mjs";
 import { scan } from "./release-scan.mjs";
@@ -82,19 +78,18 @@ const git = (...a) => execFileSync("git", ["-C", PROJECT, ...a], { encoding: "ut
 const tryGit = (...a) => { try { return git(...a); } catch { return ""; } };
 
 export const FILE = () => `${STATE}/prs.json`;
-/** The check-in's GitHub reads (T486 round 3): each gh call's limit, and how far into the check-in findings are still
- *  read. The ring check-in (doorbell/hooks/routine.ts) is killed at 50 s, with every alert it would have said. */
-export const GH_CALL_MS = 8000, FINDINGS_BUDGET_MS = 25000;
+/** The check-in's GitHub reads (T486 round 3): each gh call's limit, and how far into the check-in a PR's local-check
+ *  reads are still made. The ring check-in (doorbell/hooks/routine.ts) is killed at 50 s, with every alert it would have said. */
+export const GH_CALL_MS = 8000, CHECKS_BUDGET_MS = 25000;
 export const readPrs = () => { const r = readJson(FILE(), {}); return r && typeof r === "object" && !Array.isArray(r) ? r : {}; };
 /** Merges `patch` into branch's record, read and written under prs.json's lock (`patch` may be a function of the
  *  record as it is then, returning the patch, or null to leave it alone and return null) (a folder made exclusively; one older
  *  than a minute is a dead writer's), so the background suite's write can't undo a close's or a merge's. */
 /** What `pr open` clears on a branch's record `was` for PR `number` at `sha`: a new PR (another number, or the old one not
- *  open) starts over, its suite, checks and CodeRabbit findings (T486 round 2) belonging to the PR before; a new head on
- *  the same PR clears only the checks. The findings stay on a new head: the check-in's next read replaces them. */
+ *  open) starts over, its suite and checks belonging to the PR before; a new head on the same PR clears only the checks. */
 export function openReset(was, number, sha) {
   const fresh = !was || was.number !== number || was.state !== "open";
-  return { ...(fresh ? { opened: new Date().toISOString(), suite: undefined, findings: undefined } : {}), ...(fresh || was.head !== sha ? { checks: undefined } : {}) };
+  return { ...(fresh ? { opened: new Date().toISOString(), suite: undefined } : {}), ...(fresh || was.head !== sha ? { checks: undefined } : {}) };
 }
 
 export function setPr(branch, patch) {
@@ -406,60 +401,6 @@ export function open(branch, { codes: given, title, log = console.log } = {}) {
   if (doc) skipSuite(branch, sha, dev.repo, doc, log);
   else startSuite(branch, sha, dev.repo, log);
   return readPrs()[branch];
-}
-
-/**
- * CodeRabbit once per release (T515; .coderabbit.yaml has auto_review off): the release's whole diff as one PR on the
- * dev repo, `review/<v>` (main, or tag <v> once it exists) onto `review/<v>-base` (the tag before it), with
- * "@coderabbitai full review" asked on it. Recorded in prs.json as `review/<v>` with `review: true`: the check-in reads
- * its findings as any open PR's (pollChecks), and nothing merges it (the watchdog's passed-PR alarm skips it). The PM
- * puts the findings in one cleanup card, then closes it (`close: true`: the PR closed, both branches deleted).
- * Returns the record.
- */
-export function releaseReview(v, { close: closing = false, log = console.log } = {}) {
-  if (!/^v\d+\.\d+\.\d+$/.test(String(v))) throw new Error(`usage: ringmaster release review <v> [--close] (a version like v0.30.0, not "${v}")`);
-  const dev = devOf();
-  const head = `review/${v}`, base = `${head}-base`;
-  if (closing) {
-    const rec = readPrs()[head];
-    if (!rec?.number) throw new Error(`${v} has no release review PR`);
-    if (rec.state === "open") ghOk("pr close", ["pr", "close", String(rec.number), "--repo", rec.repo, "--comment", "Release review done: its findings are in one cleanup card."]);
-    const p = spawnSync("git", ["-C", PROJECT, "push", "-q", dev.remote, `:refs/heads/${head}`, `:refs/heads/${base}`], { encoding: "utf8" });
-    log(p.status === 0 ? `push: ${head} and ${base} deleted on ${dev.remote}` : `push: the review branches weren't deleted (${(p.stderr || p.stdout).trim().split("\n").pop()}): git push ${dev.remote} :${head} :${base}`);
-    const r = setPr(head, { state: "closed", closed: new Date().toISOString() });
-    log(`pr: #${rec.number} closed (${rec.url})`);
-    return r;
-  }
-  const tagged = tryGit("rev-parse", "-q", "--verify", `refs/tags/${v}^{commit}`);
-  const sha = tagged || tryGit("rev-parse", "-q", "--verify", "main^{commit}");
-  const prev = tryGit("describe", "--tags", "--abbrev=0", "--match", "v*", tagged ? `${sha}^` : sha);
-  if (!prev) throw new Error(`no v* tag before ${v}: nothing to diff the release against`);
-  const from = tryGit("rev-parse", `${prev}^{commit}`);
-  if (from === sha) throw new Error(`${tagged ? v : "main"} is at ${prev}: the release has nothing to review yet`);
-  const p = spawnSync("git", ["-C", PROJECT, "push", "-q", dev.remote, `+${from}:refs/heads/${base}`, `+${sha}:refs/heads/${head}`], { encoding: "utf8" });
-  if (p.status !== 0) throw new Error(`git push ${dev.remote} ${base} ${head} failed: ${(p.stderr || p.stdout).trim()}`);
-  log(`push: ${base} at ${prev} (${from.slice(0, 10)}) and ${head} at ${sha.slice(0, 10)} to ${dev.remote} (${dev.repo})`);
-  const n = tryGit("rev-list", "--count", "--first-parent", "--merges", `${from}..${sha}`);
-  const title = `Release review ${v}: ${prev}..${tagged ? v : "main"}`;
-  const body = `The whole diff of ${v} since ${prev} (${n || "?"} merges), for one CodeRabbit review (T515: per-PR auto review is off). Never merged: its findings go into one cleanup card, then ringmaster release review ${v} --close.\n`;
-  const f = `${STATE}/pr-body-${process.pid}.md`;
-  fs.mkdirSync(STATE, { recursive: true });
-  fs.writeFileSync(f, body);
-  let pr;
-  try {
-    const list = JSON.parse(ghOk("pr list", ["pr", "list", "--repo", dev.repo, "--head", head, "--state", "open", "--json", "number,url"]) || "[]");
-    if (list[0]) { pr = list[0]; log(`pr: #${pr.number} is open already (${pr.url})`); }
-    else {
-      const url = ghOk("pr create", ["pr", "create", "--repo", dev.repo, "--base", base, "--head", head, "--title", title, "--body-file", f]).split("\n").pop();
-      pr = { number: Number(/\/pull\/(\d+)/.exec(url)?.[1]), url };
-      log(`pr: #${pr.number} opened (${pr.url})`);
-    }
-    fs.writeFileSync(f, "@coderabbitai full review\n");
-    ghOk("pr comment", ["pr", "comment", String(pr.number), "--repo", dev.repo, "--body-file", f]);
-    log(`pr: asked CodeRabbit for a full review on #${pr.number}; its findings come in through the check-in (ringmaster pr status ${head})`);
-  } finally { fs.rmSync(f, { force: true }); }
-  const was = readPrs()[head];
-  return setPr(head, { number: pr.number, url: pr.url, repo: dev.repo, head: sha, base: from, title, state: "open", review: true, codes: [], ...openReset(was, pr.number, sha) });
 }
 
 /** A test file's name (T515): `*.test.*` or `*.spec.*`, a JS or TS module. */
@@ -857,166 +798,25 @@ export function close(branch, why = "", log = console.log) {
 }
 
 /** The check-in's read of each open PR's checks (T321): written into the record; { <branch>: { pr, url, head, state, failed } }.
- *  Without local checks, keep the original checks read even past the findings budget.
+ *  Without local checks, keep the original checks read even past the budget.
  *  With local checks, both reads must fit the budget or the verdict stays unknown. */
-export function pollChecks(ghBin = gh(), { start = Date.now() - process.uptime() * 1000, budget = FINDINGS_BUDGET_MS, ms = GH_CALL_MS } = {}) {
+export function pollChecks(ghBin = gh(), { start = Date.now() - process.uptime() * 1000, budget = CHECKS_BUDGET_MS, ms = GH_CALL_MS } = {}) {
   const out = {};
   for (const [b, r] of Object.entries(readPrs())) {
     if (r.state !== "open" || !r.number) continue;
     let c = { state: "unknown", failed: [], pending: [] };
     try { const got = devChecks(ghBin, r, CONFIG, ms, start + budget); c = got; setPr(b, x => ({ checks: checksRecord(x?.checks, got, x?.head) })); } catch {}
-    // CodeRabbit's open findings (T486), kept on the record with when they were read; gh failing keeps the last read, and
-    // so does a check-in already `budget` ms in (round 3): the ring check-in is killed at 50 s, its alerts unsaid
-    let f = r.findings;
-    if (Date.now() - start < budget) try { const got = findings(r.repo, r.number, ghBin, ms, start + budget); f = { at: new Date().toISOString(), ...got }; setPr(b, { findings: f }); } catch {}
     // the head the checks ran on (T387): a new head passing after an earlier one passed is a new result
     // the not-run check at this head the PM is rung for (T543, T592: after its retry, or with no retry): once per head
     const unrun = r.suite?.head && r.suite.head === r.head && r.suite.ring ? { unrun: { head: r.head, why: r.suite.ring.why, retried: Boolean(r.suite.ring.retried) } } : {};
-    out[b] = { pr: r.number, url: r.url, head: r.head, state: c.state, failed: c.failed.map(f => f.name), ...unrun,
-      ...(f ? { findings: f.list.map(x => ({ id: x.id, text: findingLine(x) })) } : {}) };
+    out[b] = { pr: r.number, url: r.url, head: r.head, state: c.state, failed: c.failed.map(f => f.name), ...unrun };
   }
   return out;
 }
 
-/** CodeRabbit's review threads on a PR (T486), with what tells an open finding: resolved, outdated, where, and its first
- *  comment. GitHub's REST comments have no resolved state (on ringmaster-dev #123, 3 of 4 were resolved), so GraphQL.
- *  The threads come 100 a page, `$cursor` the page after (round 2); the reviews, whose bodies hold the findings with no
- *  thread (outside the diff, architecture), are read from the first page, the last 100. */
-const FINDINGS_QUERY = `query($owner: String!, $name: String!, $n: Int!, $cursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $n) {
-  headRefOid reviewThreads(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { isResolved isOutdated path line originalLine
-    comments(first: 1) { nodes { databaseId author { login } body createdAt url originalCommit { oid } } } } }
-  reviews(last: 100) { nodes { author { login } body submittedAt url commit { oid } } } } } }`;
-const CODERABBIT = /^coderabbitai(?:\[bot\])?$/;
-const SEVERITIES = ["Critical", "Major", "Minor", "Trivial", "Nitpick", "Info"];
-/** A CodeRabbit comment's severity and title (T486): the severity from its first bold line ("**<img…> Major** · **…**",
- *  or the older "_⚠️ Potential issue_ | _🟠 Major_"), the title from the first line that is all bold after it. */
-export function findingText(body) {
-  const lines = String(body ?? "").split("\n").map(l => l.trim()).filter(l => l && !/^<!--.*-->$/.test(l));
-  let severity = "", title = "", at = -1;
-  for (let i = 0; i < Math.min(lines.length, 4) && !severity; i++) {
-    const words = lines[i].replace(/<[^>]*>/g, " ");
-    // the last severity word in an emphasis on the line: the older format's first one is the kind ("_🧹 Nitpick_ | _🔵 Trivial_")
-    const m = [...words.matchAll(new RegExp(`(?:\\*\\*|_)[^*_]*?(?<![A-Za-z])(${SEVERITIES.join("|")})(?![A-Za-z])`, "gi"))].pop();
-    if (m) { severity = SEVERITIES.find(s => s.toLowerCase() === m[1].toLowerCase()); at = i; }
-  }
-  for (const l of lines.slice(at + 1)) {
-    const m = /^\*\*([^*][\s\S]*?)\*\*$/.exec(l);
-    if (m && !/<[^>]+>/.test(m[1]) && !/\*\*\s*·\s*\*\*/.test(l)) { title = m[1].trim(); break; }
-  }
-  return { severity: severity || "?", title: title || cap((lines[at + 1] ?? lines[0] ?? "").replace(/[*_`]/g, ""), 120) };
-}
-
-/** The open CodeRabbit findings in a findings query's answer `data` (T486): one per unresolved thread CodeRabbit began,
- *  { id, file, line, severity, title, commit (made at), older (made at a commit other than the head), outdated, at, url }. */
-export function parseFindings(data) {
-  const p = data?.data?.repository?.pullRequest ?? data?.repository?.pullRequest;
-  const head = p?.headRefOid ?? "";
-  const out = [];
-  for (const t of p?.reviewThreads?.nodes ?? []) {
-    const c = t?.comments?.nodes?.[0];
-    if (!c || t.isResolved || !CODERABBIT.test(c.author?.login ?? "")) continue;
-    const commit = c.originalCommit?.oid ?? "";
-    out.push({ id: c.databaseId, file: t.path ?? "", line: t.line ?? t.originalLine ?? null, ...findingText(c.body),
-      commit, older: !!(commit && head && commit !== head), outdated: !!t.isOutdated, at: c.createdAt ?? "", url: c.url ?? "" });
-  }
-  // the findings only in CodeRabbit's review bodies (round 2), from its latest review only (round 3): with no resolved
-  // state, an older review's would stay listed after they're fixed
-  const seen = new Set(out.map(f => f.id));
-  const latest = (p?.reviews?.nodes ?? []).filter(r => CODERABBIT.test(r?.author?.login ?? ""))
-    .reduce((a, r) => (!a || String(r.submittedAt ?? "") >= String(a.submittedAt ?? "") ? r : a), null);
-  for (const r of latest ? [latest] : []) {
-    const commit = r.commit?.oid ?? "";
-    for (const b of reviewFindings(r.body)) {
-      if (seen.has(b.id)) continue;
-      seen.add(b.id);
-      out.push({ ...b, commit, older: !!(commit && head && commit !== head), outdated: false, at: r.submittedAt ?? "", url: r.url ?? "" });
-    }
-  }
-  return { head, list: out };
-}
-
-const unhtml = (t) => String(t).replace(/<[^>]*>/g, "").replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-
-/** The findings in a CodeRabbit review's body that have no review thread (T486 round 2): its "Actionable comments" list,
- *  one `<details>` per severity (the badge's alt), less the items that point at an inline thread (`actionable-inline`,
- *  read from the threads, resolved or not). An outside-diff item has its title bold, then the file and lines as code;
- *  an architecture row is one paragraph, its first sentence the title. GitHub keeps no resolved state for these:
- *  { id ("body:" and a hash of severity, place and title), kind, file, line, severity, title }. */
-export function reviewFindings(body) {
-  const text = String(body ?? "");
-  const start = text.search(/^## Actionable comments/m);
-  if (start < 0) return [];
-  const rest = text.slice(start);
-  const end = rest.search(/^---$|<!-- autofix_checkbox_start -->/m);
-  const section = end < 0 ? rest : rest.slice(0, end);
-  const out = [];
-  const heads = [...section.matchAll(/<summary>(?:(?!<\/summary>)[\s\S])*?review-finding-badges(?:(?!<\/summary>)[\s\S])*?alt="([^"]+)"[\s\S]*?<\/summary>/g)];
-  heads.forEach((h, i) => {
-    const severity = SEVERITIES.find(s => s.toLowerCase() === h[1].toLowerCase()) ?? h[1];
-    const part = section.slice(h.index + h[0].length, heads[i + 1]?.index ?? section.length);
-    for (const [, item] of part.matchAll(/<li>([\s\S]*?)<\/li>/g)) {
-      if (/<!-- actionable-inline:/.test(item)) continue;
-      let f;
-      if (/<!-- actionable-architecture-row:start -->/.test(item)) {
-        const words = unhtml(/<div>([\s\S]*?)<\/div>/.exec(item)?.[1] ?? item);
-        f = { kind: "architecture", file: "", line: null, title: cap(/^[\s\S]*?[.?!](?=\s|$)/.exec(words)?.[0] ?? words, 160) };
-      } else {
-        const title = unhtml(/<strong>([\s\S]*?)<\/strong>/.exec(item)?.[1] ?? "");
-        if (!title) continue;
-        const file = unhtml(/<code>([\s\S]*?)<\/code>/.exec(item)?.[1] ?? "");
-        const line = Number(/lines? <code>(\d+)/.exec(item)?.[1]) || null;
-        f = { kind: "outside the diff", file, line, title };
-      }
-      const id = "body:" + crypto.createHash("sha256").update(`${severity}\n${f.file}:${f.line ?? ""}\n${f.title}`).digest("hex").slice(0, 16);
-      out.push({ id, ...f, severity });
-    }
-  });
-  return out;
-}
-
-/** The PR's open CodeRabbit findings, asked of GitHub (T486): { head, list } (parseFindings), every page of the review
- *  threads (round 2), each gh call limited to `ms`. Throws when gh fails on any page, so a caller keeps its last whole read. */
-export function findings(repo, number, ghBin = gh(), ms = 30000, deadline) {
-  const [owner, name] = ghRepo(repo).split("/");
-  let first = null, cursor = null;
-  const threads = [];
-  for (let page = 0; page < 50; page++) {
-    const r = spawnSync(ghBin, ["api", "graphql", "-f", `query=${FINDINGS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `n=${number}`, ...(cursor ? ["-f", `cursor=${cursor}`] : [])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: ghTimeout(ms, deadline) });
-    if (r.error) throw new Error(`gh api graphql (findings on #${number}) failed (${r.error.message})`);
-    let data = null;
-    try { data = JSON.parse(r.stdout || "null"); } catch {}
-    const p = data?.data?.repository?.pullRequest;
-    if (r.status !== 0 || !p) throw new Error(`gh api graphql (findings on #${number}) failed: ${(r.stderr || r.stdout || "").trim().split("\n")[0]}`);
-    first ??= p;
-    threads.push(...(p.reviewThreads?.nodes ?? []));
-    const info = p.reviewThreads?.pageInfo;
-    if (!info?.hasNextPage || !info.endCursor || info.endCursor === cursor) break;
-    cursor = info.endCursor;
-  }
-  return parseFindings({ data: { repository: { pullRequest: { ...first, reviewThreads: { nodes: threads } } } } });
-}
-
-/** A finding in one line (T486): "Major core/x.mjs:305 Title (made at e876a1df, before the head; outdated)". */
-export function findingLine(f) {
-  const where = f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : f.kind ?? "?";
-  const notes = [f.kind ? "in the review body" : "", f.older ? `made at ${String(f.commit).slice(0, 8)}, before the head` : f.commit ? `made at ${String(f.commit).slice(0, 8)}` : "", f.outdated ? "outdated" : ""].filter(Boolean);
-  return `${f.severity} ${where} ${f.title}${notes.length ? ` (${notes.join("; ")})` : ""}`;
-}
-
-/** `pr status`'s lines for `prs` (T486): each PR, its checks, then its open CodeRabbit findings, asked of GitHub now
- *  (`ask(rec)`, findings) and else as last recorded, said so. */
-export function statusLines(prs, ask = (r) => findings(r.repo, r.number)) {
-  const out = [];
-  for (const [b, r] of Object.entries(prs)) {
-    out.push(`${b}: #${r.number} ${r.state} at ${String(r.head).slice(0, 10)}; suite ${r.suite?.state ?? "none"}; checks ${r.checks?.state ?? "unread"} (${r.url})`);
-    if (!r.repo || !r.number) continue;
-    let f = null, note = "";
-    try { f = ask(r); } catch (e) { f = r.findings ?? null; note = f ? ` (as last read ${f.at}; GitHub not answering: ${e.message})` : ` unknown (${e.message})`; }
-    if (!f) { if (note) out.push(`  CodeRabbit findings:${note}`); continue; }
-    out.push(`  ${f.list.length} open CodeRabbit finding${f.list.length === 1 ? "" : "s"}${note}${f.list.length ? ":" : ""}`);
-    for (const x of f.list) out.push(`    ${findingLine(x)}`);
-  }
-  return out;
+/** `pr status`'s lines for `prs` (T486): each PR and its checks as last seen. */
+export function statusLines(prs) {
+  return Object.entries(prs).map(([b, r]) => `${b}: #${r.number} ${r.state} at ${String(r.head).slice(0, 10)}; suite ${r.suite?.state ?? "none"}; checks ${r.checks?.state ?? "unread"} (${r.url})`);
 }
 
 /** How long a merge PR may sit passed with nothing on the designer's board before the watchdog says so (T387). */
@@ -1043,7 +843,7 @@ export function stuckPrItems(prs, queue, now = Date.now(), { building = new Set(
   const out = [];
   for (const [branch, r] of Object.entries(prs ?? {})) {
     const c = r?.checks;
-    // a release review's PR (T515) is never merged: nothing waits on it
+    // a release review's record from before T1079 (`review: true`, one may still be open) is never merged: nothing waits on it
     if (r?.review || r?.state !== "open" || c?.state !== "pass" || !c.head || c.head !== r.head) continue;
     const since = Date.parse(c.passedAt);
     if (!Number.isFinite(since) || now - since < STUCK_MIN * 60_000) continue;
@@ -1243,8 +1043,7 @@ if (isMain(import.meta.url)) {
       close(rest[0], why);
     } else if (cmd === "status") {
       const shown = Object.entries(readPrs()).filter(([b]) => !rest[0] || b === rest[0]);
-      // findings asked of GitHub for the open PRs, and for a branch named here whatever its state (T486)
-      for (const l of statusLines(Object.fromEntries(shown), (r) => (rest[0] || r.state === "open" ? findings(r.repo, r.number) : r.findings ?? null))) console.log(l);
+      for (const l of statusLines(Object.fromEntries(shown))) console.log(l);
     } else throw new Error(`usage: ${USAGE}`);
   } catch (e) { console.error(`ringmaster pr: ${e.message}`); process.exit(String(e.message).startsWith("usage") ? 2 : 1); }
 }

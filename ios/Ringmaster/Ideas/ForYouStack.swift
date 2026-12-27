@@ -318,7 +318,7 @@ struct ItemCard: View {
         if r.title != nil { MarkdownText(r.what) }
         if let note = r.note { Text(note).font(.inter(14)).foregroundStyle(Color.muted) }
         Commands(commands: r.commands, lead: nil)
-        if r.dismiss != false { Button("Dismiss") { now(.mark(.dismiss, r.id), "Dismiss") }.buttonStyle(BrandButton(kind: .outline, wide: true)).disabled(busy) }
+        AlarmActions(alarm: r, off: busy, act: now)
     }
 
     // MARK: release
@@ -382,6 +382,43 @@ struct AnswerActions: View {
     }
     private func make(_ writing: String?, _ name: String, _ kind: BrandButton.Kind, _ go: @escaping () -> Void) -> some View {
         Button(writing == nil ? name : "Writing…", action: go).buttonStyle(BrandButton(kind: kind, wide: true)).disabled(writing != nil || off)
+    }
+}
+
+/// What an alarm can be told, in the sheet and on its card: to go, or to stop alerting for a while and stay.
+struct AlarmActions: View {
+    @Environment(Board.self) private var board
+    let alarm: Run
+    let off: Bool
+    let act: (Press, String) -> Void
+    @State private var busy = false
+    @State private var refused = ""
+    var body: some View {
+        let key = Silence.key(alarm), can = Silence.can(alarm, on: board.state), until = can ? board.state?.silences?[key] : nil
+        if can || alarm.dismiss != false {
+            VStack(alignment: .leading, spacing: 10) {
+                if let until { Text("Alerts silenced until \(Silence.word(until, now: board.now))").font(.inter(14)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true) }
+                HStack(spacing: 10) {
+                    if until != nil { Button(Silence.off.label) { go(key, .off) }.buttonStyle(BrandButton(kind: .outline, wide: true)).disabled(off || busy) }
+                    else if can {
+                        Menu { ForEach(Silence.choices, id: \.self) { how in Button(how.label) { go(key, how) } } } label: { HStack(spacing: 6) { Text("Silence"); Icon("chevron-down", 16) } }
+                            .menuStyle(.button).menuOrder(.fixed).buttonStyle(BrandButton(kind: .outline, wide: true)).disabled(off || busy).accessibilityLabel("Silence").accessibilityHint("Its alerts stop for a while. The alarm stays.")
+                    }
+                    if alarm.dismiss != false { Button("Dismiss") { act(.mark(.dismiss, alarm.id), "Dismiss") }.buttonStyle(BrandButton(kind: .outline, wide: true)).disabled(off) }
+                }
+                if !refused.isEmpty { Text("Can’t silence: \(refused)").font(.inter(14)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true) }
+            }
+        }
+    }
+    private func go(_ key: String, _ how: Silence) {
+        busy = true; refused = ""
+        Task {
+            do {
+                try await board.silence(key, how)
+                AccessibilityNotification.Announcement(board.state?.silences?[key].map { "Alerts silenced until \(Silence.word($0, now: board.now))" } ?? "Alerts come again").post()
+            } catch { refused = Desk.why(error); AccessibilityNotification.Announcement("Can’t silence: \(refused)").post() }
+            busy = false
+        }
     }
 }
 

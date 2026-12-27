@@ -239,7 +239,7 @@ private struct ForYouCard: View {
         case let .answer(q):
             AnswerActions(question: q, off: off, act: act)
             if q.made == nil, !q.isWaiting { Button("Reply", action: open).buttonStyle(BrandButton(kind: .quiet, wide: true)).disabled(off) }
-        case let .alarm(r): if r.dismiss != false { Button("Dismiss") { act(.mark(.dismiss, r.id), "Dismiss") }.buttonStyle(BrandButton(kind: .outline, wide: true)).disabled(off) }
+        case let .alarm(r): AlarmActions(alarm: r, off: off, act: act)
         case let .prototype(look, idea): if let row = board.state?.study(shownBy: look.id)?.row { study(row, idea) }
         // answered in full only
         case .release: EmptyView()

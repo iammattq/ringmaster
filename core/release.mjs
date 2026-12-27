@@ -11,7 +11,8 @@
 // task still in progress can be planned before its line exists. A planned version's number is a forecast: every
 // `plan` renumbers the planned ones from their items; `ready` freezes one.
 //
-//   ringmaster release status                    the unreleased lines, the plan, the warning
+//   ringmaster release status                    the unreleased lines, the plan, the warning, and the newest tagged
+//                                                 version's PM review while its file isn't there (T1080)
 //   ringmaster release plan                      put every unplanned unreleased line in the open planned version, however
 //                                                 many it holds; a new one only when none is planned (T1070), and move
 //                                                 landed work out of the versions after it: the next tag holds it, so
@@ -32,7 +33,8 @@
 //   ringmaster release tagged <v>                once the tag exists: mark <v> tagged, write its metrics snapshot (T181), add its release line to done,
 //                                                 take any "Cut <v>" left from before T636 and its answer off Your work; its notes go in the
 //                                                 knowledge base (T536, writeNotes: knowledge/releases/<v>.md and the
-//                                                 index; a second run rewrites the same file)
+//                                                 index; a second run rewrites the same file). Ends with the PM review
+//                                                 still to make and its file (T1080)
 //   ringmaster release notes <v> [<project>]     <v>'s notes file written again from the record (after a done line was reworded)
 //   ringmaster release notes --backfill [<project>]   a notes file for each tagged version in the plan that has none,
 //                                                 then the index; prints what it wrote, and the versions with no lines
@@ -43,10 +45,6 @@
 //                                                 stale next is named. --recount (T638): rebuild the named versions even
 //                                                 when their windows match (agy's lines added since, T631), each one's
 //                                                 PM turns, tokens and $ printed before → after
-//   ringmaster release review <v> [--close]       CodeRabbit once per release (T515, core/pr.mjs releaseReview): the
-//                                                 release's diff since the tag before it as one PR on the dev repo,
-//                                                 "@coderabbitai full review" asked on it; its findings make one cleanup
-//                                                 card; --close closes it and deletes its two branches
 //   ringmaster release publish <v> [--dry] [--finish]   the tag's snapshot to the config's publicRepo through a release
 //                                                 PR (T304, T309, core/publish.mjs): the first run opens release/<v>'s PR
 //                                                 to main; a rerun (or --finish, which never opens one) reads its checks
@@ -71,7 +69,7 @@ import { completedFor, gitFor } from "./board/completed.mjs";
 import { finalCodes } from "./board/progress.mjs";
 import { isMain, readJson, stateFile, writeJson, writeState } from "./queue-lib.mjs";
 import { dropPrepBranch, holdsMac, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, startMacRun } from "./publish.mjs";
-import { devOf, releaseReview } from "./pr.mjs";
+import { devOf } from "./pr.mjs";
 import { macDown, releasingWords } from "./board/release-words.mjs";
 export { macDown, releasingWords };
 import { logPm, pmLogFile } from "./pm-log.mjs";
@@ -851,7 +849,15 @@ async function main() {
     if (loose.length) console.log(`not planned: ${loose.length} (ringmaster release plan)`);
   };
   const find = (v) => plan.find(x => x.version === (vname(v) ?? v));
-  if (!cmd || cmd === "status") return show();
+  // T1080: v0.81.0 was never reviewed, since nothing said its review was still to make
+  const toReview = (version) => {
+    const name = `${version}-pm-review.md`;
+    if (version && !fs.existsSync(path.join(p.tasks, "reports", name))) console.log(`review: the PM's review of ${version} is still to make, in tasks/reports/${name} (ringmaster guide release)`);
+  };
+  if (!cmd || cmd === "status") {
+    show();
+    return toReview(plan.filter(v => v.status === "tagged" && parse(v.version)).map(v => v.version).sort(cmp).at(-1));
+  }
   if (cmd === "plan") {
     const at = rest.indexOf("--notes");
     const notes = at >= 0 ? rest.splice(at, 2)[1] ?? "" : undefined;
@@ -966,7 +972,7 @@ async function main() {
     try { snap = await (await import("./metrics.mjs")).writeSnapshot(p, v.version); } catch (e) { console.error(`metrics: no snapshot for ${v.version} (${e instanceof Error ? e.message : e})`); }
     console.log(`${v.version} tagged${snap ? `; metrics/${v.version}.json written (ringmaster metrics show ${v.version})` : ""}`);
     for (const l of said) console.log(l);
-    return;
+    return toReview(v.version);
   }
   if (cmd === "notes") {
     // T536: a version's notes written again, or (--backfill) one file for each tagged version that has none
@@ -1042,13 +1048,6 @@ async function main() {
     console.log(cmd === "deployed" ? `${v} deployed` : `${v} deploy failed: ${why}`);
     return;
   }
-  if (cmd === "review") {
-    // CodeRabbit once per release (T515): the release's whole diff as one PR on the dev repo, one full review asked
-    const v = vname(rest.find(a => !a.startsWith("--")));
-    if (!v) throw new Error("usage: ringmaster release review <v> [--close]");
-    releaseReview(v, { close: rest.includes("--close") });
-    return;
-  }
   if (cmd === "publish") {
     // the public copy (T304, T309): the tag's snapshot, checked for private data, through a release PR to the public
     // main; each run does the next stage (core/publish.mjs)
@@ -1100,7 +1099,7 @@ async function main() {
     if (r.did.some(d => d.startsWith("tagged") || d.startsWith("made the GitHub release"))) logPm(`Published ${v} to ${repo}`, "released", { file: pmLogFile(p.data) });
     return;
   }
-  throw new Error("usage: ringmaster release status | plan [<v> <item…> [--notes \"…\"]] | ready <v> | tagged <v> | notes <v> | notes --backfill [<project>] | redate <v> [--with-next] [--recount] | review <v> [--close] | publish <v> [--dry] [--finish] | deploy <v> | deployed <v> | deploy-failed <v> \"<why>\"");
+  throw new Error("usage: ringmaster release status | plan [<v> <item…> [--notes \"…\"]] | ready <v> | tagged <v> | notes <v> | notes --backfill [<project>] | redate <v> [--with-next] [--recount] | publish <v> [--dry] [--finish] | deploy <v> | deployed <v> | deploy-failed <v> \"<why>\"");
 }
 
 if (isMain(import.meta.url)) main().catch(e => { console.error("ringmaster release:", e.message); process.exit(2); });

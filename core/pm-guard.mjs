@@ -15,7 +15,8 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ANSWERS, BOARD, CONFIG, DATA, HANDOFF, INBOX, NAME, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, projectPaths, rel } from "./paths.mjs";
-import { readJson, writeJson } from "./queue-lib.mjs";
+import { pastBand, readJson, writeJson } from "./queue-lib.mjs";
+import { LOAD_ID } from "./load.mjs";
 import { READY_RUNG, blockerWords, freeMembers, outsideReason, holdDrift, holdFacts, holdKey, isCapacityHold, knownCodes, readyHolds, refreshNext, rungHold, startWords, startableHolds } from "./tiers.mjs";
 import { namesOf, readCategories } from "./categories.mjs";
 import { clearContextWarning, setContextWarning } from "./context-warning.mjs";
@@ -358,14 +359,33 @@ for (const g of CONFIG.extraGuards ?? []) {
 // The watchdog's alarms: each run item in watch.json is raised to the PM once, so it hears of a stalled
 // agent before the designer does. An alarm that clears and comes back is raised again. Not the PM's own prompt alarm
 // (W-pm-prompt, T171): a PM that reaches its Stop is past that prompt, and the alarm is the designer's.
+// The machine's own two (T1080: /tmp's rang six times in an afternoon) stay quiet when they come back within QUIET_HOURS
+// of their last telling, unless their measure is clearly worse than it was then: /tmp's percentage past the next 5-point
+// band (pastBand, as its Not now has it) or at 95% and more, where no band is left to pass, the laptop's 5-minute load a quarter higher. A measure or a record that can't
+// be read raises it. watch-told.json: { id: { at, measure, up } }, `up` once told in the spell that's on; before T1080
+// it was the list of the ids told.
 {
+  const QUIET_HOURS = 3;
+  const MACHINE_ALARMS = {
+    "W-tmp": { measure: r => r.level, worse: (level, from) => level >= 95 || pastBand(level, from) },
+    [LOAD_ID]: { measure: () => readJson(`${STATE}/laptop-load.json`, {})?.load5, worse: (load, from) => load >= from * 1.25 },
+  };
   const runs = (readJson(WATCH, {}).runs ?? []).filter(r => r.id !== "W-pm-prompt");
   const latch = `${STATE}/watch-told.json`;
-  const told = readJson(latch, []);
-  const fresh = runs.filter(r => !told.includes(r.id));
+  const saved = readJson(latch, {});
+  const told = Array.isArray(saved) ? Object.fromEntries(saved.map(id => [id, { up: true }])) : saved && typeof saved === "object" ? saved : {};
+  const now = Date.now(), recent = (t) => { const age = now - Date.parse(t?.at); return age >= 0 && age < QUIET_HOURS * 3_600_000; };
+  const next = {}, fresh = [];
+  for (const r of runs) {
+    const was = told[r.id], machine = MACHINE_ALARMS[r.id], measure = machine?.measure(r);
+    const quiet = machine && recent(was) && Number.isFinite(measure) && Number.isFinite(was.measure) && !machine.worse(measure, was.measure);
+    if (was?.up || quiet) next[r.id] = was;
+    else { fresh.push(r); next[r.id] = { at: new Date(now).toISOString(), ...(Number.isFinite(measure) ? { measure } : {}), up: true }; }
+  }
+  // one that cleared is forgotten, but for a machine's told lately: its next spell is measured against that telling
+  for (const [id, was] of Object.entries(told)) if (!(id in next) && MACHINE_ALARMS[id] && recent(was)) next[id] = { ...was, up: false };
   if (fresh.length) refuse("watch-alarm", `The watchdog flags: ${fresh.map(r => r.title).join("; ")}. Check each now and say what you found on the board; the designer sees it there too.`);
-  const ids = runs.map(r => r.id);
-  if (fresh.length || told.some(id => !ids.includes(id))) writeJson(latch, ids);
+  if (JSON.stringify(next) !== JSON.stringify(saved)) writeJson(latch, next);
 }
 
 // The context cap: the context the PM's last reply was given (input + cache read + cache creation, from the

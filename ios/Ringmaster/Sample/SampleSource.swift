@@ -4,6 +4,11 @@ import Foundation
 /// and what Connect's "Look around with sample data" opens. Nothing leaves the phone. A press changes only what is in memory.
 actor SampleSource: BoardSource {
     var board: BoardState
+    /// The cards' chats, which the state says only the end of.
+    var chats = SampleChats.threads
+    /// Who hears what a card's host says as it writes it.
+    private(set) var hears: AsyncStream<LiveEvent>.Continuation?
+    private func hear(_ c: AsyncStream<LiveEvent>.Continuation) { hears = c }
     init(_ board: BoardState = SampleSource.state) { self.board = board }
 
     static let state: BoardState = {
@@ -39,7 +44,7 @@ actor SampleSource: BoardSource {
         return BoardState(project: other, projects: board.projects, queue: Queue(decide: other.waiting ?? 0 > 0 ? [Decision(id: "D-3", title: "Which notes go in the export?", q: "All of them, or only the starred ones.")] : [], look: []),
                           answers: [:], work: Work(people: []), todo: [], next: [], at: board.at, release: board.release)
     }
-    nonisolated func live(project: String) -> AsyncStream<LiveEvent> { AsyncStream { $0.yield(.up) } }
+    nonisolated func live(project: String) -> AsyncStream<LiveEvent> { AsyncStream { c in c.yield(.up); if project == Self.state.project.name { Task { await hear(c) } } } }
     func send(_ action: BoardAction, project: String) -> BoardState {
         guard project == board.project.name else { return state(project: project) }
         switch action {

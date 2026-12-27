@@ -17,6 +17,8 @@ final class Board {
     /// Why there's nothing to show yet.
     private(set) var failure: BoardError?
     private(set) var project: String
+    /// What a card's host has said so far of the answer it is writing, by card (T1077).
+    private(set) var streams: [String: String] = [:]
     /// Told when the board no longer lets this phone in.
     @ObservationIgnored var removed: () -> Void = {}
     /// This phone's keys for approvals, and what shows the designer one to sign.
@@ -67,7 +69,7 @@ final class Board {
 
     func open(_ name: String) {
         guard name != project else { return }
-        project = name; state = nil; failure = nil
+        project = name; state = nil; failure = nil; streams = [:]
         start()
     }
 
@@ -80,6 +82,13 @@ final class Board {
     func send(_ action: BoardAction) async throws {
         let project = project
         take(try await source.send(action, project: project), project)
+    }
+
+    /// Silences an alarm, or lets its alerts come again. The board's next state says so too; until then its reply does.
+    func silence(_ key: String, _ how: Silence) async throws {
+        guard let source = source as? any AnswerSource else { throw BoardError.refused("This board can’t silence alerts.") }
+        let project = project, until = try await source.silence(key, how, project: project)
+        if project == self.project { state?.silences?[key] = until }
     }
 
     /// Whether the board answered.
@@ -96,6 +105,11 @@ final class Board {
         if let have = state, let a = When.date(have.at), let b = When.date(new.at), b < a { return }
         // the one that opened is the one to open next time
         if state == nil, !isSample { UserDefaults.standard.set(project, forKey: Self.last) }
+        // a new answer starts with no words; the last one's stay until its line in the chat takes their place
+        for (id, chat) in new.cardChats ?? [:] where streams[id] != nil && chat.waiting == true {
+            let was = state?.cardChats?[id]
+            if was?.waiting != true || was?.n != chat.n { streams[id] = nil }
+        }
         state = new; projects = new.projects; failure = nil
     }
 
@@ -108,6 +122,7 @@ final class Board {
             if dropped == nil { dropped = Task { try? await Task.sleep(for: .seconds(3)); if !Task.isCancelled { offline = true } } }
         case .message(.state(let s)): take(s, project)
         case .message(.pulse(let vitals)): state?.pm = vitals
+        case let .message(.cardChatDelta(id, text)): streams[id] = text
         case .message: break
         case .removed: removed()
         case .gone(let names):

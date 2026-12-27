@@ -3,6 +3,8 @@
 // records (no new member reporting). Pure, so the board's card faces and the tests share it. The first to match wins:
 //
 //   landing   approved and in the landing queue: "Approved · landing" (the holder names the wait)
+//   going     a routine Good or Merge the doorbell holds until the PM is idle (STATE/bell-pending.json, T1080), from the
+//             press until it has run, failed or been taken off: "Approved · waiting for the PM · 2 min"
 //   held      the card's hold (next.json `hold`) or its member parked:  "Waiting: <reason> · 12 min"
 //             held by a team rule (T914, ruleHold):                    "Waits for a place: 4 Ringmaster cards run at once · 12 min"
 //   building  its member's last progress line (progression's facts):   "eng3 · step 2: the card face · 4 min ago"
@@ -118,6 +120,7 @@ export function statusLine(card, state, now = Date.now()) {
       : { main: "main tests failed", reviewer: "waits for review", member: "waits for a fix" }[w?.on];
     return out("landing", "started", wait ? `Approved · landing · ${wait}` : "Approved · landing");
   }
+  if (fact.going && s?.stage !== "merged") return out("going", "started", "Approved · waiting for the PM", since(fact.going, false), fact.going);
   const hold = (state?.next ?? []).find(t => t.id === code)?.hold;
   if (hold || card.held) {
     const reason = hold ? hold.reason || (hold.after?.length ? `after ${hold.after.join(", ")}` : "held") : card.held;

@@ -42,8 +42,14 @@ enum Press: Encodable, Equatable, Sendable {
     case stop(String)
     /// The designer's title for a chat; none gives the naming back to the agent.
     case rename(String, title: String)
+    /// Makes two ideas one, and takes the newest join of an idea back.
+    case join(String, into: String)
+    case unjoin(String)
     /// Puts away a Drop that failed.
     case keep(String)
+    /// A message in a card's chat, for its host; and the note its host wrote, for who builds the card. `scope`: it changes the brief.
+    case cardChat(String, text: String)
+    case cardNote(String, text: String, scope: Bool)
     case report(String, act: String, text: String?)
     case release(version: String, lines: [String])
     case keepAdding(version: String)
@@ -60,7 +66,7 @@ enum Press: Encodable, Equatable, Sendable {
 
     /// Whether the board takes it only from the designer's own page, which it knows by the open socket's key. Words and
     /// marks go without it, but only the designer starts a note that isn't sorted yet.
-    var needsSocket: Bool { switch self { case .mark(.start, _): true; case .idea, .task, .ask, .reply, .mark: false; default: true } }
+    var needsSocket: Bool { switch self { case .mark(.start, _): true; case .idea, .task, .ask, .reply, .mark, .cardChat, .cardNote: false; default: true } }
 
     /// The items it answers.
     var answered: [String] { answers.map(\.id) }
@@ -107,7 +113,11 @@ enum Press: Encodable, Equatable, Sendable {
             try c.encode(what.rawValue, forKey: "kind"); try c.encode(idea, forKey: "id"); try c.encode(on, forKey: "on"); try c.encode(digest, forKey: "digest")
         case let .stop(run): try c.encode("discovery-stop", forKey: "kind"); try c.encode(run, forKey: "id")
         case let .rename(id, title): try c.encode("idea-rename", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encode(title, forKey: "title")
+        case let .join(id, into): try c.encode("idea-join", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encode(into, forKey: "into")
+        case let .unjoin(id): try c.encode("idea-unjoin", forKey: "kind"); try c.encode(id, forKey: "id")
         case let .keep(id): try c.encode("idea-drop", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encode(true, forKey: "keep")
+        case let .cardChat(id, text): try words("card-chat", text, []); try c.encode(id, forKey: "id")
+        case let .cardNote(id, text, scope): try words("card-note", text, []); try c.encode(id, forKey: "id"); try c.encode(scope, forKey: "scope")
         case let .report(id, act, text):
             try c.encode("feedback", forKey: "kind"); try c.encode(id, forKey: "id"); try c.encode(act, forKey: "act"); try c.encodeIfPresent(text, forKey: "text")
         case let .release(version, lines): try c.encode("release-go", forKey: "kind"); try c.encode(version, forKey: "version"); try c.encode(lines, forKey: "lines")
@@ -121,6 +131,23 @@ extension Press.Answered {
         var c = encoder.container(keyedBy: Keys.self)
         try c.encode(id, forKey: .id); try c.encode(text, forKey: .text); try c.encodeIfPresent(rev, forKey: .rev)
         if !images.isEmpty { try c.encode(images, forKey: .images) }
+    }
+}
+
+/// How long an alarm's hourly alerts stop for, as the board counts it (core/board/silence.mjs). The alarm stays.
+enum Silence: String, CaseIterable, Sendable {
+    case hour = "1h", four = "4h", tomorrow, off
+    static let choices = [Silence.hour, .four, .tomorrow]
+    var label: String { switch self { case .hour: "Silence 1 hour"; case .four: "Silence 4 hours"; case .tomorrow: "Silence until tomorrow"; case .off: "Unsilence" } }
+    /// The name the board keeps an alarm's silence by.
+    static func key(_ alarm: Run) -> String { "Alarm:" + alarm.id }
+    /// Whether this alarm can be silenced: the PM's own guard never is, as on the web, nor any on a board that can't.
+    static func can(_ alarm: Run, on s: BoardState?) -> Bool { s?.silences != nil && alarm.auto != "pm-guard" }
+    /// Until when, as the web writes it (board/src/ly1/SilenceActions.tsx): "16:15", or "tomorrow 08:00" when it isn't today.
+    static func word(_ until: String, now: Date, in calendar: Calendar = .current) -> String {
+        guard let end = When.date(until) else { return "" }
+        let t = calendar.dateComponents([.hour, .minute], from: end), time = String(format: "%02d:%02d", t.hour ?? 0, t.minute ?? 0)
+        return calendar.isDate(end, inSameDayAs: now) ? time : "tomorrow " + time
     }
 }
 
@@ -140,6 +167,14 @@ protocol AnswerSource: BoardSource {
     func file(_ file: BoardFile, project: String) async throws -> Data
     func reports(project: String) async throws -> [FeedbackReport]
     func quote(_ report: String, project: String) async throws -> FeedbackQuote
+    /// Stops the hourly alerts of what has this key, or lets them come again. Until when; nil once they come again.
+    func silence(_ key: String, _ how: Silence, project: String) async throws -> String?
+    /// What was said in a card's chat, and what happened to the card.
+    func cardChat(_ id: String, project: String) async throws -> CardThread
+}
+extension AnswerSource {
+    func cardChat(_: String, project _: String) async throws -> CardThread { throw CardThread.tooOld }
+    func silence(_: String, _: Silence, project _: String) async throws -> String? { throw BoardError.refused("This board can’t silence alerts.") }
 }
 
 /// A picture the board holds: one a queue item names, or one that was sent with words.
@@ -150,7 +185,7 @@ struct BoardFile: Hashable, Sendable {
 }
 
 extension LiveSource: AnswerSource {
-    private struct Said: Decodable { var image: String?; var reports: [FeedbackReport]? }
+    private struct Said: Decodable { var image: String?; var reports: [FeedbackReport]?; var until: String? }
 
     func ask(_ path: String, _ query: [String: String], project: String, body: Data? = nil, type: String = "application/json", keyed: Bool = false, timeout: Double = 20) async throws -> (Data, HTTPURLResponse) {
         let items = [URLQueryItem(name: "project", value: project)] + query.map { URLQueryItem(name: $0.key, value: $0.value) }
@@ -193,6 +228,15 @@ extension LiveSource: AnswerSource {
     func quote(_ report: String, project: String) async throws -> FeedbackQuote {
         let (data, http) = try await ask("/api/feedback-quote", ["id": report], project: project, keyed: true)
         return try Self.read(data, http)
+    }
+    func cardChat(_ id: String, project: String) async throws -> CardThread {
+        let (data, http) = try await ask("/api/card-chat", ["id": id], project: project)
+        return try Self.read(data, http)
+    }
+    func silence(_ key: String, _ how: Silence, project: String) async throws -> String? {
+        let (data, http) = try await ask("/api/silence", [:], project: project, body: JSONEncoder().encode(["key": key, "for": how.rawValue]))
+        let said: Said = try Self.read(data, http)
+        return said.until
     }
 }
 

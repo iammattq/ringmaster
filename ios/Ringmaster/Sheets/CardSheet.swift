@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// A tapped card: its face, as the web board draws it; a tap on the face opens its details under it.
+/// A tapped card: its face, as the web board draws it; a tap on the face opens its details under it, and its chat is a page of the sheet.
 struct CardSheet: View {
-    static let short: CGFloat = 290
+    static let short: CGFloat = 350
     @Environment(Board.self) private var board
     @Environment(\.dismiss) private var dismiss
     let id: String
@@ -10,22 +10,38 @@ struct CardSheet: View {
     @State private var way: CardHistory?
     @State private var noHistory = false
     private let grow: () -> Void
-    init(id: String, opened: Bool = false, grow: @escaping () -> Void = {}) { self.id = id; _opened = State(initialValue: opened); self.grow = grow }
+    private enum Page { case chat }
+    @State private var path: [Page]
+    init(id: String, opened: Bool = false, chat: Bool = false, grow: @escaping () -> Void = {}) { self.id = id; _opened = State(initialValue: opened); _path = State(initialValue: chat ? [.chat] : []); self.grow = grow }
 
     var body: some View {
-        Sheet(title: id) {
-            if let card = board.state.flatMap({ CardInfo(id, in: $0, now: board.now) }) {
-                VStack(alignment: .leading, spacing: 24) {
-                    if opened { CardDetails(card: card, way: way, noHistory: noHistory) { dismiss() } } else {
-                        Button { withAnimation(.snappy(duration: 0.25)) { opened = true }; grow() } label: { CardFace(card: card, more: true) }
-                            .buttonStyle(.plain).accessibilityHint("Shows its details")
+        let close = { dismiss() } // the sheet's own: a page's would only go back
+        NavigationStack(path: $path) {
+            Sheet(title: id) {
+                if let s = board.state, let card = CardInfo(id, in: s, now: board.now) {
+                    let chat = CardChatRow(id: id, chat: s.cardChats?[id]) { path = [.chat]; grow() }
+                    if opened { CardDetails(card: card, facts: facts(card, s), way: way, noHistory: noHistory, chat: chat, close: close) } else {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Button { withAnimation(.snappy(duration: 0.25)) { opened = true }; grow() } label: { CardFace(card: card, more: true) }
+                                .buttonStyle(.plain).accessibilityHint("Shows its details")
+                            chat
+                        }
                     }
-                }
-            } else { Quiet("This card isn’t on the board any more.") }
+                } else { Quiet("This card isn’t on the board any more.") }
+            }
+            .toolbar(.hidden, for: .navigationBar).containerBackground(Color.section, for: .navigation)
+            .navigationDestination(for: Page.self) { _ in CardChatPage(id: id, close: close).containerBackground(Color.section, for: .navigation) }
         }
+        #if DEBUG
+        .task { if Launch.text("demo") == "card-chat" { try? await Task.sleep(for: .seconds(2.5)); path = [.chat]; grow() } }
+        #endif
         .onEachRead(board) {
             do { way = try await board.source.flow(project: board.project, ids: [id]).cards[id]; noHistory = false } catch is CancellationError {} catch { noHistory = way == nil }
         }
+    }
+    private func facts(_ card: CardInfo, _ s: BoardState) -> [CardInfo.Fact] {
+        let feed = way.map { FlowFeed(cards: [id: $0]) }
+        return StationCards(s, feed: feed, now: board.now).row(of: card, in: s, now: board.now).map { $0.row.facts(at: $0.station, in: s, now: board.now) } ?? []
     }
 }
 
@@ -106,9 +122,13 @@ struct CardLines: View {
 /// What the web's dialog says of a card: its state, why it's stopped or held, who has it, and what it took.
 struct CardDetails: View {
     let card: CardInfo
+    /// Where it is, who has it, and its version: what its row in a stop's list leaves out.
+    var facts: [CardInfo.Fact] = []
     var way: CardHistory?
     /// Its history couldn’t be read, which isn’t the same as having none.
     var noHistory = false
+    /// What opens its chat.
+    var chat: CardChatRow?
     var close: () -> Void = {}
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -119,12 +139,12 @@ struct CardDetails: View {
                 if case .queued = card.place {} else { CardLines(card: card) }
             }
             if let stop = card.stop, stop.tone != .red { StopBox(stop: stop) }
+            chat
             if case let .queued(t) = card.place { queued(t) }
+            if !facts.isEmpty { Rows { ForEach(facts) { FactRow(name: $0.name, value: $0.value) } } }
             if !card.facts.isEmpty { Rows { ForEach(card.facts) { FactRow(name: $0.name, value: $0.value) } } }
             if case .done = card.place { if let s = card.stats { StatsList(stats: s) } else { Quiet("No time or cost was kept for this card.") } }
-            if let way, !way.isEmpty {
-                VStack(alignment: .leading, spacing: 10) { Text("History · \(way.returns)").font(.inter(14, .medium)).foregroundStyle(Color.muted).accessibilityAddTraits(.isHeader); WayLines(way: way) }
-            } else if noHistory { Quiet("History unavailable") }
+            CardWay(way: way, noHistory: noHistory)
         }
     }
     @ViewBuilder private func queued(_ t: Todo) -> some View {
@@ -132,6 +152,16 @@ struct CardDetails: View {
         if !rest.isEmpty { Quiet(rest) }
         Rows { FactRow(name: "Queued", value: CardInfo.day(t.at) ?? t.at); if let pick = t.pick { FactRow(name: "Worker", value: pick) } }
         QueuedActions(id: card.id, close: close)
+    }
+}
+
+/// What happened to a card, stop by stop.
+struct CardWay: View {
+    let way: CardHistory?, noHistory: Bool
+    var body: some View {
+        if let way, !way.isEmpty {
+            VStack(alignment: .leading, spacing: 10) { Text("History · \(way.returns)").font(.inter(14, .medium)).foregroundStyle(Color.muted).accessibilityAddTraits(.isHeader); WayLines(way: way) }
+        } else if noHistory { Quiet("History unavailable") }
     }
 }
 

@@ -15,6 +15,7 @@ struct IdeaList: View {
     @State private var busy = false
     @State private var failed: String?
     @State private var naming: Idea?
+    @State private var joining: Idea?
     /// Only what has something new to read: every chat in one list, whatever group it is in (T1031).
     @State private var onlyNew = Launch.on("unread")
     /// The row whose chat was opened from there: it stays while that chat is on screen.
@@ -74,7 +75,7 @@ struct IdeaList: View {
                                 switch one.what {
                                 case let .idea(i): row(i, unread: one)
                                 case let .question(q): row(one.id, q.text, away: !q.answerWaits) { if q.answerWaits { session.nav.show(item: "answer-" + q.id, in: board.state) } else { openURL(board.page(q.id)) } }
-                                case let .card(c): row(one.id, c.title ?? one.id, c.said ?? "", away: true) { openURL(board.page(one.id)) }
+                                case let .card(c): row(one.id, c.title ?? one.id, c.said ?? "", opens: "Opens the card’s chat") { session.nav.sheet = .chat(one.id) }
                                 }
                             }
                             if news.isEmpty { Text("Nothing new to read.").font(.inter(15)).foregroundStyle(Color.muted).padding(.top, 14) }
@@ -101,9 +102,10 @@ struct IdeaList: View {
         .onChange(of: onlyNew && session.nav.chat ? news.first { $0.id == session.nav.idea } : nil, initial: true) { _, now in if let now { reading = now } }
         .onChange(of: session.nav.chat) { if !session.nav.chat { withAnimation(.snappy(duration: 0.25)) { reading = nil } } }
         .renames($naming, on: board)
+        .joins($joining, on: board)
         .onChange(of: Seen(project: board.state?.project.name, ideas: board.state?.ideas ?? [])) { was, now in
             guard was.project == now.project, let state = board.state else { moved = [:]; return }
-            let moves = IdeaMoved.between(was.ideas, state)
+            let moves = IdeaMoved.between(was.ideas, state).map { $0.joined(on: state) }
             // it was parked, done or dropped while its confirm waits under something: that Drop isn't asked about any more
             if let asked = session.nav.drop.target?.id, !session.nav.onIdeas, !session.nav.drop.sending, moves.contains(where: { $0.id == asked }) { session.nav.drop.keep() }
             guard let last = moves.last else { return }
@@ -190,9 +192,9 @@ struct IdeaList: View {
         guard let reading, session.nav.chat, !news.contains(where: { $0.id == reading.id }) else { return news }
         return (news + [reading]).sorted { $0.at == $1.at ? $0.id < $1.id : When.later($0.at, than: $1.at) }
     }
-    /// A chat with something new that no idea has: a question, which opens in For you, or a card's own. `away`: the app has no
-    /// page for it, so it opens on the board's.
-    private func row(_ id: String, _ title: String, _ said: String = "", away: Bool, open: @escaping () -> Void) -> some View {
+    /// A chat with something new that no idea has: a question, which opens in For you, or a card's own, in its sheet. `away`:
+    /// the app has no page for it, so it opens on the board's. `opens`: what VoiceOver says it does.
+    private func row(_ id: String, _ title: String, _ said: String = "", away: Bool = false, opens: String? = nil, open: @escaping () -> Void) -> some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
@@ -206,7 +208,7 @@ struct IdeaList: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(14).contentShape(.rect)
         }
-        .buttonStyle(.plain).accessibilityHint(away ? "Opens on the board’s page" : "Opens in For you")
+        .buttonStyle(.plain).accessibilityHint(opens ?? (away ? "Opens on the board’s page" : "Opens in For you"))
         .background(Color.card, in: .rect(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.line) }
         .id(id)
     }
@@ -236,7 +238,7 @@ struct IdeaList: View {
         }
         .background(Color.card, in: .rect(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(open ? Color.ink : .line) }
         .contentShape(.contextMenuPreview, .rect(cornerRadius: 8))
-        .contextMenu { if i.canRename(on: board.state) { Button("Rename") { naming = i } }; ForEach(moves.all, id: \.self) { move in Button(move.name, role: move.ends ? .destructive : nil) { go(move, i) } } }
+        .contextMenu { if i.canRename(on: board.state) { Button("Rename") { naming = i } }; if i.canJoin(on: board.state) { Button("Join to another idea") { joining = i } }; ForEach(moves.all, id: \.self) { move in Button(move.name, role: move.ends ? .destructive : nil) { go(move, i) } } }
         .swipeActions(edge: .leading, allowsFullSwipe: first == [.done]) { ForEach(first, id: \.self) { swipe($0, i) } }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) { ForEach(last, id: \.self) { swipe($0, i) } }
         .id(i.id)

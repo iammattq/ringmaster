@@ -114,7 +114,7 @@ describe("(4) the release plan drops shipped items; the warning and the dialog c
     const run = (...a: string[]) => spawnSync("node", [CORE + "/release.mjs", ...a], { cwd: repo, env: env(), encoding: "utf8" });
     let r = run("status");
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toMatch(/^1 unreleased since v0\.1\.0 \(next v0\.2\.0\)\nv0\.2\.0 planned: 1 done\n {2}\+ Newest \(T3\)\n?$/);
+    expect(r.stdout).toMatch(/^1 unreleased since v0\.1\.0 \(next v0\.2\.0\)\nv0\.2\.0 planned: 1 done\n {2}\+ Newest \(T3\)\nreview: the PM's review of v0\.1\.0 is still to make, in tasks\/reports\/v0\.1\.0-pm-review\.md \(ringmaster guide release\)\n?$/);
     r = run("plan");
     expect(r.status, r.stderr).toBe(0);
     expect(JSON.parse(fs.readFileSync(data("releases.json"), "utf8"))[1].items).toEqual(["T3"]);

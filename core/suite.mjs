@@ -322,7 +322,7 @@ export function logRound({ started, roundAt, cards = [], outcome, why = null, ru
  *  another queued card, named in `card`: one it conflicts with that goes first, or the base it's stacked on),
  *  conflict (T690: files that conflict with main), main (T532: main fails on its own, the queue paused), pc, or laptop where
  *  the queue's suite runs there (T582) (ready: waiting for a round, or in one), checkout or landing (T582: tested green,
- *  its fast-forward refused for the main checkout's state or another reason; rung already), checks (its PR's checks run), reviewer (its fix is pushed, not reviewed yet), member (sent back,
+ *  its fast-forward refused for the main checkout's state or another reason; rung already), checks (its PR's checks run), safety (T1080: its safety review is read again since its base landed, or waits for the PM's verdict), reviewer (its fix is pushed, not reviewed yet), member (sent back,
  *  its branch not moved). An entry from before T1072 may wait on a release: the next round replaces that.
  *  A change appends a wait line. The first one a card gets starts at its go (or its send-back), so its minutes count from there. `landed` and `left` end it (no entry left to mark). `fresh` (a send-back) always
  *  starts a new wait at the send-back, even on the same thing: a second send-back is its own wait, rung on its own. */
@@ -357,6 +357,7 @@ const DO = {
   conflict: (h) => `ask its member to merge main into ${h.branch} and resolve the conflict`,
   guard: (h) => `the merge guard is still pending: check \`ringmaster suite status\` for ${h.branch}`,
   checks: (h) => `its PR's checks are still running: look at them on its PR (${h.branch})`,
+  safety: (h) => `see \`ringmaster security-review ${codesOf(h)[0]} --status\`, and once it is read give your verdict`,
   reviewer: (h) => `its fix is pushed and not reviewed: run the reviewer on it, then \`ringmaster reviewed ${h.branch} <head>\``,
   member: (h) => `it was sent back${h.back?.why ? ` (${h.back.why})` : ""} and its branch hasn't moved: make sure its member is on the fix`,
   card: (h) => `it waits behind ${h.waiting.card} (it conflicts with it, or is stacked on it): see where ${h.waiting.card} stands in \`ringmaster suite status\``,
@@ -370,7 +371,7 @@ const waitWords = (w) => {
   if (w.on === "release") return "the next round"; // an entry from before T1072
   if (w.on === "checkout") return "the main checkout (it tested green, but main couldn't move there)";
   if (w.on === "landing") return "the landing itself, which failed (the next round tries again)";
-  return w.on === "pc" ? "the PC" : w.on === "laptop" ? "the laptop" : w.on === "checks" ? "its PR's checks" : w.on === "main" ? "a main that passes" : w.on === "paused" ? "the pause (ringmaster suite resume)" : `its ${w.on}`;
+  return w.on === "pc" ? "the PC" : w.on === "laptop" ? "the laptop" : w.on === "checks" ? "its PR's checks" : w.on === "safety" ? "its safety review" : w.on === "main" ? "a main that passes" : w.on === "paused" ? "the pause (ringmaster suite resume)" : `its ${w.on}`;
 };
 /** Rings the PM once for each queued card that has waited on the same thing longer than the limit (T531 step 4): at the
  *  start of a round and from the check-in. Marks the wait rung, so it rings once per wait. Returns the cards rung. */
@@ -747,6 +748,7 @@ const STACK_HELD = /is stacked on (\S+), which (?:the landing queue sent back|is
 function pendingWait(h, why, queued) {
   const held = STACK_HELD.exec(why)?.[1];
   if (!held && /the reviewer passes its fix/.test(why)) return { on: "reviewer" };
+  if (!held && /safety review (?:is being|was|couldn't be) read again/.test(why)) return { on: "safety" };
   const branch = held || baseOf(h.branch);
   const base = branch && queued.find(b => b.branch === branch && b !== h);
   const files = conflictFiles(h.branch);

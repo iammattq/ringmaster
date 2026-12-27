@@ -62,7 +62,7 @@ describe("before the press", () => {
   it("says the account, the name and what goes, and makes nothing", async () => {
     file("new.txt"); file("a.txt", "changed");
     const r = await send();
-    expect(r).toEqual({ ok: true, account: "sam-x", name: "my-notes", branch: "main", head: git(at, "rev-parse", "HEAD"), files: 3, unsaved: 2, stops: [], points: [] });
+    expect(r).toEqual({ ok: true, account: "sam-x", name: "my-notes", branch: "main", head: git(at, "rev-parse", "HEAD"), files: 3, unsaved: 2, stops: [], found: [], points: [] });
     expect(repos()).toEqual([]);
     expect(calls().map((c) => c.args.at(-1))).toEqual(["user"]);
     expect(calls().every((c) => !c.cwd.startsWith(at))).toBe(true);
@@ -118,25 +118,24 @@ describe("before the press", () => {
     expect(repos()).toEqual([]);
   });
 
-  it("says what the push check would stop, in any commit, by its kind and never what it is; and stops it", async () => {
+  it("says where a secret is, in any commit, and never what it is; and stops it. Names, addresses and computers are listed for the page alone", async () => {
     put(dir + "/machine.json", { projects: [at, dir + "/home/Projects/hushhush"], pc: "sam@boxxy" });
     file("in/keys.js", `\n\nconst t = "${TOKEN}";\n`); commit(); file("in/keys.js", "none\n"); commit();
     file("notes.md", "like hushhush\nand boxxy\nhushhush\n"); commit("by pat@example.com".replace("example", "elsewhere")); // example.com is let through, and any other isn't for this file to hold
     const r = await send();
-    expect(r.stops.map((s: any) => [s.name, s.why, s.line, s.n])).toEqual([
-      ["in/keys.js", "has what looks like a GitHub token", 3, 1], ["A commit’s message", "has someone else’s email address", undefined, 1],
-      ["notes.md", "names another of your private projects", 1, 2], ["notes.md", "names one of your computers", 2, 1],
-    ]);
+    expect(r.stops.map((s: any) => [s.name, s.why, s.line, s.n])).toEqual([["in/keys.js", "has what looks like a GitHub token", 3, 1]]);
     expect(r.stops[0].commit).toMatch(/^[0-9a-f]{9}$/);
+    expect(r.found.map((f: any) => [f.kind, f.n, f.files, f.where.name]).sort()).toEqual([["email", 1, 0, "A commit’s message"], ["host", 1, 1, "notes.md"], ["private name", 2, 1, "notes.md"]]);
     const told = await send({ name: r.name, account: r.account, head: r.head });
-    expect(told).toMatchObject({ changed: true, stops: r.stops });
+    expect(told).toMatchObject({ changed: true, stops: r.stops, found: r.found });
     expect(repos()).toEqual([]);
-    for (const hidden of [TOKEN.slice(4, 20), "hushhush", "boxxy", "pat@"]) expect(JSON.stringify([r, told, log])).not.toContain(hidden);
+    expect(JSON.stringify([r, told, log])).not.toContain(TOKEN.slice(4, 20));
+    for (const hidden of ["hushhush", "boxxy", "pat@"]) expect(log.join("\n")).not.toContain(hidden);
   });
 
   it("lets the project's own name through, as the push check does in its own repo", async () => {
     file("notes.md", "notes and my notes\n"); commit();
-    expect(await send()).toMatchObject({ stops: [] });
+    expect(await send()).toMatchObject({ stops: [], found: [] });
   });
 
   it("has nothing to send when nothing is saved, and says why some repos can't go", async () => {

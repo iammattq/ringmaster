@@ -570,7 +570,7 @@ export type StageChecks = { state: 'running' | 'passed' | 'failed'; failed: stri
 /** Usual minutes per stage (T834); `tiers` holds only the tiers with enough history. */
 export type Estimates = { building: number; review: number; checks: number; landing: number; tiers: Record<string, number> }
 /** A card's status facts (T510): see Progress['facts']. */
-export type StatusFacts = { waiting?: { on: string; card?: string; versions?: string[] }; running?: string; last?: { text: string; at?: string }; round?: number; doneAt?: string; reviewed?: string; suite?: string; at?: string; since?: string; item?: { kind: 'look' | 'decide'; at?: string } }
+export type StatusFacts = { waiting?: { on: string; card?: string; versions?: string[] }; running?: string; last?: { text: string; at?: string }; round?: number; doneAt?: string; reviewed?: string; suite?: string; at?: string; since?: string; item?: { kind: 'look' | 'decide'; at?: string }; going?: string }
 /** Progression (D277, D286, T33), every stage read from a harness fact. */
 export type Progress = {
   /** Each work card's stage, by its code; `who` is the member that owns it (its brief, its `now`, or its inbox: T72);
@@ -586,7 +586,8 @@ export type Progress = {
   members: Record<string, string[]>
   /** Each card's status facts (T510, core/board/progress.mjs factsOf), read by its status line (core/board/status-line.mjs):
    *  Building, its member's last progress line; Review, its last done's time, the latest review file since (round, time);
-   *  Checks, the suite's state, when they started or ended; For you, the item's kind and asked time. */
+   *  Checks, the suite's state, when they started or ended; For you, the item's kind and asked time. On any, `going`: when its Good or Merge was pressed, while
+   *  that waits for the PM's turn to end (T1080, state.mjs goingCards). */
   facts?: Record<string, StatusFacts>
   /** The started cards no member's card carries (T127, core/board/onecard.mjs): each is In progress's own card. */
   alone?: { id: string; text: string; at: string; tier?: string }[]

@@ -501,7 +501,7 @@ export type Board = {
    *  or the next action goes through. */
   lost: string | null;
   dismissLost: () => void;
-  /** Posts an action. `optimistic` changes the shown state at once (a drag lands where it was dropped); the server's
+  /** Posts an action. `optimistic` changes the shown state at once (a card queued is in Queued before the reply); the server's
    *  reply replaces it either way, so a refused action snaps back; `revert` takes the change back by itself when a
    *  failure leaves no state to replace it (T319). */
   act: (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => Promise<boolean>;

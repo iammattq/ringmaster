@@ -25,6 +25,9 @@ station-ready -board sample -page build -sheet station:Ready
 station-release -board sample -page build -sheet station:Release
 station-deploy -board sample -page build -sheet station:Deploy
 station-prod -board sample -page build -sheet station:Prod
+station-prod-lines -board sample -page build -sheet station:Prod -lines yes
+station-server -board sample -page build -sheet station:Building -demo now-server
+station-text -board sample -page build -sheet station:Building -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
 release -board sample -page build -sheet station:Release -release yes
 release-confirm -board sample -page build -sheet station:Release -release yes -confirm yes
 deploy-confirm -board sample -page build -sheet station:Deploy -confirm yes
@@ -139,3 +142,20 @@ add-text -board sample -page build -add ask -fill note -keys yes -UIPreferredCon
 market -board sample -page market
 market-report -board sample -page market -report F-20
 market-held -board sample -page market -report F-21
+alarm -board sample -sheet foryou -demo alarm
+alarm-silenced -board sample -sheet foryou -demo alarm-silenced
+alarm-server -board sample -sheet foryou -demo alarm-server
+alarm-text -board sample -sheet foryou -demo alarm-silenced -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
+join -board sample -idea Q9 -join Q9
+join-search -board sample -idea Q9 -join Q9 -search map
+join-text -board sample -idea Q9 -join Q9 -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
+joined -board sample -idea Q14 -demo joined
+joined-text -board sample -idea Q14 -demo joined -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
+card-chat-row -board sample -sheet card:T44
+chat-read -board sample -sheet chat:T44
+chat-keys -board sample -sheet chat:T44 -fill card
+chat-note -board sample -sheet chat:T42
+chat-waits -board sample -sheet chat:T39
+chat-new -board sample -sheet chat:T47 -scroll top
+chat-old -board sample -sheet chat:T44 -card-chat old
+chat-text -board sample -sheet chat:T42 -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL

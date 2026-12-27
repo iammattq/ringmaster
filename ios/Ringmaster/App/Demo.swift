@@ -17,6 +17,7 @@ enum Demo {
         case "menu": session.nav.menu = true; await wait(1.8); session.nav.menu = false; await wait(0.8)
         case "map-move", "map-pinch": await wait(9) // Product/Map/MapDemo.swift plays them
         case "ideas": await wait(1); session.nav.new(); await wait(2); session.nav.chat = false; await wait(1.2); session.nav.open(idea: "Q14"); await wait(1.6); session.nav.chat = false; await wait(1.4)
+        case "card-chat": await wait(19) // Sheets/CardChat.swift writes, and sends the note
         case "answer": await wait(15) // Ideas/Played.swift does the pressing
         case "guide": // read, then queued: what its Queue sends
             guard let board = session.board, let idea = board.state?.ideas?.first(where: { $0.id == "Q9" }), let its = board.state?.questions?.first(where: { $0.id == "Q9" })?.guides.last, let digest = its.guide.digest else { return }
@@ -39,13 +40,19 @@ enum Demo {
     }
     /// The states of the sentence and of the queue that the sample isn't in: put there at once and left, for a picture.
     private static func shown(_ name: String, _ session: Session) async -> Bool {
-        guard ["now-long", "now-old", "now-server", "queue"].contains(name) else { return false }
+        guard ["now-long", "now-old", "now-server", "queue", "alarm", "alarm-silenced", "alarm-server", "joined"].contains(name) else { return false }
         while session.board?.state == nil { await wait(0.05) }
         guard let board = session.board, var state = board.state else { return true }
         switch name {
         case "now-long": state.nowLine?.text = "Some work waits for your PC: another project's timing runs have it until about 12:45 pm on Wednesday."
         case "now-old": await wait(0.3); board.hear(.down, board.project) // with SETTLE=5: it says so 3 s later
-        case "now-server": state.nowLine = nil; state.queueCards = nil // a board from before both
+        case "now-server": state.nowLine = nil; state.queueCards = nil; state.cardTitles = nil // a board from before them
+        case "alarm", "alarm-silenced", "alarm-server":
+            state.watch?.runs = [Run(id: "W-3", title: "eng2 has said nothing for an hour", what: "T44 has had no new commit since 1:38 PM. It may be stuck.", commands: [])]
+            if name == "alarm-silenced" { state.silences = ["Alarm:W-3": "2026-12-24T18:40:00.000Z"] }
+            if name == "alarm-server" { state.silences = nil } // a board that can't silence
+        case "joined": // a real one, on the sample
+            _ = try? await board.press(.join("Q9", into: "Q14"), item: "Q9"); return true
         default:
             state.queueCards?["T47"]?.wait = .init(on: "cards", cards: ["T39", "T42", "T48"])
             state.queueCards?["T48"]?.wait = .init(on: "cards", cards: ["T41", "T40"])
@@ -53,6 +60,7 @@ enum Demo {
             state.queueCards?["T46"]?.title = "Remind me to log a hike the day after, with the places I stopped at and the photos I took there"
         }
         if name != "now-old" { board.take(state, board.project) }
+        if name.hasPrefix("alarm") { session.nav.item = "W-3" }
         return true
     }
     private static func mark(_ s: String) { print("MARK \(s) \(Date().timeIntervalSince1970)"); fflush(stdout) }

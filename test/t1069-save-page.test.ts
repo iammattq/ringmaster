@@ -21,7 +21,7 @@ const LIST = {
   not: [{ name: "lib", why: "it’s a Git repo of its own" }],
 };
 const SAVED = { ok: true, saved: { files: 1203, gone: 0, size: 212e6 }, out: [".env"], ignored: true, not: [] };
-const READY = { ok: true, account: "sam-x", name: "notes", branch: "main", head: "h1", files: 12, unsaved: 0, stops: [], points: [] };
+const READY = { ok: true, account: "sam-x", name: "notes", branch: "main", head: "h1", files: 12, unsaved: 0, stops: [], found: [], points: [] };
 const DONE = { ok: true, done: { name: "sam-x/notes", url: "https://github.com/sam-x/notes" }, unsaved: 0 };
 const field = () => screen().querySelector<HTMLInputElement>("section input");
 const type = (value: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), value); field()!.dispatchEvent(new Event("input", { bubbles: true })); });
@@ -247,9 +247,9 @@ describe("Put it on GitHub", () => {
   });
 
   it("names what the push check would stop, and what is too big, in place of the button", async () => {
-    hub = () => ({ ...READY, stops: [{ name: "src/keys.js", why: "has what looks like a password or key", commit: "abcdef1234", line: 3, n: 2 }, { name: "A commit’s author", why: "has someone else’s email address", commit: "1234567890", n: 1 }], moreStops: 4 });
+    hub = () => ({ ...READY, stops: [{ name: "src/keys.js", why: "has what looks like a password or key", commit: "abcdef1234", line: 3, n: 2 }, { name: "A commit’s message", why: "has what looks like a password or key", commit: "1234567890", n: 1 }], moreStops: 4 });
     await open();
-    expect(rows("What stops it")).toEqual(["src/keys.js", "A commit’s author", "4 more"]);
+    expect(rows("What stops it")).toEqual(["src/keys.js", "A commit’s message", "4 more"]);
     expect(text()).toContain("has what looks like a password or key · commit abcdef1 · line 3 · 2 places");
     expect([button(GO), field()]).toEqual([undefined, null]);
     hub = () => ({ ...READY, tooLarge: true, points: [{ name: "film.bin", size: 180e6, why: "it’s too big for GitHub", tooLarge: true, old: true }] });

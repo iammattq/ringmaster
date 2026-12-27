@@ -429,46 +429,9 @@ describe("the check-in on a merge PR (T321)", () => {
   });
 });
 
-describe("CodeRabbit once per release (T515)", () => {
-  const call = (v: string, close = false) => {
-    const r = spawnSync("node", ["--input-type=module", "-e", `const m = await import(${JSON.stringify(CORE + "/pr.mjs")}); try { m.releaseReview(${JSON.stringify(v)}, { close: ${close} }); } catch (e) { console.error(e.message); process.exit(1); }`], { env: env(), encoding: "utf8", cwd: repo });
-    return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
-  };
-
-  it(".coderabbit.yaml has per-PR auto review off", () => {
-    // reads: .coderabbit.yaml
-    expect(fs.readFileSync(ROOT + "/.coderabbit.yaml", "utf8")).toMatch(/auto_review:(\n\s+#[^\n]*)*\n\s+enabled: false/);
-  });
-
-  it("opens the release's diff since the tag before it as one PR, asks for a full review, and records it as a review", () => {
-    at(repo, "tag", "v0.1.0");
-    at(repo, "merge", "-q", "--no-ff", "-m", "Merge t50-dock: the dock (T50, D1)", "feature/t50-dock");
-    const r = call("v0.2.0");
-    expect(r.code, r.err).toBe(0);
-    expect(r.out).toContain("pr: #1 opened");
-    expect(r.out).toContain("asked CodeRabbit for a full review on #1");
-    const p = stubPrs()[0];
-    expect(p).toMatchObject({ headRefName: "review/v0.2.0", baseRefName: "review/v0.2.0-base", title: "Release review v0.2.0: v0.1.0..main" });
-    expect(p.body).toContain("(1 merges)");
-    expect(fs.readFileSync(dir + "/comments/1", "utf8")).toContain("@coderabbitai full review");
-    expect(at(bare, "rev-parse", "review/v0.2.0-base")).toBe(at(repo, "rev-parse", "v0.1.0"));
-    expect(at(bare, "rev-parse", "review/v0.2.0")).toBe(at(repo, "rev-parse", "main"));
-    expect(record()["review/v0.2.0"]).toMatchObject({ number: 1, state: "open", review: true, head: at(repo, "rev-parse", "main") });
-    // never a stuck PR: nothing merges it
-    const passed = { ...record()["review/v0.2.0"], checks: { state: "pass", head: at(repo, "rev-parse", "main"), passedAt: new Date(0).toISOString() } };
+describe("a release review's record from before T1079", () => {
+  it("is never a stuck PR: nothing merges it", () => {
+    const passed = { number: 1, state: "open", review: true, codes: [], head: "abc", checks: { state: "pass", head: "abc", passedAt: new Date(0).toISOString() } };
     expect(stuckPrItems({ "review/v0.2.0": passed }, { decide: [], look: [] })).toEqual([]);
-    const c = call("v0.2.0", true);
-    expect(c.code, c.err).toBe(0);
-    expect(c.out).toContain("pr: #1 closed");
-    expect(stubPrs()[0].state).toBe("CLOSED");
-    expect(record()["review/v0.2.0"].state).toBe("closed");
-    expect(() => at(bare, "rev-parse", "--verify", "-q", "review/v0.2.0")).toThrow();
-  });
-
-  it("refuses with no tag to diff against, or nothing since it", () => {
-    expect(call("v0.1.0").err).toContain("no v* tag before v0.1.0");
-    at(repo, "tag", "v0.1.0");
-    expect(call("v0.2.0").err).toContain("main is at v0.1.0: the release has nothing to review yet");
-    expect(call("0.2").err).toContain("usage: ringmaster release review <v>");
   });
 });

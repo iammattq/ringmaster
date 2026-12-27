@@ -118,7 +118,7 @@
 #   ringmaster eval --version <v> [--cards T154,…] [--runs 2] [--cap <$>]  the frozen cards run by a scratch team, scored
 #                                 against the last eval (core/eval/run.mjs; T183)
 #   ringmaster release status | plan [<v> <item…> [--notes "…"]] | ready <v> | tagged <v> | redate <v> [--with-next]
-#                    | unplan <v> <item…> | publish <v> [--dry] | deploy <v> | review <v> [--close]
+#                    | unplan <v> <item…> | publish <v> [--dry] | deploy <v>
 #                                                        the release plan (<data>/releases.json): the PM forecasts versions
 #                                                        (D278); one stays open until the designer's Release or
 #                                                        ready <v>; tagged marks it once the designer's go has
@@ -127,8 +127,6 @@
 #                                                        (--with-next: the next version's too); deploy runs
 #                                                        the config's deploy in a worktree at the tag; publish puts the tag on
 #                                                        the config's publicRepo with its GitHub release (core/release.mjs, core/publish.mjs)
-#                                                        review <v>: one CodeRabbit review of the release's whole
-#                                                        diff (T515: per-PR auto review is off); --close tidies it
 #   ringmaster decisions backfill [--dry] [--from <repo>] [--transcripts <dir>…]   the PM's recs for ledger lines from before T42 (core/decisions.mjs)
 set -euo pipefail
 self="$(readlink -f "${BASH_SOURCE[0]}")"

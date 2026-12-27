@@ -17,6 +17,7 @@ struct IdeaChat: View {
     /// How tall the page is, with the keyboard's part taken off.
     @State private var tall: CGFloat = 0
     @State private var naming: Idea?
+    @State private var joining: Idea?
 
     /// Whose chat it is: an idea's, or "new".
     struct Key: Hashable { let project: String, id: String }
@@ -72,6 +73,7 @@ struct IdeaChat: View {
         #endif
         .background { Color.canvas.ignoresSafeArea() }
         .renames($naming, on: board)
+        .joins($joining, on: board)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) { Text(title).font(.inter(16, .medium)).foregroundStyle(Color.ink).lineLimit(1).accessibilityAddTraits(.isHeader) }
@@ -83,6 +85,7 @@ struct IdeaChat: View {
         .onChange(of: typing || writing != nil) { if nav.chatPage == me { nav.typing = typing || writing != nil } }
         .background { Arrived { here = $0 } }
         .task(id: open?.idea.id) { if let idea = open?.idea, Launch.text("rename") == idea.id { try? await Task.sleep(for: .seconds(1)); naming = idea } }
+        .task(id: open?.idea.id) { if let idea = open?.idea, Launch.text("join") == idea.id { try? await Task.sleep(for: .seconds(1)); joining = idea } }
         .onChange(of: takes, initial: true) { if takes { nav.asked = false; Task { typing = !nav.covered } } } // once the box is on screen
         .onChange(of: nav.covered) { if nav.covered { typing = false } }
         .confirmsDrop(nav.drop, on: board, here: nav.onIdeas && nav.chat && nav.chatPage == me && nav.drop.target?.id == open?.idea.id) // never over another idea's chat: it waits for the list
@@ -132,7 +135,7 @@ struct IdeaChat: View {
                         SaidView(said: s, guide: q.flatMap { guide(s, idea, $0) }).id(line.id)
                     case let .event(_, e):
                         // a study whose look is up has its buttons where it was asked, too
-                        if q != nil, let look = e.open?.id, asked[look] == line.id, let answer = study(list?.studies.first { $0.look == look }, line.id) { BrandCard { answer } } else { event(e) }
+                        if q != nil, let look = e.open?.id, asked[look] == line.id, let answer = study(list?.studies.first { $0.look == look }, line.id) { BrandCard { answer } } else { event(e, idea) }
                     case let .made(run):
                         if run.url != nil, q?.isNewestEnded(run) == true, let answer = study(list?.studies.first { $0.name == run.name }, line.id) { BrandCard { answer } } else { ended(run) }
                     }
@@ -201,12 +204,14 @@ struct IdeaChat: View {
             }
         }
     }
-    @ViewBuilder private func event(_ e: Idea.Event) -> some View {
+    @ViewBuilder private func event(_ e: Idea.Event, _ idea: Idea) -> some View {
         let waits = e.open.flatMap { o in board.waiting.first { $0.id == o.id } }
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Circle().fill(e.you == true ? Color.amber : .lineStrong).frame(width: 6, height: 6)
             Text(e.text).font(.inter(13)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
             if let waits { Button("Open") { nav.show(item: waits.id, in: board.state) }.font(.inter(13, .medium)).foregroundStyle(Color.link).buttonStyle(.plain).contentShape(.rect.inset(by: -12)) }
+            // a refusal is said over the reply box, as any other move's is
+            if idea.canUndo(e) { Button("Undo") { act(.unjoin(idea.id), "Undo", idea) }.font(.inter(13, .medium)).foregroundStyle(Color.link).buttonStyle(.plain).contentShape(.rect.inset(by: -15)).accessibilityLabel("Undo: \(e.text)").disabled(talk.sending.contains(key(idea))) }
         }
     }
 
@@ -235,7 +240,7 @@ struct IdeaChat: View {
         let more = moves(idea).more, done = idea.state == "active" && more.contains(.done), rest = more.filter { !(done && $0 == .done) }
         Group {
             if done { Button { go(.done, idea) } label: { Text("Done").font(.inter(15, .medium)) } }
-            if !rest.isEmpty || idea.canRename(on: board.state) { Menu { if idea.canRename(on: board.state) { Button("Rename") { naming = idea } }; ForEach(rest, id: \.self) { move in Button(move.name, role: move.ends ? .destructive : nil) { go(move, idea) } } } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More") }
+            if !rest.isEmpty || idea.canRename(on: board.state) || idea.canJoin(on: board.state) { Menu { if idea.canRename(on: board.state) { Button("Rename") { naming = idea } }; if idea.canJoin(on: board.state) { Button("Join to another idea") { joining = idea } }; ForEach(rest, id: \.self) { move in Button(move.name, role: move.ends ? .destructive : nil) { go(move, idea) } } } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More") }
         }
         .disabled(talk.sending.contains(key(idea)))
     }

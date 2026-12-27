@@ -35,7 +35,13 @@
     "done": ["Weather for the start time (T38)", "Undo a deleted hike (T37)"]
   },
   "todo": [{ "at": "2026-12-20T10:00:00.000Z", "text": "Badges for peaks", "id": "T31" }],
-  "nowLine": { "text": "Work is moving: things are being built, reviewed and tested.", "seen": "2026-12-24T14:39:40.000Z" },
+  "nowLine": { "text": "Work is moving: things are being built, reviewed and tested.", "seen": "2026-12-24T14:39:40.000Z",
+    "waits": { "T42": "work", "T44": "work", "T45": "work", "T39": "you", "T41": "pm", "T40": "work" }, "turns": [] },
+  "cardTitles": {
+    "now": { "T46": "Log a hike", "T47": "GPS watch import", "T48": "Photos on the map", "T49": "Units", "T42": "Save routes offline", "T44": "Elevation profile", "T45": "Faster search", "T39": "Trail map colours", "T41": "Share a hike", "T40": "Sort by distance" },
+    "landed": { "T38": "Forecast for the start time", "T37": "Undo a deleted hike", "T36": "Larger summit buttons", "T35": "Larger place names", "T34": "Map keeps its zoom", "T30": "Long trail names" }
+  },
+  "silences": {},
   "queueCards": {
     "T46": { "title": "Remind me to log a hike", "wait": { "on": "next" } },
     "T47": { "title": "Import a hike from a GPS watch", "wait": { "on": "cards", "cards": ["T42"] } },
@@ -176,7 +182,12 @@
   "studyIdeas": {"report-fade": "Q9"},
   "dropped": ["Q2"],
   "joined": {"Q1": "Q14"},
-  "cardChats": {"T44": {"lastAt": "2026-12-24T14:12:00.000Z", "unread": true, "title": "Does the chart count loops twice?", "said": "Once: a loop is one hike, however many times it passes the start."}},
+  "cardChats": {
+    "T44": { "lastAt": "2026-12-24T14:12:00.000Z", "unread": true, "title": "Does the chart count loops twice?", "said": "Once: a loop is one hike, however many times it passes the start.", "n": 2, "waiting": false, "member": "eng2", "state": "working", "onCard": true, "held": 0 },
+    "T42": { "lastAt": "2026-12-24T14:35:00.000Z", "title": "Where do saved routes go on the phone?", "said": "That fits in the card.", "n": 5, "waiting": false, "member": "eng1", "state": "working", "onCard": true, "held": 0 },
+    "T39": { "lastAt": "2026-12-24T14:33:00.000Z", "title": "Keep the dashed line for unmarked paths.", "said": "eng4 has stopped, so a note waits for its next round.", "n": 3, "waiting": false, "member": "eng4", "state": "idle", "onCard": true, "held": 1 },
+    "T47": { "lastAt": "2026-12-24T09:05:00.000Z", "title": "Can it read heart rate too?", "said": "Then the card grows.", "n": 4, "waiting": false, "state": "none", "onCard": false, "held": 0 }
+  },
   "droppedAlone": [],
   "drops": {},
   "feedback": { "held": 1, "new": 5 },

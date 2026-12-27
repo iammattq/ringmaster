@@ -198,7 +198,11 @@ exit 1
     expect(check().status).toBe(0);
     sh(repo, "checkout", "-q", "main");
     expect(sh(repo, "merge", "--no-ff", "-qm", "land base", base).status).toBe(0);
-    expect(check().stderr).toContain("missing claude security review");
+    const waits = check(); // T1080: started again by itself, and the card keeps its place (exit 4)
+    expect(waits.status, waits.stderr).toBe(4);
+    expect(waits.stderr).toContain("T1's safety review is being read again, since its base landed");
+    for (let i = 0; i < 200 && lines().length < 2; i++) spawnSync("sleep", ["0.1"]);
+    expect(lines()[1]).toMatchObject({ head: lines()[0].head, base });
   });
 
   it("keeps the review at the same head when its stacked base lands", () => {

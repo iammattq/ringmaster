@@ -137,7 +137,7 @@ import { releaseKept } from "./kept-asks.mjs";
 import { gate, landed, namesAt, readPrs } from "./pr.mjs";
 import { branchTier, briefOf, commentOnlyAt, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { inferArea } from "./fix-area.mjs";
-import { checkSecurityReview } from "./security-review.mjs";
+import { checkSecurityReview, safetyWait } from "./security-review.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { cardCodes, chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld, readLanding } from "./suite.mjs";
 import { AREAS, AREA_WORDS, WATCH_DAYS, append, areaWrong, readEvents, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
@@ -214,11 +214,19 @@ function pageGuard(branch, full, looks, asked) {
 
 // Both direct and queued merges check the pinned commit. _ff repeats --check
 // immediately before landing. --landed only finishes the bookkeeping. `items`: the
-// decide or look this merge goes on, which lists what the review left open (T898).
-function securityGuard(branch, sha, mode, items) {
+// decide or look this merge goes on, which lists what the review left open (T898). Called once the approval is checked: a
+// review that only its landed base left too old is started again here, and the card waits in the queue for it (T1080).
+function securityGuard(branch, sha, mode, items, say) {
   if (mode === "landed") return;
   try { checkSecurityReview(branch, sha, items, true); }
-  catch (e) { throw new Stop(`guard: ${e.message}`); }
+  catch (e) {
+    let wait;
+    try { wait = safetyWait(branch, sha); } catch (x) { throw new Stop(`guard: ${e.message} (it wasn't started again by itself: ${x.message})`); }
+    if (!wait) throw new Stop(`guard: ${e.message}`);
+    if (mode === "check") throw new Held(`guard: ${wait}`);
+    if (mode === "direct") throw new Stop(`guard: ${wait}. Merge again after that`);
+    say(`guard: ${wait}. The card waits in the landing queue until then`);
+  }
 }
 /** A branch that changes the words of a Knowledge document's rule merges only with the designer's approval of those words
  *  (T886, core/knowledge-docs.mjs treeRules); every such rule is named. A check that can't run refuses. What is compared is
@@ -619,14 +627,16 @@ export function merge(argv, say = console.log, carriedHead = null) {
   const baseHeld = base && readHeld().find(h => h.branch === base);
   // A reviewed fix loses its sent-back label before its PR is green. Keep the stack behind it until
   // the runner admits the base to a round (or it lands).
-  const waitingFix = mode === "check" && baseHeld?.fixing && ["checks", "reviewer", "guard", "card", "conflict"].includes(baseHeld.waiting?.on);
+  // So does one whose safety review is read again (T1080): it isn't in the round either.
+  const waitingSafety = mode === "check" && baseHeld?.waiting?.on === "safety";
+  const waitingFix = waitingSafety || mode === "check" && baseHeld?.fixing && ["checks", "reviewer", "guard", "card", "conflict"].includes(baseHeld.waiting?.on);
   const baseQueued = baseHeld && !baseHeld.back && !waitingFix;
   const merges = (mode !== "landed" && !carriedHead) || (!id && (CONCEPT_BRANCH.test(branch) || NOTES_BRANCH.test(branch)));
   if (stack?.state === "deleted") { if (merges) throw new Stop(`guard: ${stack.why}. ${stack.fix}. ${NO_KIND}`); }
   else if (stack?.gone) say(`guard: ${branch} was stacked on ${base}, which is no longer a branch and is in main: merged as not stacked`);
   else if (stack && mode !== "direct" && baseQueued) say(`guard: ${branch} is stacked on ${base}, which is in the landing queue ahead of it`);
   // its base is queued but sent back (T532 step 2): it waits for the base's fix, still queued (exit 4), not dropped
-  else if (stack && mode === "check" && waitingFix && !baseHeld.back) throw new Held(`guard: ${branch} is stacked on ${base}, which is in the landing queue waiting for its fix`);
+  else if (stack && mode === "check" && waitingFix && !baseHeld.back) throw new Held(`guard: ${branch} is stacked on ${base}, which is in the landing queue waiting for its ${waitingSafety ? "safety review" : "fix"}`);
   else if (stack && mode === "check" && baseHeld) throw new Held(`guard: ${branch} is stacked on ${base}, which the landing queue sent back (${baseHeld.back.why}): it waits for ${base}'s fix to land first`);
   else if (stack && mode === "check") throw new Stop(`guard: ${branch} is stacked on ${base}, which isn't in main or the landing queue. ${NO_KIND}`);
   else if (stack) {
@@ -702,7 +712,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
   }
   // not once it's on main (--landed, or the check it repeats for a carried card)
   if (mode !== "landed" && !carriedHead) pageGuard(branch, full, [isLook ? item : pair, ...others.map(x => (q.look ?? []).find(l => l.id === x && lookApproves(given[x])))], [...waiting.filter(x => x !== pair?.id && (q.look ?? []).some(l => l.id === x)), ...(pair && !pair.gone && !lookApproves(given[pair.id]) ? [pair.id] : [])]);
-  securityGuard(branch, full, mode, isLook ? { look: item } : { decide: item, look: pair });
+  securityGuard(branch, full, mode, isLook ? { look: item } : { decide: item, look: pair }, say);
   rulesGuard(branch, full, mode);
   const ignored = mode === "direct" ? cleanCheckout(full) : "";
   // the done line's kind (T163), and its words agreeing with it, before anything is merged
@@ -818,7 +828,7 @@ function small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, 
     const on = tryGit("symbolic-ref", "--short", "HEAD");
     if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
   }
-  securityGuard(branch, sha, mode, {});
+  securityGuard(branch, sha, mode, {}, say);
   rulesGuard(branch, sha, mode);
   const ignored = mode === "direct" ? cleanCheckout(sha) : "";
   // T163: an S merge has no decide or look to carry the kind, so the flag gives it (one kind for every fix in a batch)
