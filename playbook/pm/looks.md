@@ -10,6 +10,7 @@
 
 ## Posting
 
+- A look's words open with what the designer presses and what they then get, in order, before any rule or limit of the feature; name at most the one or two limits that could change their answer and leave the rest in the report. Number or caption the screens of a picture that has several, and follow the same order in the words.
 - For a standalone branch look use `ringmaster looks add '<look json>' --capture <after.png>`. Supply `branch`, `target` (the before image of the same frame), `kind` (fix, feature or breaking), and for a fix `area` and `fixes`. The command fills `screenshot` and stamps `verifiedAt` from the branch.
 - For a merge decide with a look, use `ringmaster ask '<decide json>' --look '<look json>' --capture <after.png>`. Checks on the look run before either item is added. The look inherits the branch and kind from the decide and its `for` is the decide ID. For a non-merge visual decision, post its decide first and attach one look with `for`. The designer answers both as one card.
 - A target is a PNG, JPEG or WebP. Use `reference: true` for a design being copied. A genuinely new screen takes `noBefore: "<why>"`. Retake mismatched sizes unless the difference is essential and can be explained with `--sizes-differ "<why>"`. A blank or near-solid PNG or a screenshot already used by another look can be refused.
