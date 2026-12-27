@@ -21,7 +21,7 @@ ios/tools/mac.sh ios-studies out/studies ios/tools/push.sh studies # studies and
 `ONLY=<regex> HEAVY_ENV=ONLY` takes some of the frames. A debug build opens any screen by launch arguments
 (`App/Launch.swift`): `-board sample`, `-tab`, `-page`, `-menu yes`, `-sheet`, `-connect start|checks|failed|approve`, `-look`,
 `-demo`, `-idea <id>` (its chat; `new` is an empty one), `-ask yes` (the keyboard up, in a new chat if there is no `-idea`),
-`-search <words>`, `-open done,line` and `-scroll end|done` (the list), `-drop <id>` (its confirm, on the list or over `-idea`), `-scroll top` (a chat), `-line <id>` (a chat opened at that line), `-list open` (what there is to answer on it), `-refine <study>|guide` (its box open), `-rename <id>`, `-unread yes` (that list), `-study look` (a study in For you), `-item <id>` with `-sheet foryou`, `-fill note|box`,
+`-search <words>`, `-open done,line` and `-scroll end|done` (the list), `-drop <id>` (its confirm, on the list or over `-idea`), `-scroll top` (a chat), `-line <id>` (a chat opened at that line), `-list open` (what there is to answer on it), `-refine <study>|guide` (its box open), `-rename <id>`, `-join <id>` (its list to join to), `-lines yes` (Prod's list open), `-unread yes` (that list), `-study look` (a study in For you), `-item <id>` with `-sheet foryou`, `-fill note|box`,
 `-press <n>` (an answer of the card), `-touch yes` (the board wants the key), `-key waiting|saved|changed` (this phone's own key: with `saved` such a press waits with the approvals), `-approve <codes>` (each one's first choice waits; `-changed <code>` puts another question under one, `-pair <look>,<decide>` answers a look “Good” with a picture and its merge “Not yet”, `-send yes` sends them), `-report <id>`, and `-add feature|task|ask` (New's
 window on that tab, with `-keys yes` for the keyboard, `-fill` for words, `-send yes` to send them and `-fail yes` for a board
 that can't be reached). `SETTLE=5 HEAVY_ENV=ONLY,SETTLE`
@@ -58,6 +58,9 @@ with `board.send`.
   routes in `APP_ROUTES` (`core/board/server.mjs`): a new call from the app has to be added there.
 - **Flow map (T1002):** replace `Product/FlowMap.swift`; it takes a `BoardState` and the time. `Product/Station.swift` has the counts and lines.
 - **Cards and stations (T1003):** add a case to `Nav.Sheet` and its view in `Shell/Sheets.swift`. A tap on the map opens them (`ProductView`).
+- **A stop's list (T1076):** `Sheets/StopCards.swift` has the rules: a card's one status, its short title, and what its own page says beside its
+  details, since the row leaves it out. The web's are in `board/src/flow/StopList.tsx`: change them together. `RingmasterTests/StopCardsTests.swift` has the
+  cases of `test/t1064-stop-lists.test.ts`.
 - **Answers and files (T1004):** every press is a case of `Press` in `Data/Actions.swift`, sent with `board.press`; its body is
   what the web sends, and `RingmasterTests/AnswerTests.swift` holds the two together. `board.press` asks the board first
   whether the press needs your key. If the question fails, nothing is sent. Never send such a press with `board.send`. The box for words, pictures and files is `Ideas/Composer.swift`.
@@ -90,6 +93,11 @@ with `board.send`.
   makes it from the web's side (`IDEA_ARTIFACTS_OUT=<file>` writes it anew). What a board takes is told by what it sends: a guide's `digest`
   (Queue, Discard), `joined` (an answer by a study's name, Rename, the unread list), `work` (Stop).
   `ios/tools/beside.sh` takes the board's own page at 390, on the app's sample, to lay beside.
+- **Join (T1076):** `Ideas/JoinIdea.swift`, the web's `board/src/ly1/shape/JoinPicker.tsx`. Undo is on the chat's line while the board says it can be taken back.
+- **A card's chat (T1077):** `Sheets/CardChat.swift`, the web's `board/src/ly1/CardChat.tsx`. `CardTalk` has its rules (the thread's order, the
+  host's note and where it goes) and is tested on the web's own `board/e2e/fixture/card-chats.json`; `CardSend` sends, and reads the thread first so
+  a note never goes twice. Only `GET /api/card-chat` was added to `APP_ROUTES`: a board without it says it needs its update. Wake and Stop stay on the board.
+- **Silence (T1076):** `Silence` in `Data/Actions.swift`, drawn by `AlarmActions` in `Ideas/ForYouStack.swift`. Only a board that sends `silences` offers it.
 - **Drop (T1029):** `Ideas/DropConfirm.swift`. It asks `GET /api/idea-drop` what goes, says that in the system's alert and sends the
   key it came with; when the board says the list changed, it asks again. Never send a Drop without a key someone was shown.
 - **New (T1022):** the web's + window, `Product/AddWindow.swift`, over everything by `RootView`; `Nav.adding` says it

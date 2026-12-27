@@ -5,10 +5,10 @@ import Testing
 /// The board behind the stack's cards. Nothing leaves the test: every request ends here.
 private final class CardWire: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var sent: [(path: String, body: Data)] = []
-    nonisolated(unsafe) static var state = "", needsKey = false, slow = 0.0, slowAction = 0.0, broken = false
+    nonisolated(unsafe) static var state = "", needsKey = false, slow = 0.0, slowAction = 0.0, broken = false, silence = ""
     static var paths: [String] { sent.map(\.path) }
     static func board(_ answers: String = "{}") -> String {
-        #"{"project":{"name":"Trailhead"},"projects":[],"queue":{"decide":[{"id":"D-14","q":"Merge?","options":["Merge","Not yet"]},{"id":"D-15","q":"Which map?"}],"look":[]},"questions":[{"id":"Q16","at":"2026-12-24T14:10:00.000Z","text":"Can two people edit one hike?","answer":{"at":"2026-12-24T14:12:00.000Z","text":"Not today.\n\nOptions:\na. Task: Warn first"}}],"watch":{"at":"2026-12-24T14:40:00.000Z","people":{},"runs":[{"id":"W-1","what":"The tests stopped","commands":[]}],"builds":0},"answers":\#(answers),"work":{"people":[]},"todo":[],"next":[],"at":"2026-12-24T14:40:00.000Z"}"#
+        #"{"project":{"name":"Trailhead"},"projects":[],"queue":{"decide":[{"id":"D-14","q":"Merge?","options":["Merge","Not yet"]},{"id":"D-15","q":"Which map?"}],"look":[]},"questions":[{"id":"Q16","at":"2026-12-24T14:10:00.000Z","text":"Can two people edit one hike?","answer":{"at":"2026-12-24T14:12:00.000Z","text":"Not today.\n\nOptions:\na. Task: Warn first"}}],"watch":{"at":"2026-12-24T14:40:00.000Z","people":{},"runs":[{"id":"W-1","what":"The tests stopped","commands":[]}],"builds":0},"silences":{},"answers":\#(answers),"work":{"people":[]},"todo":[],"next":[],"at":"2026-12-24T14:40:00.000Z"}"#
     }
     override class func canInit(with _: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -25,9 +25,10 @@ private final class CardWire: URLProtocol, @unchecked Sendable {
         case "/api/touch": #"{"ok":true,"touch":\#(Self.needsKey)}"#
         case "/api/action" where Self.broken: #"{"ok":false,"error":"The board is restarting"}"#
         case "/api/action": #"{"ok":true,"state":\#(Self.state)}"#
+        case "/api/silence": Self.silence
         default: Self.state
         }
-        let status = path == "/api/action" && Self.broken ? 500 : 200, late = path == "/api/touch" ? Self.slow : path == "/api/action" ? Self.slowAction : 0
+        let status = path == "/api/action" && Self.broken ? 500 : path == "/api/silence" && Self.silence.contains("error") ? 400 : 200, late = path == "/api/touch" ? Self.slow : path == "/api/action" ? Self.slowAction : 0
         if late > 0 { DispatchQueue.global().asyncAfter(deadline: .now() + late) { self.answer(status, reply) } } else { answer(status, reply) }
     }
     private func answer(_ status: Int, _ reply: String) {
@@ -142,6 +143,51 @@ struct ForYouCardsTests {
         #expect(CardWire.sent.last { $0.path == "/api/action" }?.body.isEmpty == false)
         #expect(try JSONSerialization.jsonObject(with: try #require(CardWire.sent.last { $0.path == "/api/action" }?.body)) as? NSDictionary == JSONSerialization.jsonObject(with: now) as? NSDictionary)
         #expect(card.word == nil)
+    }
+
+    // MARK: an alarm silenced
+
+    @Test func anAlarmIsSilencedAndThenAlertsAgain() async throws {
+        let board = try await live(), alarm = try #require(board.state?.watch?.runs?.first), key = Silence.key(alarm)
+        #expect(key == "Alarm:W-1"); #expect(Silence.can(alarm, on: board.state))
+        for (how, says) in zip(Silence.choices, ["1h", "4h", "tomorrow"]) {
+            CardWire.silence = #"{"ok":true,"until":"2026-12-24T16:15:00.000Z"}"#
+            try await board.silence(key, how)
+            #expect(board.state?.silences == [key: "2026-12-24T16:15:00.000Z"], "the reply's own time, before the board's next state")
+            #expect(try JSONSerialization.jsonObject(with: try #require(CardWire.sent.last?.body)) as? NSDictionary == ["key": "Alarm:W-1", "for": says])
+        }
+        CardWire.silence = #"{"ok":true,"until":null}"#
+        try await board.silence(key, .off)
+        #expect(board.state?.silences == [:]); #expect(CardWire.paths == Array(repeating: "/api/silence", count: 4))
+        #expect(board.state?.watch?.runs?.count == 1, "the alarm stays")
+    }
+    @Test func aRefusedSilenceSaysTheBoardsWords() async throws {
+        let board = try await live()
+        CardWire.silence = #"{"ok":false,"error":"can't save it: the disk is full"}"#
+        await #expect(throws: BoardError.refused("can't save it: the disk is full")) { try await board.silence("Alarm:W-1", .hour) }
+        #expect(board.state?.silences == [:])
+    }
+    @Test func onlyAnAlarmOnABoardThatCanIsSilenced() async throws {
+        var alarm = try #require(try await live().state?.watch?.runs?.first), old = SampleSource.state
+        old.silences = nil
+        #expect(Silence.can(alarm, on: SampleSource.state)); #expect(!Silence.can(alarm, on: old)); #expect(!Silence.can(alarm, on: nil))
+        alarm.auto = "pm-guard"
+        #expect(!Silence.can(alarm, on: SampleSource.state))
+    }
+    /// The words of board/src/ly1/SilenceActions.tsx and core/board/silence.mjs.
+    @Test func aSilenceSaysUntilWhen() {
+        var here = Calendar(identifier: .gregorian); here.timeZone = TimeZone(identifier: "Europe/London")!
+        let now = When.date("2026-12-24T14:40:00Z")!
+        #expect(Silence.word("2026-12-24T16:15:00.000Z", now: now, in: here) == "16:15")
+        #expect(Silence.word("2026-12-25T08:00:00.000Z", now: now, in: here) == "tomorrow 08:00")
+        #expect(Silence.choices.map(\.label) == ["Silence 1 hour", "Silence 4 hours", "Silence until tomorrow"]); #expect(Silence.off.label == "Unsilence")
+    }
+    @Test func theSampleKeepsASilence() async throws {
+        let board = sample()
+        try await board.silence("Alarm:W-1", .hour)
+        #expect(board.state?.silences?["Alarm:W-1"].flatMap(When.date) == board.now + 3600)
+        try await board.silence("Alarm:W-1", .off)
+        #expect(board.state?.silences == [:])
     }
 
     // MARK: closing or opening while the board is still being asked about the key

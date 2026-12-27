@@ -50,6 +50,11 @@ struct BoardState: Decodable, Equatable, Sendable {
     var nowLine: NowLine?
     /// Each queued card's short title and what it waits for (Sheets/QueuedCards.swift).
     var queueCards: [String: QueueCard]?
+    // T1076, the other stops' lists
+    /// The cards' short titles (Sheets/StopCards.swift).
+    var cardTitles: CardTitles?
+    /// Until when each alarm's alerts are silenced, by its key (Data/Actions.swift). A board that can't silence sends none.
+    var silences: [String: String]?
     // T1005, Metrics
     var metrics: ReleaseMetricsList?
     var evals: Evals?
@@ -75,7 +80,7 @@ struct BoardState: Decodable, Equatable, Sendable {
     /// The ideas joined to another: the idea each is on now. Only a board with the unread list, Rename and an answer by a
     /// study's name sends it (T1031).
     var joined: [String: String]?
-    /// The cards' own chats, which the app has no page for.
+    /// The cards' own chats in brief (core/types.d.ts CardChatBrief); what was said in one is read when it opens (T1077).
     var cardChats: [String: CardChat]?
     struct CardChat: Decodable, Equatable, Sendable {
         var lastAt: String?
@@ -83,6 +88,17 @@ struct BoardState: Decodable, Equatable, Sendable {
         /// The card's first line, and its answer's.
         var title: String?
         var said: String?
+        /// How many lines it has, whether the host still owes an answer, and whether it asks the PM first.
+        var n: Int?
+        var waiting: Bool?
+        var asking: Bool?
+        /// Who builds the card, how they are (working, idle, exited, none), and whether they are on it now.
+        var member: String?
+        var state: String?
+        var onCard: Bool?
+        /// The notes that wait for its next round, and whether the PM reviews it.
+        var held: Int?
+        var reviewing: Bool?
     }
 
     /// Every field above, or it stays empty without a word (DataTests counts them).
@@ -90,7 +106,7 @@ struct BoardState: Decodable, Equatable, Sendable {
         case project, projects, queue, answers, work, todo, next, at, designer, version, release, questions, watch, progress
         case releases, ideas, inReview, doneGroups, holders, pm, feedback, cardRevs, itemIdea, cardIdea, completed, inbox, workers
         case landing, landingProgress, estimates, pmLog, metrics, evals
-        case nowLine, queueCards
+        case nowLine, queueCards, cardTitles, silences
         case studies, studiesDecided, studiesArchived, ideaItems, dropped, droppedAlone, drops, joined, cardChats
         case waits = "waiting"
     }
@@ -395,6 +411,8 @@ struct Idea: Decodable, Equatable, Sendable, Identifiable {
     struct Event: Decodable, Equatable, Sendable { var at: String; var text: String; var open: Opens?; var you: Bool?
         /// The look, decide or study ("study:<name>") these are the designer's words on.
         var item: String?
+        /// What was joined to the idea then, by its id.
+        var join: String?
     }
     /// A line of what came of it, by stage ("Cards", "Build", "In review", "Done").
     struct Item: Decodable, Equatable, Sendable { var text: String; var line: String?; var open: Opens?; var you: Bool? }
@@ -434,6 +452,9 @@ struct Idea: Decodable, Equatable, Sendable, Identifiable {
     /// Those of its cards that are work in the app: with any, it has no Drop.
     var tasks: [String]?
     var studies: [Study]?
+    /// What was joined to it, oldest first; `undo` on the last while it can still be taken back.
+    var joins: [Join]?
+    struct Join: Decodable, Equatable, Sendable { var id: String; var at: String; var undo: Bool? }
     /// The cards its Park took out of Queued, offered back at Pick up.
     var shelved: [Shelved]?
     struct Shelved: Decodable, Equatable, Sendable { var id: String }

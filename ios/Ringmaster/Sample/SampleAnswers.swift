@@ -112,6 +112,29 @@ extension SampleSource: AnswerSource {
                 board.questions?[n].work?[w].state = "stopped"; board.questions?[n].work?[w].endedAt = now; board.questions?[n].work?[w].pressed = true; board.questions?[n].work?[w].why = "You stopped it."
             } }
         case let .rename(id, title): idea(id) { $0.name = title.isEmpty ? $0.name : title; $0.renamed = title.isEmpty ? nil : true }
+        case let .join(id, into):
+            guard let a = board.ideas?.first(where: { $0.id == id }), let b = board.ideas?.first(where: { $0.id == into }) else { throw BoardError.refused("no idea \(into) on this board") }
+            func chat(_ i: Idea) -> Question? { board.questions?.first { $0.id == i.id } }
+            let (its, own) = chat(a) != nil && chat(b) == nil ? (b, a) : (a, b) // a chat stays one
+            if let q = chat(its) {
+                question(own.id) { $0.thread = (($0.thread ?? []) + [.init(id: q.id, text: q.text, answer: q.answer, at: q.at, images: q.images)] + (q.thread ?? [])).sorted { When.later($1.at, than: $0.at) } }
+                board.questions?.removeAll { $0.id == q.id }
+            }
+            idea(own.id) { i in
+                i.events = (i.events ?? []) + [.init(at: now, text: "You joined “\(its.called)” (\(its.number)) to this", you: true, join: its.id)]
+                i.joins = (i.joins ?? []) + [.init(id: its.id, at: now, undo: true)]; i.summary = nil
+                i.cards = (i.cards ?? []) + (its.cards ?? []); i.studies = (i.studies ?? []) + (its.studies ?? [])
+            }
+            board.ideas?.removeAll { $0.id == its.id }
+            board.joined = (board.joined ?? [:]).mapValues { $0 == its.id ? own.id : $0 }.merging([its.id: own.id]) { $1 }
+        case let .unjoin(id): // both as the sample opens with them
+            guard let last = board.ideas?.first(where: { $0.id == id })?.joins?.last?.id else { throw BoardError.refused("nothing was joined to \(id)") }
+            for one in [id, last] {
+                let was = Self.state.ideas?.first { $0.id == one }, q = Self.state.questions?.first { $0.id == one }
+                if let i = board.ideas?.firstIndex(where: { $0.id == one }), let was { board.ideas?[i] = was } else if let was { board.ideas?.append(was) }
+                if let i = board.questions?.firstIndex(where: { $0.id == one }), let q { board.questions?[i] = q } else if let q { board.questions?.append(q) }
+            }
+            board.joined?[last] = nil
         case let .talk(note, text, images):
             let id = next()
             board.questions?.append(Question(id: id, at: now, text: text, brainstorm: true, images: images))
@@ -125,11 +148,55 @@ extension SampleSource: AnswerSource {
             question(on) { $0.picks = ($0.picks ?? []) + [.init(on: on, option: option, make: "settle")] }
             let words = Options.does(option)
             if case let .settle(how) = words.does { put(id, how == "park" ? "parked" : "done", words.words); idea(id) { $0.dropped = how == "drop" ? true : nil } }
+        case let .cardChat(id, text):
+            if board.cardChats?[id]?.waiting == true { throw BoardError.refused("The host is still on your last message") }
+            say(id, .init(from: "you", text: text), waiting: true)
+            Task { await answer(id, text) }
+        case let .cardNote(id, text, scope):
+            let b = board.cardChats?[id], goes = b?.reviewing == true ? "pm" : ["idle", "exited"].contains(b?.state) ? "held" : b?.state == "working" ? "sent" : "card"
+            say(id, .init(from: "note", text: text, scope: scope ? true : nil, status: goes, member: b?.member), waiting: b?.waiting == true)
+            if goes == "held" { board.cardChats?[id]?.held = (b?.held ?? 0) + 1 }
         case let .report(id, act, text): board.feedback = await SampleReports.shared.did(id, act, text)
         case .release: board.releases?.cut = nil
         case .keepAdding: board.releases?.cut = nil
         }
         return board
+    }
+    func cardChat(_ id: String, project: String) async throws -> CardThread { // async, or an async caller gets the protocol’s own
+        if Launch.text("card-chat") == "old" { throw CardThread.tooOld }
+        guard project == board.project.name else { return CardThread(lines: []) }
+        return chats[id] ?? CardThread(lines: [], history: [.init(at: "2026-12-24T09:00:00.000Z", kind: "filed", text: board.next.first { $0.id == id }?.text ?? board.cardTitles?.now?[id] ?? id)])
+    }
+    /// A line in a card's chat, a second after the last thing that happened.
+    private func say(_ id: String, _ line: CardThread.Line, waiting: Bool) {
+        var line = line, thread = chats[id] ?? CardThread(lines: [])
+        line.at = When.date(board.at).map { ($0 + 1).ISO8601Format(.init(includingFractionalSeconds: true)) } ?? board.at
+        thread.lines.append(line); chats[id] = thread; board.at = line.at ?? board.at
+        var brief = board.cardChats?[id] ?? .init()
+        (brief.n, brief.lastAt, brief.waiting, brief.unread) = (thread.lines.count, line.at, waiting, nil)
+        board.cardChats = (board.cardChats ?? [:]).merging([id: brief]) { $1 }
+    }
+    /// The host's answer, a word at a time as the board streams it, with a note when there is one to write.
+    private func answer(_ id: String, _ text: String) async {
+        let its = SampleChats.answer(to: text), words = its.said.split(separator: " ", omittingEmptySubsequences: false)
+        try? await Task.sleep(for: .seconds(1.2))
+        for n in stride(from: 2, through: words.count + 1, by: 2) {
+            hears?.yield(.message(.cardChatDelta(id: id, text: words.prefix(n).joined(separator: " "))))
+            try? await Task.sleep(for: .milliseconds(110))
+        }
+        say(id, .init(from: "host", text: its.said, draft: its.draft), waiting: false)
+        hears?.yield(.message(.state(board)))
+    }
+    func silence(_ key: String, _ how: Silence, project: String) throws -> String? {
+        guard project == board.project.name, let now = When.date(board.at) else { throw BoardError.refused("no such project") }
+        let end: Date? = switch how {
+        case .hour: now + 3600
+        case .four: now + 4 * 3600
+        case .tomorrow: Calendar.current.nextDate(after: now, matching: DateComponents(hour: 8, minute: 0), matchingPolicy: .nextTime)
+        case .off: nil
+        }
+        board.silences?[key] = end?.ISO8601Format()
+        return board.silences?[key]
     }
     /// An idea in another group, first there as the newest.
     private func put(_ id: String, _ state: String, _ reason: String? = nil) {
@@ -204,4 +271,73 @@ actor SampleReports {
         }
         return FeedbackCounts(held: all.count { $0.status == "held" }, new: all.count { $0.status == "new" })
     }
+}
+
+/// What was said about four of the made-up cards, in the board's own shape.
+enum SampleChats {
+    static func answer(to text: String) -> (said: String, draft: String?) {
+        text.contains("steepest") ? ("Yes. The chart already has the slope between its points, so it can mark the steepest one. eng2 is on the chart now, so a note reaches it in time.", "Mark the steepest part on the chart, with its slope.")
+            : ("This is sample data, so no one is here to answer. On your own board the card’s host does.", nil)
+    }
+    static let threads: [String: CardThread] = {
+        do { return try JSONDecoder().decode([String: CardThread].self, from: Data(text.utf8)) } catch { fatalError("the sample's chats: \(error)") }
+    }()
+    private static let text = """
+    {
+      "T44": {
+        "lines": [
+          { "at": "2026-12-24T14:11:00.000Z", "from": "you", "text": "Does the chart count loops twice?" },
+          { "at": "2026-12-24T14:12:00.000Z", "from": "host", "text": "Once: a loop is one hike, however many times it passes the start. The brief says it under **What counts**, and eng2 has a test for a hike with three loops." }
+        ],
+        "history": [
+          { "at": "2026-12-23T11:00:00.000Z", "kind": "filed", "text": "Elevation profile on every hike" },
+          { "at": "2026-12-24T13:50:00.000Z", "kind": "taken", "text": "" },
+          { "at": "2026-12-24T14:00:00.000Z", "kind": "started", "text": "eng2" }
+        ]
+      },
+      "T42": {
+        "lines": [
+          { "at": "2026-12-24T13:40:00.000Z", "from": "you", "text": "Where do saved routes go on the phone?" },
+          { "at": "2026-12-24T13:40:07.000Z", "from": "host", "text": "In the app’s own storage, beside the offline maps. Removing the app removes them; a hike that was synced stays in the account." },
+          { "at": "2026-12-24T13:52:00.000Z", "from": "pm", "text": "I’ll check in its review that a route survives an update of the app." },
+          { "at": "2026-12-24T14:34:00.000Z", "from": "you", "text": "Show how much space a route takes before I save it." },
+          { "at": "2026-12-24T14:35:00.000Z", "from": "host", "text": "That fits in the card: the save sheet already knows the size of the map tiles it needs.", "draft": "Show the size of a route on the save sheet, before it is saved: “Saves 14 MB”." }
+        ],
+        "history": [
+          { "at": "2026-12-23T09:00:00.000Z", "kind": "filed", "text": "Save a route while offline" },
+          { "at": "2026-12-23T16:00:00.000Z", "kind": "taken", "text": "" },
+          { "at": "2026-12-24T13:20:00.000Z", "kind": "started", "text": "eng1" },
+          { "at": "2026-12-24T14:05:00.000Z", "kind": "question", "text": "eng1: T42: keep the saved routes when someone signs out? The brief doesn’t say…", "full": "T42: keep the saved routes when someone signs out? The brief doesn’t say. Keeping them is simpler, and the next person on this phone would see them.", "who": "eng1" },
+          { "at": "2026-12-24T14:09:00.000Z", "kind": "answer", "text": "to eng1: Remove them at sign-out, and say so on the button.", "who": "eng1" }
+        ]
+      },
+      "T39": {
+        "lines": [
+          { "at": "2026-12-24T14:24:00.000Z", "from": "note", "text": "Lakes a little darker than rivers.", "status": "held", "member": "eng4" },
+          { "at": "2026-12-24T14:32:00.000Z", "from": "you", "text": "Keep the dashed line for unmarked paths." },
+          { "at": "2026-12-24T14:33:00.000Z", "from": "host", "text": "eng4 has stopped while the map waits for your look, so a note waits for its next round.", "draft": "Keep the dashed line for unmarked paths, in the new brown." }
+        ],
+        "history": [
+          { "at": "2026-12-22T10:00:00.000Z", "kind": "filed", "text": "New trail map colours" },
+          { "at": "2026-12-24T14:21:00.000Z", "kind": "done", "text": "eng4: T39: the new colours, in light and dark", "who": "eng4" }
+        ]
+      },
+      "T47": {
+        "lines": [
+          { "at": "2026-12-24T09:00:00.000Z", "from": "you", "text": "Can it read heart rate too?" },
+          { "at": "2026-12-24T09:00:06.000Z", "from": "host", "text": "The watch’s file has it. The card asks only for the track, so it would be more to build." },
+          { "at": "2026-12-24T09:04:00.000Z", "from": "you", "text": "Add it. I look at it after every climb." },
+          { "at": "2026-12-24T09:05:00.000Z", "from": "host", "text": "Then the card grows: the import keeps the heart rate, and the hike’s page shows it. No one is building it yet, so this goes on the card.", "draft": "The import keeps the heart rate too, and the hike’s page shows it under the elevation.", "scope": true }
+        ],
+        "history": [
+          { "at": "2026-12-23T09:30:00.000Z", "kind": "filed", "text": "Import from a GPS watch" },
+          { "at": "2026-12-23T09:20:00.000Z", "kind": "talk", "who": "you", "id": "Q7", "text": "I record most hikes on my watch. Could they come in here?" },
+          { "at": "2026-12-23T09:21:00.000Z", "kind": "talk", "who": "pm", "id": "Q7", "text": "Yes: a watch saves a GPX file, and the log can already draw one." },
+          { "at": "2026-12-23T09:28:00.000Z", "kind": "talk", "who": "you", "id": "Q7", "text": "Good. Make it a task." },
+          { "at": "2026-12-23T09:29:00.000Z", "kind": "talk", "who": "pm", "id": "Q7", "text": "Made T47: import a hike from a GPS watch." },
+          { "at": "2026-12-23T10:00:00.000Z", "kind": "decide", "text": "Hold T47 until T42 lands? Yes, hold it", "id": "D-12" }
+        ]
+      }
+    }
+    """
 }

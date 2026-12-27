@@ -42,6 +42,12 @@ export function addable(served, home = homedir(), machine = {}, env = process.en
   });
   return { repos: all.filter((f) => f.kind === "repo").map((f) => f.row), folders: all.filter((f) => f.kind === "plain" && f.row.project === null).map(({ row: { project, ...row } }) => row), ...(cant.length && { cant }) };
 }
+/** `list`, addable's, with `github` on each project of the board's that has no remote, so it can be put on GitHub (T1075). Git runs in those only: they
+ *  are agreed to, and the board runs it there already. */
+export async function withGitHub(list, served, env = process.env) {
+  const none = async ({ project }) => { const at = project !== null && served.find((p) => p.name === project), r = at && (await run("git", ["-C", at.root, "remote"], { env: { ...cleanEnv(env), ...NO_FETCH } })); return !!r && r.ok && !r.out.trim(); };
+  return { ...list, repos: await Promise.all(list.repos.map(async (r) => ((await none(r)) ? { ...r, github: true } : r))) };
+}
 /** Its git repos alone. */
 export const repos = (served, home, machine, env) => addable(served, home, machine, env).repos;
 

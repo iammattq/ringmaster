@@ -15,7 +15,7 @@ import { numberAll } from "./ids.mjs";
 import { askOf, latestLine } from "./asks.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { cardTitles } from "./card-titles.mjs";
-import { cardCode, progressFor } from "./progress.mjs";
+import { cardCode, namesCode, progressFor } from "./progress.mjs";
 import { originsFor } from "./origins.mjs";
 import { oneCard } from "./onecard.mjs";
 import { poolAnswered, poolSlots } from "./pool-slots.mjs";
@@ -439,6 +439,23 @@ export function fromItsStart(landing, jobs, runs = () => undefined) {
     ...(waits || (later && !first) ? { about: null } : {}), ...(waits ? { stepAbout: null } : {}) };
 }
 
+/** The cards whose Good or Merge waits for the PM's turn to end (T1080), each with when it was pressed: { code: at }, of
+ *  `codes`, from the acts the doorbell holds (`pending`, bell-pending.json: [{ act: { branch?, id, answers }, at }]). One
+ *  whose answer has changed, was taken back or is cleared since (`given`: the board's answers) is no approval any more. The
+ *  act's id or branch names the card; the title of its item (`items`, the queue's) only when they don't, since a title
+ *  may mention other cards. Anything in it that can't be read is no card's. */
+export function goingCards(pending, items, codes, given) {
+  const out = {};
+  for (const e of Array.isArray(pending) ? pending : []) {
+    const act = e?.act, said = Array.isArray(act?.answers) ? act.answers : [];
+    if (!said.some(a => a?.[1] === "Good" || a?.[1] === "Merge") || !Number.isFinite(Date.parse(e.at))) continue;
+    if (!said.every(a => String(given?.[a?.[0]] ?? "").trim() === a?.[1])) continue;
+    const own = codes.filter(c => namesCode({ id: act.id, branch: act.branch }, c)), title = items.find(i => i?.id === act.id)?.title;
+    for (const c of own.length ? own : codes.filter(c => namesCode({ title }, c))) out[c] ??= e.at;
+  }
+  return out;
+}
+
 /** The whole board for the project at `root`. Numbers new cards first (the server is the files' one writer), unless
  *  `readOnly`: then nothing is written and the numbers hold for this look only. What takes long to find is given as last
  *  known, and `later` is called when its new answer differs (T912). */
@@ -473,6 +490,9 @@ export function readState(root, { readOnly = false, later } = {}) {
   const landingState = readJson(`${stateFor(p.name)}/landing.json`, null), heldMerges = [].concat(readJson(`${stateFor(p.name)}/held-merges.json`, []) ?? []);
   const inboxes = readInboxes(p.inbox); // read once, for the stages and for what each held card waits for
   const { titles, ...progress } = progressFor(p, { inbox: inboxes, titleOf: briefTitle, held: heldMerges, landing: landingState, work, queue, answers, next, taken, registry: sessions.members ?? [], git: gitOf(root) });
+  // the approvals that wait for the PM's turn to end, for the card's status line (T1080)
+  const going = goingCards(readJson(`${stateFor(p.name)}/bell-pending.json`, []), [asked.decide, asked.look].flatMap(l => Array.isArray(l) ? l : []), Object.keys(progress.stages), answers);
+  for (const [code, at] of Object.entries(going)) progress.facts[code] = { ...progress.facts[code], going: at };
   // what each member in progress waits on (T187), and the alerts silenced now
   const codes = progress.members ?? {};
   const lines = inbox(p.inbox);

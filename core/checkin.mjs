@@ -14,7 +14,7 @@
 // and the held cards that can start (T125, `canStart`): one line each, kept in the snapshot so it rings once per hold (T887);
 // the asker's open asks to the PM (T339, asker-asks.jsonl: a line, which rings, per new ask the doorbell hasn't rung, T444),
 // and the open release PRs' checks (T309, `publishing`): a line, which rings, when they pass or fail; the same for the
-// open merge PRs on the dev repo (T321, `pulls`), with CodeRabbit's open findings on each (T486), and a PR's own check that
+// open merge PRs on the dev repo (T321, `pulls`), and a PR's own check that
 // didn't run (T543: started again once per head when the PC answers; T592: a line, which rings, once per head, after that
 // retry didn't run either, or at once when there's no retry: no PC set up, or the check run on the laptop).
 // A watched change (T374, D-T374) whose week is up is compared here (core/metrics.mjs, loaded only then), its result kept
@@ -75,6 +75,7 @@ import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChec
 import { heldVersion, releaseItem } from "./board/release-item.mjs";
 import { releasesFor } from "./release.mjs";
 import { readPrs, sentBackBranches, GH_CALL_MS, pollChecks, retryUnrun } from "./pr.mjs";
+import { endDeadReruns } from "./security-review.mjs";
 import { codesOf, kickLanding, readHeld, reviveLanding, ringStuck } from "./suite.mjs";
 import { keptAsks } from "./kept-asks.mjs";
 import { openAsks } from "./asker.mjs";
@@ -415,6 +416,7 @@ function pulled() {
   // a PR check that didn't run, run again once per head now that the PC answers (T543)
   // its words to stderr: the check-in's lines are what changed, and the retry's own result rings as the checks do
   try { retryUnrun({ log: (l) => console.error(`checkin: ${l}`) }); } catch (e) { console.error(`checkin: the not-run PR checks weren't retried (${e.message})`); }
+  try { endDeadReruns(); } catch (e) { console.error(`checkin: the safety reviews started again weren't checked (${e.message})`); }
   try { reviveLanding(); } catch (e) { console.error(`checkin: the landing queue's dead runner wasn't checked (${e.message})`); }
   try { kickLanding(); } catch (e) { console.error(`checkin: the landing queue's runner wasn't started (${e.message})`); }
   try { ringStuck(); } catch (e) { console.error(`checkin: the landing queue's stuck cards weren't checked (${e.message})`); }
@@ -777,13 +779,6 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     // a retry that couldn't start says so itself: "nor on the check-in's retry: its retry couldn't start" said it twice (T595)
     const said = /^its retry\b/.test(x.unrun.why ?? "") ? `, and ${cut(x.unrun.why, 140)}` : `${x.unrun.retried ? ", nor on the check-in's retry" : ""}: ${cut(x.unrun.why, 140)}`;
     out.push(`pr ${br}: PR #${x.pr}'s check didn't run at ${x.unrun.head.slice(0, 10)}${said}; run it again: ringmaster pr open ${br}`);
-  }
-  // CodeRabbit's open findings the PM hasn't seen (T486; one project's PR #5 had two nobody read): one line per PR whose
-  // findings grew since the last snapshot, naming each new one
-  for (const [br, x] of Object.entries(b.pulls ?? {})) {
-    const seen = new Set((a.pulls?.[br]?.findings ?? []).map(f => f.id));
-    const fresh = (x.findings ?? []).filter(f => !seen.has(f.id));
-    if (fresh.length) out.push(`pr ${br}: PR #${x.pr}: ${fresh.length} new CodeRabbit finding${fresh.length === 1 ? "" : "s"}: ${fresh.map(f => cut(f.text, 140)).join("; ")} (${x.url}; ringmaster pr status ${br})`);
   }
   return out;
 }

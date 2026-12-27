@@ -16,8 +16,10 @@ enum Page: String, CaseIterable, Identifiable {
 final class Nav {
     enum Sheet: Identifiable, Equatable {
         case projects, usage, foryou, approvals, notices, card(String), station(String)
+        /// A card's sheet, open at its chat (T1077).
+        case chat(String)
         var id: String {
-            switch self { case .projects: "projects"; case .usage: "usage"; case .foryou: "foryou"; case .approvals: "approvals"; case .notices: "notices"; case .card(let id): "card:\(id)"; case .station(let name): "station:\(name)" }
+            switch self { case .projects: "projects"; case .usage: "usage"; case .foryou: "foryou"; case .approvals: "approvals"; case .notices: "notices"; case .card(let id): "card:\(id)"; case .chat(let id): "chat:\(id)"; case .station(let name): "station:\(name)" }
         }
         /// As a launch argument says it: "usage", "card:T42", "station:PR-checks".
         init?(_ text: String) {
@@ -29,6 +31,7 @@ final class Nav {
             case ("approvals", nil): self = .approvals
             case ("notices", nil): self = .notices
             case let ("card", id?): self = .card(id)
+            case let ("chat", id?): self = .chat(id)
             case let ("station", name?): self = .station(name.replacing("-", with: " "))
             default: return nil
             }

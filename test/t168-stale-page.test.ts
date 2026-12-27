@@ -46,7 +46,10 @@ describe("a sync after a merge leaves no stale page (T168)", () => {
     // the timer's sync, run under systemd: the build leaves the service's control group, so it outlives the service
     const t = sync({ ...on, RINGMASTER_SYNC_TIMER: "1", INVOCATION_ID: "x" });
     expect(t.status, t.stderr).toBe(0);
-    expect(fs.readFileSync(dir + "/systemd-run.log", "utf8")).toMatch(/--user --scope .*__page/);
+    // the build is detached: its line can come after the sync's end, behind the one that tried whether a scope works
+    const scoped = () => fs.readFileSync(dir + "/systemd-run.log", "utf8");
+    await until(() => scoped().includes("__page"));
+    expect(scoped()).toMatch(/--user --scope .*__page/);
     await until(() => sj().page === "built");
     expect(shown()).toBe("page two");
     expect(builds()).toEqual(["pc"]);

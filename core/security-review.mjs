@@ -7,16 +7,18 @@
 // A round whose every finding the PM accepted (--accept) or, on a minor one, the designer dismissed is none of the three (T935, roundsOf).
 // Minor points (disputed, recommending a dismissal) are settled by the merge question's own Merge press (T924, minorRuling).
 // --status prints a card's round, how many count toward the three and the verdict at its newest head, and writes nothing (T935).
+// An approved card's review that its landed base left too old is started again by the merge guard (T1080, safetyWait).
 // --tally includes historical Claude reports. Codex CLI reports no dollar charge here.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DATA, TAKEN, TASKS, PROJECT, STATE, LEDGER, QUEUE, ANSWERS, memberMarked, needProject } from "./paths.mjs";
+import { DATA, TAKEN, TASKS, PROJECT, STATE, LEDGER, QUEUE, ANSWERS, harnessEnv, memberMarked, needProject, projectPaths } from "./paths.mjs";
 import { answerOption, cardCode, isLookNote, isUnknown, readLedger } from "./ledger.mjs";
 import { appendState, isMain, readJson, stateFile, writeJson, writeState } from "./queue-lib.mjs";
 import { assignedCodes, takenCard } from "./tiers.mjs";
+import { bellFile } from "./board/actions.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { readEvents } from "./metrics-events.mjs";
 import { needsReview } from "./containment-paths.mjs";
@@ -976,12 +978,14 @@ ${text.slice(start).replace(format, () => SHAPE + "\n").trim()}${points.length ?
 }
 
 /** Runs the review for a card in `cwd` (its worktree). Returns the row written. `named` (T763): a reviewer the
- *  designer named on an answered decide, { provider, model?, decide }, in place of the default one. */
-export function review(id, { cwd = process.cwd(), data = DATA, tasks = TASKS, takenFile = TAKEN, codex = process.env.CODEX_BIN || "codex", claude = process.env.CLAUDE_BIN || "claude", now = new Date(), limit = LIMIT, named = null, ledger = LEDGER, bells } = {}) {
-  const branch = git(cwd, "rev-parse", "--abbrev-ref", "HEAD");
+ *  designer named on an answered decide, { provider, model?, decide }, in place of the default one. `at` (T1080): the
+ *  branch and head to read, { branch, head }, from any checkout of the repo instead of `cwd`'s own. */
+export function review(id, { cwd = process.cwd(), data = DATA, tasks = TASKS, takenFile = TAKEN, codex = process.env.CODEX_BIN || "codex", claude = process.env.CLAUDE_BIN || "claude", now = new Date(), limit = LIMIT, named = null, ledger = LEDGER, bells, at = null } = {}) {
+  const branch = at?.branch ?? git(cwd, "rev-parse", "--abbrev-ref", "HEAD");
   if (branch === "HEAD") throw new Error("the worktree is on a detached HEAD: check out the card's branch first");
-  const head = git(cwd, "rev-parse", "HEAD");
-  if (git(cwd, "status", "--porcelain")) throw new Error("the worktree has uncommitted changes: the review reads committed work only; commit first");
+  const head = git(cwd, "rev-parse", at ? `refs/heads/${branch}` : "HEAD");
+  if (at && head !== at.head) throw new Error(`${branch} moved from ${at.head.slice(0, 10)} to ${head.slice(0, 10)}`);
+  if (!at && git(cwd, "status", "--porcelain")) throw new Error("the worktree has uncommitted changes: the review reads committed work only; commit first");
   const target = reviewTarget(cwd, branch, head, takenFile);
   if (!target) return null;
   if (!target.ids.includes(id)) throw new Error(`${id} isn't assigned to ${branch}`);
@@ -1081,12 +1085,19 @@ function coversBase(reviewed, current, head) {
   return !needsReview(changedFiles(PROJECT, current, head).filter(file => !seen.has(file)));
 }
 
+/** Whether the base of a review of `head` changed only because commits that `head` holds have landed: main and `head` both
+ *  still hold the old one. The old needn't be an ancestor of the new: a branch that merged main in holds the two side by side. */
+const baseLanded = (reviewed, current, head) => reviewed !== current && /^[0-9a-f]{40,64}$/.test(reviewed ?? "")
+  && ["refs/heads/main", head].every(on => spawnSync("git", ["-C", PROJECT, "merge-base", "--is-ancestor", reviewed, on], { stdio: "ignore" }).status === 0);
+
 /** Whether `row`'s provider needs no decide from the designer: the PM's reviewer (T970), or the one the rule before it chose,
  *  the opposite of the card's author, so a card reviewed under that rule needs no new round. One named on a decide is
  *  held to that decide first (evidence). */
 const usual = (row, t) => row.provider === t.provider || row.provider === (t.author === "claude" ? "codex" : "claude");
 
-function evidence(t) {
+/** The review of `t` that counts, with its text; throws when there is none. With `landed` (T1080): the one that counts but
+ *  for its base, which has landed since. */
+function evidence(t, landed = false) {
   const row = readLines().findLast(r => r.head === t.head && r.branch === t.branch && t.ids.includes(r.id));
   // another provider than the PM's on a reviewer the designer named counts only while that decide stands (T763), also
   // when the older rule would have chosen it (T970)
@@ -1094,7 +1105,7 @@ function evidence(t) {
     try { designerDecide(row.decide, { codes: t.ids, provider: row.provider }); }
     catch (e) { throw new Error(`${row.id}'s ${row.provider} security review was named on ${row.decide}, which no longer counts: ${e.message}. Run ringmaster security-review ${t.ids[0]} in its worktree`); }
   }
-  if (!row || row.author !== t.author || (!usual(row, t) && !row.decide) || !coversBase(row.base, t.base, t.head))
+  if (!row || row.author !== t.author || (!usual(row, t) && !row.decide) || !(landed ? baseLanded(row.base, t.base, t.head) : coversBase(row.base, t.base, t.head)))
     throw new Error(`missing ${t.provider} security review for ${t.branch} at ${t.head.slice(0, 10)}. Run ringmaster security-review ${t.ids[0]} in its worktree`);
   const md = report(TASKS, row.id);
   // the text checked here is the text sorted: never read again
@@ -1157,6 +1168,148 @@ export function verdictSteps(branch, head, tree) {
   if (row && v.digest === row.digest && ["clear", "confirmed", "disputed"].includes(v.verdict)) return [];
   const cd = `cd ${tree ? (/^[\w@%+=:,./-]+$/.test(tree) ? tree : `'${tree.replaceAll("'", "'\\''")}'`) : `<a worktree on ${branch}>`} && ringmaster security-review ${row?.id ?? t.ids[0]}`;
   return [...(row ? [] : [cd]), `${cd} --verdict ${head} "<clear, confirmed or disputed>" "<why>"`];
+}
+
+// ---- an approved card's review, read again once its base landed (T1080) ----
+
+/** STATE/security-reruns/<branch, head and base>.json: the one run started for them, { id, branch, head, base, at, pid }.
+ *  Made exclusively, so two checks at once start one. Beside it `.rung`, made the same way when it ended: { at, error? }. */
+const RERUNS = () => path.join(STATE, "security-reruns");
+const rerunFile = t => path.join(RERUNS(), digest(`${t.branch}:${t.head}:${t.base}`) + ".json");
+/** STATE/security-going/<pid>.json: a review that runs now, by hand or not: { ids, branch, head, base, pid, at }. */
+const GOING = () => path.join(STATE, "security-going");
+/** Whether a run noted as { pid, at } still goes: none outlasts LIMIT by much, so an older note's pid is another program's. */
+const goes = ({ pid, at } = {}) => {
+  const age = Date.now() - Date.parse(at);
+  if (!(age >= 0 && age < 45 * 60_000)) return false;
+  if (!pid) return age < 60_000; // noted, its process not started yet
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+};
+const filesIn = (dir, end) => { try { return fs.readdirSync(dir).filter(f => f.endsWith(end)).map(f => path.join(dir, f)); } catch { return []; } };
+const goingFor = ids => filesIn(GOING(), ".json").map(f => readJson(f, {})).find(r => r.ids?.some(id => ids.includes(id)) && goes(r));
+/** Writes `value` to `f` unless it is there. Returns whether it did. */
+function claim(f, value) {
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  try { fs.writeFileSync(f, JSON.stringify(value) + "\n", { flag: "wx" }); return true; }
+  catch (e) { if (e.code === "EEXIST") return false; throw e; }
+}
+/** The worktree on `branch`, or "". */
+const treeOn = branch => git(PROJECT, "worktree", "list", "--porcelain").split("\n\n").find(w => w.split("\n").includes(`branch refs/heads/${branch}`))?.match(/^worktree (.+)$/m)?.[1] ?? "";
+const stepsFor = t => verdictSteps(t.branch, t.head, treeOn(t.branch)).join(", then ");
+const isDisputed = t => readJson(verdictFile(t), {}).verdict === "disputed";
+
+/**
+ * What the merge of an approved card at `head` waits for when its safety review stopped counting only because its base
+ * landed, or "" when the guard's refusal stands. The first call for a branch, head and base starts the review again.
+ * Never for a moved head or a missing first review (no row at this head), one with no verdict that let it merge, a
+ * confirmed finding, or while one for the card already runs. The verdict stays the PM's: nothing here records one. Call it only once the approval is checked.
+ */
+export function safetyWait(branch, head) {
+  const t = reviewTarget(PROJECT, branch, head);
+  if (!t) return "";
+  const v = readJson(verdictFile(t), {}), f = rerunFile(t), started = fs.existsSync(f), name = `${t.ids[0]}'s safety review`;
+  if (v.verdict === "confirmed") return "";
+  const end = readJson(f + ".rung", null); // before the row is looked at: a run that ended meanwhile has written its row
+  let row;
+  try { row = evidence(t); } catch { /* it doesn't count: why, below */ }
+  // read again with no note for this base: by hand, or by a run whose base moved on before it began
+  const again = () => v.verdict === "clear" && readLines().some(r => r.branch === branch && r.head === head && r.base !== row.base);
+  if (row) return v.digest !== row.digest && (started || again()) ? `${name} was read again after its base landed and waits for the PM's verdict: ${stepsFor(t)}` : "";
+  const going = `${name} is being read again, since its base landed`;
+  if (started && !end) return going;
+  if (started) return end.error ? `${name} couldn't be read again after its base landed (${end.error}): ${byHand(t)}` : ""; // it was read, and that no longer counts
+  try { row = evidence(t, true); } catch { return ""; } // something else than the base is wrong
+  if (!["clear", "disputed"].includes(v.verdict)) return ""; // more than the base is missing
+  if (v.verdict === "disputed" && (v.minor ? minorRuling(v, row).ruling : v.decide ? disputeRuling(v.decide).ruling : "dismissed") !== "dismissed") return "";
+  // only the PM's merge and the landing queue start one: by the session's marks, as the PM may stand in a member's worktree
+  if (memberMarked(process.cwd(), process.env, "")) return "";
+  // one just started, for an earlier base, may not have noted itself as going yet
+  const begun = () => filesIn(RERUNS(), ".json").some(n => { const r = readJson(n, {}); return r.branch === branch && r.head === head && goes(r) && !fs.existsSync(n + ".rung"); });
+  const other = goingFor(t.ids), note = { id: t.ids[0], branch, head, base: t.base, at: new Date().toISOString() };
+  if (other) {
+    if (other.branch === branch && other.head === head && other.base === t.base) claim(f, { ...note, pid: other.pid }); // it is this one: its end rings too
+    return going;
+  }
+  if (begun() || !claim(f, note)) return going;
+  const named = row.decide ? [JSON.stringify({ provider: row.provider, ...(row.model ? { model: row.model } : {}), decide: row.decide })] : [];
+  const out = fs.openSync(path.join(STATE, "security-reruns.log"), "a");
+  try {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), t.ids[0], "--rerun", branch, head, t.base, ...named], { detached: true, stdio: ["ignore", out, out], env: { ...harnessEnv(), RINGMASTER_PROJECT: PROJECT }, cwd: PROJECT });
+    child.on("error", () => {}); // no pid: the check-in rings it as stopped
+    child.unref();
+    if (child.pid) writeJson(f, { ...note, pid: child.pid });
+  } finally { fs.closeSync(out); }
+  return going;
+}
+/** What the PM does next about a run that ended, with its `row`, or that failed. A head with a disputed verdict is never read
+ *  again, whoever asks. */
+function byHand(t, row) {
+  if (git(PROJECT, "rev-parse", `refs/heads/${t.branch}`) !== t.head) return `${t.branch} has moved since: review its new head`;
+  return !row && isDisputed(t) ? `this head has a disputed verdict, so it can't be read again. Merge main into ${t.branch}, then review the new head` : stepsFor(t);
+}
+
+/** Whether the next check of `t` starts a review by itself (safetyWait), as another base landed during the run `r`. */
+function readAgain(t, r) {
+  if (t.base === r.base || fs.existsSync(rerunFile(t) + ".rung") || readJson(verdictFile(t), {}).verdict !== "clear" || git(PROJECT, "rev-parse", `refs/heads/${t.branch}`) !== t.head) return false;
+  try { evidence(t); return false; } catch { /* what it read doesn't count for this base */ }
+  try { evidence(t, true); return true; } catch { return false; }
+}
+
+/** Rings the PM once for the end of the run noted in `f`, by what is on disk; `error`: why it failed. Returns whether it rang. */
+function endRerun(f, error) {
+  const r = readJson(f, null), rung = f + ".rung";
+  if (!r?.head || fs.existsSync(rung)) return false;
+  let t, row, again, steps = "look at why, then run it by hand";
+  try {
+    t = reviewTarget(PROJECT, r.branch, r.head);
+    // by the base it was started for, too: another may have landed since
+    if (t) try { row = evidence(t); } catch { try { row = evidence({ ...t, base: r.base }); } catch { /* it has no review that counts */ } }
+    if (t) steps = byHand(t, row);
+    again = t && readAgain(t, r);
+  } catch { /* the branch is gone, or its cards: rung all the same */ }
+  const why = row ? undefined : String(error ?? "it stopped before its end").replace(/\s+/g, " ").slice(0, 400);
+  if (!claim(rung, { at: new Date().toISOString(), ...(why ? { error: why } : {}) })) return false;
+  if (t === null || !steps) return false; // it needs no review any more, or its verdict is in already
+  const found = row && `${row.findings} finding${row.findings === 1 ? "" : "s"} (${row.new} new), in ${report(TASKS, row.id)}`;
+  // sent back or dropped meanwhile, or merged with no queue: it has no place to keep
+  const queued = [].concat(readJson(path.join(STATE, "held-merges.json"), []) ?? []).some(h => h?.branch === r.branch && !h.back);
+  const place = again ? `More of what it is built on landed meanwhile, so it must be read once more. ${queued ? "The landing queue starts that by itself" : `${r.id} isn't in the landing queue: if its approval still stands, merge it again, which starts that`}, and you are rung when it ends`
+    : queued ? `${r.id} keeps its approval and its place` : `${r.id} isn't in the landing queue: if its approval still stands, merge it again after the verdict`;
+  const text = `${r.id}'s base landed, so its safety review ${why ? `was started again and failed: ${why}` : `was read again at ${r.head.slice(0, 10)}: ${found}`}. ${place}. ${again ? "No review or verdict of yours is needed until then" : `${why ? "Next" : "Read it, then give your verdict"}: ${steps}`}`;
+  try {
+    const bells = bellFile(projectPaths(PROJECT));
+    fs.mkdirSync(path.dirname(bells), { recursive: true });
+    fs.appendFileSync(bells, JSON.stringify({ v: 1, at: new Date().toISOString(), kind: "held-merge", id: r.id, text }) + "\n");
+  } catch (e) { fs.rmSync(rung, { force: true }); throw e; } // the next check-in rings it
+  return true;
+}
+/** The check-in's: rings for each run whose process is gone and that rang nothing. */
+export function endDeadReruns() {
+  for (const f of filesIn(RERUNS(), ".json")) if (!fs.existsSync(f + ".rung") && !goes(readJson(f, {}))) endRerun(f);
+}
+
+/** The command line's review of `id`: noted as going meanwhile, so no second one starts, and the end of a run that a merge
+ *  waits for rings the PM. `at` and `named` as review() takes them, `run` the run's own note (rerunFile). */
+function noted(id, { at, named, run }) {
+  let t;
+  try {
+    const branch = at?.branch ?? git(process.cwd(), "rev-parse", "--abbrev-ref", "HEAD");
+    t = reviewTarget(process.cwd(), branch, at?.head ?? git(process.cwd(), "rev-parse", "HEAD"));
+  } catch { /* review says it */ }
+  const mark = path.join(GOING(), `${process.pid}.json`);
+  if (t) writeJson(mark, { ids: t.ids, branch: t.branch, head: t.head, base: t.base, pid: process.pid, at: new Date().toISOString() });
+  /** Rings for the run once: a note a check made meanwhile, for the base it did read, is ended with it. */
+  const end = error => {
+    const own = t && rerunFile(t);
+    endRerun(run ?? own, error);
+    if (run && own && own !== run && fs.existsSync(own)) claim(own + ".rung", { at: new Date().toISOString(), ...(error ? { error } : {}) });
+  };
+  try {
+    const r = review(id, { named, at });
+    if (t) end();
+    return r;
+  } catch (e) { if (run) end(e.message); throw e; } // by hand it fails before the PM's eyes, and may be run again
+  finally { fs.rmSync(mark, { force: true }); }
 }
 
 /** The safety dispute questions about `branch`'s cards on the board with no answer yet (T916). */
@@ -1299,8 +1452,14 @@ function main(argv) {
     if (argv[1] === "--verdict") { recordVerdict(id, ...argv.slice(2)); return 0; }
     if (argv[1] === "--status" && argv.length === 2) { console.log(statusText(id)); return 0; }
     if (argv[1] === "--accept") { acceptPoint(id, argv.slice(2)); return 0; }
-    let named = null;
-    if (argv.includes("--reviewer") || argv.includes("--decide")) {
+    let named = null, at = null, run;
+    if (argv[1] === "--rerun") { // the merge guard's own (safetyWait), for a run it noted and that hasn't ended
+      const [branch, head, base, by] = argv.slice(2);
+      run = rerunFile({ branch, head, base });
+      if (!fs.existsSync(run) || fs.existsSync(run + ".rung")) throw new Error("--rerun is the merge guard's: no such run waits");
+      at = { branch, head };
+      if (by) named = JSON.parse(by);
+    } else if (argv.includes("--reviewer") || argv.includes("--decide")) {
       const at = f => { const i = argv.indexOf(f); return i > 0 ? argv[i + 1] : undefined; };
       // a member's env marks it whatever RINGMASTER_PM says; its cwd isn't checked, since the PM runs this in the card's worktree
       if (process.env.RINGMASTER_PM !== "1" || memberMarked(process.cwd(), process.env, "")) throw new Error("only the PM runs a reviewer the designer named");
@@ -1309,7 +1468,7 @@ function main(argv) {
       if (argv.length !== 5 || !at("--reviewer")) throw new Error("use --reviewer claude|codex[:<model>] --decide <D-id>");
       named = { ...parseReviewer(at("--reviewer")), decide };
     } else if (argv.length !== 1) throw new Error("unexpected security-review arguments");
-    const r = review(id, { named });
+    const r = noted(id, { at, named, run });
     if (!r) { console.log(`${id}: no containment changes, security review skipped`); return 0; }
     if (r.goesOn) { console.log(r.goesOn); return 0; }
     console.log(`${id} ${r.provider} at ${r.head}: ${r.findings} finding${r.findings === 1 ? "" : "s"} (${r.new} new), ${r.costUsd == null ? "cost unavailable" : usd(r.costUsd)}, ${Math.round(r.ms / 1000)}s; text in ${path.join(TASKS, "reports", id + "-security.md")}`);

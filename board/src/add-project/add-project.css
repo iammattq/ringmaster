@@ -19,6 +19,11 @@
 .rmb .add-project-list .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rmb .add-project-list small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rmb .add-project-list .end { flex: none; }
+/* a row with a second press (T1075): beside the first, or under it, in line with its name, where there's no room */
+.rmb .add-project-list li.two { display: flex; flex-wrap: wrap; }
+.rmb .add-project-list:not(.kept) li.two > button { width: auto; flex: 1 1 24rem; }
+.rmb .add-project-list:not(.kept) li.two > .more { flex: 1 0 auto; min-height: 2.75rem; padding-left: calc(var(--spacing-md) + var(--spacing-xs) + 18px); color: var(--color-text-emphasis); }
+@media (min-width: 768px) { .rmb .add-project-list:not(.kept) li.two > button { flex-basis: 0; } .rmb .add-project-list:not(.kept) li.two > .more { flex: none; padding-left: var(--spacing-md); } }
 /* found by name, and not to be pressed (T1068): no card under them, and each reason whole */
 .rmb .add-project-list.cant { background: none; }
 .rmb .add-project-list.cant small { white-space: normal; }
@@ -47,6 +52,7 @@
 .rmb .add-project-else { display: flex; flex-direction: column; gap: var(--spacing-xs); }
 /* the button stays in reach under a long list; over levain's button icons, which are on layer 10 */
 .rmb .add-project footer { position: sticky; bottom: 0; z-index: 11; margin-top: auto; padding: var(--spacing-sm) 0 calc(var(--spacing-md) + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2xs); background: var(--color-surface-canvas); }
+.rmb .add-project-list.found button { margin-left: -0.75rem; } /* its words start where the rows' do: the button's own padding */
 @media (max-width: 767px) {
   .rmb .add-project > main { padding-top: var(--spacing-xs); }
   .rmb .add-project > header button { min-height: 2.75rem; }
@@ -57,6 +63,7 @@
   .rmb .add-project input { font-size: 1rem; }
   .rmb .add-project-else li { align-items: center; }
   .rmb .add-project-save > span { align-self: stretch; }
+  .rmb .add-project-list.found button { min-height: 2.75rem; }
   .rmb .add-project-save > span > button { width: 100%; max-width: none; min-height: 2.75rem; justify-content: center; }
   .rmb .add-project-list.points label { min-height: 2.75rem; align-items: center; }
   .rmb :is(.add-project-else, .add-project-commit, .add-project-runs, .add-project-save [data-command-block]) button { min-width: 2.75rem; min-height: 2.75rem; }

@@ -167,14 +167,15 @@ struct StationCardsTests {
         #expect(held.rows[2].map(\.card) == ["T39", "T41"] && held.rows[5].map(\.card) == ["T34"] && held.rows[8].map(\.card) == ["T29", "T30"])
     }
     @Test func theirWords() {
-        #expect(plain(held.rows[1].first { $0.card == "T42" }?.age) == "8 min")
-        #expect(held.rows[6].first?.wait == "Planned for v1.5.0" && held.rows[7].first?.wait == "Tagged v1.4.0 · to deploy" && held.rows[8].first?.wait == "Deployed v1.3.0 · Dec 16")
-        #expect(plain(held.rows[7].first?.age) == "38 h") // the tag's date is a day alone
+        func time(_ row: StationRow?) -> String { plain(QueuedCard.time(row?.since, now: now).0) ?? "" }
+        #expect(time(held.rows[1].first { $0.card == "T42" }) == "8 min")
+        #expect(held.rows[6].first?.landed == "Planned for v1.5.0" && held.rows[7].first?.landed == "In v1.4.0, tagged Dec 23" && held.rows[8].first?.landed == "In v1.3.0, deployed Dec 16")
+        #expect(time(held.rows[7].first) == "1 d") // the tag's date is a day alone
     }
     /// A done line's own number is never taken for its card.
     @Test func everyShippedRowOpens() throws {
         #expect(s.completed?.lines?.allSatisfy { $0.id?.hasPrefix("F") ?? true } == true)
-        for row in held.rows[7] + held.rows[8] + held.plan.past.flatMap(StationCards.rows(of:)) { #expect(try CardInfo(#require(row.card), in: s, now: now) != nil) }
+        for row in held.rows[7] + held.rows[8] + held.plan.past.flatMap({ StationCards.rows(of: $0, in: s, now: now) }) { #expect(try CardInfo(#require(row.card), in: s, now: now) != nil) }
     }
     /// A finished card the last version doesn't hold still opens.
     @Test func anOldCardOpens() throws { #expect(try card("T28").title == "Hikes sorted by month" && card("T28").status == "Done") }

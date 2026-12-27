@@ -221,7 +221,7 @@ describe("on the board server", () => {
     expect((await send("GET", "/api/repos")).json).toEqual({ ok: true, computer: os.hostname().split(".")[0], where: "~/Projects", ask: expect.stringMatching(/^[a-z ]+$/), who: ["name", "email"], repos: [{ folder: "tally", project: null }], folders: [] });
     expect(await add("tally")).toEqual({ status: 200, json: { ok: true, project: "tally", github: true, ...old("tally") } });
     expect((await send("GET", "/api/state?project=tally")).json.project.name).toBe("tally");
-    expect((await send("GET", "/api/repos")).json.repos).toEqual([{ folder: "tally", project: "tally" }]);
+    expect((await send("GET", "/api/repos")).json.repos).toEqual([{ folder: "tally", project: "tally", github: true }]);
   });
 
   it("needs an open board's key once a project is served", async () => {

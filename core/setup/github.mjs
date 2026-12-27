@@ -5,7 +5,9 @@
 // Nothing in the project's own settings has a say in where the upload goes or what runs: Git uploads from an empty folder
 // of its own, which only borrows the project's objects, so the repo's hooks, sign-in helpers, address rewrites and ssh
 // command aren't there to be read. The push check (T306, core/pre-push.mjs) runs from that folder too, on that commit and
-// all before it, before the press and again at it. Git asks gh for the sign-in itself: no token passes through here, and
+// all before it, before the press and again at it. The names, addresses, paths and computers it finds are listed, and the
+// press sends back those it lets through (T1075), which are kept for later pushes to that repo; a secret always stops it.
+// None of what it finds goes in the log. Git asks gh for the sign-in itself: no token passes through here, and
 // what could print one (a trace, gh's debug output) is off.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -13,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MACHINE, projectPaths, stateFor } from "../paths.mjs";
-import { checkPush, optionsFor } from "../pre-push.mjs";
+import { canPass, checkPush, everyFind, keepPassed, optionsFor, passedIn, passKey } from "../pre-push.mjs";
 import { mask } from "../private-check.mjs";
 import { isMain, readJson } from "../queue-lib.mjs";
 import { installCommand, packageManager } from "./checks.mjs";
@@ -26,7 +28,7 @@ const uploadTime = () => Math.max(ASK, Math.round(TIMEOUT - ASK - performance.no
 
 /**
  * What putting the project at `root` on GitHub would do (GitHubLook, core/setup/folders.d.ts), or with `press` ({ name,
- * account, head }, as that said them) does it (GitHubDone). It never uploads to a repo that was there before, and never to
+ * account, head, anyway? }, as that said them) does it (GitHubDone). It never uploads to a repo that was there before, and never to
  * one that isn't private. If the account or what is saved changed since, it does nothing and says how things are now.
  */
 export const putOnGitHub = (root, press, { env = process.env, log = console.error } = {}) =>
@@ -38,7 +40,18 @@ const ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(G
 const GH = ENV.RINGMASTER_GH || "gh";
 // Git runs this through its own sh, for github.com only. The text is always the same: which gh comes from the environment
 const HELPER = '!"$RINGMASTER_GH" auth git-credential';
-const note = (text) => console.error(mask(plain(text)));
+let asked = "", finds; // the project, and what the push check finds in a line: with its own name let through, once that is known
+/** A line for the log, without what the push check would find in it: those are for the page alone. */
+function note(text) {
+  let line = plain(text);
+  try {
+    finds ??= everyFind(optionsFor(asked, MACHINE));
+    for (const { found } of finds(line).filter((f) => !f.secret).sort((a, b) => b.found.length - a.found.length)) line = line.split(found).join("****");
+    line = mask(line);
+    if (finds(line).some((f) => f.secret)) line = "a line with what looks like a password was left out";
+  } catch { line = "a line that couldn't be checked for private things was left out"; }
+  console.error(line);
+}
 
 /** gh's API: { body, http } (http: 0 when it went well). Without gh, or with no sign-in, it throws what to do (`missing`). */
 function api(tmp, ...args) {
@@ -77,23 +90,34 @@ function borrow({ git, dot }, tmp) {
   return Object.assign(up, { dir, env });
 }
 
-const KINDS = { "private name": "names another of your private projects", email: "has someone else’s email address", "home path": "has a path in your home folder", host: "names one of your computers" };
 const PARTS = { "(author)": "A commit’s author", "(committer)": "Who made a commit", "(message)": "A commit’s message" };
-/** What the push check would stop in `head` and all before it, for a push to `address`: [{ name, why, commit, line?, n }], a row for each
- *  file and kind. Never what it found. */
-function stopped({ git, root }, up, head, address) {
+/** What the push check finds in `head` and all before it, for a push to `address`. `stops`: what stops it for good, [{ name, why, commit, line?, n }], a
+ *  row for each file and kind, and never the thing. `found`: what a press can let through, [{ kind, value, n, files, where }], each once however it's written, but for
+ *  `passes` (passKeys), let through before. */
+function stopped({ git, root }, up, head, address, passes) {
   // as the push will be once the project has the remote: its own name in its own repo is no secret
   Object.assign(process.env, withConfig(git.env, [["remote.origin.url", address]]));
   const options = optionsFor(root, MACHINE, {}, address);
+  finds = everyFind(options);
   for (const k of Object.keys(process.env)) if (!(k in up.env)) delete process.env[k];
   Object.assign(process.env, up.env);
-  const rows = new Map();
-  for (const h of checkPush(up.dir, "", [{ localRef: "HEAD", localSha: head, remoteRef: "", remoteSha: "0" }], options)) {
+  const rows = new Map(), found = new Map();
+  for (const h of checkPush(up.dir, "", [{ localRef: "HEAD", localSha: head, remoteRef: "", remoteSha: "0" }], options, passes)) {
+    const part = Object.hasOwn(PARTS, h.file), at = { name: part ? PARTS[h.file] : mask(plain(h.file)), commit: h.commit, ...(h.line && !part && { line: h.line }) }, it = { kind: h.kind, value: h.found };
+    if (canPass(it)) {
+      const key = passKey(it), row = found.get(key) ?? { ...it, n: 0, in: new Set(), where: null };
+      row.n++;
+      // a file is the better example: it can be opened
+      if (!row.where || (!part && !row.in.size)) row.where = at;
+      if (!part) row.in.add(h.file);
+      found.set(key, row);
+      continue;
+    }
     const key = `${h.file}\0${h.kind}`, row = rows.get(key);
     if (row) row.n++;
-    else rows.set(key, { name: Object.hasOwn(PARTS, h.file) ? PARTS[h.file] : mask(plain(h.file)), file: h.file, why: KINDS[h.kind] ?? `has what looks like a ${/^secret/.test(h.kind) ? "password or key" : h.kind}`, commit: h.commit, ...(h.line && !Object.hasOwn(PARTS, h.file) && { line: h.line }), n: 1 });
+    else rows.set(key, { ...at, file: h.file, why: `has what looks like a ${/^secret/.test(h.kind) ? "password or key" : h.kind}`, n: 1 });
   }
-  return [...rows.values()];
+  return { stops: [...rows.values()], found: [...found.values()].map(({ in: files, ...row }) => ({ ...row, files: files.size })) };
 }
 
 /** Calls `each` with every one of `files` ({ sha, size }) and its bytes. */
@@ -151,6 +175,11 @@ function madeFor(root, owner) {
   const m = readJson(madeFile(root), null);
   return m?.root === root && m.owner === owner && Number.isInteger(m.id) && !nameWrong(m.name) ? m : null;
 }
+/** Forgets a repo that is no longer the one made here, and what was let through for it. */
+function forget({ root }) {
+  fs.rmSync(madeFile(root), { force: true });
+  keepPassed(root, "");
+}
 
 /** How things are: what the page is told (GitHubLook), and what an upload needs. `named`: the repo's name, when it was chosen. */
 function look(root, tmp, named) {
@@ -160,15 +189,17 @@ function look(root, tmp, named) {
   if (http) throw new Said("GitHub isn’t answering. Try again in a moment");
   if (!/^[\w-]{1,100}$/.test(account)) throw new Error("gh didn't say whose account it is");
   const unsaved = walk(repo, path.join(tmp, "index")).items.length, made = madeFor(root, account), name = made?.name ?? named ?? repoName(path.basename(root));
-  const told = { ok: true, account, name, branch: show(branch.slice(11)), head, unsaved, files: 0, stops: [], points: [], ...(made && { made: { name: `${account}/${name}`, url: address(`${account}/${name}`) } }) };
+  const told = { ok: true, account, name, branch: show(branch.slice(11)), head, unsaved, files: 0, stops: [], found: [], points: [], ...(made && { made: { name: `${account}/${name}`, url: address(`${account}/${name}`) } }) };
   if (!head) return { repo, told, made };
-  const up = borrow(repo, tmp), stops = stopped(repo, up, head, address(`${account}/${name}`)), points = pointed(up, head, new Set(stops.map((s) => plain(s.file))));
+  const before = made ? passedIn(root, `${account}/${name}`) : [];
+  const up = borrow(repo, tmp), { stops, found } = stopped(repo, up, head, address(`${account}/${name}`), new Set(before.map(passKey))), points = pointed(up, head, new Set(stops.map((s) => plain(s.file))));
   Object.assign(told, {
     files: up(["ls-tree", "-r", "-z", "--name-only", head]).out.split("\0").length - 1,
     stops: stops.slice(0, POINTS).map(({ file: _, ...s }) => s), ...(stops.length > POINTS && { moreStops: stops.length - POINTS }),
+    found, // all of them: a press lets through only what was shown
     points: points.slice(0, POINTS), ...(points.length > POINTS && { morePoints: points.length - POINTS }), ...(points.some((p) => p.tooLarge) && { tooLarge: true }), ...(points.some((p) => p.lfs) && { lfs: true }),
   });
-  return { repo, up, told, made };
+  return { repo, up, told, made, before };
 }
 
 /** Makes the repo: { id, owner, name, root }. One that GitHub didn't make just now, privately, in this account, is never used. */
@@ -189,22 +220,27 @@ function make(root, tmp, account, name) {
 /** That the repo made before is still the one: private, and this account's. */
 function still(tmp, made) {
   const { body, http } = api(tmp, `repositories/${made.id}`), full = `${made.owner}/${made.name}`;
-  if (http === 404) { fs.rmSync(madeFile(made.root), { force: true }); throw new Said(`${full} isn’t on GitHub any more. Try again to make a new one`, { forget: true }); }
+  if (http === 404) { forget(made); throw new Said(`${full} isn’t on GitHub any more. Try again to make a new one`, { forget: true }); }
   if (http) throw new Said("GitHub isn’t answering. Try again in a moment");
   if (body.id !== made.id || body.private !== true || String(body.full_name).toLowerCase() !== full.toLowerCase()) {
-    fs.rmSync(madeFile(made.root), { force: true });
+    forget(made);
     throw new Said(`${full} has changed on GitHub since it was made: it was renamed, or isn’t private. Nothing was uploaded. Try again to make a new one`, { forget: true });
   }
 }
 
 /** Makes the repo, or takes the one a press before this made, and uploads what was looked at. */
-function put(root, tmp, { name, account, head }) {
+function put(root, tmp, { name, account, head, anyway = [] }) {
   const wrong = nameWrong(name);
   if (wrong) return { ok: false, error: wrong };
-  const { repo, up, told, made } = look(root, tmp, name);
+  const { repo, up, told, made, before } = look(root, tmp, name);
   if (told.remote || !told.head || told.account !== account || told.head !== head || told.stops.length || told.tooLarge || told.lfs) return { ...told, changed: true };
+  // each thing found has to be one the page showed and sent back; a press that names anything else lets nothing through
+  const yes = Array.isArray(anyway) && anyway.every(canPass) ? new Set(anyway.map(passKey)) : null;
+  if (!yes || told.found.some((f) => !yes.has(passKey(f)))) return { ...told, changed: true };
   if (made) still(tmp, made);
   const it = made ?? make(root, tmp, account, name), full = `${it.owner}/${it.name}`, url = address(full), there = { made: { name: full, url } };
+  // before the upload, so that a try after one that failed doesn't ask again
+  try { keepPassed(root, full, [...before, ...told.found]); } catch (e) { note(`what was let through wasn't kept, so a later push stops for it: ${e.message}`); }
   const r = up(["push", "--porcelain", "--no-follow-tags", "--no-signed", "--recurse-submodules=no", `${url}.git`, `${head}:${repo.branch}`], { may: ["any"], timeout: uploadTime() });
   if (r.code !== 0) {
     const said = r.err.split("\n").filter((l) => /^(remote|error|fatal|ssh|!)\b|rejected/i.test(l)).slice(0, 8);
@@ -233,6 +269,7 @@ function put(root, tmp, { name, account, head }) {
 
 /** The reply to `ask` ({ root, press? }), in this process. */
 function answer({ root, press }) {
+  asked = root;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-github-"));
   try { return press ? put(root, tmp, press) : look(root, tmp).told; } catch (e) {
     if (!(e instanceof Said)) throw e;

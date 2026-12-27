@@ -133,6 +133,91 @@ describe("the check (T306)", () => {
   });
 });
 
+describe("what one repo is let through with (T1075)", () => {
+  it("knows a GitHub repo by its https and ssh addresses, and nothing that only looks like one", () => {
+    for (const u of ["https://github.com/a/b", "https://github.com/A/B.git", `https://x${"@"}github.com/a/b.git/`, "https://github.com:443/a/b", "git@github.com:a/b.git", "ssh://git@github.com/a/b.git", "ssh://git@github.com:22/a/b"]) expect(pp.gitHubRepo(u), u).toBe("a/b");
+    for (const u of ["", undefined, "a/b", "http://github.com/a/b", "github.com:a/b", "git@github.com.elsewhere.example:a/b", "https://elsewhere.example/github.com/a/b", "https://github.com@elsewhere.example/a/b", "https://elsewhere.example#@github.com/a/b", "https://elsewhere.example\\@github.com/a/b",
+      "https://github.com/a/b/c", "https://github.com/a", "https://github.com:8443/a/b", "ext::git@github.com:a/b", "file:///github.com/a/b", "git@github.com:a/b x", "https://github.com/a/b?c"]) expect(pp.gitHubRepo(u), String(u)).toBe("");
+  });
+
+  it("compares without case, and a name without what joins its words; only the four kinds can be let through", () => {
+    const key = (kind: string, value: string) => pp.passKey({ kind, value });
+    expect(new Set(["Quokka Works", "quokka-works", "QuokkaWorks", "quokka_works", "quokka.works"].map(v => key("private name", v))).size).toBe(1);
+    expect(key("email", STRANGER.toUpperCase())).toBe(key("email", STRANGER));
+    expect(key("host", "boxen-pc")).not.toBe(key("host", "boxenpc"));
+    expect(key("host", "wombat")).not.toBe(key("private name", "wombat"));
+    expect(pp.CAN_PASS).toEqual(["private name", "email", "home path", "host"]);
+    for (const v of [null, {}, "email", { kind: "AWS access key", value: "x" }, { kind: "new kind", value: "x" }, { kind: "email" }, { kind: "email", value: "" }]) expect(pp.canPass(v), JSON.stringify(v)).toBe(false);
+  });
+
+  it("tells every name on a line, the longest where one is in another, and never an address that may be part of a password", () => {
+    const find = pp.everyFind({ names: ["quokka", "quokka-works", "wombat"], hosts: ["boxen-pc"], emails: [], users: [], homeUsers: [ME] });
+    const finds = (t: string) => find(t).map((f: any) => (f.secret ? `(${f.kind})` : `${f.kind}: ${f.found}`)).sort();
+    expect(finds(`Quokka Works, quokka, wombat on boxen-pc: ${STRANGER}`)).toEqual([`email: ${STRANGER}`, "host: boxen-pc", "private name: Quokka Works", "private name: quokka", "private name: wombat"]);
+    expect(finds("nothing here")).toEqual([]);
+    const url = find(at("db://sam:", "hunter", "@", STRANGER, "/x"));
+    expect(url.length).toBeGreaterThan(0);
+    expect(url.every((f: any) => f.secret)).toBe(true);
+    // with no user name or an address as one, with a slash or an @ in it, and with a sign no address has
+    for (const before of ["redis://:", "db://sam:pa/", "db://sam:pa/ss@", "redis://:pa!", "db://sam:1234", "db://sam:12345678/", at("smtp://sam", "@", "example.com:")]) expect(finds(`url = ${before}${STRANGER}:6379/x`), before).toEqual(["(password in a URL)"]);
+    expect(finds(at("smtp://", STRANGER, ":", "Pa55w0rd", "@", "elsewhere.org"))).toContain("(password in a URL)");
+    expect(finds(at("https://k3y", "abcdefghij0123456789", "@", "elsewhere.org/x"))).toEqual(["(password in a URL)"]);
+    // with a quote or a port's look in it, or a short key where the user goes; a name or a computer in it is part of it
+    for (const before of ["db://sam:pa\"ss", "db://sam:1234#a", "db://sam:quokka", "db://:boxen-pc-1"]) expect(finds(`url = ${before}${STRANGER}/x`), before).toEqual(["(password in a URL)"]);
+    expect(finds(at("db://k3yabc", "123456", "@", "elsewhere.org/x"))).toEqual(["(password in a URL)"]);
+    // as the user name, with a password after it that no address could end in
+    for (const [word, host] of [["hunter", "mail"], ["hunter", "10.0.0.5"], ["hunter!", "smtp.example.com"], ["pa/ss@!", "mail"]]) {
+      const url = at("smtps://", STRANGER, ":", word, "@", host, ":465"), f = find(`url = "${url}"`);
+      expect(finds(`url = "${url}"`), url).toEqual(["(password in a URL)"]);
+      expect([...f[0].hide].join(), url).toContain(`:${word}`);
+    }
+    for (const url of [`ssh://${STRANGER}:22/x/${"@"}scope`, `ssh://${STRANGER}/x`]) expect(finds(url), url).toEqual([`email: ${STRANGER}`]);
+    // and where one address ends in another
+    expect(finds(at("big", STRANGER, " redis://:", STRANGER))).toEqual(["(password in a URL)", `email: big${STRANGER}`]);
+    // an address after a port, or after a URL that is over, is one
+    for (const before of ["http://localhost:${PORT}/invite?to=", "http://[::1]:3000/?to=", '"https://a.example:8080", "', '<a href="http://a.example/">', "http://localhost:3000/invite?to=", "https://a.example/x?to=", "see https://a.example: ", "redis://a.example:6379 for ", "ssh://"]) expect(finds(before + STRANGER), before).toEqual([`email: ${STRANGER}`]);
+    expect(finds(`${AWS} wombat`)).toEqual(["(AWS access key)", "private name: wombat"]);
+  });
+
+  it("takes an address that is, or ends, what a key that says secret is given for that secret, and no other address", () => {
+    const find = pp.everyFind({ names: ["quokka"], hosts: ["boxen-pc"], emails: [], users: [], homeUsers: [] });
+    const kinds = (t: string) => find(t).map((f: any) => (f.secret ? `(${f.kind})` : `${f.kind}: ${f.found}`));
+    // in quotes, with a sign the push check's own search stops at
+    for (const [key, value] of [['"password": "', "pa$s"], ['"db_password" : "', "{pa"], ["apiKey: '", "<pa"], ['"passphrase": "', "one $two "], ['"token": "', 'a\\"$b'], ['"secret": "', "$quokka-"]]) {
+      const f = find(`${key}${value}${STRANGER}${key.slice(-1)}`);
+      expect(f.map((x: any) => [x.kind, x.secret]), key + value).toEqual([["secret", true]]);
+      expect([...f[0].hide], key + value).toEqual([value + STRANGER]);
+    }
+    // bare
+    for (const before of ["password: ", "password: hunter/", "DB_PASSWD=$", "api_key = ", "access-token:", "private_key=", "https://a.example/?password="]) expect(kinds(before + STRANGER), before).toEqual(["(secret)"]);
+    // an upper-case name that goes on after the word that says secret, with = alone
+    for (const before of ["DJANGO_SECRET_KEY='$", "SECRET_KEY = \"{", "DB_PASSWORD_PROD=$", "export API_TOKEN_1=<"]) expect(kinds(before + STRANGER), before).toEqual(["(secret)"]);
+    for (const before of ["password_reset_from = '", "PASSWORD_RESET_FROM: ", "passwordResetFrom: '"]) expect(kinds(before + STRANGER), before).toEqual([`email: ${STRANGER}`]);
+    // bare, with a quote in it
+    for (const before of ['password: pa"', "PASSWORD=pa'ss$", "password: pa`", '{"token":null,"password":"$', 'token=x,password:pa"']) expect(kinds(before + STRANGER), before).toEqual(["(secret)"]);
+    for (const [before, after] of [['token = sign("', '")'], ['{"token":null,"email":"', '"}'], ['{"token":null,"to":["', '"]}'], ['<a href="https://a.example/?token=abc">', "</a>"], ['const token = make({to:"', '"})']]) expect(kinds(before + STRANGER + after), before).toEqual([`email: ${STRANGER}`]);
+    // in back quotes, with a space
+    expect(find(`password: \`one two ${STRANGER}\``).map((x: any) => [x.kind, ...x.hide])).toEqual([["secret", `one two ${STRANGER}`]]);
+    expect(kinds(`password: \`write to ${STRANGER} for it\``)).toEqual([`email: ${STRANGER}`]);
+    // Go's :=, a fat arrow, and a type between the key and the =
+    for (const before of ['password := "$', "'password' => '$", 'const password: string = "$', 'let token: string | null = "{']) expect(kinds(before + STRANGER), before).toEqual(["(secret)"]);
+    // no key that says secret, or it's another key's value
+    for (const before of ["email: ", '"email": "', "user:pass", "mailto:", "tokens: ", "a new password for ", 'password: "$x", email: "', "password=$x ", "https://a.example/?token=abc&email=", "Password=$x;User="]) expect(kinds(before + STRANGER), before).toEqual([`email: ${before === "user:pass" ? "pass" : ""}${STRANGER}`]);
+    expect(kinds(`"forgot_password": "Write to ${STRANGER} for it"`)).toEqual([`email: ${STRANGER}`]);
+  });
+
+  it("takes about 8 times the work for a line 8 times as long, with an address or a password many times over", () => {
+    // processor time, the best of five: 8 for a search that keeps pace, 64 for one that compares each find with each
+    const find = pp.everyFind({ names: ["quokka"], hosts: ["boxen-pc"], emails: [], users: [], homeUsers: [] });
+    const work = (t: string) => { const c = process.cpuUsage(); find(t); const { user, system } = process.cpuUsage(c); return user + system; };
+    for (const word of [`${STRANGER} `, `redis://:p${STRANGER} `, `password: ${STRANGER} `]) {
+      const one: number[] = [], eight: number[] = [];
+      for (let i = 0; i < 5; i++) { one.push(work(word.repeat(2_000))); eight.push(work(word.repeat(16_000))); }
+      expect(Math.min(...eight) / Math.min(...one), word).toBeLessThan(24);
+    }
+  });
+});
+
 describe("git's pre-push hook (T306)", () => {
   it("is a config hook, beside a project's own hook file, which it never replaces", () => {
     fs.rmSync(work + "/.git/hooks/pre-push", { force: true });

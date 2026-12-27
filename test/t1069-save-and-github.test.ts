@@ -109,9 +109,14 @@ describe("a likely secret", () => {
     for (let n = 2900; n < 4200; n += 37) expect(secretIn(" ".repeat(n) + TOKEN + " z".repeat(9000)), String(n)).toBe("GitHub token");
     expect(secretIn("a line of words\n".repeat(20_000) + "key: " + TOKEN)).toBe("GitHub token");
     expect(secretIn("const password = 'changeme'\n".repeat(9000))).toBe("");
-    const t = Date.now();
-    secretIn("a.b+c-".repeat(400_000)); secretIn("abc123".repeat(400_000));
-    expect(Date.now() - t).toBeLessThan(5000);
+  });
+
+  it("is looked for in a time that grows with a line's length and no faster, however slow the computer", () => {
+    // processor time, the best of five: a line four times as long takes about 4 times the work, and 17 if it were searched whole
+    const work = (n: number) => { const t = process.cpuUsage(); secretIn("a.b+c-".repeat(n)); secretIn("abc123".repeat(n)); const { user, system } = process.cpuUsage(t); return user + system; };
+    const one: number[] = [], four: number[] = [];
+    for (let i = 0; i < 5; i++) { one.push(work(5000)); four.push(work(20_000)); }
+    expect(Math.min(...four) / Math.min(...one)).toBeLessThan(8);
   });
 
   it("is left out unless it's turned back on, and what's in it is said nowhere", async () => {

@@ -36,8 +36,10 @@ struct StatusRing: View {
             }
             .foregroundStyle(Color.link).frame(width: size, height: size)
         case .working:
-            Icon("st-idle", size).foregroundStyle(Color.muted).rotationEffect(.degrees(turn ? 360 : 0))
-                .onAppear { if !still { withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) { turn = true } } }
+            // only its own turning is animated: what else on the page changed in the same moment would go on for ever with it
+            Icon("st-idle", size).foregroundStyle(Color.muted)
+                .animation(.linear(duration: 6).repeatForever(autoreverses: false)) { $0.rotationEffect(.degrees(turn ? 360 : 0)) }
+                .onAppear { if !still { turn = true } }
         case .idle: Circle().strokeBorder(Color.faint, lineWidth: 1.5).padding(size * 0.16).frame(width: size, height: size)
         }
     }

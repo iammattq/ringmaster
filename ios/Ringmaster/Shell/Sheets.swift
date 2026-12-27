@@ -7,7 +7,7 @@ struct BoardSheet: View {
     @State private var opened: PresentationDetent
     init(kind: Nav.Sheet) { self.kind = kind; _detent = State(initialValue: Self.first(kind)); _opened = State(initialValue: Self.first(kind)) }
     private static func first(_ kind: Nav.Sheet) -> PresentationDetent {
-        switch kind { case .projects, .usage: .height(320); case .notices: .height(NoticesSheet.short); case .card: Launch.on("details") ? .large : .height(CardSheet.short); case .approvals: .medium; case .foryou, .station: .large }
+        switch kind { case .projects, .usage: .height(320); case .notices: .height(NoticesSheet.short); case .card: Launch.on("details") ? .large : .height(CardSheet.short); case .approvals: .medium; case .foryou, .station, .chat: .large }
     }
     private var detents: Set<PresentationDetent> { [opened, .large] }
     var body: some View {
@@ -19,6 +19,7 @@ struct BoardSheet: View {
             case .approvals: ApprovalsSheet()
             case .notices: NoticesSheet()
             case .card(let id): CardSheet(id: id, opened: Launch.on("details")) { detent = .large }
+            case .chat(let id): CardSheet(id: id, chat: true)
             case .station(let name): StationSheet(name: name)
             }
         }

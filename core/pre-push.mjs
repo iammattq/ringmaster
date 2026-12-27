@@ -16,6 +16,8 @@
 // A push to the project's private dev repository (config `devRemote`, T321: every merge goes there through a PR) may
 // carry private names, home-folder paths and host names, and the whole history: there only keys, secrets and
 // strangers' addresses are refused. The public repository's check is unchanged.
+// What the designer let through when the board put a project on GitHub (T1075) stays let through on a push of that project
+// to that repo, and nowhere else: passesFor, below.
 //
 //   node core/pre-push.mjs <remote> <url>        the hook (git gives it the refs on stdin); exit 1 on a hit; heavy's
 //                                                push to the PC passes unchecked (pcPass, T310)
@@ -27,9 +29,9 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { MACHINE, findProject, projectPaths } from "./paths.mjs";
-import { isMain } from "./queue-lib.mjs";
-import { allowTest, checker, hostNames, machineNames, mask, namesRegex, ownIdentity, ownUsers, privateNames } from "./private-check.mjs";
+import { MACHINE, findProject, projectPaths, stateFor, stateRoot } from "./paths.mjs";
+import { isMain, writeJson } from "./queue-lib.mjs";
+import { allowTest, checker, EMAIL, HOME_PATH, hostNames, machineNames, mask, namesRegex, ownIdentity, ownUsers, privateNames, SECRETS, TAILNET } from "./private-check.mjs";
 
 const HOOK = "hook.ringmaster-push";
 const COMMAND = 'node "${RINGMASTER_HARNESS:-$HOME/.local/share/ringmaster}/current/core/pre-push.mjs"';
@@ -197,16 +199,160 @@ export function* patchTexts(patch) {
   }
 }
 
+// ---- What the designer let through for one repo (T1075, D-T1069stops). The board's Put it on GitHub (core/setup/github.mjs)
+// lists what this check finds, and a press lets those values through, for a push of that project to the repo it made.
+
+/** The kinds a press can let through. Any other, one added later too, stops an upload whatever was pressed. */
+export const CAN_PASS = ["private name", "email", "home path", "host"];
+/** One such value, as it is compared: without case, and a private name without what joins its words. */
+export const passKey = ({ kind, value }) => `${kind}\0${(kind === "private name" ? value.replace(/[-_ .]/g, "") : value).toLowerCase()}`;
+/** Whether `v` is a value of one of those kinds: { kind, value }. */
+export const canPass = (v) => CAN_PASS.includes(v?.kind) && typeof v.value === "string" && v.value.trim() !== "";
+/** "owner/name" in small letters for a GitHub repo's https or ssh address, "" for any other address. */
+export const gitHubRepo = (url) => {
+  const m = /^(?:https:\/\/(?:[^\s/@\\?#]*@)?github\.com(?::443)?\/|git@github\.com:\/?|ssh:\/\/git@github\.com(?::22)?\/)([\w-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(String(url ?? ""));
+  return m ? `${m[1]}/${m[2]}`.toLowerCase() : "";
+};
+/** By the project's name alone: the board writes it and the hook git starts reads it, and RINGMASTER_STATE may move the state
+ *  folder of either's own project. stateFor refuses a name that isn't one folder's. */
+const passFile = (root) => { const { name } = projectPaths(root); stateFor(name); return `${stateRoot()}/${name}/github-allowed.json`; };
+/** What was let through for the project at `root` in the GitHub repo `repo` ("owner/name"): [{ kind, value }]. None when the file isn't
+ *  there, isn't this user's own, is for another project or repo, or has anything in it that can't be let through. */
+export function passedIn(root, repo) {
+  try {
+    const file = passFile(root), s = fs.lstatSync(file), r = JSON.parse(fs.readFileSync(file, "utf8"));
+    return s.isFile() && s.uid === process.getuid() && r.root === fs.realpathSync(root) && repo && r.repo === repo.toLowerCase() && r.allowed.every(canPass) ? r.allowed : [];
+  } catch { return []; }
+}
+/** Keeps `allowed` as what is let through for that project in that repo, and nothing else; with none, nothing is. */
+export function keepPassed(root, repo, allowed = []) {
+  if (!allowed.length) return fs.rmSync(passFile(root), { force: true });
+  writeJson(passFile(root), { root: fs.realpathSync(root), repo: repo.toLowerCase(), allowed: allowed.map(({ kind, value }) => ({ kind, value })) }, 0o600);
+}
+/** What a push from `repo` to `urls`, the addresses git really sends to, is let through with: passKeys, or undefined for none. Each has
+ *  to be the one GitHub repo, and not the project's public copy. */
+export function passesFor(repo, urls) {
+  const to = new Set(urls.map(gitHubRepo)), [at] = to;
+  if (to.size !== 1 || !at) return undefined;
+  const root = findProject(repo), open = projectPaths(root).config.publicRepo;
+  if (open && repoKey(open).toLowerCase() === `github.com/${at}`) return undefined;
+  const allowed = passedIn(root, at);
+  return allowed.length ? new Set(allowed.map(passKey)) : undefined;
+}
+/** The addresses a push to the remote named `remote` goes to, after git's own rewrites (insteadOf). */
+const pushUrls = (repo, remote) => tryGit(repo, "remote", "get-url", "--push", "--all", remote).split("\n").filter(Boolean);
+
+// a URL whose host is over before an address in it ("https://x.example/?to=", "http://host:3000/?to=", "http://[::1]:${PORT}/"), so the
+// address isn't what signs in. A port is a number or what stands for one; without http, the host before it has a dot or is this computer
+const PORT = String.raw`:(?:\d{1,5}|\$\{[^}\s]*\}|\$[A-Z_]+|\{\w+\}|<\w+>)[/?]`;
+const HOST_OVER = new RegExp(String.raw`^(?:[^\s:/@]+@)?(?:\[[\da-f:.]+\]|[^\s:/@?#]+)(?:[/?#]|${PORT})`, "i");
+const HOST_OVER_ELSE = new RegExp(String.raw`^(?:[^\s:/@]+@)?(?:(?:\[[\da-f:.]+\]|[^\s:/@?#]+)[/?#]|(?:\[[\da-f:.]+\]|localhost|[^\s:/@?#]+\.[^\s:/@?#]+)${PORT})`, "i");
+const A_PORT = new RegExp(`^${PORT}`);
+/** The part of `text` that signs in to a URL ({ at, end }), when the address at `at` is, or ends, its password ("://user:" or "://:" before
+ *  it), is its user with a password after it ("://<address>:password@host"), or has a key where its user goes ("://<key>@host"). */
+function signsIn(text, { at, end, found }) {
+  const word = /\S*$/.exec(text.slice(Math.max(0, at - 1000), at))[0], i = word.lastIndexOf("://");
+  if (i < 0) return;
+  const rest = word.slice(i + 3), scheme = /[a-z][a-z\d+.-]*$/i.exec(word.slice(0, i))?.[0] ?? "", quote = word[i - scheme.length - 1];
+  // the quote the URL is in ends it
+  if (/["'`]/.test(quote ?? "") && rest.includes(quote)) return;
+  if (!/[:/@?#]/.test(rest)) {
+    let after = /^\S*/.exec(text.slice(end, end + 1000))[0];
+    if (/["'`]/.test(quote ?? "")) after = after.split(quote)[0];
+    if (after[0] === ":" && !A_PORT.test(after) && after.includes("@")) return { at: at - rest.length, end: end + after.lastIndexOf("@") };
+  }
+  if ((/^https?$/i.test(scheme) ? HOST_OVER : HOST_OVER_ELSE).test(rest)) return;
+  const key = rest + found.split("@")[0];
+  if (rest.includes(":") || (!/[/@]/.test(rest) && /^(?=.{12})(?=.*\d)(?=.*[a-z])|^[a-z\d]{20}/i.test(key))) return { at: at - rest.length, end };
+}
+// a key that says secret (SECRETS' names) and what gives it its value: ":", "=", ":=", "=>" or ": <type> =". An upper-case name with "=" may go on
+// after that word, as in SECRETS' .env line
+const KEYS = [/\b[a-z\d_]*(?:secret|token|password|passwd|passphrase|api_?key|access_?key|private_?key)(["']?)\s*(?::=|=>|:\s*[\w.<>[\]]+(?:\s*\|\s*[\w.<>[\]]+)*\s+=|[:=])\s*/gi,
+  /\b[A-Z\d_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)[A-Z\d_]*()\s*=\s*/g];
+// its value up to where the text ends: in quotes that aren't closed yet, or one bare word, which may have a quote in it
+const VALUE = /^(?:(["'`])((?:\\.|(?!\1)[^\\])*\\?)|((?:[^\s"'`]\S*)?))$/;
+/** The value ({ at, end }) of a key that says secret, when the address at `at` is, or ends, that value. */
+function ownKey(text, { at, end }) {
+  const before = text.slice(Math.max(0, at - 1000), at);
+  for (const key of KEYS.flatMap(re => [...before.matchAll(re)])) {
+    const m = VALUE.exec(before.slice(key.index + key[0].length));
+    if (!m) continue;
+    const [, quote, quoted, bare] = m, value = quoted ?? bare;
+    // a sentence in quotes that goes on after the address
+    if (quote ? /\s/.test(value) && text[end] !== quote : isOver(value, key, before, text.slice(end, end + 1000))) continue;
+    return { at: at - value.length, end };
+  }
+}
+/** Whether a bare value is over before the address after it: that is the next key's ("?token=x&email=<address>"), a string of its own
+ *  (`token = sign("<address>")`, `"token":null,"email":"<address>"`), or after the quotes the key itself is in (`href="/?token=x"><address>`). */
+function isOver(value, key, before, after) {
+  if (/[&,;][\w.-]+[:=]$/.test(value)) return true;
+  const own = /[([{,:=|?+!](["'`])[^"'`]*$/.exec(value)?.[1];
+  if (own && /["'`]/.exec(/^\S*/.exec(after)[0])?.[0] === own) return true;
+  const word = /\S*$/.exec(before.slice(0, key.index))[0];
+  return !key[1] && ['"', "'", "`"].some(q => value.includes(q) && word.split(q).length % 2 === 0);
+}
+const inText = (text, re) => [...text.matchAll(re)].map(m => ({ found: m[0], at: m.index, end: m.index + m[0].length }));
+const byPlace = (a, b) => a.at - b.at || b.end - a.end;
+/** For places asked in the order they come in: the one of `spans` that each touches, if any. */
+function touching(spans) {
+  const s = [];
+  for (const p of [...spans].sort(byPlace)) if (s.length && p.at < s.at(-1).end) s.at(-1).end = Math.max(s.at(-1).end, p.end); else s.push({ ...p });
+  let k = 0;
+  return (p) => { while (k < s.length && s[k].end <= p.at) k++; return s[k]?.at < p.end ? s[k] : undefined; };
+}
+/**
+ * `checker` for a text whose finds can be let through one by one: every name and computer in it, where `checker` tells of
+ * the first (the longest, where one is part of another: "sample-game" and not "sample"). An address that may be part of a
+ * password (in a value shaped like a secret, where a URL has what signs in, or given to a key that says secret) is that secret, with what to hide of the
+ * line (`hide`); nothing in a secret is told by itself. A line can be a whole file, so no place is compared with every other.
+ */
+export function everyFind(o) {
+  const test = checker(o);
+  const all = [...(o.names ?? []).map(n => ["private name", namesRegex([n])]), ...(o.hosts ?? []).map(h => ["host", new RegExp(`(?<![A-Za-z0-9-])${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9-])`)])]
+    .filter(([, re]) => re).map(([kind, re]) => [kind, new RegExp(re.source, "gi")]);
+  return (text) => {
+    const first = test(text), secrets = first.filter(f => f.secret);
+    if (secrets.length === first.length) return first;
+    // `checker` doesn't tell where its finds are: each is where its own search has it, as one address can end in another
+    const told = new Map(secrets.map(f => [f.kind, f])), key = (p) => `${p.kind}\0${p.found}`, plain = new Set(first.filter(f => !f.secret).map(key));
+    const places = [...all.flatMap(([kind, re]) => inText(text, re).map(p => ({ kind, ...p }))),
+      ...[["email", EMAIL], ["home path", HOME_PATH], ["host", TAILNET]].flatMap(([kind, re]) => inText(text, re).map(p => ({ kind, ...p }))).filter(p => plain.has(key(p)))];
+    places.sort(byPlace);
+    const out = new Map(secrets.map((f, i) => [i, f])), spans = secrets.map(({ at, end }) => ({ at, end }));
+    const shaped = touching(SECRETS.flatMap(([kind, re]) => inText(text, new RegExp(re.source, re.flags + "g")).map(p => ({ kind, ...p }))));
+    for (const p of places) {
+      if (p.kind !== "email") continue;
+      const shape = shaped(p)?.kind, url = shape ? p : signsIn(text, p), part = url ?? ownKey(text, p);
+      if (!part) continue;
+      const kind = shape ?? (url ? "password in a URL" : "secret");
+      spans.push({ at: part.at, end: part.end });
+      if (!told.has(kind)) { told.set(kind, { kind, found: kind, secret: true }); out.set(kind, told.get(kind)); }
+      (told.get(kind).hide ??= new Set()).add(text.slice(part.at, part.end));
+    }
+    const secret = touching(spans), reach = {};
+    for (const p of places) {
+      const inside = reach[p.kind] >= p.end && !out.has(key(p));
+      reach[p.kind] = Math.max(reach[p.kind] ?? 0, p.end);
+      if (!inside && !secret(p)) out.set(key(p), { kind: p.kind, found: p.found });
+    }
+    return [...out.values()];
+  };
+}
+
 /**
  * The hits in a push: [{ commit, file, line, kind, found, text }], text masked. `refs`: git's pre-push lines
- * ([{ localRef, localSha, remoteRef, remoteSha }]); `o`: optionsFor's.
+ * ([{ localRef, localSha, remoteRef, remoteSha }]); `o`: optionsFor's; `passes`: passesFor's, and with it, even empty, each
+ * line's every find is told (everyFind).
  */
-export function checkPush(repo, remote, refs, o = optionsFor(repo, MACHINE, {}, remote)) {
-  const test = checker(o), allowed = allowTest(o.allow);
+export function checkPush(repo, remote, refs, o = optionsFor(repo, MACHINE, {}, remote), passes) {
+  const test = passes ? everyFind(o) : checker(o), allowed = allowTest(o.allow);
+  const passed = (f) => !!passes && !f.secret && canPass({ kind: f.kind, value: f.found }) && passes.has(passKey({ kind: f.kind, value: f.found }));
   const hits = [];
   const look = (commit, t) => {
-    const finds = test(t.text).filter(f => !allowed(t.file.startsWith("(") ? "" : t.file, f.found));
-    for (const f of finds) hits.push({ commit, file: t.file, line: t.line, kind: f.kind, found: f.secret ? "" : f.found, text: t.line === 0 && t.file === t.text ? "(its path)" : mask(t.text) });
+    const finds = test(t.text).filter(f => !passed(f) && !allowed(t.file.startsWith("(") ? "" : t.file, f.found));
+    const hidden = finds.flatMap(f => [...(f.hide ?? [])]).sort((a, b) => b.length - a.length).reduce((line, v) => line.split(v).join("****"), t.text);
+    for (const f of finds) hits.push({ commit, file: t.file, line: t.line, kind: f.kind, found: f.secret ? "" : f.found, text: t.line === 0 && t.file === t.text ? "(its path)" : mask(hidden) });
   };
   for (const sha of pushedCommits(repo, remote, refs)) for (const t of commitTexts(repo, sha)) look(sha.slice(0, 9), t);
   // an annotated tag's own message
@@ -364,7 +510,8 @@ if (isMain(import.meta.url)) {
     // the tool guard's run (core/tool-guard.mjs, in a child so it has a time limit): { remote, refs } on stdin, the hits
     // as JSON on stdout
     const { remote, refs } = JSON.parse(fs.readFileSync(0, "utf8"));
-    process.stdout.write(JSON.stringify(checkPush(a ?? process.cwd(), remote, refs)));
+    const repo = a ?? process.cwd();
+    process.stdout.write(JSON.stringify(checkPush(repo, remote, refs, undefined, passesFor(repo, pushUrls(repo, remote)))));
   } else if (cmd === "scan") {
     const repo = a ?? process.cwd();
     const refs = (b ? [b] : tryGit(repo, "for-each-ref", "--format=%(refname)", "refs/heads").split("\n").filter(Boolean))
@@ -383,7 +530,7 @@ if (isMain(import.meta.url)) {
     try {
       const refs = parseRefs(fs.readFileSync(0, "utf8"));
       if (pcPass(a)) process.exit(0);
-      hits = checkPush(process.cwd(), cmd ?? "", refs);
+      hits = checkPush(process.cwd(), cmd ?? "", refs, undefined, passesFor(process.cwd(), [a]));
     }
     catch (e) { console.error(`pre-push (T306): the private-data check couldn't run (${String(e.message).split("\n")[0]}); push refused.`); process.exit(1); }
     if (hits.length) { for (const l of report(hits)) console.error(l); process.exit(1); }

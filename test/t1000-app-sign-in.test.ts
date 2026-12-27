@@ -97,9 +97,22 @@ describe("an app that was approved", () => {
     expect(answers()).toEqual({});
   });
 
+  it("gets a card's chat, and no one gets it without a token or once their phone is removed (T1077)", async () => {
+    put(data("card-chats/T1.jsonl"), [{ at: "2026-12-24T10:00:00.000Z", from: "you", text: "Is it done?" }, { at: "2026-12-24T10:00:05.000Z", from: "host", text: "Nearly." }].map(l => JSON.stringify(l)).join("\n") + "\n");
+    const CHAT = "/api/card-chat?project=proj&id=T1", token = await pairApp(), said = await ask("GET", CHAT, app(token));
+    expect(said.status).toBe(200);
+    expect(said.json).toMatchObject({ ok: true, id: "T1", lines: [{ from: "you", text: "Is it done?" }, { from: "host", text: "Nearly." }], history: [{ kind: "asked", id: "D-T1m" }] });
+    expect(said.json).toEqual((await ask("GET", CHAT, local())).json);
+    expect((await ask("GET", "/api/card-chat?project=proj&id=..%2Fx", app(token))).status).toBe(400);
+    const refused = async (headers: Headers) => { const [a, b] = [await ask("GET", CHAT, headers), await ask("GET", STATE, headers)]; expect([a.status, a.json]).toEqual([b.status, b.json]); expect(a.status).toBe(403); };
+    for (const no of [passed(), app(""), app("made-up")]) await refused(no);
+    await ask("POST", "/api/devices/remove", local(), { id: devices(dir)[0]!.id });
+    await refused(app(token));
+  });
+
   it("gets nothing that isn't on the app's list", async () => {
     const token = await pairApp(), no = { ok: false, error: "The app can’t do that. Open the board’s page instead" };
-    for (const [method, url] of [["GET", "/"], ["GET", "/pair"], ["GET", "/index.html"], ["GET", "/api/version"], ["GET", "/api/push?project=proj"], ["GET", "/api/nothing"], ["GET", "/api/action"], ["GET", "/api/computers?project=proj&line=mac"], ["GET", "/api/press-keys?project=proj&save=0000"]] as const)
+    for (const [method, url] of [["GET", "/"], ["GET", "/pair"], ["GET", "/index.html"], ["GET", "/api/version"], ["GET", "/api/push?project=proj"], ["GET", "/api/nothing"], ["GET", "/api/find-cards?project=proj&q=map"], ["GET", "/api/action"], ["GET", "/api/computers?project=proj&line=mac"], ["GET", "/api/press-keys?project=proj&save=0000"]] as const)
       expect([url, (await ask(method, url, app(token))).json]).toEqual([url, no]);
     for (const url of ["/api/devices/remove", "/api/press-keys?project=proj&save=0000", "/api/push/subscribe", "/api/state?project=proj"])
       expect([url, (await ask("POST", url, app(token), { id: devices(dir)[0]!.id })).json]).toEqual([url, no]);
