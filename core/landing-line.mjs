@@ -6,8 +6,7 @@
 //   waiting   "Landing: T310 waits for its PR's checks" (cards queued, no round going)
 //   paused    "Landing paused: main fails test/a.test.ts · 3 cards wait" (T532: main failed on its own; no round until
 //             main's code changes or a check-in's rerun of the files passes)
-//             "Landing paused: nothing lands until T648 · 3 cards wait" (T762: `ringmaster suite pause "<why>"`; wins
-//             over main's red, and over a round still finishing its step)
+//             "Landing paused: nothing lands until T648 · 3 cards wait" (T762: `ringmaster suite pause`; wins over both)
 // Nothing when the queue is empty and no round ended lately.
 
 /** How long the last round's line stays: two hours. */

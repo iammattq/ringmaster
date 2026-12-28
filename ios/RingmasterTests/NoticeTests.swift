@@ -15,7 +15,7 @@ private actor Stand: NotifySource {
     func set(fails: BoardError? = nil, wait: Double = 0) { self.fails = fails; self.wait = wait }
     func set(_ phones: [Phones.Phone]) { list.devices = phones }
 
-    func press(_ press: Press, project: String) async throws -> BoardState {
+    func press(_ press: Press, id _: UUID, project: String) async throws -> BoardState? {
         try await Task.sleep(for: .seconds(wait))
         if let fails { throw fails }
         if case let .answer(a) = press { sent.append("\(project) \(a.id) \(a.text) \(a.rev ?? "-")") }
@@ -35,7 +35,7 @@ private actor Stand: NotifySource {
     func usage() throws -> Usage { throw BoardError.noAnswer }
     func flow(project: String, ids: [String]) throws -> FlowFeed { throw BoardError.noAnswer }
     func notes(_ slug: String, project: String) -> String? { nil }
-    func send(_ action: BoardAction, project: String) -> BoardState { now }
+    func send(_ action: BoardAction, id _: UUID, project: String) -> BoardState? { now }
     func dropAsk(_ id: String, study: String?, project: String) throws -> DropAsk { throw BoardError.noAnswer }
     func upload(_ data: Data, type: String, project: String) -> String { "" }
     func file(_ file: BoardFile, project: String) -> Data { Data() }

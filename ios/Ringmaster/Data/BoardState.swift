@@ -38,6 +38,9 @@ struct BoardState: Decodable, Equatable, Sendable {
     var workers: [String: Worker]?
     var landing: String?
     var landingProgress: LandingProgress?
+    // T1105, the Flow map's two stations that not every project has
+    var mapStations: MapStations?
+    struct MapStations: Decodable, Equatable, Sendable { var checks: Bool?; var landing: Bool? }
     // T1002, the Flow map
     /// The usual minutes at each stage, from this project's own cards.
     var estimates: Estimates?
@@ -57,7 +60,6 @@ struct BoardState: Decodable, Equatable, Sendable {
     var silences: [String: String]?
     // T1005, Metrics
     var metrics: ReleaseMetricsList?
-    var evals: Evals?
     // T1029, the ideas' three groups
     var studies: [Study]?
     var studiesDecided: [Study]?
@@ -105,7 +107,7 @@ struct BoardState: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case project, projects, queue, answers, work, todo, next, at, designer, version, release, questions, watch, progress
         case releases, ideas, inReview, doneGroups, holders, pm, feedback, cardRevs, itemIdea, cardIdea, completed, inbox, workers
-        case landing, landingProgress, estimates, pmLog, metrics, evals
+        case landing, landingProgress, mapStations, estimates, pmLog, metrics
         case nowLine, queueCards, cardTitles, silences
         case studies, studiesDecided, studiesArchived, ideaItems, dropped, droppedAlone, drops, joined, cardChats
         case waits = "waiting"
@@ -237,7 +239,7 @@ struct Answer: Decodable, Equatable, Sendable {
 }
 
 struct Question: Decodable, Equatable, Sendable, Identifiable {
-    struct Turn: Decodable, Equatable, Sendable, Identifiable { var id: String; var text: String; var answer: Answer?; var at: String?; var images: [String]?; var model: String?
+    struct Turn: Decodable, Equatable, Sendable, Identifiable { var id: String; var text: String; var answer: Answer?; var at: String?; var images: [String]?; var model: String?; var activity: String?
         /// It asked for a card to be made: its reply is the card, not an answer.
         var makeIdea: String?; var makeTask: String?; var makeStudy: String?; var makeConcept: String?
     }
@@ -258,8 +260,10 @@ struct Question: Decodable, Equatable, Sendable, Identifiable {
     }
     /// A thread on one line of the chat (T869). The app only searches it.
     struct Side: Decodable, Equatable, Sendable { var id: String; var on: String; var by: String; var line: String; var turns: [Turn]?; var removed: String? }
-    /// An answer's option that was pressed: it made a card, or settled the idea.
-    struct Pick: Decodable, Equatable, Sendable { var on: String; var option: String; var make: String; var card: String?; var writing: Bool? }
+    /// An answer's option that was pressed: it made a card, settled the idea, or sent its words to the PM ("tell", T1107), who
+    /// answers it by `ref`.
+    struct Pick: Decodable, Equatable, Sendable { var on: String; var option: String; var make: String; var card: String?; var writing: Bool?; var ref: String?; var answers: [Told]? }
+    struct Told: Decodable, Equatable, Sendable { var at: String; var text: String }
     var id: String
     var at: String
     var text: String
@@ -286,10 +290,27 @@ struct Question: Decodable, Equatable, Sendable, Identifiable {
     var writingStudy: String?
     var picks: [Pick]?
     var model: String?
+    /// What the model is doing while its first words wait; the socket says each change.
+    var activity: String?
     /// Put away for good.
     var dismissed: String?
     var work: [Making]?
+    /// A study or prototype is being made in it, or was, since the designer's last message (T1111).
+    var studySince: Bool?
     var sides: [Side]?
+
+    /// Make a study is there: not while one is being made, nor once one was, until the designer writes again.
+    var offersStudy: Bool { studySince != true }
+    /// The one a Make a study is refused for, while it is being made: the last since the designer's last message, as the board
+    /// picks it (core/board/questions.mjs, studiedSince, standingRuns and studyAsk). A later round is an older study's, and one
+    /// that stopped with nothing to show doesn't count.
+    var studyBeingMade: Making? {
+        guard studySince == true else { return nil }
+        let said = turns.last?.at
+        return work?.last { ($0.isLive || $0.url != nil || $0.state == "done") && $0.round <= 1 && !When.later(said, than: $0.at) }.flatMap { $0.isLive ? $0 : nil }
+    }
+    /// Nothing is made from it any more: the board refuses a press for that first.
+    var isShut: Bool { archived != nil || closed != nil || dismissed != nil || made != nil }
 }
 
 struct Watch: Decodable, Equatable, Sendable {
@@ -355,7 +376,6 @@ struct Releases: Decodable, Equatable, Sendable {
         var to: String?
         /// What the PM runs to tag it.
         var command: String?
-        var eval: String?
     }
     /// A version not tagged yet: `go` when it was released, `held` when it was kept open.
     struct Planned: Decodable, Equatable, Sendable { var version: String; var status: String; var go: String?; var held: String?; var mac: MacCheck? }

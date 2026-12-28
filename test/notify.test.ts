@@ -46,7 +46,7 @@ describe("Your work's items", () => {
     put(data("question-answers.json"), { Q3: { at: "t", text: "Because" }, Q5: { at: "t", text: "x" }, Q6: { at: "t", text: "x" }, Q7: { at: "t", text: "x" }, Q8: { at: "t", text: "x" } });
     const p = { ...projectPaths(repo), questions: data("questions.json"), questionAnswers: data("question-answers.json") };
     expect(workItems(p).map((i: any) => [i.kind, i.id, i.title])).toEqual([
-      ["Decide", "D1", "Sky"], ["Run", "R1", "Log in"], ["Alarm", "W-eng1", "eng1 silent"], ["Alarm", "W-pm-login", "PM logged out"], ["Answer", "Q3", "Why?"],
+      ["Decide", "D1", "Sky"], ["Run", "R1", "Log in"], ["Alarm", "W-eng1", "eng1 silent"], ["Alarm", "W-pm-login", "PM logged out"], ["Answer", "Q3", "Because"],
     ]);
   });
 });

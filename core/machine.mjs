@@ -6,7 +6,7 @@
 //   `projectsFolder` (T1058): the folder projects are kept in, "~/…" or a full path (~/Projects when unset): the board's Add
 //   a project looks in it, and sets it; terminal setup starts from it.
 //   `terminal` opens the team's and the PM's windows through core/open-window (T271): ghostty, or any command that
-//   opens a window running its arguments in the current folder (xdg-terminal-exec; the eval's tmux opener).
+//   opens a window running its arguments in the current folder (xdg-terminal-exec).
 //   `memberWindows` (T289): "hidden" (the default) runs each member in a detached tmux session, no window on the screen
 //   (core/open-window --tmux; the board's Watch shows it); "windows" opens a terminal window per member, as before. With
 //   no tmux installed, members open in windows whatever it says (`ringmaster doctor` offers to install tmux). On a Mac

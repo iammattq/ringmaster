@@ -15,8 +15,9 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_pr
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CORE, dir, env, inbox, lines, repo, state, tree } from "./helpers/agy-member";
+import { CORE, data, dir, env, inbox, lines, repo, state, tree } from "./helpers/agy-member";
 import { cenv, fakePc } from "./helpers/codex-member";
 import { VERSIONS } from "../core/codex-worker-config.mjs";
 
@@ -66,7 +67,7 @@ http.createServer((req, res) => { let b = ""; req.on("data", d => b += d); req.o
   // the tool tree Codex offered, once: each tool's type and name
   const tree = require("path").dirname(logFile) + "/tool-tree.txt";
   if (!fs.existsSync(tree)) { const l = []; const walk = (ts, pre) => { for (const t of ts ?? []) { l.push(pre + (t.type ?? "?") + " " + (t.name ?? "")); walk(t.tools, pre + "  "); } }; walk(specs, ""); fs.writeFileSync(tree, l.join(" | ")); }
-  fs.appendFileSync(logFile, JSON.stringify({ url: req.url, model: body.model, run: mode.run, step, shell, tools, inputItems: input.length, lastOutput: (o => Array.isArray(o) ? o.map(x => x.text ?? "").join(" ") : String(o ?? ""))(outs.at(-1)?.output).slice(0, mode.long ? 4000 : 400), pcJob: (m => m ? m[0] : null)(JSON.stringify(input).match(/The harness ran your PC job[^]{0,4000}/)) }) + "\\n");
+  fs.appendFileSync(logFile, JSON.stringify({ url: req.url, model: body.model, run: mode.run, step, shell, tools, inputItems: input.length, lastOutput: (o => Array.isArray(o) ? o.map(x => x.text ?? "").join(" ") : String(o ?? ""))(outs.at(-1)?.output).slice(0, mode.long ? 4000 : 400), pictures: [outs.at(-1)?.output].flat().filter(x => x?.type === "input_image").map(x => x.image_url), pcJob: (m => m ? m[0] : null)(JSON.stringify(input).match(/The harness ran your PC job[^]{0,4000}/)) }) + "\\n");
   const id = "resp-" + ++n, evs = [{ type: "response.created", response: { id } }];
   // 0.177.3 offers the shell only inside code mode: the custom tool exec runs JavaScript that calls tools.exec_command
   const code = tools.includes("functions");
@@ -382,6 +383,42 @@ await tools.apply_patch("*** Begin Patch\\n*** Add File: four.txt\\n+4\\n*** End
     expect(hookSaw(0)).toEqual([]);
     expect(inbox().at(-1)).toMatchObject({ kind: "blocked", text: expect.stringContaining("never allowed") });
     expect(head()).toBe(before);
+  }, 300_000);
+  /** A made-up PNG: a disc of `rgb` on white. */
+  const disc = (rgb: number[]) => {
+    const S = 64, raw = Buffer.alloc((S * 3 + 1) * S, 255), head = Buffer.from([0, 0, 0, S, 0, 0, 0, S, 8, 2, 0, 0, 0]);
+    for (let y = 0; y < S; y++) { raw[y * (S * 3 + 1)] = 0; for (let x = 0; x < S; x++) if ((x - 32) ** 2 + (y - 32) ** 2 < 400) raw.set(rgb, y * (S * 3 + 1) + 1 + x * 3); }
+    const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+    const chunk = (type: string, d: Buffer) => { const b = Buffer.concat([Buffer.from(type), d]); return Buffer.concat([u32(d.length), b, u32(zlib.crc32(b))]); };
+    return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+  };
+  it("T1101: a worker opens its own capture and an attachment with view_image, the model gets their bytes, a link out is refused, and the run ends well", () => {
+    const shot = disc([220, 0, 0]), given = disc([0, 0, 220]), before = head();
+    fs.writeFileSync(tree + "/shot.png", shot);
+    fs.mkdirSync(data("attachments"), { recursive: true });
+    fs.writeFileSync(data("attachments/given.png"), given);
+    fs.writeFileSync(dir + "/outside.png", given);
+    fs.symlinkSync(dir + "/outside.png", tree + "/link.png");
+    const r = run(["--", "Look."], { run: 50, long: true, probe: [
+      { js: `const r = await tools.view_image({ path: "shot.png" }); image(r);` },
+      { fn: "view_image", args: { path: data("attachments/given.png") } },
+      { js: `try { image(await tools.view_image({ path: "link.png" })); } catch (e) { text("threw: " + e); }` },
+      { cmd: "rm link.png" },
+      { cmd: "codex-finish <<'FINISH'\nmessage: T235 step 1: looked\nfiles:\nshot.png\nreport:\n# T235 report\n\nLooked.\n\n## Self-review\n1. Yes.\nFINISH" },
+    ] });
+    const calls = modelCalls().filter(c => c.run === 50), views = toolLog().filter(l => l.tool === "view_image");
+    say(`${VERSION} view_image: exit ${r.status} | PreToolUse saw:`, JSON.stringify(views.map(l => [l.path, l.decision])), "| the model got:", JSON.stringify(calls.map(c => c.pictures.map((u: string) => `${u.slice(0, 30)}… ${u.length}`))));
+    say("  stream:", fs.readFileSync(dir + "/stream.jsonl", "utf8").split("\n").map(l => l.slice(0, 300)).join("\n    "));
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    expect(views.map(l => [l.path, l.decision])).toEqual([["shot.png", "allow"], [data("attachments/given.png"), "allow"], ["link.png", "deny"]]);
+    const url = (b: Buffer) => "data:image/png;base64," + b.toString("base64");
+    expect(calls.slice(1, 4).map(c => c.pictures)).toEqual([[url(shot)], [url(given)], []]);
+    expect(calls[3].lastOutput).toContain("view_image opens only an existing png");
+    // Codex 0.177.3 names no viewed picture in its stream: a kind it doesn't know would stop the run (T662)
+    expect(itemsOf(0).filter(i => !/ (error|agent_message|command_execution.*)$/.test(i))).toEqual([]);
+    expect(git(repo, "show", "--name-only", "--format=%s", head()).split("\n").filter(Boolean)).toEqual(["T235 step 1: looked", "shot.png"]);
+    expect(git(repo, "rev-parse", `${head()}^`)).toBe(before);
+    expect(inbox().at(-1)).toMatchObject({ kind: "done" });
   }, 300_000);
   const run_ = (n: number, tty: boolean, file: string, extra: Record<string, string>) => run(["--", "Probe."], { run: n, long: true, probe: [{ js: stdinJs(tty, file) }] }, extra);
 });

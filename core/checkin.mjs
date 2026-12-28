@@ -3,10 +3,10 @@
 // check-in's snapshot (STATE/checkin.json) and prints only what changed, so a check-in with nothing new costs one line.
 //
 //   ringmaster checkin        "no change since 15:24", or one line per change: member, what, and new commit subjects
-//   ringmaster checkin --ring the doorbell's timer (T85): the same lines only when one of them wakes the PM (a done, a
-//                             question, a blocker, a rebase, an alarm, an answer not rung) and is newer than the end of
+//   ringmaster checkin --ring the doorbell's timer (T85): only when a line wakes the PM (RINGS) and is newer than the end of
 //                             the PM's last turn (T202, T221; T239, T362: a done or rebase its member messaged about),
-//                             else nothing, the snapshot kept; a first line names what's new ("new: eng3 done T354", T362)
+//                             else nothing, the snapshot kept. A first line names what's new ("new: eng3 done T354",
+//                             T362), then those lines, what is still unanswered, and one line for the rest (T1103, shorter)
 //
 // The snapshot: each member's inbox (its line count and last line), each worktree's branch and head (team-status people
 // with a `tree`), each person's `now`, whether the board is stale (over 15 minutes), the designer's answers waiting
@@ -14,45 +14,20 @@
 // (a held card whose blockers are done starts by itself, core/start-next.mjs, so nothing here says it can start);
 // the asker's open asks to the PM (T339, asker-asks.jsonl: a line, which rings, per new ask the doorbell hasn't rung, T444),
 // and the open release PRs' checks (T309, `publishing`): a line, which rings, when they pass or fail; the same for the
-// open merge PRs on the dev repo (T321, `pulls`), and a PR's own check that
-// didn't run (T543: started again once per head when the PC answers; T592: a line, which rings, once per head, after that
-// retry didn't run either, or at once when there's no retry: no PC set up, or the check run on the laptop).
-// A watched change (T374, D-T374) whose week is up is compared here (core/metrics.mjs, loaded only then), its result kept
-// as a `watch-result` event so it's shown once: a worse one is a line that rings ("watch: T374 back conflict: worse,
-// …"); better, same and too few go to the log only.
+// open merge PRs on the dev repo (T321, `pulls`), but a card's pass doesn't ring (T1103), and a PR's own check that
+// didn't run does, once per head, after its one retry or when there is none (T543, T592).
+// A watched change (T374) whose week is up is compared here, once: a worse one is a line that rings (`watchLines`).
 // It is saved only when something changed, so "since" is the time of the last change. Exits 0 either way.
 // Each --ring run is tallied by the hour (T389, tallyRun), so an hour that woke no one shows whether the timer ran.
-// A sent-back card nobody is on (T463, D-stallwatch, `stalls`): a send-back (an inbox line with `back`) 20 minutes old
-// with no live member on its branch (watch.json people) and no commit, progress or done on the card since rings once
-// per send-back, "alarm: <card> sent back <n>m ago and nobody is on it: resume its member (<member>, <branch>)".
-// A parked member, a card waiting on the designer (an open decide, look or run naming it) or a finished card doesn't.
-// A park past PARK_LONG_MIN (60) minutes (T628, status.mjs longParks; `parks`): its line, "alarm: eng1 parked 73m: <why>: …",
-// rings once per park (keyed by its parkSince). An undated park starts at first sight. Skip cards waiting for landing or the
-// designer (an open decide, look or run naming its now's or branch's code).
-// A running PC job, a card with no PR yet or a member's uncommitted pile well past its own history (T767,
-// core/flow-watch.mjs) rings once, and again each time it doubles; what rang is kept in the snapshot's alerts.flow. Quiet
-// for a parked member, and for a card waiting on the designer, queued to land or with no member on it.
-// The idle alarm (T728) leaves out a card a real limit holds (T905, limitOf); with only such cards waiting it's quiet, and the
-// next check-in's lines say why once: "idle: eng1, eng2; every waiting card is held by a real limit: T21 waits for v0.38.0 to be released".
-// Another project's bench holding the whole PC while a job of ours waits (T1066) rings at the first check-in that sees it,
-// not after our own bench's 30 minutes: whose it is, since when, its end from that project's own past runs of the same label
-// (runEnd; "no end time known" without them), how many more of its whole-PC runs wait to start, and which of ours wait. Once
-// per spell (alerts.taken): runs back to back are one, until the PC was open to us again.
-// A card taken NOBODY_MIN (30) minutes ago that the board's state marks `nobody` (T784, board/progress.mjs: no member, no
-// branch ahead of main, no now line) rings once per take (`nobodyLines`); what rang is kept in the snapshot's alerts.nobody.
-// A card In review (board/ideas.mjs `inReview`) REVIEW_STALE_MIN (180) minutes after its member's done with nothing on it
-// (T995, `reviewLines`) rings once, until it leaves Review or something opens on it: a look, a decide, a run, a merge
-// question kept back, a pull request, a landing entry, one of the PM's reviewers, another member. A running safety review leaves no record, so it isn't checked.
-// A member idle IDLE_FINISHED_MIN minutes after its card landed or closed (T561, `idleWatch`), slot registry or not, gets
-// one run item asking the designer to close it (never twice per member and card; it never closes one itself).
+// The alarms worked out here, each with its rule beside its function: a sent-back card nobody is on (`stalls`), a park past
+// an hour (status.mjs longParks), a job, card or worktree past its own history (flow-watch.mjs), idle members beside a card
+// that could start, the PC's line and another project's bench (`queueAlerts`), a taken card nobody is on (`nobodyLines`), a
+// card left In review (`reviewLines`). What rang is kept in the snapshot's `alerts`.
+// A member idle after its card landed or closed gets one run item asking the designer to close it (T561, `idleWatch`);
 // `node core/checkin.mjs idle [--dry]` lists who it flags now.
 // Once a day it raises the flaky test files (T490, core/flaky.mjs) as one To do item, and checks the Knowledge documents
 // against the ledger (T865, core/knowledge-check.mjs): two decisions that disagree are one question in For you.
-// The dev Mac runs a Cut waits on (T511, STATE/mac-runs.json, written by `release ready` and the board's Release): a
-// pass posts the Cut to Your work while its version is still ready, or, once the designer said go, rings the tag
-// command at the tested commit; a fail posts none, naming the run's link and its failed step; a run never found or
-// still going past MAC_STALL_MIN is lost. Each settles at once, the first check-in too: its line rings, the record goes,
-// releases.json's `mac` says how it ended and the release-prep/<v> branch is deleted from the dev repo (T511 r1).
+// The dev Mac runs a Cut waits on (T511, STATE/mac-runs.json) each settle at once, the first check-in too (`settleMac`).
 import { spawn } from "node:child_process";
 import { codexReplyChoices } from "./member-bell.mjs";
 import fs from "node:fs";
@@ -76,10 +51,12 @@ import { endDeadReruns } from "./security-review.mjs";
 import { codesOf, kickLanding, readHeld, reviveLanding, ringStuck } from "./suite.mjs";
 import { keptAsks } from "./kept-asks.mjs";
 import { openAsks } from "./asker.mjs";
+import { openAsks as unanswered } from "./open-asks.mjs";
 import { dueWatches, readEvents } from "./metrics-events.mjs";
 import { longParks, parkedSilence, readBoardFile, writeBoardFile } from "./status.mjs";
 
 const FILE = () => `${STATE}/checkin.json`;
+const TIMES = () => `${process.env.HEAVY_STATE || STATE}/heavy-times.jsonl`;
 const STALE_MIN = 15;
 const cut = (t, n = 160) => { const s = String(t ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 const short = w => String(w).split(" ")[0];
@@ -132,8 +109,8 @@ function runsOf(project) {
   try { return lines(`${process.env.HEAVY_STATE || stateFor(project)}/heavy-times.jsonl`).map(parse).filter(Boolean); } catch { return []; }
 }
 
-// PM-only alarms. Keep identity separate from the words: a blocker moving
-// into review or a new job joining the line must not ring an old alarm.
+// PM-only alarms. Keep identity separate from the words: a reworded hold, a blocker moving into review or a new job joining
+// the line must not ring an old alarm. `seen.startable`: the cards an idle alarm has named, while they could still start.
 // `limit` (limitOf's, T905): the idle alarm leaves out the cards a real limit holds; with nothing else waiting it's quiet, and
 // `waits` is the line that says why, for a check-in the PM runs or one that rings for something else.
 // `past` gives a project's past runs, asked only when its bench rings; `ranAt` is when our latest finished PC run started.
@@ -142,36 +119,32 @@ export function queueAlerts({ now, list, idleSince = {}, jobs = [], past = () =>
   let waits = "";
   const idle = Object.keys(idleSince).filter(name => now - idleSince[name] > 20 * 60000);
   const held = list.filter(x => x.hold && !x.hold.auto && !isCapacityHold(x.hold) && !outsideReason(x.hold.reason));
-  const why = new Map(idle.length >= 2 ? held.map(x => [x, limit(x)]) : []);
+  const why = new Map(held.map(x => [x, limit(x)]));
   // a card with no hold can start: it's named when a real limit holds every held one (else those ring, and with no held
-  // card it starts by itself, core/start-next.mjs); it's kept as seen either way, so the change between the two is no news
-  const free = held.length ? list.filter(x => !x.hold) : [], open = held.filter(x => !why.get(x)), loose = open.length ? open : free;
+  // card it starts by itself, core/start-next.mjs)
+  const free = list.filter(x => !x.hold), open = held.filter(x => !why.get(x)), loose = open.length || !held.length ? open : free;
   if (idle.length >= 2 && !loose.length && list.length && list.every(x => x.hold && !isCapacityHold(x.hold)))
     waits = `idle: ${idle.join(", ")}; every waiting card is held by a real limit: ${list.map(x => `${x.id || cut(x.text, 40)} ${why.get(x) || cut(x.hold.reason, 80)}`).join("; ")}`;
-  if (idle.length >= 2 && loose.length) {
-    const keysOf = l => l.map(x => JSON.stringify([x.id || x.text, x.hold?.reason, x.hold?.after, x.hold?.merged])).sort();
-    const keys = keysOf(loose);
-    seen.holds = JSON.stringify(keysOf([...open, ...free]));
-    seen.idle = Object.fromEntries(idle.map(name => [name, idleSince[name]]));
-    // a card leaving the list (a limit holds it now) is no news; a new one, or a changed hold, is
-    const was = new Set(JSON.parse(previous.holds ?? "[]"));
-    if (keys.some(k => !was.has(k)) || idle.filter(name => previous.idle?.[name] === idleSince[name]).length < 2) {
-      const back = new Set([...sentBackBranches(facts.inbox)].flatMap(branchCodes));
-      const review = new Set(Object.keys(prs).filter(b => prs[b]?.state === "open").flatMap(branchCodes));
-      const state = code => {
-        const done = blockerDone(code, facts)?.state;
-        if (done === "merged" || done === "closed") return done;
-        if (landing.has(code)) return "queued to land";
-        if (back.has(code)) return "sent back";
-        if (review.has(code)) return "in review";
-        return done || (list.some(x => x.id === code) ? "queued" : "building");
-      };
-      const words = loose.map(x => {
-        const ids = x.hold?.after ?? [];
-        return [x.id || x.text, x.hold?.reason ?? "no hold", ...ids.map(c => c + " " + state(c))].join(" · ");
-      });
-      lines.push(`alarm: ${idle.join(", ")} idle over 20 min. Holds: ${words.join("; ")}`);
-    }
+  // once per card that could start (T1103), whoever is idle; one a limit holds again, or taken, is forgotten
+  const key = x => x.id || x.text, told = new Set(previous.startable), rang = idle.length >= 2 && loose.some(x => !told.has(key(x)));
+  const startable = [...open, ...free].filter(x => told.has(key(x)) || (rang && loose.includes(x))).map(key);
+  if (startable.length) seen.startable = startable;
+  if (rang) {
+    const back = new Set([...sentBackBranches(facts.inbox)].flatMap(branchCodes));
+    const review = new Set(Object.keys(prs).filter(b => prs[b]?.state === "open").flatMap(branchCodes));
+    const state = code => {
+      const done = blockerDone(code, facts)?.state;
+      if (done === "merged" || done === "closed") return done;
+      if (landing.has(code)) return "queued to land";
+      if (back.has(code)) return "sent back";
+      if (review.has(code)) return "in review";
+      return done || (list.some(x => x.id === code) ? "queued" : "building");
+    };
+    const words = loose.map(x => {
+      const ids = x.hold?.after ?? [];
+      return [x.id || x.text, x.hold?.reason ?? "no hold", ...ids.map(c => c + " " + state(c))].join(" · ");
+    });
+    lines.push(`alarm: ${idle.join(", ")} idle over 20 min. Holds: ${words.join("; ")}`);
   }
   // Deferred benches wait for their overnight window outside the PC line.
   const waitingForPc = j => j.state === "waiting" && !j.later;
@@ -260,7 +233,7 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   const whats = Object.fromEntries(pmsActs(w.pm).map(r => [r.id, alarmLine(r)]));
   const levels = Object.fromEntries(raised.filter(r => Number.isFinite(r.level)).map(r => [r.id, r.level]));
   const answers = readJson(ANSWERS, {}) ?? {};
-  const times = lines(`${process.env.HEAVY_STATE || STATE}/heavy-times.jsonl`);
+  const times = lines(TIMES());
   const down = readJson(`${process.env.HEAVY_STATE || STATE}/pc-down.json`, {}).since ?? null;
   const asks = Object.fromEntries(openAsks({ data: DATA }).map(x => [`${x.id} ${x.at}`, x.text]));
   const queue = readJson(QUEUE, {}) ?? {};
@@ -292,10 +265,6 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
     cut: releaseCut,
   }, previous);
   if (releaseUnknown && previous.release) seen.release = previous.release;
-  if (stale && previous.holds) {
-    seen.holds = previous.holds;
-    seen.idle = previous.idle;
-  }
   for (const k of ["pc", "taken"]) if ((sample.blind || stale) && previous[k]) seen[k] = previous[k];
   // a job, card or worktree well past its own history (T767)
   // a card rings only while a member works on it: one done and waiting, its member moved on, has had its own ring
@@ -620,9 +589,14 @@ function noticeLines(a, b) {
 /** Whether the alarm `id` has a level in both snapshots and it hasn't risen past the next band since it last rang (T887). */
 const sameBand = (a, b, id) => Number.isFinite(a.levels?.[id]) && Number.isFinite(b.levels?.[id]) && !pastBand(b.levels[id], a.levels[id]);
 
-/** The changes from `a` to `b`, one line each (empty when nothing changed). */
-/** `stamps`, when given, gets each inbox line's time (ms) by its printed line. */
-export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()) {
+/** A member's inbox line as the check-in prints it; a Codex member's ask with how to answer it. */
+const inboxLine = (who, l, agent) => `${who} ${l.kind}: ${cut(l.text)}${agent === "codex" && ["blocked", "question"].includes(l.kind) ? " " + codexReplyChoices(who) : ""}`;
+/** The time of a line that never rings by itself: older than any turn. */
+const HAD = -Infinity;
+
+/** The changes from `a` to `b`, one line each (empty when nothing changed). `stamps`, when given, gets each inbox line's
+ *  time (ms) by its printed line; `notices`, every line the harness wrote in an inbox, for shorter. */
+export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map(), notices = []) {
   const out = [];
   for (const [who, h] of Object.entries(b.heads)) {
     const was = a.heads?.[who];
@@ -646,14 +620,15 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     const batch = who === NOTICES ? lines.filter(l => !isNotice(l)) : lines;
     // The PM may have closed an ask before this check-in saw it.
     const closed = batch.findLastIndex(l => l.kind === "ack" || (l.kind === "answer" && l.end));
+    const answered = batch.findLast(l => l.kind === "answer" && !l.notice && !l.cardNote); // the asks before it don't ring (T1103)
+    notices.push(...batch.map(l => [l, inboxLine(who, l)]).filter(([l, line]) => l.notice || HARNESS.test(line)).map(([, line]) => line));
     const ask = l => l.kind === "blocked" || l.kind === "question";
     const fresh = batch.filter((l, i) => i > closed || !ask(l));
     const others = fresh.filter(l => !WAKES.has(l.kind)), shown = new Set(others.slice(-3));
     for (const l of fresh) if (WAKES.has(l.kind) || shown.has(l)) {
-      const choices = box.agent === "codex" && ask(l) ? " " + codexReplyChoices(who) : "";
-      const line = `${who} ${l.kind}: ${cut(l.text)}${choices}`;
+      const line = inboxLine(who, l, box.agent);
       out.push(line);
-      stamps.set(line, Date.parse(l.at));
+      stamps.set(line, ask(l) && batch.indexOf(l) < batch.indexOf(answered) ? HAD : Date.parse(l.at));
     }
     const more = n - (lines.length - batch.length) - fresh.filter(l => WAKES.has(l.kind)).length - shown.size;
     if (more > 0) out.push(`${who}: ${more} more inbox line${more === 1 ? "" : "s"}`);
@@ -696,7 +671,13 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
   for (const [br, x] of Object.entries(b.pulls ?? {})) {
     const was = a.pulls?.[br];
     if (was?.state === x.state && (!was.head || !x.head || was.head === x.head)) continue;
-    if (x.state === "pass") out.push(`pr ${br}: PR #${x.pr}'s checks passed (${x.url}): it merges on the designer's answer`);
+    if (x.state === "pass") {
+      const line = `pr ${br}: PR #${x.pr}'s checks passed (${x.url}): it merges on the designer's answer`;
+      out.push(line);
+      // a card's pass waits for the next ring (T1103): the landing queue goes on by code, and W-pr rings one left 30 minutes;
+      // with that queue off, a go refused while the checks ran has only this ring
+      if (CONFIG.landing !== false && (x.codes?.length || branchCodes(br).length)) stamps.set(line, HAD);
+    }
     if (x.state === "fail") out.push(`pr ${br}: PR #${x.pr}'s checks failed (${x.failed.join(", ")}; ${x.url}): back to its member`);
   }
   // a merge PR's own check that didn't run (T543: the PC down, its rerun not started): once per head, with the why and
@@ -713,9 +694,8 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
 const hhmm = iso => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 /** Whether a delta wakes the PM (T85): a member's done, question, blocker or rebase, a new alarm (a silent member, the
- *  watchdog's others), an answer the doorbell didn't ring, a held card that can start (T125), or a release PR's checks
- *  finishing (T309), or a watched change that got worse (T374). Commits, progress,
- *  `now` changes, PC jobs don't. */
+ *  watchdog's others), an answer the doorbell didn't ring, a held card that can start (T125), a PR's checks finishing
+ *  (T309; not a card's pass, HAD), or a watched change that got worse (T374). Commits, progress, `now` changes, PC jobs don't. */
 export const RINGS = /^(?:\S+ (?:done|question|blocked|rebased): |\S+ can start: |alarm: |answered |release \S+: (?:PR |Mac run )|pr \S+: PR |watch: )/;
 export const rings = lines => lines.some(l => RINGS.test(l));
 
@@ -723,9 +703,8 @@ export const rings = lines => lines.some(l => RINGS.test(l));
  *  that turn ended (`since`: STATE/pm-turn.json's end, the Stop guard's stamp) was the PM's already: it has a bell line,
  *  so the doorbell rang it. A done has none: only the member's own message brings it, and one written mid-turn without
  *  it would never ring, so a done counts from the turn's start (`doneSince`), as T202 had it. A rebase is meant for
- *  the inbox only, so it rings, unless its member messaged the PM after it (`heard`) and before the turn's end (T362:
- *  3 of 10 rebases in four days were messaged too). A line with no time (an alarm, an answer, a card that can start) counts as new.
- *  In v0.14.0, 11 check-ins rang for a done or ask; every one predated the turn before's end, 9 its start. */
+ *  the inbox only, so it rings, unless its member messaged the PM after it (`heard`) and before the turn's end (T362).
+ *  A line with no time (an alarm, an answer, a card that can start) counts as new. */
 export function newSince(lines, stamps, since, doneSince = since, heard = {}) {
   const cutoff = l => /^\S+ rebased: /.test(l) ? doneDealt(l, stamps.get(l), since, heard) ?? -Infinity
     : /^\S+ done: /.test(l) ? doneDealt(l, stamps.get(l), since, heard) ?? doneSince : since;
@@ -733,13 +712,32 @@ export function newSince(lines, stamps, since, doneSince = since, heard = {}) {
 }
 /** The --ring output's first line (T362): what's new, short ("new: eng3 done T354; alarm: PC down"). A member's line
  *  gives its card code, else its words; any other line, itself. */
-export function newLine(lines) {
-  return "new: " + lines.map(l => {
-    const m = /^(\S+) (done|question|blocked|rebased): (.*)$/.exec(l);
-    if (!m) return cut(l.replace(/ \([^)]*\)/g, ""), 80);
-    const code = /\b[A-Z][A-Za-z]*-?\d+[a-z0-9]*\b/.exec(m[3])?.[0];
-    return `${m[1]} ${m[2]} ${code ?? `"${cut(m[3], 50)}"`}`;
-  }).join("; ");
+export const newLine = lines => "new: " + lines.map(inShort).join("; ");
+function inShort(l) {
+  const m = /^(\S+) (done|question|blocked|rebased): (.*)$/.exec(l);
+  if (!m) return cut(l.replace(/ \([^)]*\)/g, ""), 80);
+  const code = /\b[A-Z][A-Za-z]*-?\d+[a-z0-9]*\b/.exec(m[3])?.[0];
+  return `${m[1]} ${m[2]} ${code ?? `"${cut(m[3], 50)}"`}`;
+}
+const HARNESS = /^(?:harness|idle|(?:kept|knowledge|reviewer|bench) \w+|\S+ (?:progress|answer): harness): /;
+/** What a check-in that rings shows under its first line (T1103): of `out` (delta's lines) those that ring (`fresh`) and the
+ *  harness's (HARNESS, `notices`), every ask with no answer yet (`asks`), then at most one line for the rest. `jobs`: the
+ *  heavy-times lines since the last one. `ringmaster checkin` by hand prints `out` itself. */
+export function shorter(out, { fresh, notices = [], asks = [], jobs = [], inbox = INBOX }) {
+  const shown = [...new Set([...out.filter(l => fresh.includes(l) || HARNESS.test(l)), ...notices, ...asks])];
+  const rest = out.filter(l => !shown.includes(l)), of = re => rest.map(l => re.exec(l)).filter(Boolean);
+  const had = of(/^\S+ (?:done|rebased): .*$/).map(m => inShort(m[0])), named = [...shown, ...had].map(l => l.split(" ")[0]);
+  const moved = [...new Set(of(/^(?!(?:pr|pc|alarm|board|PM)[ :])(\S+?)(?::| (?!answer|ack)\w+:) /).map(m => m[1]))].filter(who => !named.includes(who));
+  const failed = [...new Set(jobs.filter(j => j.code !== 0).map(j => `${j.label} (exit ${j.code})`))];
+  const parts = [
+    moved.length && `${moved.join(", ")} moved`,
+    had.length && `you had ${had.join(", ")}`,
+    (moved.length || had.length) && `a member's own lines: tail -n 5 ${inbox}/<name>.jsonl`,
+    ...of(/^pr (\S+): PR (#\d+)'s checks passed/).map(m => `${m[1]}'s checks passed (${m[2]})`),
+    jobs.length && `${jobs.length} job${jobs.length === 1 ? "" : "s"} ended, ${failed.length ? `failed: ${failed.join(", ")}` : "none failed"}`,
+    ...of(/^(?:alarm cleared|pc|board): .*$/).map(m => cut(m[0], 80)),
+  ].filter(Boolean);
+  return [...shown, ...(parts.length ? [`also: ${parts.join("; ")}`] : [])];
 }
 /** T239 (v0.16.0: 12 of 14 check-ins answered "already handled", nearly all for a done): a done the PM heard about from
  *  its member's own message is the PM's, and counts from the turn's end like an ask. That message comes into the PM's
@@ -807,6 +805,7 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
   if (!b.waits && a?.waits) b.waits = a.waits;
   // an alarm's level stays the one it last rang at, until it rings again or clears (T887)
   for (const id of Object.keys(b.levels)) if (a && sameBand(a, b, id)) b.levels[id] = a.levels[id];
+  const asks = () => unanswered({ inbox: INBOX, board: BOARD }, now).map(x => inboxLine(x.who, x, b.inbox[x.who]?.agent));
   const previous = { ...a?.publishing };
   for (const [v, x] of Object.entries(b.publishing)) {
     if (previous[v]?.pr !== x.pr) delete previous[v];
@@ -828,10 +827,10 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
     if (quiet) { delete b.inbox[NOTICES]; delete b.waits; }
     writeJson(FILE(), b);
     if (b.waits) told.push(b.waits);
-    return quiet ? [] : ring ? [newLine(watch), ...watch, ...told] : [...watch, ...told, `first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`];
+    return quiet ? [] : ring ? [newLine(watch), ...watch, ...told, ...asks()] : [...watch, ...told, `first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`];
   }
-  const stamps = new Map();
-  const out = [...watch, ...delta({ ...a, publishing: previous }, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []) }, stamps)];
+  const stamps = new Map(), notices = [];
+  const out = [...watch, ...delta({ ...a, publishing: previous }, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []) }, stamps, notices)];
   const turn = readJson(`${STATE}/pm-turn.json`, {});
   const fresh = ring ? newSince(out, stamps, lastTurn(turn), turnBegan(turn), turn?.heard) : [];
   if ((ring && !fresh.length) || !out.length) {
@@ -849,7 +848,10 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
   if (fresh.some(l => /^pr \S+: PR /.test(l))) hints.push("ringmaster guide review");
   if (fresh.some(l => /^release \S+: (?:PR |Mac run )/.test(l))) hints.push("ringmaster guide release");
   if (fresh.some(l => /^alarm: (?:PC down|PC set up but unreachable|Laptop pinned|\S+ silent\b)/i.test(l))) hints.push("ringmaster guide recovery");
-  return [newLine(fresh), ...out, ...hints];
+  // every job between the two snapshots, not only the 5 each keeps; those, when the file has lost its place
+  const last = a.pc?.last?.at(-1), times = lines(TIMES()), from = times.lastIndexOf(last), to = times.lastIndexOf(b.pc.last.at(-1));
+  const jobs = (last && from < 0 ? b.pc.last : times.slice(from + 1, to + 1)).map(parse).filter(Boolean);
+  return [newLine(fresh), ...shorter(out, { fresh, notices, asks: asks(), jobs }), ...hints];
 }
 
 /** T374: the watched changes whose week is up compared and kept (core/metrics.mjs, imported only when one is due: the
@@ -863,9 +865,8 @@ export async function watchLines(dataDir, project, now = Date.now()) {
 }
 
 /** T389: the doorbell's timer runs, tallied by UTC hour in `file` (STATE/checkin-runs.json: { "<YYYY-MM-DDTHH>": [runs,
- *  rang] }, the newest TALLY_HOURS kept). The PM's transcripts show each check-in that woke it; this shows the ones that
- *  didn't, so a quiet hour reads as "ran 6 times, rang none" rather than nothing at all (the timer down looks the same
- *  there). Never throws: the check-in has done its work. */
+ *  rang] }, the newest TALLY_HOURS kept), so a quiet hour reads as "ran 6 times, rang none" and not as a timer that was
+ *  down. Never throws: the check-in has done its work. */
 export const TALLY_HOURS = 14 * 24;
 export function tallyRun(file, rang, now = Date.now()) {
   try {
@@ -889,7 +890,6 @@ if (isMain(import.meta.url) && process.argv[2] === "idle") {
   const out = checkin(Date.now(), { ring, watch: await watchLines(DATA, PROJECT) });
   if (ring) tallyRun(`${STATE}/checkin-runs.json`, out.length > 0);
   if (out.length) console.log(out.join("\n"));
-  // T561: a member idle after its card landed or closed gets one run item asking the designer to close it
   await idleWatch();
   // T490: flaky test files raised as one To do item, at most once a day; never fails the check-in
   try { await (await import("./flaky.mjs")).run(PROJECT, { state: process.env.HEAVY_STATE || STATE }); } catch (e) { console.error(e.message); }

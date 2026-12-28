@@ -1,7 +1,7 @@
 #if DEBUG
 import SwiftUI
 
-/// The map's two recordings, on the sample board (`-demo map-move`, `-demo map-pinch`): each does what a new state or a hand
+/// The map's recordings, on the sample board (`-demo map-move`, `-demo map-pinch`, `-demo map-come` with `-map neither`): each does what a new state or a hand
 /// does, through the same calls. It prints how often the map drew while it ran.
 @MainActor enum MapDemo {
     /// Each frame, and whether anything moved after it: the wait for the next one counts only then.
@@ -15,6 +15,7 @@ import SwiftUI
         guard on else { return }
         try? await Task.sleep(for: .seconds(3.8))
         drawn = []
+        if Launch.text("demo") == "map-lines" { return pinch(1.8) } // away from where the map opens
         if Launch.text("demo") == "map-pinch" {
             let start = Date.now, from = start.timeIntervalSinceReferenceDate
             rest = from + 3.4...from + 5.1
@@ -24,6 +25,14 @@ import SwiftUI
                 if t > 8 { break }
                 try? await Task.sleep(for: .milliseconds(8))
             }
+        } else if Launch.text("demo") == "map-come" {
+            var next = state // to a station the project doesn't use, and on
+            next.progress?.stages["T41"]?.stage = .checks
+            drew(true); show(next)
+            try? await Task.sleep(for: .seconds(3.4))
+            next.progress?.stages["T41"]?.stage = .merged
+            drew(true); show(next)
+            try? await Task.sleep(for: .seconds(3.6))
         } else {
             var next = state
             next.progress?.stages["T44"]?.stage = .review

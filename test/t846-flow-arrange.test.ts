@@ -532,6 +532,53 @@ describe('Arrange', () => {
     await send(window, 'pointerup', [0, 0]);
     await act(() => vi.waitFor(() => expect(view()).toBe('translate(-700 -230) scale(1)'), 3000));
   });
+  it('keeps the places of another project’s map as they were by a drag put back or refused (T1105)', async () => {
+    // Ready where Landing CI is: put there on a project without it
+    const spot = TODAY[4].slice(0, 2) as Point, mine = JSON.stringify(put({ 4: spot, 5: spot, 6: [1000, 488] })), kept = () => localStorage.getItem(ARRANGE_KEY);
+    localStorage.setItem(ARRANGE_KEY, mine);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await show();
+    const landing = at(4), last = at(8) as Point;
+    expect([at(5), String(landing) === String(spot)]).toEqual([spot, false]);
+    await click(button('Arrange')!);
+    await drag(8, at(7) as Point);
+    expect([at(8), kept()], 'refused').toEqual([last, mine]);
+    await drag(8, [104, 616], false);
+    expect(at(8)).toEqual([104, 616]);
+    await act(async () => { host.querySelector('.flow-map > svg')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    expect([at(8), at(4), kept()], 'put back').toEqual([last, landing, mine]);
+    await drag(8, [104, 616]);
+    expect(JSON.parse(kept()!)[8]).toEqual([104, 616]);
+  });
+  it('keeps nothing when a station, or the PM’s stop, is put back where the map has it as it comes (T1105)', async () => {
+    const kept = () => localStorage.getItem(ARRANGE_KEY), reset = () => button('Reset')!.disabled;
+    const uses = (checks: boolean) => { board = { ...state, mapStations: { checks, landing: true } } as unknown as BoardState; return show(); };
+    await uses(false);
+    const [review, last, pm] = [REVIEW, 8, PM].map(i => at(i) as Point);
+    expect(review).not.toEqual(TODAY[REVIEW]);
+    await click(button('Arrange')!);
+    for (const [i, from, to] of [[8, last, [104, 616]], [PM, pm, [104, 104]]] as [number, Point, Point][]) {
+      await drag(i, to);
+      expect([at(i), kept() !== null, reset()]).toEqual([to, true, false]);
+      await drag(i, from);
+      expect([at(i), kept(), reset()], 'put back').toEqual([from, null, true]);
+    }
+    await uses(true);
+    expect([at(REVIEW), at(CHECKS)], 'the map with them all is as it comes').toEqual([TODAY[REVIEW], TODAY[CHECKS]]);
+    // arranged there, and put back here
+    await drag(8, [104, 616]);
+    await uses(false);
+    expect([at(REVIEW), reset()], 'arranged').toEqual([TODAY[REVIEW], false]);
+    await drag(8, last);
+    expect([at(REVIEW), at(8), kept(), reset()], 'put back on the whole map’s spot').toEqual([review, last, null, true]);
+    // kept so by a version before this
+    localStorage.setItem(ARRANGE_KEY, JSON.stringify(TODAY));
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await uses(false);
+    expect(at(REVIEW)).toEqual(review);
+  });
   it('moves no station outside Arrange, and the phone has no Arrange and its own map', async () => {
     await drag(REVIEW, [264, 664]);
     expect(at(REVIEW)).toEqual(TODAY[REVIEW]);

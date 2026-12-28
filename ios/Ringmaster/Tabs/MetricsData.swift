@@ -39,13 +39,6 @@ struct ReleaseMetricsList: Decodable, Equatable, Sendable {
     init(from decoder: Decoder) throws { all = try [Maybe](from: decoder).compactMap(\.value) }
 }
 
-/// The replay test: the newest one and the one it is measured against.
-struct Evals: Decodable, Equatable, Sendable {
-    struct Sum: Decodable, Equatable, Sendable { var version: String; var cards: [String]; var passed: Int; var usd: Double?; var pmTurns: Double?; var minutes: Double? }
-    var latest: Sum
-    var baseline: Sum
-}
-
 /// How many releases, how often, and how much is done and not in one yet.
 struct Shipped: Decodable, Equatable, Sendable { var releases: Int; var averageGapDays: Double?; var unreleased: Int }
 /// How your answers stood to the PM's rec: the option it named, another one, or your own words.

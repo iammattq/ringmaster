@@ -1,43 +1,33 @@
 // Ideas (T506 step two, T535): "the idea owns the conversation; cards hang off it". Nothing is migrated: an idea is read
 // from where it lies today. Pure (no files), so the board's state, the fixtures and the tests share it.
 //
-//   a Brainstorm, open or archived              → Active (`unread` while its last answer isn't opened, T633) until the designer presses
-//                                                 Done, Park or Drop on it
-//   a question the designer asked (T639)        → as a Brainstorm (`from: "question"`) once something is made from it; till then
-//                                                 it is in the closed line at the list's foot (`aside: "question"`, T1027)
-//   a To do / Later note not made from one      → Parked, "saved for later" (its id the note's T#)
-//   a study                                     → Active while its card is open, or a look or decide of it waits on the
-//                                                 designer (T1024) (`doc` its page); decided, archived or with no card left to
-//                                                 finish, in the closed line (`aside: "study"`)
+//   a Brainstorm, open or archived       → Active (`unread` while its last answer isn't opened, T633) until Done, Park or Drop
+//   a question the designer asked (T639) → as a Brainstorm (`from: "question"`) once something is made from it; till then in
+//                                          the closed line at the list's foot (`aside: "question"`, T1027)
+//   a To do / Later note not made from one → Parked, "saved for later" (its id the note's T#)
+//   a study                              → Active while its card is open or a look or decide of it waits on the designer
+//                                          (T1024) (`doc` its page); else in the closed line (`aside: "study"`)
 //
-// Only the designer's Done ends an idea (T1027): `marks[id].done`. What the rules before that had in Done by DONE_FROM
-// (cards all landed, T632; its chat closed or archived; asked before QUESTIONS_FROM) stays there until something comes to
-// it: a message, a card, a look or decide, a verdict. So every idea, question and study is in one of four places: Active,
-// Parked, Done, or the closed line.
+// Only the designer's Done ends an idea (T1027): `marks[id].done`. What older rules had in Done by DONE_FROM (cards all
+// landed, T632; chat closed or archived; asked before QUESTIONS_FROM) stays there until something comes to it.
 //
-// A note, card or study made from an idea is that idea's, never an idea of its own (T1026, idea-links.mjs): one its chat
-// made (the Brainstorm's or its thread's `tasks` / `ideas` / `studies`, or the card's own `question`), and what came out
-// of those (`from`, `idea`), any number of steps down. A card belongs to one idea: its own link wins over `from`, and
-// of two chats that made it, the oldest. A card with no idea above it is a quick task (absent from `cardIdea`).
+// A note, card or study made from an idea is that idea's, never one of its own (T1026, idea-links.mjs): one its chat made,
+// or what came out of those (`from`, `idea`), any number of steps down. A card belongs to one idea: its own link wins over
+// `from`, and of two chats that made it, the oldest. A card with no idea above it is a quick task (absent from `cardIdea`).
 //
-// Park, Drop and Pick up (core/board/actions.mjs idea-park, idea-pickup) are kept apart in <data>/ideas.json (`marks`,
-// by idea id), so questions.json, todo.json and the studies files stay as today's board reads them:
+// Park, Drop and Pick up (actions.mjs idea-park, idea-pickup) are kept apart in <data>/ideas.json (`marks`, by idea id):
 //   { done?: { at, cards, items }, parked?: { at, reason }, dropped?: { at, reason }, pickedUp?: at, seed?: { at, text }, cards?: Todo[], kept?: [] }
-// `done` holds until something comes after it, but for the `cards` and `items` (looks, decides) that were open then.
-// Parked wins over what the source says; dropped makes it Done with its reason; Pick up clears all three. `cards`: the
-// queued cards that left Queued with it (whole, as next.json had them), offered back once it is picked up. `seed`:
-// what its next fresh model session starts from (its summary, concept and conclusion). `kept`: the chat's lines the
-// designer kept (T864, idea-extras.mjs).
+// `done` holds until something comes after it, but for the `cards` and `items` (looks, decides) that were open then. Parked
+// wins over what the source says; dropped makes it Done with its reason; Pick up clears all three. `cards`: the queued cards
+// that left Queued with it (whole), offered back once it is picked up. `seed`: what its next fresh model session starts from.
+// `kept`: the chat's lines the designer kept (T864, idea-extras.mjs).
 //
 // `build` counts the tasks it set going: those of the Proceed on it (T909: idea-extras.mjs buildOf), else every one of it.
+// `summary` is its summary (T864, <data>/idea-summaries.json, core/idea-summary.mjs).
 //
-// A summary (T864, `summaries`: <data>/idea-summaries.json, core/idea-summary.mjs) shows as the idea's `summary`.
-//
-// A look or decide belongs to an idea when it names the idea's Q ("D-Q715colour", decided.md's rule for an item's id, or
-// the Q in its title) or one of its cards: an open one marks the idea as needing the designer, `itemIdea` maps it to the
-// idea (the idea chip on Your work's items), and its event stays on the idea once the item is cleared from the queue,
-// read from the decisions decided.md keeps (`completed.decisions`). The one an Active idea's badge counts is its `needs`
-// (T982), so the opened idea shows the item its badge speaks of.
+// A look or decide belongs to an idea when it names the idea's Q ("D-Q715colour", or the Q in its title) or one of its
+// cards: an open one marks the idea as needing the designer (`needs`, T982, the one an Active idea's badge counts),
+// `itemIdea` maps it to the idea, and its event stays once the item is cleared, read from decided.md (`completed.decisions`).
 import { memo } from "../memo.mjs";
 import { ideaLinks, pageCards, pagesOf } from "./idea-links.mjs";
 import { GOES_ON, VERDICTS, buildOf, buildWords, keptOf, markOf, opensStudy, shelvedOf, stillWords, unreviewed, verdictLocked } from "./idea-extras.mjs";
@@ -557,8 +547,8 @@ export function ideasOf(f, now = Date.now()) {
     const { prototype, prototypes } = prototyped(q.id, m, cards, key);
     // a card's look or decide first, then one naming the idea itself, then its studies' (T1026)
     const its = cards.filter(c => studyCards.has(c)), you = cardYou ?? waits(q.id) ?? studyWaits(its, prototype);
-    // what came after its cards landed holds it Active (T632): a message, a review, a concept; a look or decide waiting
-    const acts = [...turns(q).flatMap(t => [t.at, t.answer?.at]), ...(q.reviews ?? []).map(r => r.at), ...(q.concepts ?? []).map(c => c.at)];
+    // what came after its cards landed holds it Active (T632): a message, a review; a look or decide waiting
+    const acts = [...turns(q).flatMap(t => [t.at, t.answer?.at]), ...(q.reviews ?? []).map(r => r.at)];
     const activity = you ? null : acts;
     const told = turns(q).filter(t => t !== q).map(t => t.at), idea = { id: q.id, m, cards, you, prototype, told };
     // a question nothing was made from has no row of its own, but in the closed line at the foot (T1027)
@@ -566,29 +556,18 @@ export function ideasOf(f, now = Date.now()) {
       && !q.writing && !q.writingTask && !q.writingStudy && !q.work?.length;
     const { came, ...st } = settle(was, { ...idea, activity, acts, on: !!studyWaits(its, prototype, m?.parked?.at) || its.some(c => studyOn(c, m)), ended: newest(q.closed, q.archived, q.done), late: !aside });
     if (came || (m?.done && st.state === "active")) back.push({ id: q.id, done: m?.done?.at ?? null });
-    const n = messagesOf(q), reviews = q.reviews ?? [], concepts = q.concepts ?? [];
+    const n = messagesOf(q), reviews = q.reviews ?? [];
     const track = { Talk: [{ text: "This chat", line: n === 1 ? "1 message" : `${n} messages` }] };
     if (reviews.length) track.Review = reviews.map(r => ({
       text: "Fable review", open: { kind: "review", id: r.id },
       line: r.answer ? (r.answer.failed ? "failed" : `done · ${dollars(r.answer.cost ?? 0)}`) : r.running ? `running · ${span((now - Date.parse(r.at)) / 60000).replace(/\u00a0/g, " ")}` : "didn't come back",
     }));
-    const savedSlugs = new Set();
-    const conceptItems = concepts.map(c => {
-      const slug = c.save?.slug ?? c.slug, isSaved = !!(c.save?.saved || c.save?.branch);
-      const line = c.writing ? "writing" : c.lost ? "lost" : isSaved ? (savedSlugs.has(slug) ? "updated" : "saved") : c.save?.error ? "not saved" : "draft";
-      if (isSaved) savedSlugs.add(slug);
-      return { text: slug ? `${slug}.md` : "Concept", line, open: { kind: "concept", id: c.id } };
-    });
-    if (conceptItems.length) track.Concept = conceptItems;
     Object.assign(track, cardStages);
-    const lastSaved = concepts.findLast(c => c.save?.saved || c.save?.branch);
-    const doc = lastSaved ? lastSaved.save.saved?.rel ?? `${lastSaved.save.slug}.md` : undefined;
     const events = sorted([
       ...reviews.flatMap(r => [
         { at: r.at, text: "Fable review started", open: { kind: "review", id: r.id } },
         ...(r.answer ? [{ at: r.answer.at, text: r.answer.failed ? "Fable review failed" : `Fable review back · ${dollars(r.answer.cost ?? 0)}`, open: { kind: "review", id: r.id } }] : []),
       ]),
-      ...concepts.filter(c => c.save?.saved || c.save?.branch).map(c => ({ at: c.save.saved?.at ?? c.save.branch?.at ?? c.save.at, text: `Concept saved: ${c.save.slug}.md`, open: { kind: "concept", id: c.id } })),
       ...cardEvents(cards), ...itemEvents(q.id, q.at), ...markEvents(m), ...joinEvents(q.id),
       // an item that names both the idea's Q and one of its cards is said once
     ].filter((e, i, all) => all.findIndex(x => x.text === e.text && x.at === e.at && x.open?.id === e.open?.id) === i));
@@ -600,7 +579,7 @@ export function ideasOf(f, now = Date.now()) {
     const sum = summaries[q.id]?.summary ? summaries[q.id] : null, kept = keptOf(m);
     ideas.push({
       id: q.id, title: first(q.text), ...(said ? { name: said.name, stand: said.stand } : {}), ...titleOf(q.id), ...st, from: q.brainstorm ? "brainstorm" : "question",
-      at: newest(q.at, ...turns(q).flatMap(t => [t.at, t.answer?.at]), ...reviews.flatMap(r => [r.at, r.answer?.at]), ...concepts.map(c => c.at), m?.parked?.at, m?.dropped?.at, m?.verdict?.at, m?.verdict?.reviewed?.at, m?.done?.at, m?.pickedUp, q.closed, q.archived),
+      at: newest(q.at, ...turns(q).flatMap(t => [t.at, t.answer?.at]), ...reviews.flatMap(r => [r.at, r.answer?.at]), ...(q.picks ?? []).flatMap(x => (x.ref ? [x.at, ...(x.answers ?? []).map(a => a.at)] : [])), m?.parked?.at, m?.dropped?.at, m?.verdict?.at, m?.verdict?.reviewed?.at, m?.done?.at, m?.pickedUp, q.closed, q.archived),
       ...rowOf(st, idea, reviews.some(r => r.running && !r.answer)), ...(aside ? { aside: "question" } : {}),
       // T633: something new in its chat, by the one rule there is (T1031, unread.mjs)
       ...(chatUnread(q, st.state !== "active" && !aside) ? { unread: true } : {}),
@@ -608,7 +587,7 @@ export function ideasOf(f, now = Date.now()) {
       // T858: the To do note it was picked up from, or the study its first message was on (T1030), so what is open there
       // goes on as this one's
       ...(m?.from ? { note: m.from } : {}),
-      ...(doc ? { doc } : {}), ...(release ? { release } : {}),
+      ...(release ? { release } : {}),
       ...(sum ? { summary: { at: sum.at, upTo: sum.upTo, text: sum.summary, decisions: sum.decisions ?? [], topics: sum.topics ?? [] } } : {}),
       ...(kept.length ? { kept } : {}),
       ...(prototype ? { prototype } : {}), ...(prototypes ? { prototypes } : {}),

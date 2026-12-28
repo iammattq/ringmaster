@@ -46,6 +46,9 @@ final class Adding {
     var said: Desk.Word?
     /// What didn't go: each stands until it is dismissed, its tab is sent again or its words are gone, whatever else is sent.
     private(set) var failures: [Failure] = []
+    /// What was sent and isn't known to have arrived, with the ID it went by: the same words sent again go by it, so the board can't
+    /// have them twice. Only for as long as they are in the box: written again later, they are meant again.
+    @ObservationIgnored private var unanswered: [(key: Key, press: Press, id: UUID)] = []
     /// Goes up when a board is left: a send that was on its way to it then has nothing to say to the next.
     @ObservationIgnored private var visit = 0
     private var tabs: [String: Tab] = [:]
@@ -81,7 +84,7 @@ final class Adding {
     func turn(to tab: Tab, in project: String, _ desk: Desk) {
         let was = Key(project: project, tab: self.tab(in: project)), now = Key(project: project, tab: tab)
         guard was != now else { return }
-        if !sending.contains(was), !sending.contains(now), notes[was] == nil { Self.draft(was, desk).carry(to: Self.draft(now, desk)) }
+        if !sending.contains(was), !sending.contains(now), notes[was] == nil { Self.draft(was, desk).carry(to: Self.draft(now, desk)); left(was, desk) }
         keep(tab, project)
     }
 
@@ -90,6 +93,8 @@ final class Adding {
     @discardableResult func send(_ tab: Tab, _ nav: Nav, _ board: Board) -> Task<Void, Never>? {
         let project = board.project, key = Key(project: project, tab: tab), draft = Self.draft(key, nav.desk), words = draft.words, images = draft.images, spot = nav.spot, visit = visit
         guard !sending.contains(key), Composer.canSend(draft, most: Self.most) else { return nil }
+        let press = tab.press(words, images), id = unanswered.first { $0.key == key && $0.press == press }?.id ?? UUID()
+        unanswered.removeAll { $0.id == id }; unanswered.append((key, press, id))
         sending.insert(key); notes[key] = nil; said = nil; dismiss(key)
         let time = LeavingTime() // the phone may be locked as soon as it is pressed
         return Task {
@@ -98,7 +103,8 @@ final class Adding {
                 #if DEBUG
                 if Launch.on("fail") { throw BoardError.offline }
                 #endif
-                try await board.press(tab.press(words, images), project: project)
+                try await board.press(press, id: id, project: project)
+                unanswered.removeAll { $0.key == key }
                 time.end()
                 while leaving { try? await Task.sleep(for: .milliseconds(20)) } // the window goes first, however fast the board is: words taken out of a box on its way out bring the keyboard back
                 draft.sent(words, images)
@@ -108,7 +114,10 @@ final class Adding {
                 said = word; tell(word)
             } catch BoardError.noAnswer {
                 failed("may be on the board already: it didn’t answer. Look before you send it again.", key, visit)
-            } catch { failed("wasn’t sent: \(Desk.why(error))", key, visit) }
+            } catch {
+                if case BoardError.refused = error { unanswered.removeAll { $0.id == id } } // answered: by its ID the board would only say so again
+                failed("wasn’t sent: \(Desk.why(error))", key, visit)
+            }
         }
     }
     private func failed(_ why: String, _ key: Key, _ visit: Int) {
@@ -119,8 +128,8 @@ final class Adding {
         dismiss(key); failures.append(Failure(key: key, word: word)); tell(word)
     }
     private func tell(_ word: Desk.Word) { AccessibilityNotification.Announcement(word.text).post() }
-    /// A note stands for as long as the words it is about.
-    func left(_ key: Key, _ desk: Desk) { if !sending.contains(key), Self.draft(key, desk).isEmpty { notes[key] = nil; dismiss(key) } }
+    /// A note stands for as long as the words it is about, and so does their ID.
+    func left(_ key: Key, _ desk: Desk) { if !sending.contains(key), Self.draft(key, desk).isEmpty { notes[key] = nil; dismiss(key); unanswered.removeAll { $0.key == key } } }
 }
 
 /// New, opened: it grows out of the button that was pressed, in the button's own colour, as levain's FabMenu does on the web.

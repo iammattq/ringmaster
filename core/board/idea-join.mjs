@@ -10,7 +10,7 @@
 // whose it is.
 import fs from "node:fs";
 import { readJson, writeJson } from "../queue-lib.mjs";
-import { JOB_MS } from "../asker.mjs";
+import { JOB_MS, withTold } from "../asker.mjs";
 import { guidesIn, keptOf, lifted, shelvedOf, sidesOf, uniteMarks } from "./idea-extras.mjs";
 import { joinedInto, joinsFile, joinsOf, topOf } from "./idea-joins.mjs";
 import { summaries, summariesFile } from "../idea-summary.mjs";
@@ -172,6 +172,7 @@ function saidSince(p, id, at) {
   const answers = readJson(p.questionAnswers, {}) ?? {}, after = (t) => Date.parse(t ?? "") > Date.parse(at), rows = list(p.questions).filter(q => rootId(q) === id && !q.dismissed), mark = marksOf(p)[id] ?? {};
   if (rows.some(q => after(q.at) || after(answers[q.id]?.at)) || sidesOf(mark).some(s => after(s.at) || s.turns.some(t => after(t.at) || after(answers[t.id]?.at)))) return "something new was said";
   if (rows.some(q => (q.reviews ?? []).some(r => after(r.at) || after(answers[r.id]?.at)))) return "a review was started";
+  if (rows.some(q => withTold(p, q.picked ?? []).some(x => x.ref && [x, ...(x.answers ?? [])].some(t => after(t.at))))) return "words went to the PM or came back";
   if (after(mark.verdict?.at) || guidesIn(mark).some(g => after(g.at))) return "you gave it a verdict or a guide";
   return runsOf(p).some(r => chatOf(r) === id && (after(r.at) || after(r.endedAt))) ? "a worker was started" : "";
 }

@@ -197,7 +197,6 @@ export function lineFor(b: Line, items: Record<string, ItemInfo> = {}, agy: Set<
     // Drop, Park, Proceed (T1028): what to do about it is in the words, codes and all, so none of them are cut
     case 'idea': if (typeof k.text === 'string' && k.text.trim()) return k.text.trim(); break
     case 'card-note': return cardNoteLine(b)
-    case 'concept': return `The designer saved a concept from ${b.question} on the board, as knowledge/${b.slug}.md (${b.where}). Run ringmaster concept save ${b.project} ${b.slug}: it writes the text they saved (concepts.json, draft ${b.id})${b.where === 'public' ? ` on the branch knowledge/${b.slug}, opens its PR and merges it once the checks pass (one concept file: no suite, D-T508save). Save is their go to merge that one file: no merge ask. If it refuses, or leaves the merge for later, say so to the designer.` : ' and commits it. If it refuses, say so to the designer.'}`
     case 'dismiss': return `The designer answered "Not now" to the board's alarm ${b.id} (${short(b.text)}): it stays hidden for this down spell and shows again only if it clears and comes back. Don't raise it again until then.`
   }
   // a kind a newer board writes and this doorbell doesn't know: said plainly, never dropped
@@ -303,10 +302,9 @@ export function parse(chunk: string): Bell[] {
     if (!line.trim()) continue
     try {
       const b = JSON.parse(line) as Bell
-      const known = ['answer', 'next', 'start', 'cancel', 'edit', 'dismiss', 'member', 'nudge', 'question', 'release-prep', 'release-go', 'deploy-go', 'worker-harness', 'held-merge', 'study', 'run-verify-failed', 'card-note', 'concept'].includes(b?.kind)
+      const known = ['answer', 'next', 'start', 'cancel', 'edit', 'dismiss', 'member', 'nudge', 'question', 'release-prep', 'release-go', 'deploy-go', 'worker-harness', 'held-merge', 'study', 'run-verify-failed', 'card-note'].includes(b?.kind)
       const ok = b?.kind === 'member' ? typeof b.who === 'string' && typeof b.text === 'string'
         : b?.kind === 'study' ? typeof b.name === 'string' && typeof b.text === 'string' && typeof b.url === 'string'
-        : b?.kind === 'concept' ? typeof b.slug === 'string' && typeof b.project === 'string' && typeof b.text === 'string'
         : (!['answer', 'edit', 'dismiss', 'nudge', 'question', 'run-verify-failed', 'card-note'].includes(b?.kind) || typeof (b as { id?: unknown }).id === 'string') && typeof (b as { text?: unknown }).text === 'string'
       if (b && typeof b.kind === 'string' && (!known || ok)) out.push(b)
     } catch { /* a broken line: skipped, never rung */ }

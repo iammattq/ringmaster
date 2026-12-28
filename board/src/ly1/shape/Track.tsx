@@ -46,7 +46,7 @@ export function TrackBadge() {
 
 /**
  * What the board has open from the track, and each target's dialog (Board.tsx provides it round the shape): `keyOf`
- * names the dialog a review, a concept or a card opens in (its StatusCardDialog id), so the item can grow into it;
+ * names the dialog a review or a card opens in (its StatusCardDialog id), so the item can grow into it;
  * `opened` is the one open now, whose item gives up its place while it is; `opens` says whether a target has anything
  * to open (a card that left the board with no done line has not: its item is plain words, not a button).
  */

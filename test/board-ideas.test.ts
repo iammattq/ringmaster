@@ -161,17 +161,6 @@ describe("the track and the badge", () => {
       { text: "Fable review", open: { kind: "review", id: "Q1-R2" }, line: "running · 3 min" },
     ]);
   });
-  it("Concept: the file's name with draft, saved, updated", () => {
-    const concepts = [
-      { id: "Q5", at: ago(50), draft: { at: ago(49), text: "# Rail" }, slug: "the-rail" },
-      { id: "Q6", at: ago(40), draft: { at: ago(39), text: "# Rail" }, slug: "the-rail", save: { slug: "the-rail", at: ago(38), saved: { at: ago(37), rel: "knowledge/the-rail.md" } } },
-      { id: "Q7", at: ago(30), draft: { at: ago(29), text: "# Rail" }, slug: "the-rail", save: { slug: "the-rail", at: ago(28), saved: { at: ago(27), rel: "knowledge/the-rail.md" } } },
-    ];
-    const i = idea({ questions: [brainstorm("Q1", { concepts })] }, "Q1");
-    expect(i.track.Concept!.map(c => [c.text, c.line])).toEqual([["the-rail.md", "draft"], ["the-rail.md", "saved"], ["the-rail.md", "updated"]]);
-    expect(i.doc).toBe("knowledge/the-rail.md");
-    expect(i.events.map(e => e.text)).toEqual(["Concept saved: the-rail.md", "Concept saved: the-rail.md"]);
-  });
   it("Done: the release and when it shipped; an empty stage is absent", () => {
     const f = { questions: [brainstorm("Q1", { tasks: ["T5"] })], taken: [{ id: "T5", at: ago(6000), text: "Build the rail", finished: { by: "merge", at: ago(5000) } }], completed: completed([{ text: "The rail is in (T5)", release: "v0.36.0" }]) };
     const i = idea(f, "Q1");

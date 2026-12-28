@@ -10,7 +10,7 @@ import { numberAll } from "./ids.mjs";
 import { SORTING, actionOf, pressedOption, sortedText, workerOf } from "./options.mjs";
 import { addPress, letsThrough, questionHash, replacedBy } from "./press-touch.mjs";
 import { categoryNamed, guessCategory, readCategories } from "../categories.mjs";
-import { actedOn, addFollowUp, addMake, dismissKeeps, pendingMakes, addQuestion, addSummary, broughtBack, broughtLine, conclude, decidesOf, ideasFile, marksOf, removeSide, saveMark, setChatModel, sideAsk, sideTurn, startSide, questionsFor, markSettled, settleOption, studyAsk, byId, raiseJobLimit, saveConceptDraft, startReview, MAX_QUESTION, questionArchive, questionDismiss, questionRead, questionUnarchive, rootId } from "./questions.mjs";
+import { actedOn, addFollowUp, addMake, dismissKeeps, pendingMakes, addQuestion, broughtBack, broughtLine, conclude, decidesOf, ideasFile, marksOf, removeSide, saveMark, setChatModel, sideAsk, sideTurn, startSide, questionsFor, markSettled, settleOption, studyAsk, byId, raiseJobLimit, startReview, MAX_QUESTION, questionArchive, questionDismiss, questionRead, questionUnarchive, rootId } from "./questions.mjs";
 import { loginRuns } from "../pm-login-alarm.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { openAsks } from "../open-asks.mjs";
@@ -275,6 +275,17 @@ const goesOn = (p, it, did, press) => wakes(p, it, () => {
   if (!no) wake(p, it, at, did);
   return no;
 });
+/** Sends the PM the words of option `o` (settleOption's) of chat `id`, which the designer pressed (T1107): exactly them, once. */
+function tellPm(p, id, o, at) {
+  const it = ideaState(p, id);
+  if (!takes(p, it)) return `${id} was dropped`;
+  return goesOn(p, it, "sent you words from", () => {
+    markSettled(p, id, o, at);
+    actedOn(p, id, at);
+    bell(p, { kind: "idea", id, how: "tell", on: o.on, text: `The designer pressed "Tell the PM" in the chat ${id} (${it?.title ?? String(o.root.text).split("\n")[0].slice(0, 100)}). The words below are theirs, exactly as the button showed them, and are the go for what they say and nothing else: never a merge, a release or a deploy, which keep their own questions. Do it now or queue it, or say why not, then answer in that chat: ringmaster reply chat ${o.ref} "<answer>". Until you do, it says you haven't answered.\n\n${o.words}` });
+    return "";
+  });
+}
 /** The ideas that answers `a` (an answer's action, or answers') go on with (T1027), as they are now, each with the item: a
  *  look or decide of the idea itself or of a study on it (`ideaItems`), answered with words of the designer's own. A bare
  *  option or Good settles the item and leaves the idea where it was put, and so does any answer on a task of it. */
@@ -295,11 +306,10 @@ const queuedOf = (p, cards) => list(p.next).filter(t => t.id && cards.includes(t
 const marksFor = (p, it) => adoptMark(marksOf(p), it?.id, it?.prototype?.verdict?.via);
 /** Why an idea was put aside, from its mark: "parked: <reason>", "dropped: <reason>" or "". */
 const asideOf = (mark) => { const put = mark?.parked ?? mark?.dropped; return put ? `${mark.parked ? "parked" : "dropped"}${put.reason ? `: ${put.reason}` : ""}` : ""; };
-/** What a picked-up Brainstorm's fresh session starts from (T535): its summary (T864) when it has one, its concept and
- *  its conclusion, never the chat. A summary written before the last messages (picked up within its half hour, or its
+/** What a picked-up Brainstorm's fresh session starts from (T535): its summary (T864) when it has one and its
+ *  conclusion, never the chat. A summary written before the last messages (picked up within its half hour, or its
  *  run failed) comes with the designer's words since, so a changed mind isn't lost. */
 function seedOf(p, root, mark, summary = null) {
-  const concept = (root.concepts ?? []).findLast(c => c.draft?.text)?.draft.text;
   const why = asideOf(mark), later = summary ? saidIn(p, root.id).filter(q => q.at > summary.upTo) : [];
   return [
     `The designer picked the idea ${root.id} up again${why ? ` (it was ${why})` : ""}. This is a fresh session: you have none of the earlier chat, only what is below.`,
@@ -307,7 +317,6 @@ function seedOf(p, root, mark, summary = null) {
     ...(summary ? [summaryText(summary)] : []),
     ...(later.length ? [`What the designer said after that summary was written, in their own words (your answers aren't here). Where it differs from the summary, it holds; ask when one isn't clear without its answer:\n\n${later.map(q => `${q.id}: ${wordsOf(p, q)}`).join("\n\n")}`] : []),
     ...broughtBack(p, root.id).map(broughtLine),
-    concept ? `Its concept, as last written:\n\n${concept}` : "No concept was written for it.",
     root.conclusion?.text ? `Its conclusion: ${root.conclusion.text}` : "It has no conclusion yet.",
   ].join("\n\n");
 }
@@ -316,7 +325,7 @@ function seedOf(p, root, mark, summary = null) {
  *  session gets); `since` (the pick-up's time) has the asker start fresh over a session older than it, one that a turn
  *  still running at the pick-up put back. A message (`message`) on an idea never picked up starts from its summary (T864)
  *  once it has one, with the turns the summary doesn't cover, in place of the whole chat; a job that writes from the
- *  thread (a Make, Summarize to doc) is always sent it whole. */
+ *  thread (a Make) is always sent it whole. */
 function seededJob(p, root, last, whole, skip, { message = false } = {}) {
   const rootId = root.id;
   const mark = marksOf(p)[rootId], seed = mark?.seed, summary = message ? summaryOf(p, rootId) : null;
@@ -1150,7 +1159,7 @@ export const cardRevs = (decides, cards) => Object.fromEntries((Array.isArray(de
   return [[d.id, `${card ? rev : rev.slice(rev.indexOf("."))}.${questionDigest(d)}`]];
 }));
 
-const SHOWS = ["screenshot", "target", "recording", "phone", "still", "link", "links", "noBefore", "reference", "relook", "concepts"];
+const SHOWS = ["screenshot", "target", "recording", "phone", "still", "link", "links", "noBefore", "reference", "relook"];
 /** cardRevs for all that can approve something (T803), for the board's state and changedSince: a decide's with all that was
  *  read of it after it, the commit it would merge and the questions it replaces among them, and each look's and permission
  *  prompt's own. `ledger`: the project's decided.md. */
@@ -1263,13 +1272,6 @@ function parkIdea(p, ids, a, option = false, dry = false) {
   const word = root ? doneWord(root) : study ? (study.decided ? "decided" : study.archived ? "archived" : "") : "";
   const refused = parkRefusal({ id, state: now?.state, dropped: !!now?.dropped, done: word, aside: !!now?.aside }, "later");
   if (refused) return refused;
-  if (a.summarize === true) {
-    if (!root) return "Only a Brainstorm's idea can be summarized to a doc";
-    const r = addSummary(p, ids, id, undefined, dry);
-    if (r.error || dry) return r.error ?? "";
-    const line = { kind: "question", id: r.q.id, text: r.ring, makeConcept: r.q.makeConcept, ...ring(p, { images: r.root.images }) };
-    toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.plain, r.ring, r.q.id), brainstorm: true });
-  }
   if (dry) return "";
   const at = new Date().toISOString(), title = String((root ?? note)?.text ?? study?.title ?? id).split("\n")[0];
   const queued = root || study ? queuedOf(p, now?.cards ?? []) : [];
@@ -1730,7 +1732,7 @@ function whileDropping(p, a) {
   const answered = [a?.id, ...(a?.kind === "answers" && Array.isArray(a.answers) ? a.answers.map(x => x?.id) : [])];
   const its = now.find(d => (a?.name && d.list.studies.some(s => s.name === a.name)) || d.list.items.some(i => answered.includes(i)) || (["card-chat", "card-note"].includes(a?.kind) && [...d.list.cards, ...d.list.aside].includes(a.id)));
   if (its) return `${its.id} is being dropped: nothing more goes on it`;
-  const qs = list(p.questions), on = [a?.id, a?.followUp, a?.makeIdea, a?.makeTask, a?.makeStudy, a?.makeConcept, a?.idea].filter(x => typeof x === "string").map(x => { const q = byId(qs, x); return q ? rootId(q) : x; });
+  const qs = list(p.questions), on = [a?.id, a?.followUp, a?.makeIdea, a?.makeTask, a?.makeStudy, a?.idea].filter(x => typeof x === "string").map(x => { const q = byId(qs, x); return q ? rootId(q) : x; });
   const id = on.find(x => dropping(p, x));
   return id ? `${id} is being dropped: nothing more goes on it` : "";
 }
@@ -2018,7 +2020,7 @@ function applyOne(root, a, { designer = false, live = designer, dry = false } = 
     }
     case "question": {
       if (a.featurePick !== undefined && (a.brainstorm !== true ||
-          ["about", "followUp", "makeIdea", "makeTask", "makeStudy", "makeConcept"].some(k => a[k] !== undefined)))
+          ["about", "followUp", "makeIdea", "makeTask", "makeStudy"].some(k => a[k] !== undefined)))
         return "Only a new Feature can choose a model";
       // a question (T49): kept in questions.json, answered by the asker (T339) or, with `asker: false`, rung to the PM as an
       // /ask turn, the doorbell saving the answer.
@@ -2050,15 +2052,6 @@ function applyOne(root, a, { designer = false, live = designer, dry = false } = 
         toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.plain, r.ring, r.q.id), brainstorm: !!r.root.brainstorm });
         return "";
       }
-      // Summarize to doc (T508): the Brainstorm's session writes a concept from the thread; its reply is a draft the
-      // designer edits and saves (concept-save), never a card or an answer
-      if (a.makeConcept !== undefined) {
-        const r = addSummary(p, ids, String(a.makeConcept));
-        if (r.error) return r.error;
-        const line = { kind: "question", id: r.q.id, text: r.ring, makeConcept: r.q.makeConcept, ...ring(p, { images: r.root.images }) };
-        toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.plain, r.ring, r.q.id), brainstorm: true });
-        return "";
-      }
       const text = String(a.text ?? "").trim();
       const responds = a.followUp !== undefined;
       // its images (T80), checked as an idea's are; the bell names them as absolute paths for the PM to read. A response's
@@ -2085,7 +2078,7 @@ function applyOne(root, a, { designer = false, live = designer, dry = false } = 
         if (r.error) return r.error;
         // the thread's first images ride every turn, as before; the response's own after them
         const line = { kind: "question", id: r.q.id, text: r.ring, followUp: r.q.followUp, ...ring(p, { images: [...new Set([...(r.root.images ?? []), ...im.images])] }) };
-        // a picked-up idea (T535): with no session kept, its fresh one starts from its concept and conclusion, not the thread
+        // a picked-up idea (T535): with no session kept, its fresh one starts from its summary and conclusion, not the thread
         toAnswer(p, line, { id: r.q.id, thread: r.root.id, text: r.short, ...seededJob(p, r.root, r.says, r.whole, r.q.id, { message: true }), images: line.images ?? [], brainstorm: !!r.root.brainstorm });
         return "";
       }
@@ -2156,19 +2149,10 @@ function applyOne(root, a, { designer = false, live = designer, dry = false } = 
       starter(p, r.job);
       return "";
     }
-    // Save on a Brainstorm's concept draft (T508): checked and kept in concepts.json, then rung to the PM, who writes it
-    // into the project's knowledge/ (ringmaster concept save). Save is the designer's go to merge that one file
-    case "concept-save": {
-      const r = saveConceptDraft(p, String(a.id ?? ""), String(a.slug ?? "").trim(), String(a.text ?? ""));
-      if (r.error) return r.error;
-      bell(p, { kind: "concept", id: String(a.id), question: r.root.id, project: p.name, slug: r.save.slug, where: r.where.mode, text: r.save.text });
-      return "";
-    }
     // Raise a Brainstorm's job limit (T507), from Start's refusal: $10 more, a decided.md line. No bell
     case "brainstorm-raise": return raiseJobLimit(p, String(a.id ?? ""));
     // Park an idea (T535): Later → Parked, with a one-line reason if one is sent. Its queued cards
     // leave Queued and stay on the idea (kept whole in the mark, offered back at Pick up); cards in progress finish.
-    // `summarize`: a Brainstorm's Summarize to doc turn first (T508), on the session it still has. Rings the PM
     case "idea-park": return parkIdea(p, ids, a, false, dry);
     // The verdict on an idea's prototype, and taking it back (T867)
     case "idea-verdict": return !designer ? VERDICT_ON_BOARD : withAnswerLock(p.queue, () => withQueueLock(p.data, () => ideaVerdict(root, p, a, dry)));
@@ -2193,11 +2177,12 @@ function applyOne(root, a, { designer = false, live = designer, dry = false } = 
     }
     // An answer's option that parks or drops its idea (T858, "Park: <reason>"): what the button does, with the option's
     // words as the reason, once: used, it is marked on the thread and refused after. "Decided: <conclusion>", on an answer
-    // from before T1027, does what Done does
+    // from before T1027, does what Done does. "Tell the PM: <words>" sends the PM them (T1107)
     case "idea-option": {
       const id = String(a.id ?? ""), o = settleOption(p, id, String(a.on ?? ""), String(a.option ?? ""));
       if (o.error) return o.error;
       const at = new Date().toISOString();
+      if (o.kind === "tell") return !designer ? "Only the designer tells the PM something, on the board" : dry ? "" : tellPm(p, id, o, at);
       if (o.kind === "decided") {
         const no = designer ? ideaDone(p, id, dry) : DONE_ON_BOARD;
         if (no || dry) return no;
@@ -2261,7 +2246,7 @@ function applyOne(root, a, { designer = false, live = designer, dry = false } = 
     // A side thread on one line of an idea's chat (T869): opened, said in, brought back in one line, removed
     case "idea-side": case "idea-side-say": case "idea-side-back": case "idea-side-remove": return sideAction(p, ids, a);
     // Pick up an idea (T535): a parked, done or dropped one is Active again, the same id and chat; its model session is
-    // forgotten, so its next turn starts a fresh one from its concept and conclusion (`seed`), never the old transcript.
+    // forgotten, so its next turn starts a fresh one from its summary and conclusion (`seed`), never the old transcript.
     // Its cards are offered back, not queued: `cards` names the offered ones to put back in Queued (on a picked-up idea
     // too). A To do idea starts a Brainstorm from its words: the note leaves To do and the idea is the new Q. Rings the PM
     case "idea-pickup": {

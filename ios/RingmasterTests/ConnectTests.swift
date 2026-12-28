@@ -55,7 +55,7 @@ struct ConnectTests {
     func aPressThatWasDoneIsNotSentAgain(_ reply: String) async throws {
         let bare = #"{"project":{"name":"Trailhead"},"projects":[],"queue":{"decide":[],"look":[]},"answers":{},"work":{"people":[]},"todo":[],"next":[],"at":"2026-12-24T14:40:00.000Z"}"#
         let state = try await source(Paired(), [.success((200, reply)), .success((200, bare))]).send(.idea(text: "Badges"), project: "Trailhead")
-        #expect(state.project.name == "Trailhead")
+        #expect(state?.project.name == "Trailhead")
         #expect(Fake.replies.isEmpty)
     }
 }

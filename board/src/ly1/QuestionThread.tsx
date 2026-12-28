@@ -7,17 +7,16 @@
 // T538: the thread also sits in a pane (the new shape's idea chat, shape/IdeaChat.tsx). The list (ThreadList) and how it
 // keeps to its newest message (useFollow, given the box that scrolls) are apart from the dialog's body, so the dialog
 // and the pane draw the same thread.
-import { Button, ChatInput, TextArea, TextInput } from '@levain/ui-react';
-import { ArrowDown, ArrowUp, ExternalLink } from 'lucide-react';
+import { Button, ChatInput } from '@levain/ui-react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import type { BoardConcept, BoardQuestion, BoardReview, IdeaEvent, OptionPick, SaidElsewhere } from '../../../core/types';
-import { knowledgeUrl, project } from '../api';
+import type { BoardQuestion, BoardReview, IdeaEvent, OptionPick, SaidElsewhere } from '../../../core/types';
+import { project } from '../api';
 import { CARD_DELTA, type CardDelta } from '../connection';
 import { DialogBody } from '../dialog';
 import { Markdown } from '../markdown';
-import { settles } from '../../../core/board/options.mjs';
+import { CHECKING, settles } from '../../../core/board/options.mjs';
 import { turnsOf } from '../../../core/board/unread.mjs';
-import { readHeader, splitHeader } from '../../../core/okf.mjs';
 import { AnswerOptions, parseOptions, type ActKind, type MakeKind, type OptionActs } from '../options';
 import { lastOf } from '../apply.mjs';
 import { FromRule, passageOf, type Passage } from '../passage';
@@ -30,7 +29,7 @@ import './shape/chat.css';
 
 /** One message in the thread: the designer's (`you`) or the PM's; a PM turn not answered yet is `waiting` (its `text`, when
  *  any, the words streamed so far: T453). `label` names the left side when it isn't the PM (a card chat's "Host"). */
-export type Message = { key: string; from: 'you' | 'pm' | 'review' | 'concept' | 'event'; at: string; text: string; images?: string[]; waiting?: boolean; label?: string
+export type Message = { key: string; from: 'you' | 'pm' | 'review' | 'event'; at: string; text: string; images?: string[]; waiting?: boolean; label?: string
   /** something that happened to an idea (T538), drawn by the thread's host (ThreadList's `line`), never as a bubble */ event?: IdeaEvent
   /** what was said in one other place (T1030), drawn by the thread's host too */ said?: SaidElsewhere[]
   /** a waiting turn the asker answers (T899): its question's id, the model on it, and what that was doing when the board was read */ turn?: { id: string; model: string; activity?: string }
@@ -38,11 +37,8 @@ export type Message = { key: string; from: 'you' | 'pm' | 'review' | 'concept' |
   /** a waiting turn whose answerer has asked the PM and waits on the reply (T444) */ asking?: boolean
   /** an answer's question (the thread's first, or the response it answers) */ of?: BoardQuestion
   /** an answer's options picked to make a card (T646) */ picks?: OptionPick[]
-  /** a Brainstorm's Fable review (T507): its line in the thread, running or back */ review?: BoardReview
-  /** a Brainstorm's concept draft (T508, Summarize to doc): being written, back, saving or saved */ concept?: BoardConcept };
-
-/** Save on a concept draft (T508): the draft's id, the slug and the (edited) text. */
-export type SaveConcept = (draft: string, slug: string, text: string) => Promise<boolean>;
+  /** the PM's answer to words sent it from here (T1107): no turn, so the thread's last answer still takes a response */ told?: boolean
+  /** a Brainstorm's Fable review (T507): its line in the thread, running or back */ review?: BoardReview };
 
 /** Dollars to the cent, as a review's line says them: "$0.84", "$4.00". */
 export const cents = (n: number) => '$' + n.toFixed(2);
@@ -62,10 +58,6 @@ export function reviewLabel(r: BoardReview, { why: says = true }: { /** false: l
 /** A Brainstorm's reviews as thread lines (T507), each placed by when it came back (a running one by when it started). */
 const reviewMessages = (q: BoardQuestion): Message[] => (q.reviews ?? []).map(r => ({ key: r.id, from: 'review', at: r.answer?.at ?? r.at, text: r.answer?.text ?? '', review: r, ...(r.running ? { waiting: true } : {}) }));
 
-/** A Brainstorm's concept drafts as thread lines (T508), each placed by when it came back (one being written by when it
- *  was asked). */
-const conceptMessages = (q: BoardQuestion): Message[] => (q.concepts ?? []).map(c => ({ key: c.id, from: 'concept', at: c.draft?.at ?? c.at, text: c.draft?.text ?? '', concept: c, ...(c.writing ? { waiting: true } : {}) }));
-
 // New in Features and older brainstorms have no saved choice.
 export const ANSWERER = 'Opus';
 /** The model that answers a thread; with `turn`, the one that message was asked of (T900: an idea's model can be picked
@@ -77,16 +69,20 @@ export const answererOf = (q?: BoardQuestion, turn?: BoardQuestion) =>
 /** The options picked on answer `id` to make a card (T646), as a message's field. */
 const picksOn = (q: BoardQuestion, id: string) => { const picks = q.picks?.filter(p => p.on === id); return picks?.length ? { picks } : {}; };
 
+/** The PM's answers to the words sent it from chat `q` (T1107), as messages of its own. */
+const toldMessages = (q: BoardQuestion): Message[] => (q.picks ?? []).flatMap(p => (p.answers ?? []).map((a, n): Message => ({ key: `${p.ref}-told-${n + 1}`, from: 'pm', label: 'The PM', at: a.at, text: a.text, told: true })));
+
 export function messagesOf(q: BoardQuestion): Message[] {
   const said = turnsOf(q), answering = said.find(t => !t.answer)?.id; // turns are answered in order: the PM is asked for this one
   const turns = said.flatMap((t): Message[] => [
     { key: t.id, from: 'you', at: t.at, text: t.text, ...(t.images?.length ? { images: t.images } : {}), ...(passageOf(t) ? { passage: passageOf(t) } : {}) },
     t.answer ? { key: t.id + '-answer', from: 'pm', ...(t.answer.by === 'board' ? { label: 'The board' } : {}), at: t.answer.at, text: t.answer.text, of: t, ...picksOn(q, t.id) } : { key: t.id + '-waiting', from: 'pm', at: t.at, text: '', waiting: true, ...(q.asking && t.id === answering ? { asking: true } : {}), turn: { id: t.id, model: answererOf(q, t), ...(t.activity ? { activity: t.activity } : {}) } },
   ]);
-  // a review (T507) or a concept (T508) goes in before the first turn that came after it; a turn still waiting stays last
-  return [...reviewMessages(q), ...conceptMessages(q)].reduce((l, r) => {
+  // a review (T507), and an answer of the PM's (T1107), goes in before the first turn that came after it; a turn still waiting stays last
+  return [...reviewMessages(q), ...toldMessages(q)].reduce((l, r) => {
     const i = l.findIndex(m => !m.waiting && Date.parse(m.at) > Date.parse(r.at));
-    return i < 0 ? [...l, r] : [...l.slice(0, i), r, ...l.slice(i)];
+    const at = i >= 0 ? i : r.told && l.at(-1)?.waiting ? l.length - 1 : l.length;
+    return [...l.slice(0, at), r, ...l.slice(at)];
   }, turns);
 }
 
@@ -129,93 +125,12 @@ function ReviewLine({ m }: { m: Message }) {
   );
 }
 
-/** Where a concept stands (T508): its state for data-concept, and the line above it. */
-export function conceptState(c: BoardConcept): { state: string; label: string } {
-  const s = c.save, file = `knowledge/${s?.slug ?? c.slug}.md`;
-  if (c.writing) return { state: 'writing', label: 'Writing the concept…' };
-  if (c.lost) return { state: 'lost', label: 'Concept · didn’t come back' };
-  if (!s) return { state: 'draft', label: 'Concept draft · edit it, then Save' };
-  if (s.error) return { state: 'error', label: `Not saved: ${s.error}` };
-  if (s.saved) return { state: 'saved', label: `Saved: ${file}` };
-  if (s.branch) return { state: 'branch', label: `Saved on branch ${s.branch.name}: ${file} goes to main once it merges` };
-  return { state: 'saving', label: `Saving to ${file}…` };
-}
-
-/**
- * A concept draft in the thread (T508): its line (writing, a draft, saving, saved), then the concept as Markdown. A draft
- * (or one whose save failed) has Edit, which opens it as text with its file name; Save sends it to the PM. Once saved it
- * links to the file.
- */
-/** A concept's frontmatter type and its body, for reading: the type shows as a caption, the frontmatter itself never does. */
-export function conceptBody(text: string): { type: string; body: string } {
-  const { header, body } = splitHeader(text);
-  return header === null ? { type: '', body: text } : { type: readHeader(header).fields.find(f => f.key === 'type')?.value ?? '', body: body.replace(/^\n+/, '') };
-}
-
-function ConceptText({ text }: { text: string }) {
-  const { type, body } = conceptBody(text);
-  return (
-    <div className="space-y-3xs border-l-2 border-[var(--color-border-default)] pl-sm">
-      {type && <p className="type-caption m-0 text-[var(--color-text-faint)]" data-concept-type={type}>{type}</p>}
-      <Markdown text={body} />
-    </div>
-  );
-}
-
-function ConceptLine({ m, save }: { m: Message; save?: SaveConcept }) {
-  const c = m.concept!;
-  const { state, label } = conceptState(c);
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState<string | null>(null);
-  const [slug, setSlug] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
-  const words = text ?? c.draft?.text ?? '', name = slug ?? c.save?.slug ?? c.slug ?? '';
-  const canSave = !!save && !!c.draft && (state === 'draft' || state === 'error');
-  const badSlug = !/^[a-z0-9][a-z0-9-]{0,63}$/.test(name);
-  const send = async () => {
-    if (!save || badSlug || sending) return;
-    setSending(true);
-    const ok = await save(c.id, name, words);
-    setSending(false);
-    if (ok) setEditing(false);
-  };
-  return (
-    <div className="space-y-3xs" data-message="concept" data-message-id={m.key} data-concept={state}>
-      {/* the label may wrap at 390; its time stays whole, on the next line when it doesn't fit (T508 r1) */}
-      <p className="type-caption m-0 flex flex-wrap items-baseline gap-x-2xs text-[var(--color-text-muted)]">
-        {(state === 'writing' || state === 'saving') && <ThinkingMark />}<span className="min-w-0 font-medium">{label}</span>{c.draft && <span className="whitespace-nowrap"><Time at={c.draft.at} /></span>}
-      </p>
-      {c.draft && (editing ? (
-        <div className="space-y-2xs" data-concept-edit>
-          <TextArea id={`concept-${c.id}`} label="The concept" rows={14} value={words} onChange={e => setText(e.target.value)} />
-          <TextInput size="sm" aria-label="File name" value={name} autoComplete="off" spellCheck={false} onChange={e => setSlug(e.target.value.trim())}
-            error={badSlug ? 'Lower-case letters, digits and hyphens' : undefined} />
-        </div>
-      ) : <ConceptText text={words} />)}
-      {canSave && (
-        <div className="flex flex-wrap items-center gap-3xs [&>span]:min-w-0 [&>span]:max-w-full">
-          {/* one line at the pane's width: a long file name ends in … (its whole name in the tip), T558. levain's Button
-              sits in a wrapper span (the row's item), so the row holds that to its width; the label's span shrinks */}
-          <Button size="sm" variant="primary" disabled={badSlug || sending} onClick={() => void send()} title={`Save as knowledge/${name}.md`}
-            className="min-w-0 max-w-full [&>span]:min-w-0 [&>span]:max-w-full" data-concept-save><span className="min-w-0 truncate">Save as knowledge/{name}.md</span></Button>
-          <Button size="sm" variant="outline" aria-expanded={editing} onClick={() => setEditing(v => !v)} data-concept-edit-toggle>{editing ? 'Done editing' : 'Edit'}</Button>
-        </div>
-      )}
-      {state === 'saved' && (
-        <a href={knowledgeUrl(c.save!.slug)} target="_blank" rel="noreferrer" data-concept-link
-          className="type-caption inline-flex items-center gap-3xs rounded-full bg-[var(--color-surface-section)] px-2xs py-3xs text-[var(--color-text-muted)]">
-          <ExternalLink size={12} aria-hidden /> knowledge/{c.save!.slug}.md
-        </a>
-      )}
-    </div>
-  );
-}
-
 /** The waiting line: a role takes "the" (the PM, the Host); a model is named plainly ("Waiting for Opus…"). */
 export const waitingFor = (label = 'PM') => (/^(PM|Host)$/.test(label) ? `Waiting for the ${label}` : `Waiting for ${label}…`);
 
-/** What the model is doing (T899), as the waiting line says it: "Opus is reading core/asker.mjs", "Opus is writing…". */
-export const doingLine = (model: string, activity: string) => `${model} is ${activity}${/\s/.test(activity) ? '' : '…'}`;
+/** What the model is doing (T899), as the waiting line says it: "Opus is reading core/asker.mjs", "Opus is writing…". While
+ *  its answer is checked (T1108) the line is the check's own, whichever model answers. */
+export const doingLine = (model: string, activity: string) => activity === CHECKING ? activity : `${model} is ${activity}${/\s/.test(activity) ? '' : '…'}`;
 
 // What the socket last said each turn's model is doing, kept while no thread shows it: a chat closed and opened again
 // mid-turn has the newest line, not the board's state from before it. Two projects may each have a Q3.
@@ -256,9 +171,8 @@ export function WaitingLine({ m }: { m: Message }) {
 export const TEXT = 'select-text [-webkit-touch-callout:default]';
 export const TEXT_MD = '[&_.md]:select-text [&_.md]:[-webkit-touch-callout:default]';
 
-export function Bubble({ m, respond, makes, acts, saveConcept }: { m: Message; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode; acts?: OptionActs; saveConcept?: SaveConcept }) {
+export function Bubble({ m, respond, makes, acts }: { m: Message; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode; acts?: OptionActs }) {
   if (m.from === 'review') return <ReviewLine m={m} />;
-  if (m.from === 'concept') return <ConceptLine m={m} save={saveConcept} />;
   if (m.from === 'you') return (
     <div className="ml-auto flex max-w-[85%] flex-col items-end gap-3xs" data-message="you" data-message-id={m.key}>
       {/* the idea chat names both sides (T538); a dialog's thread names only the answerer */}
@@ -297,13 +211,13 @@ export const settleActs = (settle: (from: string, option: string) => void, parke
 };
 /** The live answer's Makes (T429, D-T429opt; T646: a task, a study or an idea from a picked option), as the thread's own
  *  buttons do them: a brainstorm's makes from its last answer and waits while any card is being written (BrainstormMakes);
- *  a plain question's makes from the thread, each kind waiting while its own is written. A Park or Drop, or an old Decided (T858), is the last answer's in either: its option is
+ *  a plain question's makes from the thread, each kind waiting while its own is written. A Park or Drop, or an old Decided (T858), and a Tell the PM (T1107) is the last answer's in either: its option is
  *  read there. None without a handler. */
 export function actsOf(q: BoardQuestion, makes: ThreadMakes = {}): OptionActs | undefined {
   const kinds = (Object.keys(makes) as ActKind[]).filter(k => makes[k]);
   if (!kinds.length) return undefined;
   const last = lastOf(q).id, from = q.brainstorm ? last : q.id;
-  const make = Object.fromEntries(kinds.map(k => [k, (option?: string) => makes[k]!(settles(k) ? last : from, option)]));
+  const make = Object.fromEntries(kinds.map(k => [k, (option?: string) => makes[k]!(settles(k) || k === 'tell' ? last : from, option)]));
   const writing: MakeKind | undefined = q.writingTask ? 'task' : q.writing ? 'idea' : q.writingStudy ? 'study' : undefined;
   return { make, ...(writing ? { writing } : {}), ...(q.brainstorm ? { one: true } : {}) };
 }
@@ -315,8 +229,8 @@ export function follows(atNewest: boolean, messages: Message[]) {
   return atNewest || messages.filter(m => !m.waiting).at(-1)?.from === 'you';
 }
 
-/** The messages that take a response: the thread's turns, a review (T507), a concept (T508) or an event (T538) aside. */
-const isTurn = (m: Message) => m.from === 'you' || m.from === 'pm';
+/** The messages that take a response: the thread's turns, a review (T507), an event (T538) or the PM's own answer (T1107) aside. */
+export const isTurn = (m: Message) => m.from === 'you' || (m.from === 'pm' && !m.told);
 
 /** How a thread holds its place (T619, as ChatGPT and Claude do): `end` keeps the newest in view (on open, while the
  *  thread settles: images, fonts, the sheet's rise); `pin` keeps the designer's just-sent message at the top while the
@@ -557,8 +471,8 @@ export function Jumps({ behind, above, toEnd, toReply, newest = true, dock = fal
  * The thread's messages, oldest first, as a list (T538: the dialog's body and the chat pane both hold it). `line` draws
  * what a Bubble doesn't (the idea chat's events); `itemClass` adds to a message's row (its arrival).
  */
-export function ThreadList({ messages, listRef, respond, makes, acts, saveConcept, line, itemClass }: {
-  messages: Message[]; listRef?: RefObject<HTMLDivElement | null>; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode; acts?: OptionActs; saveConcept?: SaveConcept
+export function ThreadList({ messages, listRef, respond, makes, acts, line, itemClass }: {
+  messages: Message[]; listRef?: RefObject<HTMLDivElement | null>; respond?: (text: string) => unknown; makes?: (m: Message) => ReactNode; acts?: OptionActs
   line?: (m: Message) => ReactNode; itemClass?: (m: Message) => string | undefined
 }) {
   // the answer that takes a response: the thread's last turn
@@ -567,7 +481,7 @@ export function ThreadList({ messages, listRef, respond, makes, acts, saveConcep
     <div ref={listRef} className="flex flex-col gap-md" role="list" aria-label="Messages">
       {messages.map(m => (
         <div key={m.key} role="listitem" className={'flex flex-col' + (itemClass?.(m) ? ' ' + itemClass(m) : '')}>
-          {m.from === 'event' ? line?.(m) : <Bubble m={m} respond={m === live && m.from === 'pm' && !m.waiting ? respond : undefined} makes={makes} acts={acts} saveConcept={saveConcept} />}
+          {m.from === 'event' ? line?.(m) : <Bubble m={m} {...(m === live && m.from === 'pm' && !m.waiting ? { respond, acts } : {})} makes={makes} />}
         </div>
       ))}
     </div>
@@ -579,8 +493,7 @@ export function ThreadList({ messages, listRef, respond, makes, acts, saveConcep
  * images load, until the designer scrolls up to read; a response sent goes to the top with its answer filling in under
  * it (T619), and the arrows (Jumps) sit at the body's foot.
  */
-export function QuestionThread({ q, respond, makes, make, saveConcept, ...data }: { q: BoardQuestion; respond?: (text: string) => unknown
-  /** Save on a Brainstorm's concept draft (T508) */ saveConcept?: SaveConcept
+export function QuestionThread({ q, respond, makes, make, ...data }: { q: BoardQuestion; respond?: (text: string) => unknown
   /** the thread's Makes (T429, D-T429opt; T646), given the answer's question and the option picked: a live answer's option
    *  that makes a card presses its kind's */ make?: ThreadMakes
   /** under each answer (a brainstorm's, T339): its Make an idea and Make a task, and the cards made from it; under each of
@@ -590,7 +503,7 @@ export function QuestionThread({ q, respond, makes, make, saveConcept, ...data }
   const follow = useFollow(list, el => boxScroller(el.closest<HTMLElement>('[data-dialog-scroll]')), messages);
   return (
     <DialogBody className="flex flex-col" aria-label="Thread" {...data}>
-      <ThreadList messages={messages} listRef={list} respond={respond} makes={makes} acts={actsOf(q, make)} saveConcept={saveConcept} />
+      <ThreadList messages={messages} listRef={list} respond={respond} makes={makes} acts={actsOf(q, make)} />
       <Jumps {...follow} dock />
     </DialogBody>
   );

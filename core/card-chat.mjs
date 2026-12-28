@@ -1,36 +1,27 @@
 #!/usr/bin/env node
 // The card chat (T451, D-T447f, D-T447h): every card has a chat of its own with the card's host, a read-only Sonnet that
 // answers from a card sheet the harness builds by script just before each turn. The board's `card-chat` action
-// (core/board/actions.mjs) appends the designer's line here and starts the asker on a job with `card` set
-// (core/asker.mjs), which streams the reply into <state>/asker/stream/<ID>.json and appends the host's line here.
+// (core/board/actions.mjs) appends the designer's line here and starts the asker on a job with `card` set (core/asker.mjs).
 //
 //   <data>/card-chats/<ID>.jsonl   the thread, one line a message:
-//                                  { at, from: "you" | "host", text, model?, cost?, ms?, first?, fresh?, draft?, scope?, task? }
-//                                  cost in US dollars (the result's total_cost_usd), ms the whole call, first the ms to
-//                                  the first words, fresh a turn that started its session (a first turn); draft the
-//                                  host's `Note for the builder:` (T452), taken off the shown text, scope when it said
-//                                  `Scope: changes the brief`; task the host's `Make a task:` (T442), shown as
-//                                  "Added to your To do: <text>" at the end of its text
-//                                  { at, from: "note", text, scope?, status, member?, deliveredAt?, via? }   a note the
-//                                  designer sent the builder (T452, core/card-note.mjs): status sent, held (for a Wake
-//                                  or the next --back), card (no builder yet: kept for the brief) or pm (done, in review)
-//                                  { at, from: "pm", text }   the PM's reply about the card (T503, `ringmaster say`): shown
-//                                  as its own bubble; it answers nothing (no host turn waits on it, none starts)
+//     { at, from: "you" | "host", text, model?, cost?, ms?, first?, fresh?, draft?, scope?, task? }: cost in US dollars, ms the
+//       whole call, first the ms to its first words, fresh a session's first turn; draft the host's `Note for the builder:`
+//       (T452), off the shown text, scope with its `Scope: changes the brief`; task its `Make a task:` (T442)
+//     { at, from: "note", text, scope?, status, member?, deliveredAt?, via? }: a note the designer sent the builder (T452,
+//       core/card-note.mjs): status sent, held (for a Wake or the next --back), card (no builder yet) or pm (done, in review)
+//     { at, from: "pm", text }: the PM's reply about the card (T503, `ringmaster say`); no host turn waits on it or starts
 //   <data>/asker-sessions.json     the thread's session, keyed by the card id (asker.mjs, as a question thread's)
 //   <state>/asker/sent/<ID>.json   what the session was last sent of the sheet: { session, parts }, so a resumed turn
 //                                  is sent only the parts that changed (sentParts, changedParts)
 //
-// One message at a time on a card (round 2): a send while the designer's last line has no host line after it is
-// refused (send), and a job that ends without an answer (a throw, a give-up) leaves a failed host line (settle), so
-// `waiting` always means a job is on it. A "you" line older than WAIT_MS is taken for a dead job's.
-//
-// Nothing here reaches the member: the notes go through core/card-note.mjs (T452), from the board's Send note.
+// One message at a time on a card: a send while the designer's last line has no host line after it is refused (send), and a
+// job that ends without an answer leaves a failed host line (settle), so `waiting` always means a job is on it. A "you" line
+// older than WAIT_MS is taken for a dead job's.
 //
 //   node core/card-chat.mjs sheet <ID>    print a card's sheet, as the host gets it
 //   node core/card-chat.mjs say <ID> "<text>"   the PM's reply on the card's thread (ringmaster say, T503)
 //
-// The card's history (T503, cardHistory) is read beside the thread at request time, from the records that already exist
-// (the card's own entry, the bell, decided.md, decisions.json, the inboxes): nothing new is written for it.
+// The card's history (T503, cardHistory) is read at request time from the records that already exist: nothing is written for it.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";

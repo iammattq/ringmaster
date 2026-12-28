@@ -6,19 +6,12 @@
 //                                                                an S card's branch (T104): no decide or look; --done's
 //                                                                words replace its first commit's subject as the done
 //                                                                line (one fix only: a batch refuses it, T156)
-//   ringmaster merge knowledge/<slug>                            a concept's branch (T508, `ringmaster concept save`): no
-//                                                                decide or look: the designer's Save is the go, so its
-//                                                                Save (<data>/concepts.json) must be at the branch's head,
-//                                                                and the branch changes knowledge/<slug>.md only. No done
-//                                                                line, no card; the PR gate and name check as any merge
-//                                                                (D-T508save: its PR's suite was skipped, and so is the one after)
-//
 //   ringmaster merge release-notes/<version>                     a release's notes (T536, D-T536pub; `ringmaster release
 //                                                                tagged` makes the branch): the designer's Release is the
 //                                                                go, so its record (<data>/release-notes.json) must be at
 //                                                                the branch's head, and the branch changes only that
-//                                                                record's files under knowledge/releases/. As a concept's:
-//                                                                no done line, no card, no suite; the PR gate and name check
+//                                                                record's files under knowledge/releases/. No done line,
+//                                                                no card, no suite; the PR gate and name check as any merge
 //
 // The done line's kind (T163, D-T163kind): the release planner reads it from the line's prefix ("Fix: ", "Breaking: ",
 // none for a feature). It comes from the flag, else from the decide's `kind` (or its paired look's), else from the look
@@ -34,9 +27,7 @@
 // reviewed`): the guard checks the real diff against main, not the label (a harness path, a guard file, a lockfile, or
 // over 50 changed lines a fix refuses: post a merge decide instead), and a head that moved since the review refuses. A
 // batch's fixes each get a done line; a fix the review dropped (`reviewed --drop`) is left out. What merges is the
-// reviewed commit itself (its full sha), never the branch name. A concept's merge (D-T508save: `ringmaster merge
-// knowledge/<slug>` with its Save at the head, its one concept file changed only) merges at once, landing or not:
-// docs the suite doesn't read.
+// reviewed commit itself (its full sha), never the branch name.
 //
 // The landing queue (T517, core/suite.mjs): where landing is on (the config's `landing`, else on with a devRemote), the
 // go doesn't merge. The guard runs whole, then the card joins the queue (`queue:`), its answers kept with it, and the
@@ -85,11 +76,6 @@
 //   2. merge      git merge --no-ff, its message the decide's title and id and the commit trailer; a conflict is aborted.
 //                 With a PR (T321): the approval commented on it (the designer's answer, or the PM's review for an S
 //                 merge), then main pushed to the dev repo, which marks the PR merged (a failure is said, never a Stop)
-//      concepts   (T509, core/concepts.mjs mergeChanges) each concept the card's brief names (its Concepts: line) that the
-//                 merge changed gets `- <date> · <card> · <words>` in its Changes section, the words the member's report's
-//                 "updated: …" line; folded into the merge commit (amended), so one commit carries code, concept and line.
-//                 A landing (--landed, T517) never amends the commit the queue tested: the lines go in a commit of their own.
-//                 One that can't be written (no report line, private, a private name in the words) is named, never a Stop
 //      rules      (T865, core/knowledge-docs.mjs landRules) each rule of a Knowledge document whose new wording the designer
 //                 approved on this decide, or on one with no branch naming the card, gets it written in; never a commit of
 //                 its own on main. One that can't be written is named, never a Stop. In a queue landing, whose output
@@ -145,8 +131,7 @@ import { checkSecurityReview, safetyWait } from "./security-review.mjs";
 import { fullHead, reviewOf } from "./reviewed.mjs";
 import { cardCodes, chain, codesOf, dropHeld, fingerprint, hasPassed, holdMerge, ignoreOf, kickLanding, landingOn, readHeld, readLanding } from "./suite.mjs";
 import { AREAS, AREA_WORDS, WATCH_DAYS, append, areaWrong, readEvents, readWatch, repairEvent, takeArea } from "./metrics-events.mjs";
-import { CONCEPT_BRANCH, conceptDiff, markNotesSaved, markSaved, NOTES_BRANCH, notesAt, notesDiff, readSaves, saveAt, titleOf } from "./knowledge.mjs";
-import { mergeChanges } from "./concepts.mjs";
+import { markNotesSaved, NOTES_BRANCH, notesAt, notesDiff } from "./knowledge.mjs";
 import { branchRules, landRules, treeRules } from "./knowledge-docs.mjs";
 import { bell } from "./board/actions.mjs";
 import { readLedger } from "./ledger.mjs";
@@ -162,7 +147,7 @@ function sayRules(landing, say) {
   try { bell(projectPaths(PROJECT), { kind: "held-merge", id: landing.id || landing.codes[0] || "rules", text: `${landing.codes.join(", ")} landed. ${act.join(" ")}` }); }
   catch (e) { say(`rules: warning: the PM wasn't rung (${e.message})`); }
 }
-/** The merge commit as it stands once the concepts' and the documents' lines are folded in, which gives it a new sha: what
+/** The merge commit as it stands once the documents' lines are folded in, which gives it a new sha: what
  *  every step after names. A queue landing's is never amended. */
 function amended(merged, mode, say) {
   const now = mode === "landed" ? merged : git("rev-parse", "--short=10", "HEAD");
@@ -365,8 +350,8 @@ function prGate(branch, sha, carriedHead) {
 }
 
 /**
- * A release's notes merge (T536, D-T536pub: the designer, 2026-12-06, "Release is the go for its notes page, as Save is
- * for a concept"): branch release-notes/<version> (or release-notes/backfill), made by `ringmaster release tagged` or
+ * A release's notes merge (T536, D-T536pub: the designer, 2026-12-06, "Release is the go for its notes page"):
+ * branch release-notes/<version> (or release-notes/backfill), made by `ringmaster release tagged` or
  * `release notes` for tagged versions. Its record is in release-notes.json at this exact head, and its diff is only that
  * record's notes files under knowledge/releases/, so no merge ask and no suite before or after; the PR gate and
  * private-name check as any merge. Anything else on the branch is refused.
@@ -632,7 +617,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
   // stacked (T125): the base goes in first, then the branch, as it is (T519: never rebased)
   // a base whose branch is gone stacks nothing any more if it merged first; else its commits, in this branch too, would
   // land unapproved, and it stops here (T892). Not at --landed (or the check it repeats
-  // for a carried card), where main holds the card already, unless it's a concept or release notes: they merge in any mode
+  // for a carried card), where main holds the card already, unless it's release notes: they merge in any mode
   // (core/stack.mjs, the rule `ask` and `looks add` refuse by too, T373)
   const stack = stackOf(branch);
   const base = stack?.base;
@@ -643,7 +628,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
   const waitingSafety = mode === "check" && baseHeld?.waiting?.on === "safety";
   const waitingFix = waitingSafety || mode === "check" && baseHeld?.fixing && ["checks", "reviewer", "guard", "card", "conflict"].includes(baseHeld.waiting?.on);
   const baseQueued = baseHeld && !baseHeld.back && !waitingFix;
-  const merges = (mode !== "landed" && !carriedHead) || (!id && (CONCEPT_BRANCH.test(branch) || NOTES_BRANCH.test(branch)));
+  const merges = (mode !== "landed" && !carriedHead) || (!id && NOTES_BRANCH.test(branch));
   if (stack?.state === "deleted") { if (merges) throw new Stop(`guard: ${stack.why}. ${stack.fix}. ${NO_KIND}`); }
   else if (stack?.gone) say(`guard: ${branch} was stacked on ${base}, which is no longer a branch and is in main: merged as not stacked`);
   else if (stack && mode !== "direct" && baseQueued) say(`guard: ${branch} is stacked on ${base}, which is in the landing queue ahead of it`);
@@ -660,7 +645,6 @@ export function merge(argv, say = console.log, carriedHead = null) {
     catch (e) { if (e instanceof Stop) throw new Stop(`${e.message} (merging the base ${base} first, on ${ok.id}; ${branch} not merged)`); throw e; }
     if (mode === "direct" && !inMain(base)) throw new Stop(`guard: ${base} merged on ${ok.id} but isn't in main; ${branch} not merged`);
   }
-  if (!id && CONCEPT_BRANCH.test(branch)) return concept(branch, { say, flagKind, memberArg, words });
   if (!id && NOTES_BRANCH.test(branch)) return releaseNotes(branch, { say, flagKind, memberArg, words });
   if (!id) return small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, carried, carriedHead, settle });
   const { q, given, item, pair, snapshot, others, waiting, bySwitch } = answered();
@@ -749,7 +733,6 @@ export function merge(argv, say = console.log, carriedHead = null) {
   let merged;
   if (mode === "landed") { merged = git("rev-parse", "--short=10", landedAt); say(`merge: ${branch} landed on main at ${merged}, tested with the cards beside it (the landing queue)`); }
   else { gitMerge(msg, full); merged = git("rev-parse", "--short=10", "HEAD"); say(`merge: ${branch} merged into main at ${merged}${direct ? " (--direct: no whole suite)" : ""}`); }
-  for (const l of mergeChanges(projectPaths(PROJECT), codes, mode === "landed" ? { at: landedAt } : {})) say(l);
   // T865: before the answer clears, while the decide is still on the queue with the answer just checked
   sayRules({ id, codes, at: landedAt }, say);
   merged = amended(merged, mode, say);
@@ -878,7 +861,6 @@ function small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, 
   let merged;
   if (mode === "landed") { merged = git("rev-parse", "--short=10", landedAt); say(`merge: ${branch} landed on main at ${merged} (its reviewed commit ${head}), tested with the cards beside it (the landing queue)`); }
   else { gitMerge(msg, sha); merged = git("rev-parse", "--short=10", "HEAD"); say(`merge: ${branch} merged into main at ${merged} (its reviewed commit ${head})`); }
-  for (const l of mergeChanges(projectPaths(PROJECT), codes, mode === "landed" ? { at: landedAt } : {})) say(l);
   sayRules({ codes, at: landedAt }, say);
   merged = amended(merged, mode, say);
   dropHeld(branch);
@@ -909,45 +891,6 @@ function small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, 
   writeJson(`${STATE}/reviewed.json`, reviews);
 
   return after({ branch, member, board, merged, id: codes.join(", "), say });
-}
-
-/**
- * A concept's merge (T508): branch knowledge/<slug>, made by `ringmaster concept save` from the designer's Save, which is
- * the go (the designer, 2026-12-06: "save is ok"; no merge ask). Its Save is in concepts.json at this exact head, and its
- * diff is that one file (D-T508save), so no suite before or after; the PR gate and private-name check as any merge.
- */
-function concept(branch, { say, flagKind, memberArg, words }) {
-  if (flagKind || memberArg || words !== undefined) throw new Stop(`guard: a concept's merge (${branch}) takes no kind, --member or --done: it writes no done line. Nothing was merged`);
-  const slug = CONCEPT_BRANCH.exec(branch)[1];
-  const sha = fullHead(branch);
-  if (!sha) throw new Stop(`guard: no branch ${branch}`);
-  // the Save recorded at this exact head (with two Saves under one slug, the one the branch is at)
-  const save = saveAt(DATA, branch, sha);
-  if (!save) {
-    const any = Object.entries(readSaves({ data: DATA })).filter(([, s]) => s?.slug === slug && s.branch?.name === branch && !s.saved);
-    if (!any.length) throw new Stop(`guard: no Save waits on ${branch} (concepts.json): the designer's Save on the board is a concept's go; ringmaster concept save makes its branch`);
-    throw new Stop(`guard: ${branch} is at ${sha.slice(0, 10)}, but no Save is at that head (${any.map(([id, s]) => `${id} at ${String(s.branch.commit).slice(0, 10)}`).join(", ")}): run ringmaster concept save again`);
-  }
-  const file = conceptDiff(PROJECT, `main...${sha}`);
-  if (file !== `knowledge/${slug}.md`) throw new Stop(`guard: ${branch} changes more than knowledge/${slug}.md (git diff main...${branch}), so it isn't a concept's merge: give it a decide`);
-  const on = tryGit("symbolic-ref", "--short", "HEAD");
-  if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
-  const ignored = cleanCheckout(sha);
-  const pr = prGate(branch, sha);
-  say(`guard: ${branch} is at its Save's head ${sha.slice(0, 10)} (${save[0]}, from ${save[1].question ?? "a Brainstorm"}); ${file} only${ignored}`);
-
-  const title = titleOf(tryGit("show", `${sha}:${file}`)) || slug;
-  gitMerge(`Merge ${branch}: the concept ${title} (${[save[0], save[1].question].filter(Boolean).join(", ")})\n\n${CONFIG.commitTrailer ?? TRAILER}`, sha);
-  const merged = git("rev-parse", "--short=10", "HEAD");
-  say(`merge: ${branch} merged into main at ${merged}`);
-  markSaved(DATA, save[0], { at: new Date().toISOString(), rel: file, file: path.join(PROJECT, file), commit: merged });
-  if (pr) for (const l of landed(branch, `Saved by the designer on the board (${save[0]}: Save is the go, D-T508save); merged into main at ${merged}`)) say(l);
-  say("answer: none (a concept's Save)");
-  say("done: none for a concept");
-  logPm(`Merged ${branch}: the concept ${title}`, "merged");
-  // D-T508save: no landing queue and no whole suite for docs the suite doesn't read
-  say(`suite: not run: the merge changed ${file} only (D-T508save)`);
-  return after({ branch, member: undefined, board: readBoardFile(), merged, id: save[0], say });
 }
 
 /** T472: a last stats round, ending now, for each finished card that has stats: a detached `stats.mjs snap` each, its

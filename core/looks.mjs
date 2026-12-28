@@ -78,7 +78,6 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { ANSWERS, LEDGER, PROJECT as REPO, QUEUE, STATE, lookAt, lookRow, needProject, projectPaths, rel, stateFor, tidyLooks } from "./paths.mjs";
-import { lookConcepts } from "./concepts.mjs";
 import { briefPath, imageCardOf } from "./image-card.mjs";
 import { formatEntry, isUnknown, lineage, meetsNote, nearest, notesFor, turnedDownNear } from "./ledger.mjs";
 import { fileLink, isMain, readJson, writeJson } from "./queue-lib.mjs";
@@ -681,17 +680,6 @@ export function prepareLook(json, { capture, relook, sizesDiffer, retaken = fals
   // phone size, plus a still when the link is a page (a WebGL page can render black on a phone, L-T116-boombox2)
   const img = imageCardOf(look);
   if (img) attempt(() => imageLook(look, img, { study }));
-  // T509: the card's concepts (its brief's Concepts: line), each one's diff on the branch or the report's why; set here,
-  // never given
-  delete look.concepts;
-  const conceptsOn = look.branch ?? forDecide?.branch;
-  if (!study && conceptsOn) {
-    const concepts = lookConcepts(projectPaths(REPO), [...lineage({ ...look, branch: conceptsOn })], conceptsOn);
-    if (concepts.length) {
-      look.concepts = concepts;
-      console.log(`concepts: ${concepts.map(c => `${c.file} ${c.status}${c.intent ? " (design intent)" : ""}${c.changesEdited ? ", its Changes section edited on the branch (the PM writes those lines)" : ""}`).join("; ")}`);
-    }
-  }
   if (!study && !look.target && capture) {
     const before = beforeOf(capture);
     if (before) { look.target = before; console.log(`target: ${before} (the capture's -before.png)`); }

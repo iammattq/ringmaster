@@ -1,7 +1,7 @@
 // The Metrics screen's numbers (T182, the T177 plan's "The screen (M6)"), read only from the release snapshots the
 // state carries (core/metrics.mjs writes them; core/board/state.mjs readMetrics). Nothing here guesses: a field the
 // snapshot left null (it names it in `partial`) stays null, and the screen says "not recorded yet".
-import type { EvalSum, LandedReply, LedgerSplit, MetricsSnapshot } from '../../../core/types';
+import type { LandedReply, LedgerSplit, MetricsSnapshot } from '../../../core/types';
 import { minutes } from './landed-data';
 
 /** A release with fewer merged cards than this isn't compared, and its sparkline point is hollow (as the CLI's deltas). */
@@ -124,33 +124,6 @@ export function changeWords(c: Change, format: (n: number) => string): string {
   const shown = format(Math.abs(c.by));
   if (c.by === 0 || shown === format(0)) return `no change since ${c.against}`;
   return `${c.by > 0 ? '+' : '−'}${shown} since ${c.against}`;
-}
-
-/* ---------------- the replay test (T461) ---------------- */
-
-const signed = (by: number, f: (n: number) => string) => (f(Math.abs(by)) === f(0) ? '±0' : `${by > 0 ? '+' : '−'}${f(Math.abs(by))}`);
-const usd = (n: number) => '$' + n.toFixed(2);
-const one = (n: number) => trim(n, 1);
-
-/**
- * The replay test's line: the newest eval's passes, $, PM turns and minutes (over the cards both evals ran), each with
- * its change against the baseline: "Replay test v0.35.0 against the baseline v0.34.0: 4/5 pass (+1), $12.40 (−$1.10),
- * 96 PM turns (−8), 70 min (+4)". The baseline alone: "Replay test v0.34.0 (the baseline): 4/5 pass, …". A sum either
- * eval lacks reads "<its label> not recorded" ("$ not recorded") with no change. Null with no eval.
- */
-export function replayLine(evals: { latest: EvalSum; baseline: EvalSum } | null | undefined): string | null {
-  if (!evals) return null;
-  const { latest: a, baseline: b } = evals, alone = a.version === b.version;
-  // a sum not recorded keeps its label: "$ not recorded", "PM turns not recorded"
-  const part = (x: number | null, y: number | null, f: (n: number) => string, unit: string, label = unit.trim()) =>
-    x === null ? `${label} not recorded` : `${f(x)}${unit}${alone || y === null ? '' : ` (${signed(Number((x - y).toFixed(4)), f)})`}`;
-  const parts = [
-    `${a.passed}/${a.cards.length} pass${alone ? '' : ` (${signed(a.passed - b.passed, String)})`}`,
-    part(a.usd, b.usd, usd, '', '$'),
-    part(a.pmTurns, b.pmTurns, one, ' PM turns'),
-    part(a.minutes, b.minutes, one, ' min'),
-  ];
-  return `Replay test ${a.version}${alone ? ' (the baseline)' : ` against the baseline ${b.version}`}: ${parts.join(', ')}`;
 }
 
 /* ---------------- the sparkline's geometry ---------------- */

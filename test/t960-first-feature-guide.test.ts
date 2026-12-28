@@ -20,7 +20,7 @@ const feature = (id: string, answer?: string, more: Any = {}) => ({ id, at: AT, 
 /** The empty project with these features, and maybe a card queued from one. */
 const withFeatures = (questions: Any[], next: Any[] = [], cardIdea: Any = {}) => ({
   ...structuredClone(empty), questions, next, cardIdea,
-  ideas: questions.map(q => ({ id: q.id, title: q.text, state: "active", from: "brainstorm", at: q.at, activity: q.at, cards: [], messages: 1, events: [], track: {}, reviews: [], concepts: [] })),
+  ideas: questions.map(q => ({ id: q.id, title: q.text, state: "active", from: "brainstorm", at: q.at, activity: q.at, cards: [], messages: 1, events: [], track: {}, reviews: [] })),
 });
 const card = { id: "T1", at: AT, text: "Add a search box" };
 const FIRST = { first: true, before: [] };

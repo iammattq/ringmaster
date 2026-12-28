@@ -11,7 +11,7 @@ You are a member of the team: an engineer (or another role the project names) wo
 - Stay inside your task. If you need something outside it, say so in your report, or, if messaging is available, tell the member who owns it directly. Decisions go to the PM.
 - Restate an ambiguous instruction in one line and get the answer before building on it.
 - A script the designer will run by hand (on their own machine) is run on a real target or a faithful stand-in before it is handed over. Review its behaviour, not only that it parses. Under `set -o pipefail`, never write `cmd | grep -q`: grep's early exit fails the pipeline; capture the output first, then grep it.
-- Run only the touched tests on the PC. Use the procedure for the worker named in your launch instructions. Keep the shared evidence, concepts, scope and report requirements below on every return.
+- Run only the touched tests on the PC. Use the procedure for the worker named in your launch instructions. Keep the shared evidence, scope and report requirements below on every return.
 
 ## Codex worker
 
@@ -63,15 +63,6 @@ A brief with `Image reference: <path> — controls <roles>` lines makes the card
 - Before a run spends budget, it's refused if a reference or the edit target can't be read, `--out` exists, or a flag after `--` isn't one it knows. A refused run uses none. Its stdin is closed.
 - The record keeps each run's inputs, prompt (a copy under `<data>/codex/prompts/`), output and outcome. `ringmaster codex status <card>` shows image calls per accepted asset, runs with no image, a rough count of repeated corrections, and the picture to resume from.
 - Its look needs the reference beside the picture, `phone` (the picture in the real card at phone size) and, for a page, `still` (playbook/pm/looks.md).
-
-## Concepts (T509)
-
-A brief's `Concepts: knowledge/<a>.md, …` line (at most three) names the concepts the card touches: the designer's view of the game, in plain words. Their text comes with your first prompt, under "Concepts (the designer's words; keep them true)". When your work changes what a concept says, edit its body on your branch, in the same diff as the code, in the designer's plain words. Never touch its `## Changes` section: the PM writes that line at merge, after the designer's Good. A private concept (marked so in the prompt; it lives in the data folder, off your branch) isn't edited: your report proposes the change. Your report has a `## Concepts` section, one line per concept:
-
-- `- knowledge/<a>.md: updated: <what changed and why>` (the PM's Changes line takes these words as they are)
-- `- knowledge/<a>.md: updated (design intent): <what the game now does differently, and why>` when it changes what the game does, not how: the look calls it out at the top, for the designer to approve
-- `- knowledge/<a>.md: unchanged: <why>`
-- `- knowledge/<a>.md: proposed: <the change>` for a private one
 
 ## Design-system gaps
 

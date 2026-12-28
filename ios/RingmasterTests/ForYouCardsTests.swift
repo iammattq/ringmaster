@@ -5,7 +5,9 @@ import Testing
 /// The board behind the stack's cards. Nothing leaves the test: every request ends here.
 private final class CardWire: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var sent: [(path: String, body: Data)] = []
-    nonisolated(unsafe) static var state = "", slowAction = 0.0, broken = false, silence = ""
+    nonisolated(unsafe) static var state = "", slowAction = 0.0, slowState = 0.0, broken = false, silence = ""
+    /// Why the board says no to a press, and the state it has by then.
+    nonisolated(unsafe) static var refusal: (words: String, state: String)?
     static var paths: [String] { sent.map(\.path) }
     static func board(_ answers: String = "{}") -> String {
         #"{"project":{"name":"Trailhead"},"projects":[],"queue":{"decide":[{"id":"D-14","q":"Merge?","options":["Merge","Not yet"]},{"id":"D-15","q":"Which map?"}],"look":[]},"questions":[{"id":"Q16","at":"2026-12-24T14:10:00.000Z","text":"Can two people edit one hike?","answer":{"at":"2026-12-24T14:12:00.000Z","text":"Not today.\n\nOptions:\na. Task: Warn first"}}],"watch":{"at":"2026-12-24T14:40:00.000Z","people":{},"runs":[{"id":"W-1","what":"The tests stopped","commands":[]}],"builds":0},"silences":{},"answers":\#(answers),"work":{"people":[]},"todo":[],"next":[],"at":"2026-12-24T14:40:00.000Z"}"#
@@ -21,13 +23,14 @@ private final class CardWire: URLProtocol, @unchecked Sendable {
         }
         let path = request.url!.path()
         Self.sent.append((path, body))
+        if path == "/api/action", let no = Self.refusal { Self.state = no.state; answer(400, #"{"ok":false,"error":"\#(no.words)"}"#); return }
         let reply = switch path {
         case "/api/action" where Self.broken: #"{"ok":false,"error":"The board is restarting"}"#
         case "/api/action": #"{"ok":true,"state":\#(Self.state)}"#
         case "/api/silence": Self.silence
         default: Self.state
         }
-        let status = path == "/api/action" && Self.broken ? 500 : path == "/api/silence" && Self.silence.contains("error") ? 400 : 200, late = path == "/api/action" ? Self.slowAction : 0
+        let status = path == "/api/action" && Self.broken ? 500 : path == "/api/silence" && Self.silence.contains("error") ? 400 : 200, late = path == "/api/action" ? Self.slowAction : path == "/api/state" ? Self.slowState : 0
         if late > 0 { DispatchQueue.global().asyncAfter(deadline: .now() + late) { self.answer(status, reply) } } else { answer(status, reply) }
     }
     private func answer(_ status: Int, _ reply: String) {
@@ -56,7 +59,7 @@ struct ForYouCardsTests {
     }
     private func item(_ code: String, _ board: Board) throws -> ForYouItem { try #require(board.state?.forYou.first { $0.code == code }) }
     private func live() async throws -> Board {
-        CardWire.sent = []; CardWire.state = CardWire.board(); CardWire.slowAction = 0; CardWire.broken = false
+        CardWire.sent = []; CardWire.state = CardWire.board(); CardWire.slowAction = 0; CardWire.broken = false; CardWire.refusal = nil
         let c = URLSessionConfiguration.ephemeral, address = BoardAddress("studio.example.ts.net")!
         c.protocolClasses = [CardWire.self]
         let source = LiveSource(address: address, signIn: Known(), session: URLSession(configuration: c))
@@ -260,6 +263,135 @@ struct ForYouCardsTests {
         #expect(desk.line(in: board)?.said(in: board.project) == "In Trailhead: “Merge” on D-14 didn’t go: The board is restarting. Answer again there.")
         desk.seen(in: "Ridge")
         #expect(desk.line(in: board) != nil, "it stays until it is put away")
+    }
+
+    // MARK: a study that is being made, or was made (T1111)
+
+    /// Q16's chat as the board sends it with what a discovery worker makes there.
+    private static func studied(_ state: String, kind: String = "research", since: Bool = true, at: String = "2026-12-24T14:20:00.000Z", round: Int = 1) -> String {
+        CardWire.board().replacing(#"{"id":"Q16","#, with: #"{"id":"Q16",\#(since ? #""studySince":true,"# : "")"work":[{"id":"DW-1","kind":"\#(kind)","title":"Two people, one hike","name":"two-people","round":\#(round),"state":"\#(state)","at":"\#(at)"}],"#)
+    }
+    private static let making = "That study is being made already", made = "This chat already made “Two people, one hike”: write a new message in the chat to make another"
+    /// Make a study pressed on Q16's card just as one was started, and refused.
+    private func refused(_ words: String, _ after: String, _ desk: Desk, _ board: Board, _ press: Press = .make(.study, from: "Q16", option: nil)) async throws {
+        let q = try item("Q16", board)
+        CardWire.refusal = (words, after)
+        await desk.press(press, item: q.id, label: "Make a study", on: board)
+        await desk.finish(board)?.value
+        CardWire.refusal = nil
+    }
+
+    @Test func makeAStudyIsOfferedUntilOneIsMadeAndAgainOnceTheDesignerWrites() async throws {
+        let board = try await live()
+        func offered(_ state: String) async throws -> Bool? { CardWire.state = state; return try await board.answers?.state(project: "Trailhead").questions?.first { $0.id == "Q16" }?.offersStudy }
+        #expect(try await offered(CardWire.board()) == true, "none was made, or the board is too old to say")
+        for state in ["waiting", "running", "done"] { #expect(try await offered(Self.studied(state)) == false) }
+        #expect(try await offered(Self.studied("done", since: false)) == true, "the designer has written since")
+        #expect(try await offered(Self.studied("stopped", since: false)) == true)
+    }
+    @Test(arguments: [("waiting", "research", "A study"), ("running", "research", "A study"), ("running", "prototype", "A prototype")])
+    func aRefusedStudyThatIsBeingMadeSaysItWillArrive(_ state: String, _ kind: String, _ what: String) async throws {
+        let board = try await live(), desk = Desk()
+        try await refused(Self.making, Self.studied(state, kind: kind), desk, board)
+        let word = try #require(desk.line(in: board))
+        #expect(word.said(in: "Trailhead") == "\(what) is already being made from Q16. It will arrive in that chat.")
+        #expect(word.said(in: "Ridge") == "In Trailhead: \(what) is already being made from Q16. It will arrive in that chat.")
+        #expect(word.calm); #expect(desk.failure(in: board) == nil, "nothing waits: For you doesn't open at it")
+        #expect(board.state?.questions?.first { $0.id == "Q16" }?.offersStudy == false, "and the button has gone")
+    }
+    @Test func aRefusedStudyIsSaidFromAnotherProject() async throws {
+        let board = try await live(), desk = Desk(), q = try item("Q16", board)
+        CardWire.refusal = (Self.making, Self.studied("running"))
+        await desk.press(.make(.study, from: "Q16", option: nil), item: q.id, label: "Make a study", on: board)
+        board.open("Ridge"); defer { board.stop(); CardWire.refusal = nil }
+        await desk.finish(board)?.value
+        #expect(desk.line(in: board)?.said(in: board.project) == "In Trailhead: A study is already being made from Q16. It will arrive in that chat.")
+    }
+    @Test func aRefusedStudyThatWasMadeKeepsTheBoardsWords() async throws {
+        let board = try await live(), desk = Desk()
+        try await refused(Self.made, Self.studied("done"), desk, board)
+        let word = try #require(desk.line(in: board)), line = "“Make a study” on Q16 didn’t go: \(Self.made)."
+        #expect(word.said(in: "Trailhead") == line); #expect(word.said(in: "Ridge") == "In Trailhead: " + line)
+        #expect(!word.calm); #expect(desk.failure(in: board)?.item == "answer-Q16", "For you opens at it, where a message can be written")
+    }
+    /// The sheet's own press, which goes at once.
+    @Test func theSheetSaysTheSameOfARefusedStudy() async throws {
+        let board = try await live(), desk = Desk(), q = try item("Q16", board), press = Press.make(.study, from: "Q16", option: nil)
+        defer { CardWire.refusal = nil }
+        CardWire.refusal = (Self.making, Self.studied("running"))
+        #expect(await desk.now(press, item: q.id, label: "Make a study", on: board) == false)
+        #expect(desk.word?.said(in: "Trailhead") == "A study is already being made from Q16. It will arrive in that chat."); #expect(desk.word?.calm == true)
+        CardWire.refusal = (Self.made, Self.studied("done"))
+        #expect(await desk.now(press, item: q.id, label: "Make a study", on: board) == false)
+        #expect(desk.word?.said(in: "Trailhead") == "“Make a study” didn’t go: \(Self.made)."); #expect(desk.word?.calm == false)
+    }
+    @Test func everyOtherPressThatDidNotGoIsAnsweredAgain() async throws {
+        let board = try await live()
+        func said(_ words: String, _ after: String, _ press: Press) async throws -> String? { let desk = Desk(); try await refused(words, after, desk, board, press); return desk.line(in: board)?.said(in: "Trailhead") }
+        let study = Press.make(.study, from: "Q16", option: nil)
+        #expect(try await said("Q16 is archived: unarchive it first", CardWire.board(), study) == "“Make a study” on Q16 didn’t go: Q16 is archived: unarchive it first. Answer again here.")
+        #expect(try await said(Self.making, Self.studied("stopped", since: false), study) == "“Make a study” on Q16 didn’t go: That study is being made already. Answer again here.", "it stopped with nothing to show: another can be made")
+        #expect(try await said("No", Self.studied("running"), .make(.study, from: "Q16", option: "Study: Compare ways")) == "“Make a study” on Q16 didn’t go: No. Answer again here.", "an option asks for its own study")
+        #expect(try await said("No", Self.studied("running"), .make(.task, from: "Q16", option: nil)) == "“Make a study” on Q16 didn’t go: No. Answer again here.")
+        // it never reached the board, which makes one meanwhile
+        CardWire.state = Self.studied("running")
+        let desk = Desk(), q = try item("Q16", board)
+        desk.fails = .noAnswer
+        await desk.press(study, item: q.id, label: "Make a study", on: board); await desk.finish(board)?.value
+        #expect(desk.line(in: board)?.said(in: "Trailhead") == "“Make a study” on Q16 didn’t go: the board didn’t answer, so look whether it has it. Answer again here.")
+    }
+    /// A round of an older study, and one from before the designer's last message, aren't what the board refused for.
+    @Test func onlyAFirstRoundSinceTheLastMessageIsTheOneBeingMade() async throws {
+        let board = try await live(), desk = Desk()
+        for after in [Self.studied("running", round: 2), Self.studied("running", at: "2026-12-24T14:00:00.000Z")] {
+            try await refused(Self.made, after, desk, board)
+            #expect(desk.word?.calm == false)
+        }
+    }
+
+    /// Make a study pressed on the web takes the answer out of For you: the line is still said, and nothing opens.
+    private static func gone(_ state: String) -> String { studied(state).replacing(#""work":[{"id":"DW-1""#, with: #""read":"2026-12-24T14:21:00.000Z","work":[{"id":"DW-1""#) }
+    @Test(arguments: [false, true]) func aStudyAskedForElsewhereIsSaidThoughItsItemHasLeft(_ sheet: Bool) async throws {
+        let board = try await live(), desk = Desk(), q = try item("Q16", board), press = Press.make(.study, from: "Q16", option: nil)
+        for (words, state, says) in [(Self.making, "running", "A study is already being made from Q16. It will arrive in that chat."), (Self.made, "done", "“Make a study”\(sheet ? "" : " on Q16") didn’t go: \(Self.made).")] {
+            board.take(try #require(try JSONDecoder().decode(BoardState.self, from: Data(CardWire.board().utf8))), "Trailhead"); CardWire.state = CardWire.board()
+            if sheet { CardWire.refusal = (words, Self.gone(state)); _ = await desk.now(press, item: q.id, label: "Make a study", on: board); CardWire.refusal = nil }
+            else { try await refused(words, Self.gone(state), desk, board) }
+            #expect(!desk.cards(board).contains { $0.code == "Q16" })
+            desk.settle(board)
+            #expect(desk.word?.said(in: "Trailhead") == says); #expect(desk.failure(in: board) == nil)
+        }
+    }
+    /// Its item left while the press could still be undone: nothing is sent, and the line says why.
+    @Test func aHeldStudyThatWasAskedForElsewhereSaysItWillArrive() async throws {
+        let board = try await live(), desk = Desk(), q = try item("Q16", board)
+        await desk.press(.make(.study, from: "Q16", option: nil), item: q.id, label: "Make a study", on: board)
+        CardWire.state = Self.gone("running")
+        await desk.sendNow(board); desk.settle(board)
+        #expect(!CardWire.paths.contains("/api/action"))
+        #expect(desk.word?.said(in: "Trailhead") == "A study is already being made from Q16. It will arrive in that chat."); #expect(desk.word?.calm == true)
+    }
+    /// Two were asked for: the board refuses for the last, so its words stay though the first is still being made.
+    @Test func theLastStudyAskedForIsTheOneRefusedFor() async throws {
+        let board = try await live(), desk = Desk()
+        let two = Self.studied("done").replacing(#""work":["#, with: #""work":[{"id":"DW-0","kind":"research","title":"First","name":"first","round":1,"state":"running","at":"2026-12-24T14:19:00.000Z"},"#)
+        try await refused(Self.made, two, desk, board)
+        #expect(desk.word?.said(in: "Trailhead") == "“Make a study” on Q16 didn’t go: \(Self.made)."); #expect(desk.word?.calm == false)
+    }
+    @Test func aStudyRefusedAsItsChatIsArchivedSaysSo() async throws {
+        let board = try await live(), desk = Desk(), why = "Q16 is archived: unarchive it first"
+        try await refused(why, Self.studied("running").replacing(#""studySince":true"#, with: #""archived":"2026-12-24T14:21:00.000Z","studySince":true"#), desk, board)
+        #expect(desk.word?.text == "“Make a study” on Q16 didn’t go: \(why)."); #expect(desk.word?.calm == false)
+    }
+    /// The state read again comes late: what was said since stays.
+    @Test func aNewerLineIsNotReplacedByALateOne() async throws {
+        let board = try await live(), desk = Desk(), q = try item("Q16", board)
+        CardWire.refusal = (Self.making, Self.studied("running")); CardWire.slowState = 0.4; defer { CardWire.refusal = nil; CardWire.slowState = 0 }
+        let asked = Task { await desk.now(.make(.study, from: "Q16", option: nil), item: q.id, label: "Make a study", on: board) }
+        await until { CardWire.paths == ["/api/action", "/api/state"] }
+        desk.word = .init(item: "D-14", text: "Newer", project: "Trailhead")
+        _ = await asked.value
+        #expect(desk.word?.text == "Newer")
     }
 
     // MARK: what is said, and when it goes

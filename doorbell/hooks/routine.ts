@@ -308,5 +308,5 @@ export async function checkinDue($: EngineInterface, p: Paths): Promise<string> 
   if (!out) return ''
   // its first line names what's new (T362), the prompt's own first line; the rest is what changed
   const lines = out.split('\n'), fresh = lines[0]!.startsWith('new: ') ? lines.shift()! : ''
-  return `Check-in${fresh ? `, ${fresh}` : ''} (what changed since the last one that woke you):\n${lines.map(l => '- ' + l).join('\n')}`
+  return `Check-in${fresh ? `, ${fresh}` : ''} (new since the last one that woke you, and what is still unanswered):\n${lines.map(l => '- ' + l).join('\n')}`
 }

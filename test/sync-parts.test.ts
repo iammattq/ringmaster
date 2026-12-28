@@ -1,5 +1,4 @@
-// T245 (PM review v0.17.0, finding 3): `ringmaster sync` left eval/ out of the installed copy, so `ringmaster eval` failed
-// with ENOENT from the install. Every top-level folder core/ reads from at run time (an import, a `new URL("../x")`, a
+// T245 (PM review v0.17.0, finding 3): `ringmaster sync` once left a folder core/ reads out of the installed copy. Every top-level folder core/ reads from at run time (an import, a `new URL("../x")`, a
 // path.resolve(here, "../../x") or `${here}/../x`) is one of the parts sync copies (bin/ringmaster's harness_parts).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -44,8 +43,7 @@ function syncParts(): string[] {
 describe("sync copies every folder core/ reads from", () => {
   it("finds the known readers (the walk works)", () => {
     const r = readsFrom();
-    expect(r.get("eval")).toEqual(expect.arrayContaining(["core/eval/run.mjs", "core/eval/stub.mjs"]));
-    expect([...r.keys()]).toEqual(expect.arrayContaining(["bin", "playbook", "board", "eval"]));
+    expect([...r.keys()]).toEqual(expect.arrayContaining(["bin", "playbook", "board"]));
   });
 
   it("each is in sync's parts", () => {

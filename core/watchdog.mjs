@@ -646,7 +646,7 @@ if (!dry) try {
   const pcJobs = SEES ? heavyJobs.filter(j => j.machine === "pc" && !endedCard(j)).map(j => {
     const member = memberOf(j.tree);
     return {
-      pid: j.pid, label: j.label, kind: j.kind, since: j.since, state: j.state,
+      pid: j.pid, label: j.label, kind: j.kind, since: j.since, startedAt: j.startedAt, state: j.state,
       branch: j.branch, later: j.later, member, own: !!member || real(j.tree) === real(PROJECT),
     };
   }) : previous.pcJobs ?? [];

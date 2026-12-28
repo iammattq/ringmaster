@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T868: "This idea" (board/src/ly1/shape/IdeaSide.tsx), in Levain's side panel: closed until its button is pressed,
-// beside the chat on a computer and over it on a phone; what the idea started from, its conclusion, concept, reviews,
+// beside the chat on a computer and over it on a phone; what the idea started from, its conclusion, reviews,
 // studies, cards and releases. Everything the old track opened still opens.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
@@ -35,7 +35,7 @@ describe("T868: This idea", () => {
     expect(panel()!.dataset.sidePanel).toBe("dialog");
   });
   it("its parts in the plan's order, only those the idea has", async () => {
-    const order = ["started", "conclusion", "concept", "reviews", "studies", "cards", "releases"];
+    const order = ["started", "conclusion", "reviews", "studies", "cards", "releases"];
     for (const [s, id] of [[sample, "Q712"], [sample, "Q705"], [sample, "Q650"], [sample, "Q662"], [track, "Q804"], [track, "Q803"]] as [Any, string][]) {
       await draw(s, id);
       expect(parts()[0], id).toBe("started");
@@ -45,7 +45,7 @@ describe("T868: This idea", () => {
       expect(part("started")!.textContent, id).toContain(words.split("\n")[0].slice(0, 40));
     }
     await draw(sample, "Q712");
-    expect(parts()).toEqual(expect.arrayContaining(["concept", "reviews", "cards"]));
+    expect(parts()).toEqual(expect.arrayContaining(["reviews", "cards"]));
   });
   it("every item the old track had is here, and opens what it named", async () => {
     for (const [s, id] of [[sample, "Q712"], [sample, "Q715"], [sample, "Q705"], [track, "Q804"], [track, "Q803"], [track, "Q802"]] as [Any, string][]) {
@@ -58,8 +58,8 @@ describe("T868: This idea", () => {
     }
     await draw(sample, "Q712");
     opened.length = 0;
-    await act(async () => { part("concept")!.querySelector("button")!.click(); });
-    expect(opened[0]).toMatchObject({ kind: "concept" });
+    await act(async () => { part("reviews")!.querySelector("button")!.click(); });
+    expect(opened[0]).toMatchObject({ kind: "review" });
   });
   it("a done idea says its conclusion", async () => {
     await draw(sample, "Q650");
@@ -86,7 +86,7 @@ describe("T868: This idea", () => {
     idea.track.Cards = [...idea.track.Cards, { text: "T900 · Try four fades", open: card }];
     idea.track.Build = [...idea.track.Build, { text: "T900 · Try four fades", line: "eng1 · 4 min ago", open: card }];
     await draw(s, "Q712");
-    expect(parts()).toEqual(["started", "concept", "reviews", "studies", "cards"]);
+    expect(parts()).toEqual(["started", "reviews", "studies", "cards"]);
     expect([...part("studies")!.querySelectorAll<HTMLElement>("[data-idea-item]")].map(e => e.title)).toEqual(["T900 · Try four fades · eng1 · 4 min ago", "Four fades"]);
     expect(part("studies")!.querySelector("a")!.getAttribute("href")).toBe("/previews/fades/");
     expect(part("cards")!.textContent).not.toContain("T900");

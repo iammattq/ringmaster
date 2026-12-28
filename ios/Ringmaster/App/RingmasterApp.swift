@@ -34,6 +34,8 @@ final class Session {
     let connect = Connect()
     let nav = Nav()
     var theme = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .system { didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme") } }
+    /// The Build map's dashed lines, from a held card to the one it waits for: on until switched off.
+    var dependencyLines = UserDefaults.standard.object(forKey: "dependencyLines") == nil || UserDefaults.standard.bool(forKey: "dependencyLines") { didSet { UserDefaults.standard.set(dependencyLines, forKey: "dependencyLines") } }
 
     nonisolated static let kept = "board.address"
 

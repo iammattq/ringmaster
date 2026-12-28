@@ -10,7 +10,7 @@ struct SideMenu: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     heading("Projects")
-                    ForEach(board.projects) { ProjectRow(project: $0) }
+                    ProjectRows(open: session.nav.menu)
                     heading("My ideas").padding(.top, 18)
                     let ideas = (board.state?.ideas ?? []).filter { $0.state != "done" }
                     if ideas.isEmpty { Text("None yet").font(.inter(14)).foregroundStyle(Color.faint).padding(.horizontal, 12) }
@@ -36,6 +36,20 @@ struct SideMenu: View {
         .padding(.horizontal, 12).frame(minHeight: 56).contentShape(.rect)
     }
     private func heading(_ s: String) -> some View { Text(s).font(.inter(13, .medium)).foregroundStyle(Color.muted).padding(.horizontal, 12).frame(height: 36).accessibilityAddTraits(.isHeader) }
+}
+
+/// The projects, the last opened first (T1113), in the order they had when the list opened: no row moves while it is
+/// read, pressed or on its way out. The menu is never taken off the screen, so it says when it is open.
+struct ProjectRows: View {
+    @Environment(Board.self) private var board
+    var open = true
+    @State private var order: [String]?
+    var body: some View {
+        VStack(spacing: 2) { ForEach(board.projects(in: order ?? board.order)) { ProjectRow(project: $0) } }
+            .onAppear { if order == nil { order = board.order } }
+            .onChange(of: open) { if open { order = board.order } }
+            .animation(nil, value: order) // in place at once, not sliding there as the menu opens
+    }
 }
 
 /// A project and where it stands, in the menu and in the switcher's sheet.

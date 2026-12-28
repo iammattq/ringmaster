@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// T942: a card glides along its lane by time only, says its step, and is yellow all over once it's past its stage's usual
-// time. In a browser: on the PC.
+// T942: a card says its step, and is yellow all over once it's past its stage's usual time. T1100: with listed steps its
+// place is the steps reported, else its time (t1100-building-steps.test.ts). In a browser: on the PC.
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot, type Root } from '../board/node_modules/react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,17 +23,16 @@ const building = (more: object = {}) => ({ stage: 'building', who: 'eng1', ...mo
 describe('the place on the lane', () => {
   const place = (stops: ReturnType<typeof stations>, minutes: number) => placeAt(stops[1].cards[0].ride!, start + minutes * MIN);
 
-  it('is the same with any step reported, or none', () => {
+  it('is by time with no listed steps, any step reported or none', () => {
     const none = place(at(board({ T1: building() }), 6), 6);
     expect(none).toBeGreaterThan(0);
-    for (const steps of [{ step: 1 }, { step: 1, steps: 5 }, { step: 5, steps: 5 }]) expect(place(at(board({ T1: building(steps) }), 6), 6)).toBe(none);
+    expect(place(at(board({ T1: building({ step: 1 }) }), 6), 6)).toBe(none);
   });
 
-  it('goes on from where it was when a step is reported, no further than its time', () => {
-    const before = at(board({ T1: building({ step: 1, steps: 5 }) }), 6);
-    const after = carry(before, at(board({ T1: building({ step: 4, steps: 5 }) }), 6), start + 6 * MIN);
-    expect(place(after, 6)).toBe(place(before, 6));
-    expect(place(after, 6.1) - place(after, 6)).toBeLessThan(.01);
+  it('goes to a step\'s mark when it is reported, and on from there', () => {
+    const before = at(board({ T1: building({ step: 1, steps: 5, stepAt: iso(5) }) }), 6);
+    const after = carry(before, at(board({ T1: building({ step: 4, steps: 5, stepAt: iso(6) }) }), 6), start + 6 * MIN);
+    expect(place(after, 6)).toBeCloseTo(.95 * 4 / 5);
     expect(place(after, 6.1)).toBeGreaterThan(place(after, 6));
   });
 });
@@ -80,18 +79,22 @@ describe('on the map', () => {
   const over = (id: string) => chip(id).querySelector('.who text')?.textContent;
   const beside = (id: string) => chip(id).parentElement!.querySelector('.member text')?.textContent;
 
-  it('a card glides on through a step report, with no jump', async () => {
+  it('a card with listed steps goes to the mark of a reported step with no jump, and glides on', async () => {
     const x = () => Number(/translate\((\S+) /.exec(host.querySelector('.train > g')!.getAttribute('transform')!)![1]);
     vi.setSystemTime(start + 4 * MIN);
-    await show(board({ T1: building({ step: 1, steps: 5 }) }));
+    await show(board({ T1: building({ step: 1, steps: 5, stepAt: iso(3) }) }));
     await pass(20000); // it has set out and is at its place
     const seen = [x()];
-    for (let k = 0; k < 10; k++) {
-      if (k === 4) await show(board({ T1: building({ step: 4, steps: 5 }) }));
-      await pass(1000);
+    for (let k = 0; k < 60; k++) {
+      if (k === 4) await show(board({ T1: building({ step: 4, steps: 5, stepAt: new Date().toISOString() }) }));
+      await pass(20);
       seen.push(x());
     }
-    for (let k = 1; k < seen.length; k++) { expect(seen[k]).toBeGreaterThan(seen[k - 1]); expect(seen[k] - seen[k - 1]).toBeLessThan(1); }
+    const moved = seen.at(-1)! - seen[0];
+    expect(moved).toBeGreaterThan(80); // three fifths of its lane, less its glide so far
+    for (let k = 1; k < seen.length; k++) { expect(seen[k]).toBeGreaterThanOrEqual(seen[k - 1]); expect(seen[k] - seen[k - 1]).toBeLessThan(moved / 2); }
+    await pass(5000);
+    expect(x()).toBeGreaterThan(seen.at(-1)!);
     expect(over('T1')).toBe('eng1 · step 4 of 5');
   });
 

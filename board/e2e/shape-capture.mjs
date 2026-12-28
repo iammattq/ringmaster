@@ -112,8 +112,6 @@ const bStack = key => async p => {
   await p.waitForFunction(() => { const s = document.querySelector('[data-shape]'); return (!s || s.getAttribute('data-view') === s.getAttribute('data-want'))
     && [...document.querySelectorAll('.rm-wipe')].every(e => getComputedStyle(e).maskImage === 'none'); }, null, { timeout: 5000 });
 };
-const bLookConcepts = async p => { await bStack('L-T520')(p); await pause(500); await p.locator('[data-concepts]').scrollIntoViewIfNeeded(); };
-const bConceptOverLook = async p => { await bLookConcepts(p); await p.locator('button[data-concept-open]').first().click(); await p.waitForSelector('[data-concept-dialog="ready"]'); };
 // a long press on a touch screen: the item's words whole
 const bHeld = (id, stage) => async p => { await bTrackOf(id)(p); await p.locator(item('card', stage)).first().dispatchEvent('pointerdown', { pointerType: 'touch', bubbles: true }); await pause(650); };
 
@@ -163,11 +161,8 @@ export const FRAMES = [
   { name: 'dialog-dismiss', prototype: pDialog('dismiss', 'Q712'), by: 'nobody: not in step two' },
   { name: 'dialog-look', prototype: pDialog('look'), phone: ppView('idea'), board: bStack('L-T520') },
   { name: 'dialog-decide', prototype: pDialog('decide'), phone: ppView('idea'), board: bStack('D-Q715colour') },
-  // T560: as the prototype has them. Its run opens over Project (a quick fix has no idea to show); its concept is
-  // light-fading.md saved (the chat's "Concept saved", the file in the dialog): the sample's own since T573, its track
-  // row "saved" too (the prototype's row still says draft)
+  // T560: as the prototype has them. Its run opens over Project (a quick fix has no idea to show)
   { name: 'dialog-run', prototype: pDialog('run'), phone: ppView('idea'), board: seq(bView('project'), bStack('R-T519cap')) },
-  { name: 'dialog-concept', prototype: pDialog('concept', 'Q712'), phone: ppIdeaCol('Where it is'), board: async p => { await bItem('Q712', 'concept')(p); await p.waitForSelector('[data-concept-dialog="ready"]'); } },
   { name: 'dialog-review', prototype: pDialog('review', 'Q712'), phone: ppIdeaCol('Where it is'), board: bItem('Q712', 'review') },
   { name: 'dialog-card', prototype: pDialog('card', 'Q712'), phone: ppIdeaCol('Where it is'), board: bItem('Q712', 'card', 'Cards') },
   // T540: Release… in Release's details on the map opens the Release dialog (the one Your work's Cut card opens)
@@ -199,20 +194,6 @@ export const FRAMES = [
   state('chat-jobs', bJobs('Q925')),
   state('chat-jobs-running', bJobs('Q926')),
   state('chat-jobs-raise', then(bJobs('Q924'), async p => { await p.click('[data-job="raise"]'); await p.waitForSelector('[data-chat-raise]'); })),
-  state('chat-concept-draft', bChat('Q923')),
-  // T558: a long file name, set through Edit: the Save button keeps to the pane
-  state('chat-concept-long', then(bChat('Q923'), async p => {
-    const pane = '[data-pane="chat"]';
-    await p.locator(`${pane} [data-concept-edit-toggle]`).first().click();
-    await p.locator(`${pane} input[aria-label="File name"]`).first().fill('how-the-wire-hum-rises-with-the-strength-of-its-light');
-    await p.locator(`${pane} [data-concept-edit-toggle]`).first().click();
-    // the pane's end on both sides (T558 review): Save with Edit below it, above the composer
-    await p.evaluate(() => { const b = document.querySelector('[data-chat-scroll]'); if (b.scrollHeight > b.clientHeight + 1) b.scrollTop = b.scrollHeight; else window.scrollTo(0, document.documentElement.scrollHeight); }); await pause(400);
-  })),
-  state('chat-concept-saving', bChat('Q922')),
-  state('chat-concept-saved', bChat('Q921')),
-  state('chat-concept-failed', bChat('Q920')),
-  state('chat-concept-writing', bChat('Q919')),
   // a send the network lost: the words are back in the box
   state('chat-lost-send', then(bChat('Q925'), async p => { await p.route(u => u.pathname === '/api/action', r => r.abort()); }, bType('And if the bridge is diagonal?'), async p => { await pause(1500); })),
   state('chat-draft', then(bChat('Q925'), async p => { await p.locator('[data-chat-composer] textarea').fill('A draft kept for this idea while I look at another'); }, bChat('Q924'), bChat('Q925'))),
@@ -239,18 +220,11 @@ export const FRAMES = [
   { name: 'track-done', fixture: 'ideas-track', board: bTrackOf('Q803') },
   { name: 'track-none', fixture: 'ideas-empty', board: async p => { await bView('idea')(p); await bTrack(p); } },
   { name: 'track-throws', search: '&throw=track', board: async p => { await bView('idea')(p); await bTrack(p, '[data-guard]'); } },
-  // the dialogs' other states: a review running and one stopped; a concept saved, one whose file isn't there, a draft; a done card
+  // the dialogs' other states: a review running and one stopped; a done card
   { name: 'review-running', board: bItem('Q718', 'review') },
   { name: 'review-stopped', fixture: 'ideas-track', board: bItem('Q802', 'review') },
-  { name: 'concept-saved', board: bItem('Q715', 'concept') },
-  // T560: a saved concept whose file isn't there (Q802's netcode.md); its draft row (co-op.md) opens the draft
-  { name: 'concept-missing', fixture: 'ideas-track', board: async p => { await bTrackOf('Q802')(p); await p.locator(item('concept')).nth(1).click(); await p.waitForSelector('[data-concept-dialog="missing"]'); } },
-  { name: 'concept-draft', fixture: 'ideas-track', board: async p => { await bTrackOf('Q802')(p); await p.locator(item('concept')).nth(2).click(); await p.waitForSelector('[data-concept-dialog="draft"]'); } },
   { name: 'card-queued', board: async p => { await bTrackOf('Q715')(p); await p.locator(item('card', 'Cards')).nth(1).click(); await dialogUp(p); } },
   { name: 'card-done', board: bItem('Q705', 'card', 'Cards') },
-  // the look's Concepts as Was and Now, and the concept opened over the look from its chip
-  { name: 'look-concepts', board: bLookConcepts },
-  { name: 'concept-over-look', board: bConceptOverLook },
   // the look from the track's item, and a review from the chat's Open: the same router
   { name: 'look-from-track', board: bItem('Q712', 'look', 'In review') },
   { name: 'open-from-chat', board: async p => { await bIdea('Q712')(p); await p.locator('[data-pane="chat"] button', { hasText: /^Open$/ }).first().click(); await dialogUp(p); } },
@@ -300,7 +274,6 @@ export const RECORDINGS = [
 const TRACK_RECORDINGS = [
   ['item-to-dialog-1440-light-board', async p => { await bItem('Q712', 'review')(p); await pause(1100); await p.keyboard.press('Escape'); await pause(800); await bItem('Q712', 'card', 'Cards')(p); await pause(1100); await p.keyboard.press('Escape'); await pause(800); }, {}],
   ['stack-from-project-1440-light-board', async p => { await bView('project')(p); await pause(600); await bStack('L-T520')(p); await pause(1400); await p.keyboard.press('Escape'); await pause(900); }, {}],
-  ['concept-over-look-1440-light-board', async p => { await bConceptOverLook(p); await pause(1300); await p.keyboard.press('Escape'); await pause(800); await p.keyboard.press('Escape'); await pause(700); }, {}],
   ['phone-track-sheet-402-light-board', async p => { await bTrackOf('Q712')(p); await pause(900); await p.locator(item('review')).first().click(); await pause(1500); await p.keyboard.press('Escape'); await pause(800); }, { size: SIZES_PHONE }],
 ];
 
@@ -508,8 +481,8 @@ async function main() {
       const to = await record(run, r.name, p => r.fn(p, run), { size: r.size, fixture: r.fixture, reduce: r.reduce }).catch(e => { errors.push(`${r.name}: ${String(e.message).split('\n')[0]}`); return null; });
       if (to) console.log(`recorded ${path.basename(to)}`);
     }
-    // T539: an item growing into its dialog, a stack card tapped from Project view (the wipe behind the dialog), the
-    // concept over a look, and on the phone the track's column and a sheet
+    // T539: an item growing into its dialog, a stack card tapped from Project view (the wipe behind the dialog),
+    // and on the phone the track's column and a sheet
     if (!names.length || names.includes('recordings')) for (const [name, fn, o] of TRACK_RECORDINGS) {
       const to = await record({ browser, out, base: server.base, proto }, name, fn, o).catch(e => { errors.push(`recording ${name}: ${String(e.message).split('\n')[0]}`); return null; });
       if (to) console.log(`recorded ${path.basename(to)}`);

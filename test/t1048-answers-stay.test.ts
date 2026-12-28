@@ -34,7 +34,7 @@ function board() {
   return {
     root, p, state, q, jobs,
     press: (a: Any) => press(root, a, { designer: true }),
-    reply: (text: string) => answer(p, jobs.at(-1), { sleep: async () => {}, call: async (a: Any) => ({ ok: true, text, session: a.resume ?? "s1", cost: 0 }) } as Any),
+    reply: (text: string) => answer(p, jobs.at(-1), { sleep: async () => {}, check: async () => ({ ok: true, text: "Good as it is" }), call: async (a: Any) => ({ ok: true, text, session: a.resume ?? "s1", cost: 0 }) } as Any),
     forYou: () => state().questions.filter(answerWaits).map((x: Any) => x.id),
     unread: () => unreadChats(state()).map((n: Any) => n.id),
     told: () => workItems(p).filter((i: Any) => i.kind === "Answer").map((i: Any) => i.key),

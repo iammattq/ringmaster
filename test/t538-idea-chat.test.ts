@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T538: the idea's chat as a pane (board/src/ly1/shape/IdeaChat.tsx): the thread with the idea's events placed by
-// time, nothing said twice (a review that is back and a saved concept are their event), a draft kept for each idea,
+// time, nothing said twice (a review that is back is its event), a draft kept for each idea,
 // the board's own refusals of a Park, read-only Parked and Done ideas, the follow-from-the-bottom rule, the …
 // menu's review row, and the + window's tabs under the switch. The scroll, the phone's pinned composer and the pictures run in
 // a real browser: board/e2e/shape-capture.mjs, on the PC.
@@ -50,8 +50,7 @@ describe("the thread: messages and events by time", () => {
   it("the sample's Q712: both sides named, then its events in order, the one that needs you last", () => {
     const l = pane(sample, "Q712");
     expect(l.slice(0, 2).map(x => `${x.from}:${x.label}`)).toEqual(["you:You", `pm:${ANSWERER}`]);
-    // Q712's concept is saved (T573): it is its event only, with no draft turn offering Save above it
-    expect(l.slice(2).map(x => (x.concept ? `concept:${x.concept.id}` : x.text))).toEqual(["Fable review · $0.84", "Concept saved: light-fading.md", "T520 queued · @light-fading",
+    expect(l.slice(2).map(x => x.text)).toEqual(["Fable review · $0.84", "T520 queued · @light-fading",
       "Went with the rec on T520: fade per tile, not per wire. Reply to change it.", "T520 is ready for a look"]);
     expect(l.at(-1)!.event).toMatchObject({ you: true, open: { kind: "look", id: "L-T520" } });
   });
@@ -77,22 +76,11 @@ describe("the thread: messages and events by time", () => {
     expect(running.filter(x => x.from === "event")).toEqual([]);
     expect(running.filter(x => x.from === "review").map(x => x.review!.running)).toEqual([true]);
   });
-  it("a saved concept is its event only; a draft, one being saved and one not saved stay in the thread", () => {
-    const of = (id: string) => pane(chat, id).filter(x => x.from === "concept" || x.from === "event").map(x => x.from);
-    expect(of("Q921")).toEqual(["event"]);
-    expect(pane(chat, "Q921").at(-1)!.text).toBe("Concept saved: wire-hum.md");
-    for (const id of ["Q923", "Q922", "Q920", "Q919"]) expect(of(id)).toEqual(["concept"]);
-  });
   it("the long thread is 300 messages and events, every key its own", () => {
     const l = pane(chat, "Q929");
     expect(l).toHaveLength(300);
     expect(new Set(l.map(x => x.key)).size).toBe(300);
     expect(l.filter(x => x.from === "event")).toHaveLength(60);
-  });
-  it("T573: the sample's Q712 draws its saved concept as its event, with no Save as knowledge above it", async () => {
-    await draw(value(sample, "Q712"));
-    expect($("[data-concept-save]")).toBeNull();
-    expect([...document.querySelectorAll('[data-message="event"] .chat-event-text')].map(e => e.textContent)).toContain("Concept saved: light-fading.md");
   });
   it("T573: an event with no time leads, in its own order, as chatLines has it", () => {
     const at = (min: number) => new Date(Date.UTC(2026, 11, 6, 10, min)).toISOString();
@@ -203,10 +191,10 @@ describe("the composer", () => {
   it("an event's Open shows what it names", async () => {
     await draw(value(sample, "Q712"));
     const events = [...document.querySelectorAll<HTMLElement>("[data-message=event]")];
-    expect(events).toHaveLength(5);
+    expect(events).toHaveLength(4);
     expect(events.filter(e => e.hasAttribute("data-you")).map(e => e.textContent)).toEqual(["T520 is ready for a lookOpen"]);
     // one that names nothing has no Open
-    expect(events[3]!.querySelector("button")).toBeNull();
+    expect(events[2]!.querySelector("button")).toBeNull();
     await act(async () => { events[0]!.querySelector("button")!.click(); });
     expect(calls.at(-1)).toEqual(["open", { kind: "review", id: "Q712-R1" }]);
   });
@@ -320,24 +308,6 @@ describe("review 1", () => {
     expect(waitingFor(ANSWERER)).toBe("Waiting for Opus…");
     expect(waitingFor()).toBe("Waiting for the PM");
     expect(waitingFor("Host")).toBe("Waiting for the Host");
-  });
-  it("a Parked or dropped idea's concept draft keeps Save and Edit", async () => {
-    const q = (chat as Any).questions.find((x: Any) => x.concepts?.some((c: Any) => !c.save && !c.writing && !c.lost));
-    expect(q).toBeTruthy();
-    for (const state of ["parked", "done"]) {
-      const s = { ...chat, ideas: (chat as Any).ideas.map((i: Any) => (i.id === q.id ? { ...i, state, ...(state === "parked" ? { parked: { at: i.at, reason: "waits" } } : { dropped: { at: i.at, reason: "no" } }) } : i)) };
-      await draw(value(s, q.id));
-      expect(!!$("[data-chat-composer]")).toBe(state === "parked");
-      expect($("[data-concept-save]")).not.toBeNull();
-      expect($("[data-concept-edit-toggle]")).not.toBeNull();
-    }
-  });
-  it("Summarize to doc while it writes: its row in the … menu says so, off", async () => {
-    const q = (chat as Any).questions.find((x: Any) => x.concepts?.some((c: Any) => c.writing));
-    await draw(value(chat, q.id));
-    await act(async () => { $("[data-chat-more]")!.click(); });
-    expect($("[data-summarize=writing]")!.textContent).toBe("Summarizing…");
-    expect(($("[data-summarize]") as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
@@ -473,18 +443,5 @@ describe("T558: the review's minors", () => {
       await act(async () => { for (const w of watchers) if (w.seen.includes(pills)) w.cb(); });
       expect(column.style.minHeight).toBe(`${parseInt(before) - 40}px`);
     } finally { (globalThis as Any).ResizeObserver = was; document.body.append(host); wrap.remove(); }
-  });
-  it("Save as knowledge/… is one line that fits the pane: its words in a truncating span, the whole name in its tip", async () => {
-    await draw(value(chat, "Q923"));
-    const save = $("[data-concept-save]")!;
-    expect(save.getAttribute("title")).toBe("Save as knowledge/wire-hum.md");
-    expect(save.querySelector("span.truncate")!.textContent).toBe("Save as knowledge/wire-hum.md");
-    expect(save.className).toMatch(/max-w-full/);
-    // levain's wrapper span is the row's item: the row holds it to the pane's width (the overflow T558's capture found)
-    const wrap = save.parentElement!, row = wrap.parentElement!;
-    expect(wrap.tagName).toBe("SPAN");
-    expect(row.className).toMatch(/\[&>span\]:max-w-full/);
-    expect(row.className).toMatch(/\[&>span\]:min-w-0/);
-    expect(save.querySelector("span.truncate")!.className).toMatch(/min-w-0/);
   });
 });

@@ -1,5 +1,5 @@
 // The Metrics view (T182, the T177 plan's "The screen (M6)"): the latest release's eight tiles (the suite's T340's, cards per
-// day, PM turns and tokens T461's), and the replay test's line (T461), each tile with its change
+// day, PM turns and tokens T461's), each tile with its change
 // since the release before and its sparkline across releases; the latest release's breakages by area, each opening
 // its card; the ledger split as two small bars. Read only from the snapshots on the state (model.ts); a field the
 // snapshot left partial reads "not recorded yet", never a guess. Above them (T541, Q13: the Releases page's three
@@ -9,7 +9,7 @@
 import { SegmentedControl, StatusCardDialog } from '@levain/ui-react';
 import { ArrowDown, ArrowRight, ArrowUp } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { BoardState, Completed, DoneLine, LandedReply, MetricsSnapshot, PrCounts } from '../../../core/types';
+import type { Completed, DoneLine, LandedReply, MetricsSnapshot, PrCounts } from '../../../core/types';
 import { landedOf, project } from '../api';
 import { CardStats } from '../DoneLine';
 import { decisionsLine } from '../decisionText';
@@ -20,7 +20,7 @@ import { StatusLabel } from '../ly1/status';
 import { day } from '../time';
 import { releaseWords, waitingWords } from './landed-data';
 import { Month } from './Month';
-import { areasOf, askLine, changeWords, followUpLine, KEY, ledgerOf, NOT_RECORDED, replayLine, SMALL, sparkline, tilesOf, waitsLine, withLanded, type Area, type LedgerBar, type Mark, type Point, type Tile } from './model';
+import { areasOf, askLine, changeWords, followUpLine, KEY, ledgerOf, NOT_RECORDED, SMALL, sparkline, tilesOf, waitsLine, withLanded, type Area, type LedgerBar, type Mark, type Point, type Tile } from './model';
 import { closes } from '../windows';
 
 /** The sparkline's box, in px: fixed, so its dots stay round (a stretched viewBox would draw ovals). */
@@ -218,18 +218,18 @@ type View = 'releases' | 'month';
 const viewOf = (): View => (typeof location !== 'undefined' && new URLSearchParams(location.search).get('metrics') === 'month' ? 'month' : 'releases');
 
 /** Metrics: Releases (each release's snapshot) or Month (the trailing 30 days from the daily rows, T471). */
-export function Metrics({ list, completed, evals }: { list: MetricsSnapshot[]; completed: Completed; evals?: BoardState['evals'] }) {
+export function Metrics({ list, completed }: { list: MetricsSnapshot[]; completed: Completed }) {
   const [view, setView] = useState<View>(viewOf);
   return (
     <div className="space-y-md">
       <SegmentedControl id="metrics-view" aria-label="Metrics" size="sm" value={view} onChange={v => setView(v as View)}
         options={[{ label: 'Releases', value: 'releases' }, { label: 'Month', value: 'month' }]} />
-      {view === 'month' ? <Month /> : <div className="space-y-lg"><Shipping data={completed} />{completed.prs && <PullRequests prs={completed.prs} />}<ReleaseMetrics list={list} lines={completed.lines} evals={evals} /></div>}
+      {view === 'month' ? <Month /> : <div className="space-y-lg"><Shipping data={completed} />{completed.prs && <PullRequests prs={completed.prs} />}<ReleaseMetrics list={list} lines={completed.lines} /></div>}
     </div>
   );
 }
 
-function ReleaseMetrics({ list, lines, evals }: { list: MetricsSnapshot[]; lines: DoneLine[]; evals?: BoardState['evals'] }) {
+function ReleaseMetrics({ list, lines }: { list: MetricsSnapshot[]; lines: DoneLine[] }) {
   const latest = list.at(-1);
   const [open, setOpen] = useState<string | null>(null);
   // the dialog keeps the last card it showed while it closes
@@ -237,7 +237,6 @@ function ReleaseMetrics({ list, lines, evals }: { list: MetricsSnapshot[]; lines
   // a breakage's card: its done line, the one in this release first (a code can be reused in an old line)
   const lineOf = (code: string | null) => (code ? lines.find(l => l.id === code && l.release === latest?.version) ?? lines.find(l => l.id === code) : undefined);
   const line = lineOf(shown);
-  const replay = replayLine(evals);
   // T525: done to main per release, read live for the project open (not in the snapshots)
   const [landed, setLanded] = useState<LandedReply | 'reading' | 'failed'>('reading');
   const name = project();
@@ -282,7 +281,6 @@ function ReleaseMetrics({ list, lines, evals }: { list: MetricsSnapshot[]; lines
         <p className={'type-caption m-0 ' + faint}>
           Trends across {list.length} releases, {list[0]!.version} to {latest.version}. A dashed line crosses releases the data couldn’t fill; a hollow point is a release under {SMALL} cards.
         </p>
-        {replay && <p data-replay className={'type-body-sm m-0 tabular-nums ' + muted}>{replay}</p>}
       </section>
       <section className="space-y-sm">
         <Head title="Breakages" aside={latest.version} />

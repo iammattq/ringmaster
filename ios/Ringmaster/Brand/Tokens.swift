@@ -25,6 +25,9 @@ extension Color {
     /// The main button and the switch's selected tab, and the words on it.
     static let main = pair(0x0E0D09, 0xFEFDFB)
     static let onMain = pair(0xFEFDFB, 0x0E0D09)
+    /// The send button's square and its arrow while it can't send.
+    static let mainOff = pair(0xD8D6D1, 0x9A968C)
+    static let onMainOff = pair(0x605D56, 0x3D3A35)
     static let amber = pair(0x975D04, 0xF2AF48)
     static let red = pair(0x721C1C, 0xE6857E)
     static let good = pair(0x004F0D, 0x72B875)

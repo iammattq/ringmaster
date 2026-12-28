@@ -49,22 +49,7 @@
     "id": "L-T520",
     "title": "T520 · Light fades 10% per tile",
     "what": "Light loses 10% for each tile it travels along a wire; pools refill at full strength. Play the short route and the long one.",
-    "branch": "t520-light-fades",
-    "concepts": [
-     {
-      "file": "knowledge/light-fading.md",
-      "card": "T520",
-      "status": "updated",
-      "words": "",
-      "diff": "diff --git a/knowledge/light-fading.md b/knowledge/light-fading.md\nindex 3f1c2aa..9be01d4 100644\n--- a/knowledge/light-fading.md\n+++ b/knowledge/light-fading.md\n@@ -4,7 +4,7 @@ type: mechanic\n # Light fading\n \n ## What it is\n-Light loses 10% of its strength for each tile it travels along a wire. A pool takes light in at whatever strength arrives and gives it out at full strength.\n+Light loses 10% of its strength for each tile it travels along a wire, down to a floor of 20%: it never goes out. A pool takes light in at whatever strength arrives and gives it out at full strength.\n \n ## Why\n Nothing made distance cost anything, so a pool beside a far mixer was never worth building. Fading makes the long route a choice.\n@@ -12,3 +12,4 @@ Nothing made distance cost anything, so a pool beside a far mixer was never worth\n ## Still open\n - Whether bridges fade too (Q718).\n - How a wire shows its strength at a glance.\n+- Whether the 20% floor should be lower on the hard levels.\n"
-     },
-     {
-      "file": "knowledge/pools.md",
-      "card": "T520",
-      "status": "unchanged",
-      "words": "pools refill at full strength, as written"
-     }
-    ]
+    "branch": "t520-light-fades"
    }
   ],
   "run": [
@@ -164,25 +149,6 @@
       "ms": 214000
      }
     }
-   ],
-   "concepts": [
-    {
-     "id": "Q712-C1",
-     "at": "2026-12-06T16:08:00.000Z",
-     "slug": "light-fading",
-     "draft": {
-      "at": "2026-12-06T16:09:00.000Z",
-      "text": "---\ntype: mechanic\n---\n# Light fading\n\n## What it is\nLight loses 10% of its strength for each tile it travels along a wire. A pool takes light in at whatever strength arrives and gives it out at full strength.\n\n## Why\nNothing made distance cost anything, so a pool beside a far mixer was never worth building. Fading makes the long route a choice.\n\n## Still open\n- Whether bridges fade too (Q718).\n- How a wire shows its strength at a glance.\n\n## Changes\n- 2026-12-06: first written, from Q712.\n"
-     },
-     "save": {
-      "slug": "light-fading",
-      "at": "2026-12-06T16:10:00.000Z",
-      "saved": {
-       "at": "2026-12-06T16:10:00.000Z",
-       "rel": "knowledge/light-fading.md"
-      }
-     }
-    }
    ]
   },
   {
@@ -197,26 +163,7 @@
    "answer": {
     "at": "2026-12-07T09:41:00.000Z",
     "text": "Two parts: show which input ran dry, and stall gently instead of stopping dead."
-   },
-   "concepts": [
-    {
-     "id": "Q715-C1",
-     "at": "2026-12-07T09:58:00.000Z",
-     "slug": "mixers",
-     "draft": {
-      "at": "2026-12-07T09:59:00.000Z",
-      "text": "---\ntype: mechanic\n---\n# Mixers\n\n## What it is\nA mixer takes two inputs and gives their blend. When an input runs dry it stalls gently: it slows over two seconds and shows which input is dry.\n\n## Why\nA mixer that stopped dead read as a bug. The player could not tell which input had failed.\n\n## Still open\n- Whether a stalled mixer keeps its colour.\n\n## Changes\n- 2026-12-07: stalls gently and names the dry input (Q715).\n- 2026-12-01: mixers take one input each side (Q650).\n"
-     },
-     "save": {
-      "slug": "mixers",
-      "at": "2026-12-07T10:00:00.000Z",
-      "saved": {
-       "at": "2026-12-07T10:00:00.000Z",
-       "rel": "knowledge/mixers.md"
-      }
-     }
-    }
-   ]
+   }
   },
   {
    "id": "Q705",
@@ -235,25 +182,6 @@
      "id": "Q717",
      "at": "2026-12-07T12:55:00.000Z",
      "text": "Glow is too faint on dark tiles."
-    }
-   ],
-   "concepts": [
-    {
-     "id": "Q705-C1",
-     "at": "2026-12-02T16:40:00.000Z",
-     "slug": "pools",
-     "draft": {
-      "at": "2026-12-02T16:41:00.000Z",
-      "text": "---\ntype: mechanic\n---\n# Pools\n\n## What it is\nA pool stores light and gives it out at full strength. Its glow grows with how full it is, and is brighter on dark tiles.\n\n## Why\nA pool has to be found at a glance from across the level.\n\n## Still open\n- None.\n\n## Changes\n- 2026-12-04: the glow scales with how full it is (Q705).\n- 2026-11-28: first written (Q640).\n"
-     },
-     "save": {
-      "slug": "pools",
-      "at": "2026-12-02T16:42:00.000Z",
-      "saved": {
-       "at": "2026-12-02T16:42:00.000Z",
-       "rel": "knowledge/pools.md"
-      }
-     }
     }
    ]
   },
@@ -978,16 +906,6 @@
       }
      }
     ],
-    "Concept": [
-     {
-      "text": "light-fading.md",
-      "line": "saved",
-      "open": {
-       "kind": "concept",
-       "id": "Q712-C1"
-      }
-     }
-    ],
     "Cards": [
      {
       "text": "T520 · Light fades 10% per tile",
@@ -1026,14 +944,6 @@
      "open": {
       "kind": "review",
       "id": "Q712-R1"
-     }
-    },
-    {
-     "at": "2026-12-06T16:10:00.000Z",
-     "text": "Concept saved: light-fading.md",
-     "open": {
-      "kind": "concept",
-      "id": "Q712-C1"
      }
     },
     {
@@ -1079,16 +989,6 @@
       "line": "5 messages"
      }
     ],
-    "Concept": [
-     {
-      "text": "mixers.md",
-      "line": "updated",
-      "open": {
-       "kind": "concept",
-       "id": "Q715-C1"
-      }
-     }
-    ],
     "Cards": [
      {
       "text": "T522 · Show the dry input",
@@ -1118,14 +1018,6 @@
     ]
    },
    "events": [
-    {
-     "at": "2026-12-07T10:00:00.000Z",
-     "text": "Concept saved: mixers.md (updated)",
-     "open": {
-      "kind": "concept",
-      "id": "Q715-C1"
-     }
-    },
     {
      "at": "2026-12-07T10:10:00.000Z",
      "text": "T522, T523 queued · @mixers",
@@ -1160,16 +1052,6 @@
      {
       "text": "This chat",
       "line": "5 messages"
-     }
-    ],
-    "Concept": [
-     {
-      "text": "pools.md",
-      "line": "updated",
-      "open": {
-       "kind": "concept",
-       "id": "Q705-C1"
-      }
      }
     ],
     "Cards": [

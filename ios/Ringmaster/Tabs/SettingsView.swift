@@ -43,6 +43,9 @@ struct SettingsView: View {
                     Menu { Picker("Theme", selection: $session.theme) { ForEach(Session.Theme.allCases) { Text($0.rawValue).tag($0) } } } label: { HStack(spacing: 4) { Text(session.theme.rawValue); Icon("chevron-down", 14) }.frame(height: 44).contentShape(.rect) }
                         .accessibilityLabel("Theme").accessibilityValue(session.theme.rawValue)
                 }
+                Row(title: "Dependency lines", line: "On the Build map, from a held task to the one it waits for") {
+                    Toggle("Dependency lines", isOn: $session.dependencyLines).labelsHidden().tint(.cobalt)
+                }
                 Row(title: "Ringmaster on \(board.hello.computer)") { Text(board.hello.release ?? "Unknown") }
             }
         }

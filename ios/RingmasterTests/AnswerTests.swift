@@ -84,6 +84,7 @@ private let bodies: [(Press, String)] = [
     (.pickUp("Q14", cards: ["T1", "T2"]), #"{"kind":"idea-pickup","id":"Q14","cards":["T1","T2"]}"#),
     (.talk(note: "T31", text: "Start small", images: []), #"{"kind":"idea-pickup","id":"T31","text":"Start small"}"#),
     (.settle(idea: "Q14", on: "Q17", option: "Park: wait"), #"{"kind":"idea-option","id":"Q14","on":"Q17","option":"Park: wait"}"#),
+    (.settle(idea: "Q14", on: "Q17", option: "Tell the PM: T7: say “off-line”,  **not** a_b"), #"{"kind":"idea-option","id":"Q14","on":"Q17","option":"Tell the PM: T7: say “off-line”,  **not** a_b"}"#),
     (.done("Q11"), #"{"kind":"idea-done","id":"Q11"}"#),
     (.park("Q9"), #"{"kind":"idea-park","id":"Q9","how":"later"}"#),
     (.drop("Q9", study: nil, confirm: "k9"), #"{"kind":"idea-drop","id":"Q9","confirm":"k9"}"#),

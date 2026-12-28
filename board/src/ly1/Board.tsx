@@ -16,7 +16,7 @@ import { openAddProject } from '../add-project/AddProject';
 import { DEMO, project, told, type Board as BoardApi } from '../api';
 import { hasDraft, reloadIfReady } from '../update';
 import { useHold } from '../stack/hold';
-import { droppedLine, stillWaiting, waitingCheck } from '../stack/waiting';
+import { droppedLine, newestAnswer, stillWaiting, waitingCheck } from '../stack/waiting';
 import { StackPressContext, type StackPress } from './stackPress';
 import { useOpenRequests } from '../notifications';
 import { DoneLineDialog, lineKey } from '../DoneLine';
@@ -40,7 +40,6 @@ import { StatusIcon, StatusLabel } from './status';
 import { Switcher } from './Switcher';
 import { fabShown, fabStyle, useProjectWipe } from './ProjectWipe';
 import { Shape, ShapeContext, wholePage } from './shape/Shape';
-import { ConceptDialog, conceptKey, slugOf, type ConceptTarget } from './shape/ConceptDialog';
 import { ReviewDialog, reviewKey } from './shape/ReviewDialog';
 import { isShut } from './shape/IdeaChat';
 import { cardIdeaMarker } from './shape/IdeaChip';
@@ -63,6 +62,7 @@ import { chatUnread } from '../../../core/board/unread.mjs';
 import { PmStrip } from './PmLog';
 import { PmPanel } from './PmPanel';
 import type { FlowPm } from '../flow/PmStop';
+import { unusedBy } from '../flow/coming';
 import { CardHistory, CardNow, landedIn, turnOf } from '../flow/StopList';
 import { codeOf, elapsed, stations, stoppedCards } from '../flow/model';
 import { RestartConfirm } from './RestartPm';
@@ -374,7 +374,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       <CardStack label="For you" icon={stackIcon} variant="floating" key={state.project.name}
         titleOf={w => w.it ? (w.it.kind === 'pair' ? w.it.look.title : w.it.title) : w.answer?.text ?? w.alarm?.title ?? w.alarm?.what ?? w.key} items={work} getKey={w => w.key} renderItem={workCard}
         openKey={workOpen} layoutId={k => morphId(k)} onOpen={openWork}
-        onEvent={debugLog} onShown={setFaceUp} readScope={state.project.name} readKey={w => (w.answer ? `${w.key}:${lastOf(w.answer).id}` : w.key)} isRead={w => !!w.answer && !chatUnread(w.answer)} onClose={() => void hold.flush()} note={dropped ?? undefined} />
+        onEvent={debugLog} onShown={setFaceUp} readScope={state.project.name} readKey={w => (w.answer ? `${w.key}:${lastOf(w.answer).id}${newestAnswer(w.answer)?.pm ? `:${newestAnswer(w.answer)!.at}` : ''}` : w.key)} isRead={w => !!w.answer && !chatUnread(w.answer)} onClose={() => void hold.flush()} note={dropped ?? undefined} />
     </StackPressContext.Provider>
   );
   const hidden = state.queue.hidden && Object.keys(state.queue.hidden).length > 0 && (
@@ -456,7 +456,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         {/* T836: why the card stopped, where its member's wait doesn't say */}
         {!shownAgent.pm && stoppedCards(state, [...shownAgent.codes, ...(agentCard ? [agentCard] : [])]).map(c => <StoppedBox key={c.id} id={c.id} reason={c.reason!} ago={elapsed(c.age)} />)}
         {!shownAgent.pm && <WatchCard codes={agentCard && shownAgent.codes.includes(agentCard) ? [agentCard] : shownAgent.codes} state={state} onWatch={setWatchingCard} />}
-        {agentCards.map(id => <Fragment key={id}><CardNow state={state} id={id} member /><CardHistory id={id} project={state.project.name} named={agentCards.length > 1} /></Fragment>)}
+        {agentCards.map(id => <Fragment key={id}><CardNow state={state} id={id} member /><CardHistory id={id} project={state.project.name} without={unusedBy(state)} named={agentCards.length > 1} /></Fragment>)}
         <AgentDetails a={shownAgent} />
         {!shownAgent.pm && (state.progress?.started ?? []).filter(t => shownAgent.codes.includes(t.id)).map(t => <FromRule key={t.id} of={t} />)}
       </CardChat>
@@ -473,7 +473,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         {aloneStop && <StoppedBox id={aloneStop.id} reason={aloneStop.reason!} ago={elapsed(aloneStop.age)} />}
         <WatchCard codes={[shownAlone.id]} state={state} onWatch={setWatchingCard} />
         <CardNow state={state} id={shownAlone.id} />
-        <CardHistory key={'history-' + shownAlone.id} id={shownAlone.id} project={state.project.name} />
+        <CardHistory key={'history-' + shownAlone.id} id={shownAlone.id} project={state.project.name} without={unusedBy(state)} />
         <FromRule of={state.progress?.started?.find(t => t.id === shownAlone.id)} />
       </CardChat>
     </StatusCardDialog>
@@ -543,7 +543,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       <FromRule of={shownTicket} />
       <Thumbs images={shownTicket.images} />
       {shownTicket.question && <FromQuestion id={shownTicket.question} known={m.allQuestions.some(q => q.id === shownTicket.question)} onOpen={openQuestion} />}
-      {shownTicket.id && <CardHistory key={'history-' + shownTicket.id} id={shownTicket.id} project={state.project.name} />}
+      {shownTicket.id && <CardHistory key={'history-' + shownTicket.id} id={shownTicket.id} project={state.project.name} without={unusedBy(state)} />}
       </CardChat>
     </StatusCardDialog>
   );
@@ -586,7 +586,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   );
   // the thread's last answer (T105) dates the dialog; a response still waiting dates it by when it was sent
   const shownLast = shownAnswer ? lastOf(shownAnswer) : null;
-  const lastAt = shownLast?.answer?.at ?? shownLast?.at ?? '';
+  const lastAt = (shownAnswer && newestAnswer(shownAnswer)?.at) ?? shownLast?.at ?? '';
   // its Drop option asks first, in the idea's own chat (T1028)
   const settleShown = (from: string, o: string) => {
     if (actionOf(o).kind === 'drop') { closeAnswer(); askDropIn(shownAnswer!.id); } else void m.settleIdea(shownAnswer!.id, from, o);
@@ -612,6 +612,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       <QuestionThread key={'thread-' + shownAnswer.id} q={shownAnswer} data-answer data-answer-scroll
         respond={isShut(shownAnswer) ? undefined : text => respondHere(text)}
         make={{ task: (_, o) => makes.task(o), study: (_, o) => makes.study(o), idea: (_, o) => makes.idea(o),
+          tell: (from, o) => { if (o) settleShown(from, o); }, // (T1107: in any chat, an idea's or not)
           ...(settles(shownAnswer) ? settleActs((from, o) => settleShown(from, o), isParked(shownAnswer)) : {}) }} />
       {m.failed?.key === 'answer-' + shownAnswer.id && (m.failed.turn ?? shownLast?.id) === shownLast?.id && <p role="alert" data-answer-failed className="type-body-sm rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-2xs">
         {failedText(m.failed)}
@@ -625,19 +626,14 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
         respond={respondHere} openCard={openMade} />
     </StatusCardDialog>
   ) : waitingDialog;
-  /* ----- T539: what the idea's track opens beside today's dialogs: a review, a concept, a done card ----- */
-  // a review or a concept, by its id: a Brainstorm's (its question's), or a saved concept by its file (a look's chip)
+  /* ----- T539: what the idea's track opens beside today's dialogs: a review, a done card ----- */
+  // a review, by its id: a Brainstorm's (its question's)
   const [openDoc, setOpenDoc] = useState<IdeaOpen | null>(null);
   const [shownDoc, setShownDoc] = useState<IdeaOpen | null>(null);
   if (openDoc && openDoc !== shownDoc) setShownDoc(openDoc);
   const reviewOf = (id: string) => { for (const q of m.allQuestions) { const review = q.reviews?.find(r => r.id === id); if (review) return { review, of: q.id }; } };
-  const conceptOf = (id: string): ConceptTarget => {
-    for (const q of m.allQuestions) { const concept = q.concepts?.find(c => c.id === id); if (concept) return { id, concept, of: q.id }; }
-    return { id, slug: slugOf(id) };
-  };
   const shownReview = shownDoc?.kind === 'review' ? reviewOf(shownDoc.id) : undefined;
-  const docDialog = shownReview ? <ReviewDialog plain={plain} review={shownReview.review} of={shownReview.of} open={openDoc === shownDoc} onClose={() => setOpenDoc(null)} />
-    : shownDoc?.kind === 'concept' ? <ConceptDialog plain={plain} target={conceptOf(shownDoc.id)} open={openDoc === shownDoc} onClose={() => setOpenDoc(null)} /> : null;
+  const docDialog = shownReview ? <ReviewDialog plain={plain} review={shownReview.review} of={shownReview.of} open={openDoc === shownDoc} onClose={() => setOpenDoc(null)} /> : null;
   // a done card: its done line's dialog (DoneLine.tsx)
   // by its card, its own number, or the card its words end with, as the Flow map reads it: an older line has no stats
   const doneLines = useMemo(() => {
@@ -656,7 +652,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const doneCard = shownDoneLine && (shownDoneLine.stats?.id ?? codeOf(shownDoneLine.text));
   const doneIn = shownDoneLine && landedIn(state, shownDoneLine.text, shownDoneLine.release);
   const doneDialog = shownDoneLine ? <DoneLineDialog plain={plain} line={shownDoneLine} open={openDone === shownDone} onClose={() => setOpenDone(null)} chat={{ chats, act: cardAct, narrow }} markers={[cardIdeaMarker(state, [shownDoneLine.stats?.id, shownDoneLine.id])]}
-    more={<>{doneIn && <p className="type-body-sm text-[var(--color-text-secondary)]" data-landed-in>{doneIn}</p>}{doneCard && <CardHistory key={'history-' + doneCard} id={doneCard} project={state.project.name} />}</>} /> : null;
+    more={<>{doneIn && <p className="type-body-sm text-[var(--color-text-secondary)]" data-landed-in>{doneIn}</p>}{doneCard && <CardHistory key={'history-' + doneCard} id={doneCard} project={state.project.name} without={unusedBy(state)} />}</>} /> : null;
   // a card, wherever it is: queued (its ticket), in progress (its member), an idea still a note, done (its done line),
   // its own small dialog when its member has left (T828)
   // `line`: a landed row's words, for the one of a number's lines that it is; `version`: the one it's listed in
@@ -683,9 +679,9 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
   const anyOpen = !!(openDoc || openDone || openTicket || openAgent || openAlone || openNote);
   useEffect(() => { if (!plain || anyOpen) return; const t = window.setTimeout(() => setPlain(false), 500); return () => window.clearTimeout(t); }, [plain, anyOpen]);
   const trackOpen: TrackOpen = {
-    opened: plain ? null : openDoc ? (openDoc.kind === 'review' ? reviewKey(openDoc.id) : conceptKey(openDoc.id)) : openDone ?? (openTicket ? 'ticket-' + openTicket : openAgent ? 'agent-' + openAgent : openAlone ? 'card-' + openAlone : openNote ? 'note-' + openNote : null),
+    opened: plain ? null : openDoc ? reviewKey(openDoc.id) : openDone ?? (openTicket ? 'ticket-' + openTicket : openAgent ? 'agent-' + openAgent : openAlone ? 'card-' + openAlone : openNote ? 'note-' + openNote : null),
     // a look or a decide grows from its card in Your work, the release from its own: no key
-    keyOf: t => (t.kind === 'review' ? (reviewOf(t.id) ? reviewKey(t.id) : undefined) : t.kind === 'concept' ? conceptKey(t.id) : t.kind === 'card' ? cardAt(t.id)?.key : undefined),
+    keyOf: t => (t.kind === 'review' ? (reviewOf(t.id) ? reviewKey(t.id) : undefined) : t.kind === 'card' ? cardAt(t.id)?.key : undefined),
     opens: t => (t.kind === 'review' ? !!reviewOf(t.id) : t.kind === 'card' ? !!cardAt(t.id) : t.kind === 'look' || t.kind === 'decide' ? !!slotOf(t.id)
       // the Release dialog is the cut's on offer: a release already shipped, or a later one, has nothing to open (plain words)
       : t.kind === 'release' ? isCutVersion(t.id, m.cut) : true),
@@ -698,7 +694,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
       workers={<><PoolRow {...poolProps} narrow={narrow} /><WorkerList state={state} watch={watchOf} member={who => (agents.some(a => a.who === who) ? () => openAgentOn(who) : undefined)} /></>} />
   );
   const pmStop: FlowPm = { vitals: pm, open: pmOpen, onToggle: () => setPmOpen(o => !o), onClose: () => setPmOpen(false), stop: pmStopRef };
-  const overlays = <>{g('dialog', m.dialog, true)}{g('Review or concept', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Feature', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Card', aloneDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('PM', <PmPanel open={pmOpen} onClose={() => setPmOpen(false)} narrow={narrow} opener={pmStopRef}>{pmStrip}</PmPanel>, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
+  const overlays = <>{g('dialog', m.dialog, true)}{g('Review', docDialog, true)}{g('Done card', doneDialog, true)}<NotOnMetrics>{g('Add', addMenu, true)}</NotOnMetrics><Asked to={askedFor} done={() => setAsked(null)} />{g('Answer', answerDialog, true)}{g('Feature', noteDialog, true)}{g('Queued card', ticketDialog, true)}{g('Member', agentDialog, true)}{g('Card', aloneDialog, true)}{g('Alarm', alarmDialog, true)}{g('Restart anyway', forceConfirm, true)}{g('Release', m.releaseDialog, true)}{g('PM', <PmPanel open={pmOpen} onClose={() => setPmOpen(false)} narrow={narrow} opener={pmStopRef}>{pmStrip}</PmPanel>, true)}{g('Watch', <WatchPanel member={watching} card={watchingCard} state={state} onClose={() => { setWatching(null); setWatchingCard(null); }} />, true)}{DEBUG && <DebugOverlay />}{narrow && <StripDebug />}</>;
   // T173: offline, and an action the network lost (until dismissed or the next one goes through): Notices under the header
   const connectionNotices = (pad: string) => <ConnectionNotices offline={offline} lost={board.lost} onDismiss={board.dismissLost} className={pad} />;
 

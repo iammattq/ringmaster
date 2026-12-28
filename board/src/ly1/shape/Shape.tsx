@@ -78,7 +78,7 @@ export interface ShapeProps {
   /** the project's name as the bar shows it (the one being switched to, mid-switch), for the page's title */
   heading: string
   /** what opens today's dialogs: a card (queued, or its member's), one of Your work's items by its id, a Brainstorm's
-   *  thread, the release, a review or a concept (T539) */
+   *  thread, the release or a review (T539) */
   openers: { card: (id: string, line?: string, version?: string | null) => (() => void) | undefined; item: (id: string) => void; thread: (id: string) => void; release: () => void; doc: (t: IdeaOpen) => void
     /** the + window's Task tab with `text` added to its draft (T541: a study's New task) */ task: (text: string) => void
     /** whether a target has anything to open; `plain`: the next open is from the chat, no item to grow from */
@@ -258,7 +258,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
       if (t.kind === 'card') openers.card(t.id, t.line, t.version)?.();
       else if (t.kind === 'look' || t.kind === 'decide') openers.item(t.id);
       else if (t.kind === 'release') { if (openers.opens(t)) openers.release(); }
-      else openers.doc(t); // a review, a concept: each in its own dialog (T539)
+      else openers.doc(t); // a review: in its own dialog (T539)
     },
   };
 
@@ -270,7 +270,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   // the Ideas pane's head: its glyph, its name and New; the counts are its groups' (the phone's pill keeps Active's)
   const [listCol, chatCol] = ideaColumns(state, idea);
   const ideasPane = { ...listCol, hideCount: true, action: <Button size="sm" variant="outline" data-new-idea onClick={() => value.newIdea()}>New</Button> };
-  const metrics = <Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} completed={state.completed} evals={state.evals} /></Guard>;
+  const metrics = <Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} completed={state.completed} /></Guard>;
   const market = shown === 'market' && <Guard where={VIEW_NAMES.market} reset={state}><InMarket state={state} act={m.feedback} phone={narrow} asked={report} /></Guard>;
   // a pane that throws shows the board's Guard line in its place, under its own head; the other panes stay
   const column = ({ body, ...c }: ColumnSpec & { body: ReactNode }) => <Column key={c.title} {...c}><Guard where={c.title} reset={state}>{body}</Guard></Column>;

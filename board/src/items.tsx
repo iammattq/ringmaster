@@ -17,7 +17,6 @@ import { NEEDS_WORDS, WRITE_FIRST, PAIR_STEPS, lookEnds, lookOnly, needsWords, p
 import { useDraft } from './update';
 import { Markdown } from './markdown';
 import { PrLine } from './pr';
-import { ConceptIntent, LookConcepts } from './concepts';
 import { LetterButtons, letterOf, OptionList, recOf } from './options';
 import { ImageField } from './ly1/TodoDialog';
 import { ShapeContext } from './ly1/shape/context';
@@ -403,12 +402,11 @@ function DecideContent({ item, picked, onPick }: { item: DecideItem; picked?: st
 export const lookAnswer = (l: Look, o: string) => (o === l.rec ? 'Good' : o);
 
 /** A look's what, its own options as a lettered list (T239, T238; a tap on a row is `onPick`), its pictures, the branch
- *  it was checked on, its concepts (T509: a design-intent change at the top, each diff after the pictures), its links. */
+ *  it was checked on, its links. */
 function LookContent({ item, onPick, says = 'The recommended option answers Good.' }: { item: LookItem; onPick?: (o: string) => void; /** what a press does, under the options */ says?: string }) {
   const l = item.l;
   return (
     <>
-      <ConceptIntent concepts={l.concepts} />
       <Markdown text={l.what} />
       {l.options?.length ? <>
         <OptionList options={l.options} rec={l.rec} onPick={onPick} label="The options" />
@@ -418,7 +416,6 @@ function LookContent({ item, onPick, says = 'The recommended option answers Good
         {l.study && l.link && <Button size="sm" variant="outline" Icon={ExternalLink} href={l.link} external data-study>Open the study</Button>}
         {l.branch && <p className={'type-caption ' + faint}>Checked on {l.branch}{l.verifiedAt ? ' at ' + l.verifiedAt.slice(0, 7) : ''}</p>}
       </Media>
-      <LookConcepts concepts={l.concepts} />
       {l.pr && <PrLine pr={l.pr} />}
       <Origins origins={item.origins} />
       <ToChat item={item}>Your answer posts into the feature’s chat.</ToChat>

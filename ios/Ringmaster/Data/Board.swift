@@ -17,20 +17,28 @@ final class Board {
     /// Why there's nothing to show yet.
     private(set) var failure: BoardError?
     private(set) var project: String
+    /// The projects opened on this phone, the newest first (T1113). A name the board no longer has stays: it may come back.
+    private(set) var visited: [String]
     /// What a card's host has said so far of the answer it is writing, by card (T1077).
     private(set) var streams: [String: String] = [:]
     /// Told when the board no longer lets this phone in.
     @ObservationIgnored var removed: () -> Void = {}
     @ObservationIgnored private var work: [Task<Void, Never>] = []
     @ObservationIgnored private var dropped: Task<Void, Never>?
+    @ObservationIgnored private var rereading: Task<Void, Never>?
 
-    private static let last = "board.project"
+    private static let last = "board.project", visits = "board.visited"
+    @ObservationIgnored private let store: UserDefaults
 
-    init(source: any BoardSource, hello: Hello, address: BoardAddress?) {
-        self.source = source; self.hello = hello; self.address = address
-        let names = hello.projects.map(\.name), kept = address == nil ? nil : UserDefaults.standard.string(forKey: Self.last)
+    init(source: any BoardSource, hello: Hello, address: BoardAddress?, store: UserDefaults = .standard) {
+        self.source = source; self.hello = hello; self.address = address; self.store = store
+        // `-visited Fieldnotes,Ledger`: what the sample was on before, the newest first
+        let visited = address == nil ? Launch.text("visited").split(separator: ",").map(String.init) : store.stringArray(forKey: Self.visits) ?? []
+        let names = hello.projects.map(\.name), kept = address == nil ? visited.first : store.string(forKey: Self.last)
         project = kept.flatMap { names.contains($0) ? $0 : nil } ?? names.first ?? ""
         projects = names.map { Project(name: $0) }
+        // the one an app from before the visits remembered was a visit too
+        self.visited = kept.map { Self.first($0, visited) } ?? visited
     }
 
     var isSample: Bool { address == nil }
@@ -45,6 +53,17 @@ final class Board {
     var othersMark: StatusRing.State? {
         others.isEmpty ? nil : others.contains { $0.waiting ?? 0 > 0 || $0.blocked ?? 0 > 0 } ? .waiting : others.contains { $0.working == true } ? .working : .idle
     }
+
+    /// The projects' names as a list that opens now shows them: the open one, those opened before it, then the rest as the board has them.
+    var order: [String] {
+        let names = projects.map(\.name), been = Self.first(project, visited).filter(names.contains)
+        return been + names.filter { !been.contains($0) }
+    }
+    /// The projects in an order taken earlier. One that has gone since is left out, and a new one comes last.
+    func projects(in order: [String]) -> [Project] {
+        order.compactMap { name in projects.first { $0.name == name } } + projects.filter { !order.contains($0.name) }
+    }
+    private static func first(_ name: String, _ names: [String]) -> [String] { [name] + names.filter { $0 != name } }
 
     func start() {
         stop()
@@ -62,7 +81,7 @@ final class Board {
         ]
     }
     var isListening: Bool { !work.isEmpty }
-    func stop() { work.forEach { $0.cancel() }; work = []; dropped?.cancel(); dropped = nil; offline = false }
+    func stop() { work.forEach { $0.cancel() }; work = []; dropped?.cancel(); dropped = nil; rereading?.cancel(); rereading = nil; offline = false }
 
     func open(_ name: String) {
         guard name != project else { return }
@@ -78,7 +97,20 @@ final class Board {
 
     func send(_ action: BoardAction) async throws {
         let project = project
-        take(try await source.send(action, project: project), project)
+        try await pressed(project) { try await source.send(action, project: project) }
+    }
+    /// Shows the board after a press. One that is done with no board to show, or that no one answered, is read for: it may be there.
+    func pressed(_ project: String, _ press: () async throws -> BoardState?) async throws {
+        do { if let new = try await press() { take(new, project) } else { reread(project) } } catch BoardError.noAnswer { reread(project); throw BoardError.noAnswer }
+    }
+    /// Reads the board until it answers, for as long as this project is open: another one is read as it opens.
+    private func reread(_ project: String) {
+        guard project == self.project else { return }
+        rereading?.cancel()
+        rereading = Task { [weak self] in
+            var wait = 0.5
+            while !Task.isCancelled, let self, project == self.project, await !self.load(project) { try? await Task.sleep(for: .seconds(wait)); wait = min(wait * 2, 5) }
+        }
     }
 
     /// Silences an alarm, or lets its alerts come again. The board's next state says so too; until then its reply does.
@@ -100,8 +132,11 @@ final class Board {
     func take(_ new: BoardState, _ project: String) {
         guard project == self.project, new.project.name == project else { return }
         if let have = state, let a = When.date(have.at), let b = When.date(new.at), b < a { return }
-        // the one that opened is the one to open next time
-        if state == nil, !isSample { UserDefaults.standard.set(project, forKey: Self.last) }
+        // the one that opened is the one to open next time, and the newest visit
+        if state == nil {
+            visited = Self.first(project, visited)
+            if !isSample { store.set(project, forKey: Self.last); store.set(visited, forKey: Self.visits) }
+        }
         // a new answer starts with no words; the last one's stay until its line in the chat takes their place
         for (id, chat) in new.cardChats ?? [:] where streams[id] != nil && chat.waiting == true {
             let was = state?.cardChats?[id]

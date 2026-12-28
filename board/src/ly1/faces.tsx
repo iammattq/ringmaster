@@ -22,7 +22,7 @@ import { secondsSince } from '../time';
 import { StatusIcon, type Status } from './status';
 import { onItSince } from './stageTip';
 import { allMerged, waitingFor, waitWord, type Waiting } from './waitingFor';
-import { lastOf } from '../apply.mjs';
+import { newestAnswer } from '../stack/waiting';
 import { PrMark } from '../pr';
 import { passageOf } from '../passage';
 import { pickTag } from './AddMenu';
@@ -124,8 +124,8 @@ export function studyState(s: Pick<Study, 'round' | 'decided'>) {
 
 /** An answer in Your work (D241's one compact size): Answer · Q3; the question as its title; the answer's first line. */
 export function AnswerFace({ q }: { q: BoardQuestion }) {
-  // a thread's latest answer (T105), under its first question
-  const a = lastOf(q).answer;
+  // a thread's latest answer (T105), or the PM's to words sent it from there (T1107), under its first question
+  const a = newestAnswer(q);
   // in For you (T806): the full card's actions, each press held with Undo; what's pressed shows in their place
   const press = useStackPress(), key = 'answer-' + q.id;
   // asked from a rule (T874): its document's name
@@ -134,7 +134,7 @@ export function AnswerFace({ q }: { q: BoardQuestion }) {
     <div className="card compact" style={{ animation: 'none' }}>
       <Meta left={<><StatusIcon status="stack" label="Answer" /><Lead>Answer</Lead> · {q.id}{from && ` · ${from.subject || from.doc}`}</>} right={a ? <span><RelativeTime at={a.at} /></span> : null} />
       <h3 className="title" data-card-title>{q.text}</h3>
-      <p className="line">{firstLine(a?.text ?? '') || '\u00a0'}</p>
+      <p className="line">{a?.pm && 'The PM: '}{firstLine(a?.text ?? '') || '\u00a0'}</p>
       {press && <div className="fy-more fy-answer-acts" onClick={ownClick} data-answer-acts>
         {press.pending?.key === key ? <PendingLine p={press.pending} undo={press.undo} /> : press.answerActions(q)}
       </div>}

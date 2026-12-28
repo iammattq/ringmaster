@@ -13,7 +13,7 @@ const since = (min: number) => new Date(ago(min)).toISOString();
 const list = [{ id: "T10", hold: { reason: "needs code", after: ["T1", "T2", "T3", "T4"] } }];
 const idleSince = { eng1: ago(21), eng2: ago(22) };
 
-it("shares the guard's exceptions and rings once per idle spell or change of holds", () => {
+it("shares the guard's exceptions and rings once per card that could start", () => {
   const outside = ["D-decision", "L-T42", "v1.2.0"].map(reason => ({ hold: { reason } }));
   expect(outside.every(x => outsideReason(x.hold.reason))).toBe(true);
   const input = { now, list: [...list, ...outside], idleSince,
@@ -29,8 +29,24 @@ it("shares the guard's exceptions and rings once per idle spell or change of hol
   expect(first.lines[0]).toMatch(/T10.*T1 in review.*T2 sent back.*T3 done.*T4 queued to land$/);
   expect(queueAlerts({ ...input, prs: {} }, first.seen).lines).toEqual([]);
   expect(queueAlerts({ ...input, list: [...list, { id: "T11", hold: { reason: "after T8", after: ["T8"] } }] }, first.seen).lines[0]).toContain("T8 building");
+  // T1103: another idle worker, a reworded hold, or a new idle spell brings no card that wasn't told
+  expect(queueAlerts({ ...input, idleSince: { ...idleSince, eng3: ago(40) } }, first.seen).lines).toEqual([]);
+  expect(queueAlerts({ ...input, list: [{ id: "T10", hold: { reason: "said another way", after: ["T1"] } }, ...outside] }, first.seen).lines).toEqual([]);
   const busy = queueAlerts({ ...input, idleSince: {} }, first.seen);
-  expect(queueAlerts(input, busy.seen).lines).toEqual(first.lines);
+  expect(queueAlerts({ ...input, idleSince: { eng4: ago(25), eng5: ago(25) } }, busy.seen).lines).toEqual([]);
+});
+
+it("rings again for a card freed from its limit, or back in the queue, also when that came about while members worked (T1103)", () => {
+  const input = { now, list, idleSince }, limited = { ...input, limit: () => "the harness line is full" }, first = queueAlerts(input);
+  expect(first.lines).toHaveLength(1);
+  const held = queueAlerts(limited, first.seen);
+  expect(held.lines).toEqual([]);
+  expect(queueAlerts(input, held.seen).lines).toEqual(first.lines);
+  expect(queueAlerts(input, queueAlerts({ ...limited, idleSince: {} }, first.seen).seen).lines).toEqual(first.lines);
+  expect(queueAlerts(input, queueAlerts({ ...input, list: [] }, first.seen).seen).lines).toEqual(first.lines);
+  // a card that came while members worked was never told: it rings at the next idle spell
+  const more = { ...input, list: [...list, { id: "T11", hold: { reason: "after T10" } }] };
+  expect(queueAlerts(more, queueAlerts({ ...more, idleSince: {} }, first.seen).seen).lines).toHaveLength(1);
 });
 
 it("ignores automatic holds even when their reasons change during an idle spell", () => {
@@ -102,7 +118,7 @@ it("only offers the ready cut a queued card waits on, through the existing Relea
   expect(releaseItem(waiting, null)).toBeNull();
 });
 
-it("carries watchdog observations through quiet check-ins and rearms after an assignment", () => {
+it("carries watchdog observations through quiet check-ins, and a new idle spell rings only for another card", () => {
   const run = (script: string, ...args: string[]) => execFileSync("node", [CORE + "/" + script + ".mjs", ...args],
     { cwd: repo, env: env({ HEAVY_LOCK_DIR: dir + "/locks" }), encoding: "utf8" });
   const ring = () => run("checkin", "--ring");
@@ -121,6 +137,8 @@ it("carries watchdog observations through quiet check-ins and rearms after an as
   ring();
   board();
   write(file, { idleSince, at: Date.now() });
+  expect(ring()).not.toContain("idle over 20 min");
+  write(data("next.json"), [...list, { id: "T11", text: "x", hold: { reason: "after T10" } }]);
   expect(ring()).toContain("idle over 20 min");
 });
 

@@ -372,7 +372,7 @@ describe("the PR's checks on GitHub (.github/workflows/release-check.yml, T321)"
 });
 
 describe("the check-in on a merge PR (T321)", () => {
-  it("rings once when its checks pass or fail, and not while they're pending or gh fails", () => {
+  it("rings once when its checks fail, and not while they're pending, when they pass (T1103) or when gh fails", () => {
     put(repo + "/.ringmaster/team-status.json", { updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] });
     put(repo + "/.ringmaster/decisions-answers.json", {});
     put(state + "/prs.json", { "feature/t50-dock": { number: 1, url: "https://github.com/o/n/pull/1", repo: "o/proj-dev", head: "abc", state: "open" } });
@@ -383,7 +383,7 @@ describe("the check-in on a merge PR (T321)", () => {
     checks([{ name: "Test suite", bucket: "pending" }, { name: "Private-data scan", bucket: "pass" }]);
     expect(checkin("--ring")).toBe("");
     checks([{ name: "Test suite", bucket: "pass" }, { name: "Private-data scan", bucket: "pass" }]);
-    expect(checkin("--ring")).toBe("new: pr feature/t50-dock: PR #1's checks passed: it merges on the designer's answer\npr feature/t50-dock: PR #1's checks passed (https://github.com/o/n/pull/1): it merges on the designer's answer\nringmaster guide review");
+    expect(checkin("--ring")).toBe("");
     expect(record()["feature/t50-dock"].checks.state).toBe("pass");
     expect(checkin("--ring")).toBe("");
     checks("broken");
@@ -396,7 +396,20 @@ describe("the check-in on a merge PR (T321)", () => {
     expect(checkin("--ring")).toBe("");
   });
 
-  it("rings again when a new head's checks pass after an earlier head passed (T387: PR #42's review-3 head never rang)", () => {
+  it("rings on a card's pass where the landing queue is off: a go refused while the checks ran has nothing else to bring it back (T1103)", () => {
+    put(repo + "/.ringmaster/config.json", { ...read(repo + "/.ringmaster/config.json"), landing: false });
+    put(repo + "/.ringmaster/team-status.json", { updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] });
+    put(repo + "/.ringmaster/decisions-answers.json", {});
+    put(state + "/prs.json", { "feature/t50-dock": { number: 1, url: "https://github.com/o/n/pull/1", repo: "o/proj-dev", head: "abc", state: "open", codes: ["T50"] } });
+    put(dir + "/prs.json", [{ number: 1, state: "OPEN", url: "https://github.com/o/n/pull/1", headRefName: "feature/t50-dock", baseRefName: "main" }]);
+    const checkin = (...a: string[]) => spawnSync("node", [CORE + "/checkin.mjs", ...a], { cwd: repo, encoding: "utf8", env: env() }).stdout.trim();
+    checkin();
+    put(dir + "/checks/1.json", [{ name: "Test suite", bucket: "pass" }, { name: "Private-data scan", bucket: "pass" }]);
+    expect(checkin("--ring")).toContain("new: pr feature/t50-dock: PR #1's checks passed");
+    expect(checkin("--ring")).toBe("");
+  });
+
+  it("says so again when a new head's checks pass after an earlier head passed (T387: PR #42's review-3 head never did), by hand; the timer stays quiet (T1103)", () => {
     put(repo + "/.ringmaster/team-status.json", { updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] });
     put(repo + "/.ringmaster/decisions-answers.json", {});
     const rec = (head: string) => put(state + "/prs.json", { "feature/t50-dock": { ...(fs.existsSync(state + "/prs.json") ? record()["feature/t50-dock"] : {}), number: 1, url: "https://github.com/o/n/pull/1", repo: "o/proj-dev", head, state: "open" } });
@@ -407,11 +420,13 @@ describe("the check-in on a merge PR (T321)", () => {
     const line = "pr feature/t50-dock: PR #1's checks passed (https://github.com/o/n/pull/1): it merges on the designer's answer";
     checkin();
     pass();
-    expect(checkin("--ring")).toContain(line);
+    expect(checkin("--ring")).toBe("");
+    expect(checkin()).toContain(line);
     // the member pushes review fixes: a new head, whose checks pass before any check-in sees them pending
     rec("def");
-    expect(checkin("--ring")).toContain(line);
     expect(checkin("--ring")).toBe("");
+    expect(checkin()).toContain(line);
+    expect(checkin()).toMatch(/^no change since/);
   });
 
   it("a snapshot from before T387 (no head) doesn't ring an old pass again", () => {

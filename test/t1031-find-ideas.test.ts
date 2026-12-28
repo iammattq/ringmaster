@@ -748,7 +748,7 @@ describe("a join by the command and a press on the board, at once", () => {
     const mark = json(b.p, "ideas.json").Q1, side = mark.sides[0].id, line = mark.kept[0].id;
     const read = () => FILES.map(f => fs.readFileSync(path.join(b.p.data, f), "utf8"));
     const presses = [
-      { kind: "question", text: "And three hinges?", followUp: "Q1" }, { kind: "question", text: "A quieter fan", brainstorm: true }, { kind: "question", makeTask: "Q2" }, { kind: "question", makeConcept: "Q1" },
+      { kind: "question", text: "And three hinges?", followUp: "Q1" }, { kind: "question", text: "A quieter fan", brainstorm: true }, { kind: "question", makeTask: "Q2" },
       { kind: "question-read", id: "Q1" }, { kind: "question-archive", id: "Q2" }, { kind: "question-unarchive", id: "Q2" }, { kind: "question-dismiss", id: "Q2" },
       { kind: "brainstorm-review", id: "Q1" }, { kind: "idea-keep", id: "Q1", on: "Q1", text: "Twice." }, { kind: "idea-unkeep", id: "Q1", line },
       { kind: "idea-side", id: "Q1", on: "Q1", line: "It could.", text: "When?" }, { kind: "idea-side-say", id: "Q1", side, text: "Which hinges?" }, { kind: "idea-side-back", id: "Q1", side }, { kind: "idea-side-remove", id: "Q1", side },

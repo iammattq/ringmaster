@@ -9,18 +9,14 @@
 //                                                     line carries `back: true`, and the board's card reads Building
 //                                                     again until the member's next done (T72, core/board/progress.mjs)
 //
-// It only records. A working member's own hook (core/member-notes.mjs) shows the line in its session on its next tool call
-// (T65); an idle one runs no hook until it's woken, so its mailbox (mailbox/, a mod `ringmaster team` loads into every
-// member's session, T101) puts the line in as its next prompt within a few seconds. Only for an idle member with no live
-// mailbox (a session started before it) does the PM send it with SendMessage too; this script says which. The line
-// says it as well (T965): `by`, "hook" or "mailbox", is what shows it to a running member. On it the PM's tool check
-// (core/tool-guard.mjs) refuses a second copy by SendMessage. With no `by`, nothing running shows it by itself.
+// It only records. A working member's own hook (core/member-notes.mjs) shows the line on its next tool call (T65); an idle
+// one's mailbox (mailbox/, a mod in every member's session, T101) puts it in as its next prompt. Only for an idle member
+// with no live mailbox does the PM send it with SendMessage too; this script says which, and so does the line's `by`
+// ("hook" or "mailbox", T965), on which the PM's tool check (core/tool-guard.mjs) refuses a second copy.
 //
-// A pool member that has finished has exited its Claude (T103: its slot window reads free). A --back reply to one
-// resumes, in its slot, the conversation recorded for the card's branch (--branch <branch>, else the branch of its latest
-// done), with the reply as its prompt (RESUME=<that id> ringmaster team <name> <branch> <brief>, PROMPT=…): no
-// SendMessage needed, and its hook doesn't show the line a second time. With no conversation recorded for that branch
-// (it has taken other tasks since, past the last 20, or the done names no branch) it refuses, the line recorded.
+// A pool member that has finished has exited its Claude (T103). A --back reply to one resumes, in its slot, the
+// conversation recorded for the card's branch (--branch, else the branch of its latest done), with the reply as its prompt:
+// no SendMessage needed. With none recorded for that branch it refuses, the line recorded.
 //
 //   ringmaster reply --back --why <why> [--branch <branch>] [--card <ID>] <member> "<what to fix>"  a card's code (T5) stands for the member working it (T887)
 //
@@ -38,10 +34,8 @@
 //
 // For review, repeat --class for each distinct kind of finding. The back event stores them in classes.
 //
-// An agy member (T235, core/agy-member.mjs) or a Codex one (T645, core/codex-member.mjs) runs one headless turn at a
-// time and has no mailbox, so any reply to one whose run has ended resumes its recorded conversation the same way
-// (AGENT=agy or codex, on the model and effort it ran): a send-back on the card's branch, a plain answer on the branch
-// it was last on.
+// An agy member (T235, core/agy-member.mjs) or a Codex one (T645, core/codex-member.mjs) runs one headless turn at a time and
+// has no mailbox, so any reply to one whose run has ended resumes its conversation the same way (AGENT=agy or codex).
 //
 // A study's look goes first (T436, core/study-first.mjs): a review send-back (--why review) on a card whose study
 // page was published (previews publish --card --study) after its last look, or with no look yet, is refused before anything is
@@ -83,7 +77,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLAUDE_PROJECTS, DATA, INBOX, NAME, PROJECT, QUEUE, STATE, TEAM, needProject, projectPaths, rel } from "./paths.mjs";
-import { openAsks, replyAsk } from "./asker.mjs";
+import { openAsks, replyAsk, replyTold } from "./asker.mjs";
 import { isIdle } from "./notices.mjs";
 import { REGISTRY, entries, inTree, lastAll, liveSessions, recordedFor, seesProcesses } from "./sessions.mjs";
 import { slotClaude, slotLoop, pending } from "./slots.mjs";
@@ -184,6 +178,13 @@ if (who === "asker") {
   const why = replyAsk(projectPaths(PROJECT), answer, id);
   if (why) { console.error(`ringmaster reply asker: ${why}`); process.exit(1); }
   console.log(`Recorded: the asker resumes its thread with your answer${id ? ` (${id})` : ""}; it answers the designer on the board.`);
+  process.exit(0);
+}
+// the answer to words the designer sent from a chat (T1107): `ringmaster reply chat <ref> "<answer>"`, the ref as the ring gave it
+if (who === "chat") {
+  const [ref, ...rest] = words, why = argv.some(a => /^--\w\S*$/.test(a)) ? "takes no flags" : replyTold(projectPaths(PROJECT), ref, rest.join(" ").trim());
+  if (why) { console.error(`ringmaster reply chat: ${why}. Usage: ringmaster reply chat <id, as Q14b> "<answer>"`); process.exit(1); }
+  console.log(`Recorded: your answer to ${ref} shows in its chat on the board.`);
   process.exit(0);
 }
 if (!/^[A-Za-z0-9][\w.-]*$/.test(who)) { console.error(`ringmaster reply: "${who}" is not a member's name`); process.exit(2); }

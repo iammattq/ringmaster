@@ -9,6 +9,7 @@ import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
 import { IdeaChat } from "../board/src/ly1/shape/IdeaChat";
 import { doingLine, QuestionThread } from "../board/src/ly1/QuestionThread";
 import { CARD_DELTA } from "../board/src/connection";
+import { CHECKING } from "../core/board/options.mjs";
 import chat from "../board/e2e/fixture/ideas-chat.json";
 
 const on = vi.hoisted(() => ({ project: "one" }));
@@ -47,6 +48,11 @@ describe.each([["an idea's chat", drawChat, asked, "Waiting for Opus…", "Opus"
     expect(document.querySelectorAll("[data-waiting-line]")).toHaveLength(1);
     expect(line()!.classList.contains("truncate")).toBe(true);
     expect(line()!.querySelector("[data-thinking]")).toBeTruthy();
+  });
+  it("while its answer is checked the line is the check's own, whichever model answers (T1108)", async () => {
+    await draw(turnOf(q));
+    await says(`Q${n}`, CHECKING);
+    expect(line()!.textContent).toBe("Opus is checking this answer");
   });
   it("another turn's words aren't this one's; a call that starts over goes back to the wait", async () => {
     await draw(turnOf(q));

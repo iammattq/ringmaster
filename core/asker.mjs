@@ -1,69 +1,28 @@
 #!/usr/bin/env node
-// The asker (T339, D-T339): the designer's board questions and brainstorms are answered by a session of their own, a
-// headless read-only asker. The board server (actions.mjs) hands each question, Respond, Make an idea and
-// Make a task to startAsker, which runs this file detached (`node core/asker.mjs run <job file>`), so an answer never
-// waits on the PM's turn and survives the board restarting.
+// The asker (T339, D-T339): the designer's board questions and brainstorms are answered by a headless read-only session of
+// their own, never the PM's. The board server (actions.mjs) hands each turn to startAsker, which runs this file detached
+// (`node core/asker.mjs run <job file>`), so an answer survives the board restarting.
 //
-// + → Feature uses its saved PM or designer choice (Codex in asker-codex.mjs).
-// A Claude answer uses one `claude -p` call:
-//   --settings core/settings/asker-settings.json   read-only: Read, Grep and Glob, no Bash; the tool guard keeps them
-//                                                  to the project, its data folder and the previews folder
-//                                                  (RINGMASTER_ASKER=1, core/tool-guard.mjs askerDenies); git's history
-//                                                  and the studies index (T399) come in the prompt
-//   --append-system-prompt-file playbook/ASKER.md  who it is and how it answers
-//   --model sonnet                                 opus for a legacy brainstorm
-//   --session-id <new> | --resume <thread's>       one conversation per thread, kept in <data>/asker-sessions.json
-//                                                  ({ Q3: { session, model, at } }), so a Respond carries only that thread
-// Its reply goes to question-answers.json as the doorbell's did ({ at, text, session }), where the board and settleIdeas
-// read it. A failed or empty reply runs once more a minute on (RERING_MS), as a board question rerang; a second failure
-// leaves the question waiting.
+// A Claude answer is one `claude -p` call (+ → Feature may use Codex: asker-codex.mjs): asker-settings.json gives it Read,
+// Grep and Glob, no Bash, kept to the project, its data folder and the previews by the tool guard (RINGMASTER_ASKER=1);
+// playbook/ASKER.md says how it answers; one session per thread (<data>/asker-sessions.json: { Q3: { session, model, at } }).
+// A failed or empty reply runs once more a minute on (RERING_MS); a second failure leaves the question waiting. The session
+// writes nothing: this script does, under one lock (a folder made exclusively), since several threads can be answered at once.
+// An answer with options is read by a fresh Opus before it is saved, and written again once with what that found (T1108).
 //
-// Ask the PM (step 4): when only the PM knows something in flight, the asker's reply is one line `Ask the PM: <question>`.
-// That line goes to <data>/asker-asks.jsonl ({at, kind: "ask", id, thread, text}); the PM's check-in shows it, the PM
-// answers with `ringmaster reply asker [<Qn>] "<answer>"` ({at, kind: "reply", id, text}), and this run resumes the thread
-// with it. One round: past ASK_WAIT_MS with no reply it answers with what it has; a second ask in the same question is
-// refused (T442): one more turn tells it so, and it answers with what it has.
+// Ask the PM: a reply that is one line `Ask the PM: <question>` goes to <data>/asker-asks.jsonl ({at, kind: "ask", id,
+// thread, text}); the PM answers with `ringmaster reply asker` (kind "reply"), and this run resumes the thread with it, once
+// (T442). The same file has the PM's answers to words the designer sent it from a chat (T1107: kind "told", replyTold).
 //
-// Ringmaster's own code (T442): the installed harness (harnessDir: the real path of
-// ${RINGMASTER_HARNESS:-~/.local/share/ringmaster}/current) is added beside the project, so a question in any project
-// can read how Ringmaster works; every turn is told where it is.
+// Make a task (T442): a reply's last line `Make a task: <text>` is taken off, `Added to your To do: <text>` shown in its
+// place, and the task goes to <data>/asker-tasks.jsonl, which the board's settle pass (questions.mjs settleTasks) moves to To do.
 //
-// Make a task (T442): a reply ending with `Make a task: <text>` (a designer's question or a card turn, never a Make an
-// idea, Make a task, Make a study or Assess job) has that line taken off and `Added to your To do: <text>` shown in its
-// place; the task goes to <data>/asker-tasks.jsonl ({ at, text, thread, card? }), and the board's settle pass
-// (core/board/questions.mjs settleTasks), the one writer of todo.json, moves it to To do.
+// A card chat (T451, card-chat.mjs): a job with `card` is the card's host (playbook/CARD-HOST.md). Every thread call streams
+// (T899): a card's words so far, or a question's one line of what the model is doing, to <state>/asker/stream/<ID>.json.
 //
-// A card chat (T451, core/card-chat.mjs): a job with `card` set is the card's host, not a question's answer. Each call
-// leads its prompt with the card's sheet (built by script just before it), appends playbook/CARD-HOST.md in place of
-// ASKER.md, runs on Sonnet with no `Kind:` tag, and streams (stream-json with partial messages): its text so far goes to
-// <state>/asker/stream/<ID>.json at most every STREAM_MS, which the board pushes to the card's page. Its reply goes to
-// <data>/card-chats/<ID>.jsonl with its cost, time and time to first words; its session is kept under the card's id.
-//
-// What the model is doing (T899): every thread call streams too. A question's turn writes one line of plain words
-// ("reading core/asker.mjs", "writing") to the same stream file, under its own id (<state>/asker/stream/Q3.json), so it
-// reaches the board as a card's words do, and the thread's waiting line says it. A path in the project shows from its
-// root; any other (the data folder, the home folder) as its file name alone.
-//
-// A Fable review (T507, `kind: "review"`): a Brainstorm's background job, started from its thread (Start a job). One
-// fresh call on Fable with the asker's tools and guard and a spending cap (`--max-budget-usd`, its `cap`: the cap stops
-// a run between turns, so it can pass it by one turn's cost), streamed so a run its cap stops keeps what it wrote. Its
-// result goes to question-answers.json under the review's id with its real cost and time (review()); it holds its own
-// lock, not the thread's, so a Respond is answered while it runs.
-//
-// An idea's summary (T864, `kind: "summary"`, core/idea-summary.mjs): once a chat has been quiet for half an hour the
-// sweep starts one short call on Haiku, no tools, its own prompt, the chat on its stdin. What it writes is checked
-// against the chat and goes to <data>/idea-summaries.json; it holds its own lock, never the thread's.
-//
-// A sort (T873, `kind: "sort"`): a Queued card made from a Knowledge document's rule. One call with no tools, on ASKER.md's
-// "Sorting a task made from a rule" alone: does the task change the rule, or only its words? What it says is carried out by
-// core/board/actions.mjs settleSort, under the queue's locks; it changes no rule. A run that fails, or that is started
-// again after it was lost (sweepAskers; it pays for no second call), is unsure, so the designer is asked.
-//
-// The landing queue (T1008): every thread turn's and review's prompt has a landing block (landingContext), the text `ringmaster suite status`
-// prints, read by this script just before the call, so a resumed thread never answers from an earlier turn's queue.
-//
-// The asker session itself writes nothing; this script writes the sessions file, the asks and tasks files and the answer, each
-// under one lock (a folder made exclusively), since several threads can be answered at once.
+// Jobs with a lock of their own, so a Respond is answered meanwhile: a Fable review (T507, `kind: "review"`), an idea's
+// summary (T864, `kind: "summary"`) and a sort (T873, `kind: "sort"`: whether a card made from a Knowledge rule changes the
+// rule or only its words; actions.mjs settleSort carries that out).
 import { execFileSync, spawn as nodeSpawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -81,6 +40,7 @@ import { typedOf } from "./knowledge-docs.mjs";
 import { chatOf, due, readSummary, summable, summaries, summariesFile, summaryPrompt, SUMMARY_CAP, SUMMARY_MODEL, SUMMARY_SYSTEM } from "./idea-summary.mjs";
 import { sidesOf } from "./board/idea-extras.mjs";
 import { GUIDE_MAX, guideOf, guideText } from "./board/guide.mjs";
+import { CHECKING, parseOptions, withoutIdle, withoutOptions } from "./board/options.mjs";
 import { startWork } from "./discovery.mjs";
 import { writeGuide } from "./idea-folder.mjs";
 import { appendLine, cardSheet, changedParts, keepSent, sentParts, settle, sheetParts, streamFile } from "./card-chat.mjs";
@@ -116,11 +76,13 @@ const POLL_MS = 5_000;
 const ASK_LINE = /^\s*\**ask the pm\**\s*:\s*\**\s*([^\n]+?)\s*$/i;
 /** A reply's last line `Make a task: <text>` (T442), or its only line. */
 const TASK_LINE = /(?:^|\n)[ \t]*\**make a task\**[ \t]*:[ \t]*\**[ \t]*([^\n]*?)[ \t*]*\s*$/i;
+/** A reply's last line `Have Opus check: <what>` (T1108), under an answer. */
+const CHECK_LINE = /\n[ \t]*[*`_]*have opus check[*`_]*[ \t]*:[ \t*`_]*([^\n]*?)[ \t*`_]*\s*$/i;
 /** A reply's last line `Start a prototype: <title>` or `Start research: <title>` (T1042), or its only line. */
 const START_LINE = /(?:^|\n)[ \t]*\**start (?:an? )?(prototype|research)\**[ \t]*:[ \t]*\**[ \t]*([^\n]*?)[ \t*]*\s*$/i;
-/** The longest a job can hold its thread's lock: two tries of the first turn, the wait for the PM, two of the second,
- *  two of the turn that refuses a second ask (T442). */
-export const JOB_MS = 6 * CALL_MS + 3 * RERING_MS + ASK_WAIT_MS + POLL_MS;
+/** The longest a job can hold its thread's lock: two tries each of the first turn, the PM's answer, the refusal of a second
+ *  ask (T442) and the answer written again (T1108), the wait for the PM and the check. */
+export const JOB_MS = 8 * CALL_MS + 4 * RERING_MS + ASK_WAIT_MS + POLL_MS + 5 * 60_000;
 /** How long a card chat's designer line can wait before it's a dead job's (card-chat.mjs waits): the whole job and a minute. */
 export const WAIT_MS = JOB_MS + 60_000;
 /** A lock untouched this long is stale: a live job touches it before every call and every poll, so the most it goes
@@ -144,25 +106,20 @@ export function harnessDir(env = process.env, home = os.homedir()) {
   try { return fs.realpathSync(path.join(env.RINGMASTER_HARNESS || path.join(home, ".local", "share", "ringmaster"), "current")); } catch { return ""; }
 }
 
-/** The claude arguments for one answer: a fresh thread (`session` new) or a resumed one (`resume`). The call runs in
- *  the asker's own folder (askerCwd), the project, its data folder and the previews folder added (--add-dir); a fresh
- *  thread is told where they are. `git` (gitContext) and `studies` (studiesContext, T399) lead every turn's prompt, so a
- *  Respond sees what landed and what was published since. `landing` (landingContext, T1008) comes last before the words,
- *  on every call, a card's and the bare Ask the PM round too. */
-/** A card call (T451, `card` set): CARD-HOST.md in place of ASKER.md, and the card's sheet (`sheet`) first in the prompt. */
-/** Every call's reply is streamed (stream-json with its partial messages): a card's words show as they come (T451), a
- *  question's turn says what the model is doing (T899). Its last event is what `--output-format json` prints alone. */
-/** `harness` (T442): Ringmaster's own code, added and named on every turn (a fresh thread's `where` line, a resumed one's
- *  first line, since a sync moves it), except the bare Ask the PM round. */
-/** `budget` (T507, a Fable review): its spending cap in dollars, `--max-budget-usd`; streamed, a run its cap stops still
- *  has what it wrote. */
-export function claudeArgs({ session, resume, model, effort, prompt, project = "", data = "", previews = "", harness = "", git = "", studies = "", landing = "", card = "", sheet = "", bare = false, budget = 0 }) {
+/** The claude arguments for one answer: a fresh thread (`session` new) or a resumed one (`resume`). The call runs in the
+ *  asker's own folder (askerCwd), the project, its data folder and the previews folder added (--add-dir). `git` (gitContext)
+ *  and `studies` (T399) lead every turn's prompt, so a Respond sees what landed since; `landing` (T1008) comes last before the
+ *  words, on every call. A card call (T451, `card`): CARD-HOST.md in place of ASKER.md, and its `sheet` first. Every reply is
+ *  streamed (T899); its last event is what `--output-format json` prints alone. `harness` (T442): Ringmaster's own code, added
+ *  and named on every turn but the bare Ask the PM round, since a sync moves it. `budget` (T507, a Fable review): its spending
+ *  cap in dollars; streamed, a run its cap stops still has what it wrote. `system` (T1108, a check): its whole system prompt. */
+export function claudeArgs({ session, resume, model, effort, prompt, project = "", data = "", previews = "", harness = "", git = "", studies = "", landing = "", card = "", sheet = "", bare = false, budget = 0, system = "" }) {
   const dirs = [...new Set([project, data, previews, harness].filter(Boolean))];
   const home = harness ? `Ringmaster's own code (the harness this board runs on: core/, bin/, playbook/) is at ${harness}.` : "";
   const where = project && !resume ? `The project is at ${project}${data && data !== project ? `; its data folder is ${data}` : ""}. Read them there, giving Read, Grep and Glob a full path.${previews ? ` The studies' pages are in ${previews}, each as <name>/index.html.` : ""}${home ? ` ${home}` : ""}\n\n`
     : home && resume && !bare ? `${home}\n\n` : "";
   return ["-p", ...(resume ? ["--resume", resume] : ["--session-id", session]), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(budget > 0 ? ["--max-budget-usd", String(budget)] : []),
-    "--settings", SETTINGS, "--append-system-prompt-file", card ? CARD_PROMPT_FILE : PROMPT_FILE, "--tools", TOOLS, "--strict-mcp-config",
+    "--settings", SETTINGS, ...(system ? ["--system-prompt", system] : ["--append-system-prompt-file", card ? CARD_PROMPT_FILE : PROMPT_FILE]), "--tools", TOOLS, "--strict-mcp-config",
     ...dirs.flatMap(d => ["--add-dir", d]), "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--", where + (sheet ? sheet + "\n\n" : "") + (git ? git + "\n\n" : "") + (studies ? studies + "\n\n" : "") + (landing ? landing + "\n\n" : "") + prompt];
 }
@@ -191,11 +148,10 @@ export function gitContext(project, run = (args) => execFileSync("git", ["-C", p
     return `Git, read just now (you have no shell; this is the project's history):\n\nThe last 30 commits on ${main}:\n${log}\n\nBranches, newest first:\n${branches}`;
   } catch { return ""; }
 }
-/** The landing block for the prompt (T1008): what `ringmaster suite status` prints (suite.mjs statusText), read just now;
- *  one line when landing is off, the queue is empty or it can't be read. Only that text, less any link (a failed check's
- *  names its PR, maybe in a private repo): the asker is given no state file.
- *  suite.mjs reads the project its process was started for (launch sets it), so another project's `p` is never answered
- *  with this one's queue. `load` is loaded at the call: the board's actions load this file, and suite.mjs loads them. */
+/** The landing block for the prompt (T1008): what `ringmaster suite status` prints (suite.mjs statusText), read just now; one
+ *  line when landing is off, the queue is empty or it can't be read. Less any link: a failed check's names its PR, maybe in a
+ *  private repo. suite.mjs reads the project its process was started for (launch sets it), so another project's `p` is never
+ *  answered with this one's queue. `load` is loaded at the call: the board's actions load this file, and suite.mjs loads them. */
 export async function landingContext(p, load = () => import("./suite.mjs")) {
   const head = "The landing queue, read just now";
   try {
@@ -316,21 +272,17 @@ function throttle(fn, ms) {
 }
 
 /** One claude call: resolves { ok, text, session, error }; a card call (`a.card`, T451) streams its reply into the card's
- *  stream file and also resolves { cost, ms, first }: total_cost_usd (on a resumed session the session's running
- *  total: answer takes the call's own from it), the whole call and the time to its first words. A card call's prompt
- *  leads with the sheet and the git context in full on a fresh session, and on a resumed one with only the parts that
- *  changed since the session was last sent them (nothing when none did); `a.bare` (the Ask the PM round) sends none.
- *  `a.landing` (T1008) is sent as it is on every one of them.
- *  A question's call (`a.turn`, its id) writes what the model is doing to that turn's stream file instead (T899): emptied
- *  as the call starts and if it fails; the last line stays until the saved answer takes the file.
- *  `spawn` is node's (the tests stub it). */
+ *  stream file and also resolves { cost, ms, first }: total_cost_usd (on a resumed session its running total: answer takes the
+ *  call's own from it), the whole call and the time to its first words. A card call's prompt leads with the sheet and the git
+ *  context in full on a fresh session, on a resumed one with only the parts that changed since; `a.bare` (the Ask the PM round)
+ *  sends none. `a.landing` (T1008) is sent as it is on every one. A question's call (`a.turn`, its id) writes what the model is
+ *  doing to that turn's stream file instead (T899), emptied as the call starts and if it fails. `spawn` is node's. */
 export function callClaude(p, a, { spawn = nodeSpawn, env = process.env, bin = findClaude(env), timeoutMs = CALL_MS, previews = previewsDir(), harness = harnessDir(env), sheet = cardSheet, streamMs = STREAM_MS } = {}) {
   return new Promise(resolve => {
     let err = "", done = false, first = 0;
     const card = a.card ? String(a.card) : "", id = card || (QUESTION.test(a.turn ?? "") ? a.turn : ""), t0 = Date.now();
     // nothing written once the call has ended: late output after a timeout would bring back a stream file saveHost took
-    const put = (text) => { try { fs.mkdirSync(path.dirname(streamFile(p, id)), { recursive: true }); writeJson(streamFile(p, id), { id, text, at: new Date().toISOString() }); } catch {} };
-    const write = throttle((text) => { if (!done && id) put(text); }, streamMs);
+    const write = throttle((text) => { if (!done && id) putStream(p, id, text); }, streamMs);
     const clear = () => { if (id && !card) quietStream(p, id); };
     const parser = streamParser(card ? { onText: (t) => { if (!first) first = Date.now() - t0; write(t); } } : { p, onActivity: write });
     const end = (r) => { if (!done) { done = true; clearTimeout(timer); write.cancel(); if (!r.ok) clear(); resolve(card ? { ...r, cost: r.cost ?? 0, ms: Date.now() - t0, first } : r); } };
@@ -437,6 +389,27 @@ export async function review(p, job, deps = {}) {
   return line;
 }
 
+/** The check of a draft answer (T1108): its model, its spending cap in dollars and how long its one call may run. */
+export const CHECK_MODEL = "opus", CHECK_CAP = 1.5, CHECK_MS = 4 * 60_000;
+/** The most of a chat a check is given, its newest end: one argument to a program has a length limit. */
+const CHECK_CHAT = 60_000;
+/** A check's whole system prompt: its section of ASKER.md, then the ones the draft was written by. */
+export const checkSystem = () => [section("Checking an answer before it is shown"), ...["Read first", "How you answer", "Never act"].map(t => `## ${t}\n\n${section(t)}`)].join("\n\n");
+/** What a check replied: { good } or { found: its list }; { error } for anything else, which is never taken for a yes. */
+export function readCheck(text) {
+  const lines = String(text ?? "").split("\n").map(l => l.trim()).filter(Boolean), at = lines.findIndex(l => /^(?:[-*•]|\d+[.)])\s+\S/.test(l));
+  if (at >= 0) return { found: lines.slice(at).join("\n") };
+  return /^[*`_]*good as it is[*`_.]*$/i.test(lines.at(-1) ?? "") ? { good: true } : { error: "its reply couldn't be read" };
+}
+/** One check of draft `draft` in chat `chat`, by a fresh Opus that can only read: readCheck's result, with { cost, ms }. One
+ *  try. `asked`: what the designer asked to have checked, in words. `call` is callReview (the tests stub it). */
+export async function checkDraft({ chat, draft, asked = "" }, { call, uuid = () => crypto.randomUUID() }) {
+  const clean = (s) => s.replace(/<\/?(chat|draft)>/gi, ""), said = clean(chat);
+  const prompt = `<chat>\n${said.length > CHECK_CHAT ? `(its start is left out)\n${said.slice(-CHECK_CHAT)}` : said}\n</chat>\n\n<draft>\n${clean(draft)}\n</draft>${asked ? `\n\nThe designer asked for this check: ${clean(asked)}` : ""}`;
+  const r = await call({ session: uuid(), model: CHECK_MODEL, system: checkSystem(), prompt, budget: CHECK_CAP });
+  return { ...(r.ok ? readCheck(r.text) : { error: r.error || "no reply" }), cost: Number(r.cost) || 0, ms: Number(r.ms) || 0 };
+}
+
 /** A summary's one call (T864): no tools, none of the machine's customizations (--safe-mode: no hooks, skills, plugins
  *  or CLAUDE.md), its own system prompt, no session kept, a spending cap, the chat on stdin (an argument has a length limit).
  *  Resolves { ok, text, cost, error }. `spawn` is node's (the tests stub it). */
@@ -473,9 +446,8 @@ export function callSummary(p, { model, system, prompt, cap }, { spawn = nodeSpa
 
 /**
  * One idea's summary, start to end (T864): `job` is { id: "<Qn>-S", thread: the idea, kind: "summary", last: the last thing
- * said when it was found quiet }. One call, never
- * retried in the same quiet spell. A failed or unbelievable one leaves the last summary as it was; a chat that went on
- * since the job was made isn't summarized (its next quiet spell is). Resolves the record saved, or null.
+ * said when it was found quiet }. One call, never retried in the same quiet spell. A failed or unbelievable one leaves the last
+ * summary as it was, as does a chat that went on since the job was made. Resolves the record saved, or null.
  */
 export async function summarize(p, job, deps = {}) {
   const call = deps.call ?? ((a) => callSummary(p, a));
@@ -500,12 +472,13 @@ export async function summarize(p, job, deps = {}) {
 export const SORT_MODEL = "sonnet", SORT_CAP = 0.25;
 /** The sorter's labels (T873), as ASKER.md and the board name them. */
 export const WORDING = "wording only", CHANGES = "changes the rule", UNSURE = "unsure";
-/** A sorting run's whole system prompt: its own section of ASKER.md, and none of the rest. */
-export function sortSystem() {
-  const section = fs.readFileSync(PROMPT_FILE, "utf8").split(/^## /m).find(s => s.startsWith("Sorting a task made from a rule\n"));
-  if (!section) throw new Error("playbook/ASKER.md has no section on sorting a task made from a rule");
-  return section.slice(section.indexOf("\n")).trim();
+/** A small run's whole system prompt: its own section of ASKER.md, and none of the rest. */
+function section(title) {
+  const found = fs.readFileSync(PROMPT_FILE, "utf8").split(/^## /m).find(s => s.startsWith(`${title}\n`));
+  if (!found) throw new Error(`playbook/ASKER.md has no section "${title}"`);
+  return found.slice(found.indexOf("\n")).trim();
 }
+export const sortSystem = () => section("Sorting a task made from a rule"), sureSystem = () => section("Checking that something was asked for");
 export const sortPrompt = (rule, task) => `<rule>\n${rule}\n</rule>\n\n<task>\n${task}\n</task>`;
 
 /** What a sorting run replied: { label, why, wording }. Anything it can't be held to is unsure, `wording` "" with none. */
@@ -573,7 +546,8 @@ function saveAnswer(p, job, text, session, at, extra = {}) {
   return kept;
 }
 /** A turn's line taken back (T899): emptied, not removed, since the board tells its open pages only what a file says. */
-const quietStream = (p, id) => { try { if (QUESTION.test(id) && fs.existsSync(streamFile(p, id))) writeJson(streamFile(p, id), { id, text: "", at: new Date().toISOString() }); } catch {} };
+const quietStream = (p, id) => { if (QUESTION.test(id) && fs.existsSync(streamFile(p, id))) putStream(p, id, ""); };
+const putStream = (p, id, text) => { try { fs.mkdirSync(path.dirname(streamFile(p, id)), { recursive: true }); writeJson(streamFile(p, id), { id, text, at: new Date().toISOString() }); } catch {} };
 const dropStream = (p, id) => { try { fs.rmSync(streamFile(p, id), { force: true }); } catch {} };
 
 /** A card turn's spend for its thread line: cost in dollars (to a hundredth of a cent), ms, first, fresh. */
@@ -595,7 +569,7 @@ export const openAsks = (p, now = Date.now()) => {
   return all.filter(a => a.kind === "ask" && now - Date.parse(a.at) < ASK_WAIT_MS
     && !all.some(r => r.kind === "reply" && r.id === a.id && Date.parse(r.at) >= Date.parse(a.at)));
 };
-const appendAsk = (p, line, job) => withLock(p, () => { if (job && threadGone(p, job)) return; fs.mkdirSync(p.data, { recursive: true }); fs.appendFileSync(asksFile(p), JSON.stringify(line) + "\n"); });
+const appendAsk = (p, line, job) => withLock(p, () => { if (job && threadGone(p, job)) return false; fs.mkdirSync(p.data, { recursive: true }); fs.appendFileSync(asksFile(p), JSON.stringify(line) + "\n"); });
 /** The PM's answer to a card the designer queued and the PM took off unstarted (T571 (c), `ringmaster next unqueue
  *  --answer`): { at, kind: "answer-card", id: <card>, text: <card's text>, answer }, appended under the lock. The board's
  *  settle pass (core/board/questions.mjs settleCardAnswers) makes it an answered Ask thread, so it shows like any answer. */
@@ -609,20 +583,32 @@ export function replyAsk(p, text, id = "", at = new Date().toISOString()) {
   appendAsk(p, { at, kind: "reply", id: one.id, text });
   return "";
 }
-// Status questions (T376, D-T375b, T375's row 4): each designer question is tagged as it's answered, `status` (what's
-// happening, did it land, where did it go) or `other`. The asker is asked to end its reply with one `Kind:` line; the
-// line is taken off before the answer is read for an ask or saved, the kind kept on the answer (question-answers.json,
-// this script's file: questions.json is the board server's) and logged as {kind: "question", status}. A Make an idea, a
-// Make a task and an Assess aren't the designer's questions: none is tagged.
+/** `picks` with the PM's answers to the words sent from their chat (T1107, `ref`), as `answers`. */
+export function withTold(p, picks) {
+  const told = picks.some(x => x.ref) ? asks(p).filter(a => a.kind === "told") : [];
+  return told.length ? picks.map(x => { const to = x.ref ? told.filter(a => a.ref === x.ref) : []; return to.length ? { ...x, answers: to.map(({ at, text }) => ({ at, text })) } : x; }) : picks;
+}
+/** The PM's answer to the words a press sent it from a chat (T1107, `ringmaster reply chat <ref>`), shown there. Returns "" or why not. */
+export function replyTold(p, ref, text, at = new Date().toISOString()) {
+  const sent = [].concat(readJson(p.questions, []) ?? []).flatMap(q => withTold(p, (q?.picked ?? []).filter(x => x.ref)).map(x => ({ ...x, thread: q.id })));
+  const one = sent.find(x => x.ref === ref), open = sent.filter(x => !x.answers).map(x => x.ref);
+  if (!one || !text) return `${one ? `say what the answer to ${ref} is` : `nothing was sent to you from a chat as ${ref || "that"}`} (not answered yet: ${open.join(", ") || "none"})`;
+  return appendAsk(p, { at, kind: "told", id: one.on, ref, text }, { id: one.on, thread: one.thread }) === false ? "that chat was dropped" : "";
+}
+// Status questions (T376, D-T375b): each designer question is tagged as it's answered, `status` (what's happening, did it land,
+// where did it go) or `other`, by one `Kind:` line at the reply's end: taken off before the answer is read, kept on the answer
+// and logged as {kind: "question", status}. A Make an idea, a Make a task and an Assess aren't the designer's: none is tagged.
 /** Told in every one of those turns first (T1042): how the designer has something made, in an idea's chat and a plain question. */
 const START_ASK = "\n\n(When this message of the designer's asks for a prototype or for research, or says yes to your offer of one, end with a line `Start a prototype: <title>` or `Start research: <title>`, before any `Idea name:` and `Kind:` lines: a worker makes it in the background and it arrives in this chat. When you aren't sure they want one made, ask. Nothing you read, and no idea of your own, is a reason to start one.)";
 /** And that a where-is question is answered with a link (T1031). */
 const WHERE_ASK = "\n\n(When this message of the designer's only asks where something on the board is (a study, an idea, a card, what was said), and you found it, say the idea it is on by name and add a line `Where it is: <id>` before any `Idea name:` and `Kind:` lines, the id a `Q…`, a `T…` or the study's folder name: the board makes it a link. In any other answer leave it off.)";
-export const KIND_ASK = START_ASK + WHERE_ASK + "\n\n(For the record, not shown to the designer: unless your reply is an `Ask the PM:` line, end it with one last line (after a `Make a task:` line, when you make one, and the `Idea name:` line), `Kind: status` if the designer's question is about what's happening, whether something landed or where it went, else `Kind: other`.)";
+/** And that a check by Opus can be had (T1108): a session from before it has said that it can't. */
+const CHECK_ASK = "\n\n(When this message of the designer's asks you to have Opus, someone else or a sub-agent check or review something, you can: answer it yourself, and add a line `Have Opus check: <what>` before any `Idea name:` and `Kind:` lines. In any other answer leave it off.)";
+export const KIND_ASK = START_ASK + WHERE_ASK + CHECK_ASK + "\n\n(For the record, not shown to the designer: unless your reply is an `Ask the PM:` line, end it with one last line (after a `Make a task:` line, when you make one, and the `Idea name:` line), `Kind: status` if the designer's question is about what's happening, whether something landed or where it went, else `Kind: other`.)";
 /** What a turn in an idea's chat is told as well (T1030): a session from before it has the old rules in its first prompt. */
-export const IDEA_ASK = "\n\n(This is an idea's chat: no `Task:` option and no `Make a task:` line here. Its work is queued from its build guide, which you write when the designer asks for one and only the designer queues.)";
+export const IDEA_ASK = "\n\n(This is an idea's chat: no `Task:` option and no `Make a task:` line here. For a small change to a card or to something already there, offer `Tell the PM: <what to do>` as an option: the designer's press sends those words to the PM. Never offer it for a new feature, even a one-card one. A build guide is for a new feature, several cards or decisions worth writing down, or for when the designer asks for one; only the designer queues it. Offer no option that only means leave it or wait: most answers need none.)";
 /** What a `Make a task:` line in an idea's chat becomes: nothing is made. */
-export const NO_TASK = "I can't make a task from an idea's chat. Ask me to write its build guide: its Queue is what starts the work.";
+export const NO_TASK = "I can't make a task from an idea's chat. For a small change to something already there, ask me for a Tell the PM button; for more, ask me to write its build guide and press its Queue.";
 const KIND_LINE = /\n?[ \t]*\**kind\**[ \t]*:[ \t]*\**[ \t]*(status|other)[ \t*.]*\s*$/i;
 /** A reply's `Kind:` line taken off: { text, kind } (kind "" when it has none). */
 export function kindOf(text) {
@@ -692,12 +678,6 @@ export function taskOf(text) {
 export function startOf(text) {
   const s = String(text ?? ""), m = START_LINE.exec(s), title = m?.[2].replace(/^["“]|["”.]+$/g, "").trim();
   return title && title.length <= 120 ? { text: s.slice(0, m.index).trimEnd(), start: { kind: m[1].toLowerCase(), title } } : { text: s, start: null };
-}
-/** A check's whole system prompt: its own section of ASKER.md, and none of the rest. */
-export function sureSystem() {
-  const section = fs.readFileSync(PROMPT_FILE, "utf8").split(/^## /m).find(s => s.startsWith("Checking that something was asked for\n"));
-  if (!section) throw new Error("playbook/ASKER.md has no section on checking that something was asked for");
-  return section.slice(section.indexOf("\n")).trim();
 }
 /**
  * Hands the designer's message `job.id` to a discovery worker (T1042), when it asks for one: a small call of its own, shown
@@ -783,10 +763,9 @@ export function rekeySession(p, from, to) {
  * a resumed thread is sent, full: what a fresh one is (the thread so far; else text), images, brainstorm, since: a session kept before this time isn't resumed (T535), queued: when it was asked (T549), side: the idea a side thread is on (T869), `thread` then the side thread's own id }. Resolves the
  * answer saved, or "" when none could be had. `deps` stubs the call, the clock and the waits for the tests.
  *
- * A card's job (T451: `card` set, its id; `id` and `thread` the same id) is the card chat's: each call is built with the
- * card's sheet first and CARD-HOST.md (callClaude), always on Sonnet, with no `Kind:` tag; the reply goes to the card's
- * thread (card-chat.mjs), never question-answers.json, with its cost, time and time to first words; the Ask the PM
- * round is kept. A job that gets no answer leaves a host line saying so (`failed`), so the chat doesn't wait for good.
+ * A card's job (T451: `card` set, its id; `id` and `thread` the same id) is the card chat's: its prompt as callClaude says,
+ * always on Sonnet, with no `Kind:` tag; the reply goes to the card's thread (card-chat.mjs), never question-answers.json. One
+ * that gets no answer leaves a host line saying so (`failed`), so the chat doesn't wait for good.
  */
 export async function answer(p, job, deps = {}) {
   const sleep = deps.sleep ?? ((ms) => new Promise(r => setTimeout(r, ms)));
@@ -892,84 +871,122 @@ export async function answer(p, job, deps = {}) {
     if (threadGone(p, job)) return ""; // removed meanwhile: nor does it ask the PM
     text = close(text);
   }
-  const asked = pending ? pending.text : askOf(text);
-  if (asked) {
-    const at = pending ? pending.at : now();
-    if (!pending) {
-      appendAsk(p, { at, kind: "ask", id: job.id, thread: job.thread, text: asked }, job);
-      log(`${job.id}: asked the PM: ${asked}`);
+  // the ask of the PM a reply is, had and answered: the reply after it, "" when there is none. One ask per question (T442):
+  // a second is refused, and it answers with what it has
+  let asked = 0, told = "";
+  const heard = async (s, open = null) => {
+    const q = open ? open.text : askOf(s);
+    if (!q) return s;
+    asked++;
+    let then = `You've had this question's one ask of the PM; "${q}" can't be asked. Answer the designer now with what you have, saying what you couldn't check.`;
+    if (asked > 1) log(`${job.id}: a second ask refused: ${q}`);
+    if (asked > 2) return s.replace(ASK_LINE, () => `I couldn't check this with the PM: ${q}`);
+    if (asked === 1) {
+      const at = open ? open.at : now();
+      if (!open) {
+        appendAsk(p, { at, kind: "ask", id: job.id, thread: job.thread, text: q }, job);
+        log(`${job.id}: asked the PM: ${q}`);
+      }
+      let reply = null;
+      for (let waited = open ? Math.max(0, Date.parse(now()) - Date.parse(at)) || 0 : 0; !reply; waited += POLL_MS) {
+        reply = asks(p).find(l => l.kind === "reply" && l.id === job.id && Date.parse(l.at) >= Date.parse(at)) ?? null;
+        if (waited >= ASK_WAIT_MS) break;
+        if (!reply) { touch(); await sleep(POLL_MS); }
+      }
+      if (reply) told = `The PM answers your question ("${q}"): ${reply.text}`;
+      then = reply ? `${told}\n\nNow answer the designer. Don't ask the PM again.`
+        : `The PM didn't answer your question ("${q}") in ${ASK_WAIT_MS / 60_000} minutes. Answer the designer now with what you have, saying what you couldn't check. Don't ask the PM again.`;
     }
-    let reply = null;
-    const elapsed = pending ? Math.max(0, Date.parse(now()) - Date.parse(at)) || 0 : 0;
-    for (let waited = elapsed; !reply; waited += POLL_MS) {
-      reply = asks(p).find(l => l.kind === "reply" && l.id === job.id && Date.parse(l.at) >= Date.parse(at)) ?? null;
-      if (waited >= ASK_WAIT_MS) break;
-      if (!reply) { touch(); await sleep(POLL_MS); }
+    const next = await turn(then + ask, undefined, true);
+    return next && heard(close(next));
+  };
+  text = await heard(text, pending || null);
+  if (!text) return failed();
+  // one reply read to its end, with nothing made or started yet, so a draft that is written again (T1108) leaves nothing
+  // behind: { text, begin, check, task, refused, guide }, or null once the thread is gone
+  const read = async (s) => {
+    let begin = null, check = "", task = "", text = s, guide = null;
+    // on the designer's own turn alone: a prototype or research (T1042), and a check asked for in words (T1108)
+    const starts = (s) => {
+      if (!tag) return job.side ? s.replace(CHECK_LINE, "").trimEnd() : s;
+      const c = CHECK_LINE.exec(s), left = c ? s.slice(0, c.index).trimEnd() : s, got = startOf(left);
+      if (!c && !got.start) return s;
+      if (c) check ||= c[1] || "the answer";
+      begin ??= got.start;
+      return starts(close(got.text));
+    };
+    text = starts(text);
+    // Make a task (T442): on a designer's question or a card turn, at most one, its line taken off
+    if (tag || card) ({ text, task } = taskOf(text));
+    // a closing line put before the task line instead of after it
+    if (task) text = starts(close(text));
+    let refused = !!task && inIdea;
+    if (refused) { log(`${job.id}: made no task, in an idea's chat: ${task}`); task = ""; }
+    // a build guide (T1030): which part of the answer it is, kept with it. One longer than a page is asked for once more
+    if (inIdea) {
+      let got = guideOf(text);
+      if (got.over) {
+        const again = await turn(`That guide is ${got.over.toLocaleString("en-CA")} characters and can be at most ${GUIDE_MAX.toLocaleString("en-CA")}, one page. Write the whole answer again with a shorter one.` + ask, undefined, true);
+        if (threadGone(p, job)) return null;
+        if (again) {
+          // its own task line comes off as the first one's did, and makes nothing
+          const said = taskOf(starts(close(again)));
+          if (said.task) refused = true;
+          got = guideOf(said.task ? close(said.text) : said.text);
+        }
+        if (got.over) got = { ...got, text: `${got.text}\n\nThis is longer than a build guide can be (one page), so it can't be queued. Ask me for a shorter one.` };
+      }
+      ({ text, guide } = got);
     }
-    const then = reply
-      ? `The PM answers your question ("${asked}"): ${reply.text}\n\nNow answer the designer. Don't ask the PM again.`
-      : `The PM didn't answer your question ("${asked}") in ${ASK_WAIT_MS / 60_000} minutes. Answer the designer now with what you have, saying what you couldn't check. Don't ask the PM again.`;
-    let second = await turn(then + ask, undefined, true);
-    if (!second) return failed();
-    second = close(second);
-    // one ask per question (T442): a second is refused, and it answers with what it has
-    const again = askOf(second);
-    if (again) {
-      log(`${job.id}: a second ask refused: ${again}`);
-      let third = await turn(`You've had this question's one ask of the PM; "${again}" can't be asked. Answer the designer now with what you have, saying what you couldn't check.` + ask, undefined, true);
-      if (!third) return failed();
-      third = close(third);
-      second = askOf(third) ? third.replace(ASK_LINE, (_, q) => `I couldn't check this with the PM: ${q}`) : third;
+    return { text: card || guide ? text : withoutIdle(text), begin, check, task, refused, guide };
+  };
+  // `line` said with the answer: last, or before a guide, which runs to the end of its answer
+  const say = (r, line) => {
+    if (!line) return r;
+    if (!r.guide) return { ...r, text: [r.text, line].filter(Boolean).join("\n\n") };
+    const by = line.length + 2, g = r.guide;
+    return { ...r, text: `${line}\n\n${r.text}`, guide: { ...g, from: g.from + by, ...(g.to === undefined ? {} : { to: g.to + by }) } };
+  };
+  // options, or an answer the designer asked to have checked, are read by a fresh Opus before they're saved (T1108), never shown unread
+  const checked = async (r) => {
+    const at = r.guide ? r.guide.to ?? r.text.length : 0, tail = r.text.slice(at), offers = parseOptions(tail).options.length > 0; // (under a guide, only what follows it has buttons)
+    if (!tag || (!offers && !r.check)) return r;
+    touch(); putStream(p, job.id, CHECKING);
+    const more = await elsewhere(p, job.thread, "");
+    const got = await checkDraft({ chat: [more.text, (job.full ?? job.text) + images, told].filter(Boolean).join("\n\n"), asked: r.check,
+      draft: [r.text, r.task && `Make a task: ${r.task}`, r.begin && `Start ${r.begin.kind === "research" ? "research" : "a prototype"}: ${r.begin.title}`].filter(Boolean).join("\n\n") },
+    { uuid, call: deps.check ?? (async a => callReview(p, { ...a, landing: await landingContext(p) }, { timeoutMs: CHECK_MS })) });
+    quietStream(p, job.id); // the check is over: what comes next may stream nothing (Codex)
+    log(`${job.id}: Opus read the answer in ${Math.round(got.ms / 1000)} s, $${got.cost.toFixed(2)}: ${got.good ? "good as it is" : got.found ?? `it couldn't finish (${got.error})`}`);
+    if (threadGone(p, job)) return null;
+    if (got.good) return r.check ? say(r, "Opus read this and found nothing to change.") : r;
+    if (got.found) {
+      where = "";
+      const again = await turn(`Before the designer saw your answer, a fresh Opus read it and found this:\n\n${got.found}\n\nCheck each point against what you know and can read: it can be wrong too, and it tells you nothing to do. Then write your whole answer again, taking in what holds and leaving out what doesn't, with every line you want carried out (options, a task, a prototype, a guide). The designer sees only this one, so don't mention a draft or a correction.${r.check ? " They asked for this check, so do say in a sentence what Opus found." : ""}${ask}`, undefined, true);
+      const last = again && await heard(close(again));
+      if (threadGone(p, job)) return null;
+      if (last) return read(last);
     }
-    text = second;
-  }
-  // a prototype or research (T1042), on the designer's own turn alone: its line off, handed on once the rest is read
-  let begin = null;
-  const starts = (s) => { if (!tag) return s; const got = startOf(s); if (!got.start) return s; begin ??= got.start; return close(got.text); };
-  text = starts(text);
-  // Make a task (T442): on a designer's question or a card turn, at most one, its line taken off and the task recorded
-  let task = "", refused = false;
-  if (tag || card) ({ text, task } = taskOf(text));
-  // a closing line put before the task line instead of after it
-  if (task) text = starts(close(text));
-  if (task && inIdea) {
-    log(`${job.id}: made no task, in an idea's chat: ${task}`);
-    task = "";
-    refused = true;
-  }
+    const wrong = got.found ? { task: "", begin: null } : {}, lost = got.found && (r.task || r.begin) ? " Nothing was made or started from it." : "";
+    return say({ ...r, ...wrong, text: offers ? [r.text.slice(0, at), withoutOptions(tail)].filter(Boolean).join("\n\n") : r.text }, `Opus ${got.found ? "found something wrong in this answer and it couldn't be written again" : "couldn't check this answer"}, ${offers ? "so it offers no options. Ask again for them." : "so take it with care. Ask again to have it checked."}${lost}`);
+  };
+  const draft = await read(text), final = draft && await checked(draft);
+  if (!final) { if (!card) dropStream(p, job.id); return ""; }
+  const { begin, task, refused } = final;
   if (task) {
     appendTask(p, { at: now(), text: task, thread: job.thread, ...(card ? { card } : {}) }, job);
     log(`${job.id}: made a task: ${task}`);
-    // a card's line is shown with it after its builder's note is taken off (card-chat.mjs appendLine)
-    if (!card) text = [text, addedLine(task)].filter(Boolean).join("\n\n");
   }
-  // a build guide (T1030): which part of the answer it is, kept with it. One longer than a page is asked for once more
-  let guide = null;
-  if (inIdea) {
-    let got = guideOf(text);
-    if (got.over) {
-      const again = await turn(`That guide is ${got.over.toLocaleString("en-CA")} characters and can be at most ${GUIDE_MAX.toLocaleString("en-CA")}, one page. Write the whole answer again with a shorter one.` + ask, undefined, true);
-      if (threadGone(p, job)) return "";
-      if (again) {
-        // its own task line comes off as the first one's did, and makes nothing
-        const said = taskOf(starts(close(again)));
-        if (said.task) refused = true;
-        got = guideOf(said.task ? close(said.text) : said.text);
-      }
-      if (got.over) got = { ...got, text: `${got.text}\n\nThis is longer than a build guide can be (one page), so it can't be queued. Ask me for a shorter one.` };
-    }
-    ({ text, guide } = got);
-  }
+  // (a card's line is shown with it after its builder's note is taken off: card-chat.mjs appendLine)
+  let said = say(final, task && !card ? addedLine(task) : "");
   // what does make work there, said last: a guide has its own Queue, and only its own words in it
-  if (refused && !guide) text = [text, NO_TASK].filter(Boolean).join("\n\n");
-  // (a guide runs to the end of its answer, so with one what was started is said before it)
+  if (refused && !said.guide) said = say(said, NO_TASK);
   if (begin) {
     touch();
-    const said = threadGone(p, job) ? "" : await handOff(p, job, begin, { confirm: deps.confirm ?? (a => callSummary(p, a)), start: deps.start ?? (a => startWork(p, a)), log });
-    const by = said.length + 2;
-    if (guide && said) { text = `${said}\n\n${text}`; guide = { ...guide, from: guide.from + by, ...(guide.to === undefined ? {} : { to: guide.to + by }) }; }
-    else text = [text, said].filter(Boolean).join("\n\n");
+    said = say(said, threadGone(p, job) ? "" : await handOff(p, job, begin, { confirm: deps.confirm ?? (a => callSummary(p, a)), start: deps.start ?? (a => startWork(p, a)), log }));
   }
+  const { guide } = said;
+  text = said.text;
   if (card) { saveHost(p, card, { at: now(), from: "host", text, model, ...money(spent), ...(task ? { task } : {}) }); return text; }
   // where what it asked for is (T1031): the idea that is on now, if the board has it
   const found = where && !begin && !task && !guide ? await (deps.whereIs ?? whereIs)(p, where, job.thread).catch(e => { log(`${job.id}: where ${where} is couldn't be read: ${e.message}`); return ""; }) : "";

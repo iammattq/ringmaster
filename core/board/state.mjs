@@ -38,6 +38,7 @@ import { poolNames, poolSize, poolSource } from "../pool.mjs";
 import { askedFor, readAsked, releasesFor, releaseWarning } from "../release.mjs";
 import { landingLine, landingProgress } from "../landing-line.mjs";
 import { prsFor, withPrs } from "./prs.mjs";
+import { mapStations } from "./map-stations.mjs";
 import { waitsOf } from "./waiting.mjs";
 import { workersFor } from "./worker.mjs";
 import { holdersFor } from "./holder.mjs";
@@ -45,7 +46,6 @@ import { reviewsByCard } from "./review-state.mjs";
 import { isLanding, nowLine, usualSecs } from "./now-line.mjs";
 import { estimatesFor } from "./estimate.mjs";
 import { readRepeat } from "./notify.mjs";
-import { versionCompare } from "../eval/score.mjs";
 import { cardChats } from "../card-chat.mjs";
 import { withBuilders } from "../card-note.mjs";
 import { releaseNotes } from "../knowledge.mjs";
@@ -290,29 +290,6 @@ export function readMetrics(dataDir) {
   return list;
 }
 
-const EVAL = /^eval-(.+)\.json$/;
-/**
- * The replay test (`ringmaster eval`, T461) as the Metrics view's line reads it: { latest, baseline }, each { version,
- * at, cards: [id], passed, usd, pmTurns, minutes } over the cards both evals ran (sums of each card's medians; a sum
- * is null when a card lacks it), `latest` the newest eval by its `at` and `baseline` the newest marked baseline (the
- * first eval, or one run with --baseline). Null when there is no eval.
- */
-export function readEvals(dataDir) {
-  const dir = path.join(dataDir, "metrics");
-  let evals = [];
-  try { evals = fs.readdirSync(dir).filter(f => EVAL.test(f)).map(f => readJson(path.join(dir, f), null)).filter(e => e && typeof e.version === "string" && e.cards && typeof e.cards === "object"); } catch { return null; }
-  if (!evals.length) return null;
-  // by when each ran (T461 send-back: "v0.34.0-cost" sorts before "v0.34.0-main" by version, yet ran after it); an eval
-  // without `at` counts as oldest, and a tie goes by version
-  const when = (e) => { const t = Date.parse(e.at); return Number.isNaN(t) ? -Infinity : t; };
-  evals.sort((a, b) => (when(a) - when(b)) || versionCompare(a.version, b.version));
-  const latest = evals.at(-1), baseline = evals.filter(e => e.baseline).at(-1) ?? latest;
-  const shared = Object.keys(latest.cards).filter(id => id in baseline.cards).sort();
-  const sum = (e, k) => { const xs = shared.map(id => e.cards[id]?.median?.[k]); return xs.length && xs.every(x => typeof x === "number") ? Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100 : null; };
-  const of = (e) => ({ version: e.version, at: e.at ?? null, cards: shared, passed: shared.filter(id => e.cards[id]?.pass === true).length, usd: sum(e, "usd"), pmTurns: sum(e, "pmTurns"), minutes: sum(e, "minutes") });
-  return { latest: of(latest), baseline: of(baseline) };
-}
-
 const gits = new Map();
 const gitOf = (root) => { if (!gits.has(root)) gits.set(root, gitFor(root)); return gits.get(root); };
 /** The categories (T213) and each Queued or In progress card's, by its code: the label's menu and its value. */
@@ -412,8 +389,7 @@ export function pcJobs(p, known = projects(), dir = path.join(process.env.HEAVY_
   });
 }
 /** `start`: when the first run of the landing that began at `at` started on the PC, moved on by what its later runs waited
- *  there, so its clock leaves every wait out; `end`: when its last run ended. By the record of the project's runs, each
- *  written at its end, with how long it ran apart from its waits. Undefined while it has none. */
+ *  there, so its clock leaves every wait out; `end`: when its last run ended. Undefined while it has none. */
 export function runsSince(runs, at) {
   const [first, ...rest] = runs.filter(r => /^landing\b/.test(r.label ?? "") && Date.parse(r.at) > Date.parse(at));
   const waited = rest.reduce((n, r) => n + (r.waitSecs ?? 0), 0);
@@ -487,8 +463,7 @@ export function readState(root, { readOnly = false, later } = {}) {
   // PRs and releases per day, week and month (T321), shown in Releases
   const prs = prsFor(p, stateFor(p.name), (completed.releases ?? []).map(r => r.date));
   if (prs) completed.prs = prs;
-  // the release plan (T44), and its caution past 10 unreleased lines (T635: the map's Release count, amber; no
-  // longer a warning in Your work), with the "Prep next release" ask it remembers (T61)
+  // the release plan (T44), its caution past 10 unreleased lines (T635), and the "Prep next release" ask it remembers (T61)
   const releases = releasesFor(p, gitOf(root), completed.lines);
   const warning = releaseWarning(releases, askedFor(releases, readAsked(stateFor(p.name))));
   const sync = readJson(HARNESS + "/sync.json", null);
@@ -519,8 +494,7 @@ export function readState(root, { readOnly = false, later } = {}) {
   const workers = workersFor(progress, sessions, watch, code => readJson(`${stateFor(p.name)}/codex/activity/${code}.json`, null));
   const slots = poolSlots(p, pool, { sessions, progress, inReview: ideas.inReview, people: work.people, inbox: lines, watch, open, waiting, workers }, later);
   const pm = pmVitals(p), pmConfig = pmConfigOf(p.data, machine());
-  // An unreadable CLI config must not take down the board. A send will
-  // repeat resolution and surface the error without starting a chat.
+  // an unreadable CLI config must not take down the board: a send resolves it again and says the error
   let featurePick;
   try { featurePick = featureDefault(pm, pmConfig); } catch {}
   const jobs = pcJobs(p), down = readJson(`${stateFor(p.name)}/pc-down.json`, null)?.since;
@@ -550,14 +524,11 @@ export function readState(root, { readOnly = false, later } = {}) {
     questions,
     // the ideas joined to another, and which one each is part of now (T1031)
     joined,
-    // each card's chat in brief (T451): the threads themselves come from GET /api/card-chat
-    // and its builder (T452): who, its state, whether it's on the card, a Wake's price, the held notes
+    // each card's chat in brief (T451; the threads: GET /api/card-chat), and its builder (T452)
     cardChats: withBuilders(p, cardChats(p), { readOnly }),
-    // this project's studies (T399, T403): the previews folder's pages recorded as its (or a study look on its queue
-    // links), the built apps left out, and the studies kept inside it (T400); the ones this board archived apart
+    // this project's studies (T399, T400, T403), the ones this board archived apart
     ...studies,
-    // the ideas (T535, core/board/ideas.mjs): read from the Brainstorms, notes and studies where they lie; park, drop and
-    // pick up kept in <data>/ideas.json; each Done group's release notes (T536) when the project has that version's file
+    // the ideas (T535, core/board/ideas.mjs), and each Done group's release notes (T536)
     ...ideas,
     // what a Drop deleted (T1028): a link to one says so
     dropped: droppedIds(p.data),
@@ -575,6 +546,7 @@ export function readState(root, { readOnly = false, later } = {}) {
     // the landing queue's line (T517, core/landing-line.mjs): "" with nothing landing
     landing: landingLine(landingSeen, heldMerges),
     landingProgress: landingProgress(landingSeen),
+    mapStations: mapStations(p.config),
     // who has each card now (T570, core/board/holder.mjs): the line on its card
     holders,
     // what's happening, for the sentence over the Flow map and its stations' "Waiting for …" (T1062, core/board/now-line.mjs)
@@ -594,11 +566,9 @@ export function readState(root, { readOnly = false, later } = {}) {
     waiting,
     silences,
     metrics: readMetrics(p.data),
-    evals: readEvals(p.data),
     origins: originsFor(p, { queue, next, taken, work }),
     categories: categoriesOf(p, next, taken),
-    // each question as this state shows it (T782 round 6, T803): the page sends it back with the answer. From the queue
-    // with its hidden looks: the server reads them too, and a decide's commit can be its look's
+    // each question as this state shows it (T782, T803), its hidden looks too: the page sends it back with the answer
     cardRevs: shownRevs(asked, { next, taken, todo }, p.ledger),
     at: new Date().toISOString(),
   });

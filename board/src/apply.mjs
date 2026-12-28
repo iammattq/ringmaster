@@ -261,18 +261,6 @@ export function apply(state, a, now = new Date().toISOString()) {
       // preview has no PM, so they wait (pmAnswer above stands in for its reply). One idea and one task per question:
       // a Make may follow the other kind's (which archived it); a response, neither
       // Make a study (T406) as Make a task
-      // Summarize to doc (T508), as questions.mjs addSummary: a concept draft being written, on an open brainstorm whose
-      // thread isn't waiting; the preview has no asker, so it stays being written
-      if (a.makeConcept !== undefined) {
-        const root = (s.questions ?? []).find(q => q.id === a.makeConcept && q.brainstorm);
-        if (!root) return { error: `no brainstorm ${a.makeConcept} on this board` };
-        if (root.closed || root.archived) return { error: `${root.id} is ${root.closed ? 'closed' : 'archived'}` };
-        if (!lastOf(root).answer) return { error: `${root.id}'s thread is waiting on its answer (${lastOf(root).id})` };
-        if ((root.concepts ?? []).some(c => c.writing)) return { error: `${root.id}'s concept is being written` };
-        s.ids.last.Q++;
-        root.concepts = [...(root.concepts ?? []), { id: 'Q' + s.ids.last.Q, at: now, writing: true }];
-        break;
-      }
       if (a.makeIdea !== undefined || a.makeTask !== undefined || a.makeStudy !== undefined || a.followUp !== undefined) {
         const id = a.makeIdea ?? a.makeTask ?? a.makeStudy ?? a.followUp;
         const make = a.makeIdea !== undefined ? 'idea' : a.makeTask !== undefined ? 'task' : a.makeStudy !== undefined ? 'study' : '';
@@ -291,7 +279,7 @@ export function apply(state, a, now = new Date().toISOString()) {
         const busy = make ? (root[flag[make]] ? make : '') : ['idea', 'task', 'study'].find(k => root[flag[k]]) ?? '';
         if (busy) return { error: `${root.id}'s ${busy} is being written` };
         if (make) {
-          if (typeof a.option === 'string' && settles(actionOf(a.option).kind)) return { error: "That option makes no card" };
+          if (typeof a.option === 'string' && (settles(actionOf(a.option).kind) || actionOf(a.option).kind === 'tell')) return { error: "That option makes no card" };
           s.ids.last.Q++;
           root[flag[make]] = now;
           if (root.brainstorm && id !== root.id && (root.thread ?? []).some(x => x.id === id && x.answer)) root.from = id;
@@ -316,7 +304,8 @@ export function apply(state, a, now = new Date().toISOString()) {
         // a chat that only asked where something is (T1031) says something more: its row is back until the answer
         if (root.brainstorm) s.ideas = s.ideas?.map(i => { if (i.id !== root.id || i.aside !== 'question') return i; const { aside: _a, ...rest } = i; return rest; });
         root.thread = [...(root.thread ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...(images.length ? { images } : {}), followUp: root.id, ...(root.chatModel ? { model: root.chatModel } : {}) }];
-        if (picked && !settles(actionOf(picked.option).kind)) root.conclusion = { text: picked.line, at: now, from: 'Q' + s.ids.last.Q };
+        const does = picked && actionOf(picked.option).kind;
+        if (picked && !settles(does) && does !== 'tell') root.conclusion = { text: picked.line, at: now, from: 'Q' + s.ids.last.Q };
         delete root.done; delete root.unarchived; const seen = [root.read, root.opened].filter(Boolean).sort().at(-1); if (seen) root.seen = seen; delete root.read; delete root.opened;
         if (talks && sleeps(talks)) wake(s, talks, now);
         break;
@@ -372,13 +361,21 @@ export function apply(state, a, now = new Date().toISOString()) {
       let opt = null;
       if (a.kind === 'idea-option') {
         const q = (s.questions ?? []).find(x => x.id === a.id), t = q && [q, ...(q.thread ?? [])].find(x => x.id === a.on);
-        if (!q || !i) return { error: `no idea ${a.id} on this board` };
+        const { kind, words } = actionOf(a.option), tell = kind === 'tell'; // (T1107: from any chat, an idea's or not)
+        if (!q || (!i && !tell)) return { error: `no idea ${a.id} on this board` };
         if (!t?.answer) return { error: `${a.on} isn't an answer in ${a.id}` };
-        const k = parseOptions(t.answer.text).options.indexOf(a.option), { kind, words } = actionOf(a.option);
+        const k = parseOptions(t.answer.text).options.indexOf(a.option);
         if (k < 0) return { error: `That option isn't one of ${a.on}'s` };
-        if (!settles(kind)) return { error: `Option ${letterOf(k)} of ${a.on} doesn't park, drop or decide the idea` };
+        if (!settles(kind) && !tell) return { error: `Option ${letterOf(k)} of ${a.on} doesn't park, drop or decide the idea` };
         if ((q.picks ?? []).some(x => x.on === a.on && x.option === a.option)) return { error: `Option ${letterOf(k)} of ${a.on} is used already` };
         if (lastOf(q).id !== a.on) return { error: `${a.id} has gone on since ${a.on}: use its last answer` };
+        if (tell) {
+          if (i?.dropped && i.state === 'done') return { error: `${a.id} was dropped` };
+          q.picks = [...(q.picks ?? []), { on: a.on, option: a.option, make: 'tell', at: now, ref: a.on + letterOf(k) }];
+          acted(s, a.id, now);
+          goesOn(s, i, now);
+          break;
+        }
         opt = { q, kind, pick: { on: a.on, option: a.option, make: kind, at: now } };
         const line = words.replace(/\s+/g, ' ').trim();
         if (kind === 'decided') {
@@ -469,8 +466,8 @@ export function apply(state, a, now = new Date().toISOString()) {
       };
       s.ideas = ideas.filter(x => x !== from).map(x => (x === into ? one : x));
       if (q && on) {
-        const { thread = [], sides = [], work = [], reviews = [], concepts = [], ...first } = q, more = (k, l) => (l.length ? { [k]: time([...(on[k] ?? []), ...l]) } : {});
-        s.questions = qs.filter(x => x !== q).map(x => (x !== on ? x : { ...on, thread: time([...(on.thread ?? []), { ...first, followUp: on.id }, ...thread]), ...more('sides', sides), ...more('work', work), ...more('reviews', reviews), ...more('concepts', concepts) }));
+        const { thread = [], sides = [], work = [], reviews = [], ...first } = q, more = (k, l) => (l.length ? { [k]: time([...(on[k] ?? []), ...l]) } : {});
+        s.questions = qs.filter(x => x !== q).map(x => (x !== on ? x : { ...on, thread: time([...(on.thread ?? []), { ...first, followUp: on.id }, ...thread]), ...more('sides', sides), ...more('work', work), ...more('reviews', reviews) }));
       }
       s.joined = { ...Object.fromEntries(Object.entries(s.joined ?? {}).map(([k, v]) => [k, v === from.id ? into.id : v])), [from.id]: into.id };
       break;
@@ -688,19 +685,6 @@ export function apply(state, a, now = new Date().toISOString()) {
       // every task it has goes back to Queued: its count is known here, else it comes with the board's next state
       const build = !i.build && back.length && back.length === i.cards.length ? { landed: 0, total: back.length, cards: i.cards } : null;
       s.ideas = s.ideas.map(x => (x !== i ? x : { ...rest, ...(build ? { build, badge: buildWords(build) } : {}), ...(left.length ? { shelved: left } : {}) }));
-      break;
-    }
-    // Save on a concept draft (T508), as questions.mjs saveConceptDraft (the shape check is the server's): saving until
-    // the PM has run concept save
-    case 'concept-save': {
-      const q = (s.questions ?? []).find(x => (x.concepts ?? []).some(c => c.id === a.id));
-      const c = q?.concepts.find(x => x.id === a.id);
-      if (!c) return { error: `no concept draft ${a.id}` };
-      if (!c.draft) return { error: `${a.id} is still being written` };
-      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(String(a.slug ?? ''))) return { error: `"${a.slug}" can't be a file name: lower-case letters, digits and hyphens, starting with a letter or digit` };
-      if (c.save && !c.save.saved && !c.save.branch && !c.save.error) return { error: `${a.id} is being saved as knowledge/${c.save.slug}.md` };
-      c.draft = { ...c.draft, text: String(a.text ?? '').replace(/\r/g, '').trim() };
-      c.save = { slug: a.slug, at: now, question: q.id };
       break;
     }
     case 'question-archive': case 'question-unarchive': case 'question-dismiss': {

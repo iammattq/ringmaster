@@ -26,6 +26,8 @@ function turn(m: number, prompt = "go") {
   return f;
 }
 
+const had = () => `also: you had eng2 done T1; a member's own lines: tail -n 5 ${data("inbox")}/<name>.jsonl`;
+
 describe("the check-in rings only for what's newer than the PM's last turn (T202)", () => {
   it("ringsSince: a ringing line from before the turn began doesn't ring; a newer one, or one with no time, does", () => {
     const since = Date.parse("2026-11-25T10:00:00Z");
@@ -46,21 +48,21 @@ describe("the check-in rings only for what's newer than the PM's last turn (T202
     // a line newer than the turn's end (T221) rings, and brings the held one with it; the first line names only the new one
     write(state + "/pm-turn.json", { ...read(state + "/pm-turn.json"), end: ago(5) });
     inbox("eng3", { at: ago(1), kind: "question", text: "which port?" });
-    expect(ring().split("\n")).toEqual(['new: eng3 question "which port?"', "eng2 done: T1 landed", "eng3 question: which port?"]);
+    expect(ring().split("\n")).toEqual(['new: eng3 question "which port?"', "eng3 question: which port?", had()]);
   });
 
   it("the --ring output's first line names only what's new (T362): a card code, else the words; other lines short", () => {
     expect(newLine(["eng3 done: T354: the bell rings once"])).toBe("new: eng3 done T354");
     expect(newLine(["eng2 question: which port?", "eng1 blocked: needs an answer on D7", "alarm: PC down", "pr feature/x: PR #4's checks passed (https://x/4): it merges on the designer's answer"]))
       .toBe('new: eng2 question "which port?"; eng1 blocked D7; alarm: PC down; pr feature/x: PR #4\'s checks passed: it merges on the designer\'s answer');
-    // a done the PM already had stays in the lines, but not in the first
+    // a done the PM already had is named in the last line, not in the first (T1103)
     write(data("inbox/eng2.jsonl"), "");
     write(data("inbox/eng3.jsonl"), "");
     write(state + "/pm-turn.json", { start: ago(30), end: ago(1), heard: { eng2: ago(4) } });
     ring();
     inbox("eng2", { at: ago(5), kind: "done", text: "T1 landed" });
     inbox("eng3", { at: ago(0.5), kind: "done", text: "T2 landed" });
-    expect(ring().split("\n")).toEqual(["new: eng3 done T2", "eng2 done: T1 landed", "eng3 done: T2 landed"]);
+    expect(ring().split("\n")).toEqual(["new: eng3 done T2", "eng3 done: T2 landed", had()]);
   });
 
   it("a request copy Claude Code keeps in the transcript (api-request-blob, no time) doesn't hide the turn's prompt (T362)", () => {

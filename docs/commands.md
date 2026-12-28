@@ -9,7 +9,7 @@
 | **Team** | `team <name> <branch> <brief>`, `team auto …`, `team pick`, `team prune [--dry]`, `close <name>`, `sessions list\|sweep`, `reply [--back] <member> "<text>"`, `report progress\|done\|blocked\|question "<text>"` (a member's) |
 | **Work and the queue** | `guide [topic]`, `next add\|take\|hold\|unhold\|unqueue\|close\|category`, `new-task <ID> <slug> "<title>"`, `ask '<json>'`, `looks add\|edit`, `answer <id>`, `withdraw <id> "<why>"`, `show <id>`, `status`, `checkin` |
 | **Landing work** | `merge <branch> [<D###\|L###>] [--fix\|--feature\|--breaking]`, `reviewed`, `done`, `suite status`, `land <ID> --direct` (designer only), `commit "<msg>" <files>` |
-| **Releases** | `release status\|plan\|ready\|tagged\|deploy`, `stats`, `metrics`, `eval` |
+| **Releases** | `release status\|plan\|ready\|tagged\|deploy`, `stats`, `metrics` |
 | **Heavy and external** | `heavy <label> --kind … <command>` (`--on pc` with a PC), `codex <card> -- <args>`, `frames <recording>` |
 
 The PM uses most of the middle rows itself; as the designer you mostly need `install`, `init`, `pm`, and the board.

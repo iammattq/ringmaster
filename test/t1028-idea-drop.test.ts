@@ -287,13 +287,6 @@ describe("what refuses a Drop", () => {
     expect(dropsOf(p())).toEqual([]);
     expect(drop("Q1", "", key)).toBe("no idea Q1 on this board");
   });
-
-  it("a knowledge page from it still being saved", () => {
-    write("concepts.json", { Q2: { slug: "strings", title: "Strings", at: at(3) } });
-    refused(/still being saved/, () => drop("Q1", "", "x"));
-    write("concepts.json", { Q2: { slug: "strings", title: "Strings", at: at(3), saved: at(4) } });
-    expect(ask("Q1").error).toBeUndefined();
-  });
 });
 
 describe("the confirm's words", () => {

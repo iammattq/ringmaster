@@ -204,8 +204,7 @@ describe("ringmaster release", () => {
     return spawnSync("node", [ROOT + "/core/release.mjs", ...a], { cwd: repo, encoding: "utf8", env: { ...env, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: dir + "/state", RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_CLAUDE_PROJECTS: dir + "/claude", ...extra } });
   };
   const run = (...a: string[]) => runWith({}, ...a);
-  /** The cut as the board reads it (releasesFor's `cut`): its tag command, and its eval offer when one is due (T636:
-   *  what the Cut item in Your work carried). */
+  /** The cut as the board reads it (releasesFor's `cut`): its tag command (T636: what the Cut item in Your work carried). */
   const cutNow = (extra: Record<string, string> = {}) => {
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_")) env[k] = v;
@@ -224,20 +223,6 @@ describe("ringmaster release", () => {
     put(data("team-status.json"), { people: [], done: ["Newest (T3)", "Fix: middle (T2)", "Oldest (T1)"] });
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
-
-  it("offers the eval on the cut, open or ready (the Release dialog's, T636, T1070), in a project with frozen cards and no eval yet (T183), and not without cards", () => {
-    expect(run("plan").status).toBe(0);
-    expect(run("ready", "v0.1.0").status).toBe(0);
-    expect(cutNow()).not.toHaveProperty("eval");
-    put(data("releases.json"), []);
-    put(repo + "/eval/cards/T1/card.json", {});
-    expect(run("plan").status).toBe(0);
-    expect(cutNow()).toMatchObject({ status: "planned", eval: expect.stringContaining("No eval yet") }); // Release starts from here
-    const r = run("ready", "v0.1.0");
-    expect(r.status, r.stderr).toBe(0);
-    expect(cutNow().eval).toContain("No eval yet: `ringmaster eval --version <v>`");
-    expect(read(data("decisions.json")).run).toEqual([]);
-  });
 
   it("the Cut item names a root under the home folder as \"$HOME\"/'<rest>' (T311): no home path in the posted command; it still tags from another folder", () => {
     // the home folder is the scratch folder, so the project sits in it as the designer's do

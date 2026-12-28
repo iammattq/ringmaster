@@ -13,7 +13,7 @@ extension SampleSource: AnswerSource {
         return DropAsk(key: "\(id) \(study ?? "") \(chat?.thread?.count ?? 0) \(studies.map(\.name))", title: study == nil ? "Drop this idea?" : "Discard this study?",
                        lines: ["This deletes \(goes).", "Decisions you answered stay on record, and so do the team’s notes on the work: briefs, reports and what members wrote. This can’t be undone."])
     }
-    func press(_ press: Press, project: String) async throws -> BoardState {
+    func press(_ press: Press, id _: UUID, project: String) async throws -> BoardState? {
         guard project == board.project.name else {
             var other = state(project: project)
             if case let .answer(a) = press { other.answers[a.id] = a.text }
@@ -130,6 +130,12 @@ extension SampleSource: AnswerSource {
                 (was.id, was.state, was.at, was.badge, was.from, was.note, was.reason) = (id, "active", now, "Talking", "brainstorm", note, nil)
                 if was.studies == nil { was.studies = [.init(name: name, title: was.title)] }
             }
+        case let .settle(id, on, option) where Options.does(option).does == .tell: // the chat's first question has them, and it goes on
+            question(id) { q in
+                q.picks = (q.picks ?? []) + [.init(on: on, option: option, make: "tell", ref: on + Options.letter(Options.read(q.last.answer?.text ?? "").options.firstIndex(of: option) ?? 0))]
+                q.read = now
+            }
+            if let i = board.ideas?.first(where: { $0.id == id }), i.state != "active" { put(id, "active", nil) }
         case let .settle(id, on, option):
             question(on) { $0.picks = ($0.picks ?? []) + [.init(on: on, option: option, make: "settle")] }
             let words = Options.does(option)

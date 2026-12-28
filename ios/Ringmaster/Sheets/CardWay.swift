@@ -33,17 +33,27 @@ struct WaySign: Equatable, Sendable {
     ]
 }
 
+extension BoardState {
+    /// The stations the Flow map leaves out: its project doesn't use them and no card is there.
+    var leftOut: [Int] {
+        let stops = unusedStations.isEmpty ? [] : Station.all(self, now: .now)
+        return unusedStations.filter { stops[$0].cards.isEmpty }
+    }
+}
+
 extension CardHistory {
     var isEmpty: Bool { queue.isEmpty && backs.isEmpty && rounds.isEmpty }
     /// "1 return", "2 returns"
     var returns: String { "\(backs.count) \(backs.count == 1 ? "return" : "returns")" }
 
-    /// Its whole way, oldest first (board/src/flow/Signal.tsx historySignals).
-    var way: [WaySign] {
+    /// Its whole way, oldest first (board/src/flow/Signal.tsx historySignals). `without`: the stations its map leaves out. A
+    /// return for failed checks was then from Review, as the card never was at PR checks; a round is proof it was at Landing CI.
+    func way(without: [Int] = []) -> [WaySign] {
         var out: [WaySign] = []
         func add(_ label: String, _ at: String, _ station: Int, _ kind: WaySign.Kind, _ detail: String? = nil) {
             var sign = WaySign(label, at) ?? WaySign(station, kind, label, at)
             if let detail { sign.label += " · " + detail }
+            if sign.station == 3, without.contains(3) { sign.station = 2 }
             out.append(sign)
         }
         var before = ""

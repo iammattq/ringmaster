@@ -1,10 +1,7 @@
-// T834: how long a card usually stays at each of the Flow map's stages, so the map can move it along its lane by time.
-// Read from the records that already exist, per board push, never per frame:
-//   Building   taken (taken.json `at`), or sent back (events.jsonl `back`), to the member's `done` line led by its code,
-//              a question asked on the way included, as the card's own clock has it
+// T834: how long a card usually stays at each of the Flow map's stages, read from the records per board push:
+//   Building   taken (taken.json `at`), or sent back (events.jsonl `back`), to the member's `done` line led by its code
 //   Review     that `done` to its pull request's opening, a send-back or its approval, the designer's look included; and
-//              from another stage, a decide or look asked to its answer. A `done` while the pull request is already open
-//              is left out: nothing logs when its checks started over on the new head
+//              from another stage, a decide or look asked to its answer. Not a `done` with its pull request already open
 //   Checks     the pull request's opening to its next move
 //   Landing    approved (`queuedAt`) to the end of the round that settled it (landing-rounds.jsonl)
 // A stay under a minute is a card passing through, not a stay to measure: the map has hardly drawn it.

@@ -60,11 +60,12 @@ actor LiveSource: BoardSource {
 
     func reply(to request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await Self.reply(to: request, on: session) }
     static func reply(to request: URLRequest, on session: URLSession) async throws -> (Data, HTTPURLResponse) {
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw BoardError.notRingmaster }
-            return (data, http)
-        } catch let e as URLError { throw why(e) }
+        do { return try await answer(to: request, on: session) } catch let e as URLError { throw why(e) }
+    }
+    private static func answer(to request: URLRequest, on session: URLSession) async throws -> (Data, HTTPURLResponse) {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw BoardError.notRingmaster }
+        return (data, http)
     }
 
     /// What a failed connection most likely is.
@@ -168,6 +169,14 @@ actor LiveSource: BoardSource {
         }
     }
 
+    /// How long a press is tried again for, from the first time it failed: the page's PRESS_AGAIN_MS. Shorter in the tests.
+    var tryAgain = 6.0
+    /// The failures that say the press never reached the board. After any other the board may have it.
+    private static let unsent: Set<URLError.Code> = [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost,
+        .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot]
+    /// Those it isn't tried again after, as on the page (board/src/api.ts, reach): the phone is offline, or the request may still be running.
+    private static let ends: Set<URLError.Code> = [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .timedOut, .cancelled]
+
     private struct Done: Decodable {
         var ok: Bool; var error: String?; var state: BoardState?
         enum Key: CodingKey { case ok, error, state }
@@ -178,48 +187,66 @@ actor LiveSource: BoardSource {
         }
     }
 
-    func send(_ action: BoardAction, project: String) async throws -> BoardState {
+    func send(_ action: BoardAction, id: UUID, project: String) async throws -> BoardState? {
         var request = URLRequest(url: address.url("/api/action", [.init(name: "project", value: project)]), timeoutInterval: 20)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         // one press, whatever is tried again: the board does it once
-        request.setValue(UUID().uuidString.lowercased(), forHTTPHeaderField: "x-board-press")
-        let key = keys[project]
-        request.setValue(key, forHTTPHeaderField: "x-board-key")
+        request.setValue(id.uuidString.lowercased(), forHTTPHeaderField: "x-board-press")
         // "I can wait for a new key": the board then does nothing with a dead one and says 409
         if project == shown { request.setValue("1", forHTTPHeaderField: "x-board-key-wait") }
-        request.httpBody = try JSONEncoder().encode(action)
+        let body = JSONEncoder()
+        body.outputFormatting = .sortedKeys // the board knows a press again by its very text, and Swift's order changes from one time to the next
+        request.httpBody = try body.encode(action)
         try await signIn.authorize(&request)
-        var start = ContinuousClock.now
-        var wait = 0.25
+        var until: ContinuousClock.Instant?, wait = 0.25
+        /// Waits for the next try. False when the time is up.
+        func again() async throws -> Bool {
+            let end = until ?? .now + .seconds(tryAgain)
+            until = end
+            guard .now + .seconds(wait) <= end else { return false }
+            try await Task.sleep(for: .seconds(wait)); wait = min(wait * 2, 1)
+            return true
+        }
+        /// A try's reply was lost, so the board may have the press, and a later try that doesn't get there can't say it wasn't sent.
+        var lost = false
+        func why(_ e: any Error) -> any Error {
+            guard lost, let e = e as? BoardError, [.offline, .noSuchComputer, .notRunning, .notRingmaster].contains(e) else { return e }
+            return BoardError.noAnswer
+        }
         while true {
-            let (data, http) = try await reply(to: request)
+            let key = keys[project] // the newest: a socket that was opened again meanwhile brought another
+            request.setValue(key, forHTTPHeaderField: "x-board-key")
+            let data: Data, http: HTTPURLResponse
+            do { (data, http) = try await Self.answer(to: request, on: session) } catch let e as URLError {
+                if e.code != .cancelled, !Self.unsent.contains(e.code) { lost = true }
+                if !Self.ends.contains(e.code), try await again() { continue }
+                throw why(Self.why(e))
+            }
             // the key died with its socket (a dropped link, a restarted board): again with the next one's, as the page does (T885)
             if http.statusCode == 409, request.value(forHTTPHeaderField: "x-board-key-wait") != nil {
-                do { request.setValue(try await newKey(project, not: key, within: keyWait), forHTTPHeaderField: "x-board-key") } catch let e as BoardError {
+                do { _ = try await newKey(project, not: key, within: keyWait) } catch let e as BoardError {
                     // no new key came: words and marks go without one, as the page sends them
                     guard case .press(let press) = action, !press.needsSocket else { throw e }
                 }
                 request.setValue(nil, forHTTPHeaderField: "x-board-key-wait")
-                start = .now; continue
+                until = nil; lost = false // it said that it hasn't got it
+                continue
             }
             // a board from before one press approved, which wants a key for it (T1087)
             if http.statusCode == 428 { throw BoardError.refused("Ringmaster on \(address.computer) needs an update first, so nothing was sent") }
-            // the board restarting: tried again for up to 6 seconds, as the page does
-            if [502, 503, 504].contains(http.statusCode), start.duration(to: .now) < .seconds(6) {
-                try await Task.sleep(for: .seconds(wait)); wait = min(wait * 2, 1); continue
-            }
+            // the board restarting
+            if [502, 503, 504].contains(http.statusCode), try await again() { continue }
             if let done = try? JSONDecoder().decode(Done.self, from: data) {
                 // done, though the board couldn't be read again: never sent twice
                 if done.ok {
                     if let state = done.state { return state }
-                    guard let state = try? await self.state(project: project) else { throw BoardError.noAnswer }
-                    return state
+                    return try? await state(project: project)
                 }
                 if let error = done.error, http.statusCode != 403 { throw BoardError.refused(error) }
             }
-            let _: BoardState = try Self.read(data, http)
-            throw BoardError.notRingmaster
+            do { let _: BoardState = try Self.read(data, http) } catch { throw why(error) }
+            throw why(BoardError.notRingmaster)
         }
     }
 }

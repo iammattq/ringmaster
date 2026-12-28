@@ -158,19 +158,6 @@ enum ReleaseWords {
         if each.isEmpty { return "Waiting now: none past the \(Say.minutes(w.limit)) limit" }
         return each.count == 1 ? "Waiting now: 1 card, \(each[0])" : "Waiting now: \(each.count) cards past the \(Say.minutes(w.limit)) limit: \(each.joined(separator: " · "))"
     }
-    static func replay(_ e: Evals) -> String {
-        let a = e.latest, b = e.baseline, alone = a.version == b.version
-        func signed(_ by: Double, _ f: (Double) -> String) -> String { f(abs(by)) == f(0) ? "±0" : (by > 0 ? "+" : "−") + f(abs(by)) }
-        func part(_ x: Double?, _ y: Double?, _ f: (Double) -> String, _ unit: String, _ label: String) -> String {
-            guard let x else { return "\(label) not recorded" }
-            return f(x) + unit + (alone || y == nil ? "" : " (\(signed(x - y!, f)))")
-        }
-        let one = { Say.trim($0, 1) }, whole = { Say.trim($0, 0) }
-        return "Replay test \(a.version)\(alone ? " (the baseline)" : " against the baseline \(b.version)"): " + [
-            "\(a.passed)/\(a.cards.count) pass" + (alone ? "" : " (\(signed(Double(a.passed - b.passed), whole)))"),
-            part(a.usd, b.usd, { "$" + Say.fixed($0, 2) }, "", "$"), part(a.pmTurns, b.pmTurns, one, " PM turns", "PM turns"), part(a.minutes, b.minutes, one, " min", "min"),
-        ].joined(separator: ", ")
-    }
     /// Harness, board, then the project's own code (only when it has something), then the rest by name.
     static func areas(_ r: ReleaseMetrics) -> [(name: String, line: String, items: [String])] {
         let rank = ["harness": 0, "board": 1, "project": 2]

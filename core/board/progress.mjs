@@ -2,13 +2,13 @@
 // and shows its stage, each read from a harness fact, never from how the PM words a line:
 //   Queued       the card is in next.json, or taken with nothing further yet
 //   Briefed      its brief is in the data folder: tasks/<code>-*.md
-//   Building     a member carries the code (below; one with a name of its own while its session is open, T1089); n/m: its inbox's "<code> step n" progress lines over the brief's
-//                `## Steps` count
+//   Building     a member carries the code (below; one with a name of its own while its session is open, T1089); n/m: its
+//                inbox's "<code> step n" progress lines over the steps its brief lists, `stepAt` when n was first said
 //   Review       a `done` line in an inbox, led by the code; a later send-back in its member's inbox (`ringmaster reply
 //                --back`: an `answer` line with `back: true`; a plain answer, an ack or a ping, isn't one) makes it
-//                Building again, its steps counted from the progress lines after the send-back and `since` the first
-//                send-back's time, until the member's next `done` (or `rebased`, after a rebase notice: T85) (T72). A member's codes are one piece of work: its done
-//                led by any of them counts for all ("T57 review fix")
+//                Building again, `since` the first send-back's time and its step one past those said before it (T1100),
+//                until the member's next `done` (or `rebased`, after a rebase notice: T85) (T72). A member's codes are one
+//                piece of work: its done led by any of them counts for all ("T57 review fix")
 //   Checks       in Review, and its branch's pull request is open (STATE/prs.json, core/pr.mjs) with the code in its
 //                `codes`, at the branch's head now, and no send-back in its member's inbox since the PR reached that head
 //                (its suite's start there, else its opening) (T494). Its checks: running (the ones still to pass),
@@ -16,22 +16,17 @@
 //   Landing      approved in held-merges.json, unless the queue sent it back (T691)
 //   For you      a decide or look item naming the code (in its id, title, question, what or blocks), or a look whose
 //                branch carries it (feature/t33-progression)
-//   Outside      a taken card no member carries or ever reported on, whose branch has commits of its own ahead of main
-//                (T852): a session outside the pool builds it. Its branch is the one its PR's record names, its brief's
-//                `Target: <branch>`, or one named for it. Building, until `ringmaster reviewed` records the branch's
-//                head now: then Review (Checks with its PR open there); a commit since makes it Building again. Its
-//                `who` is its brief's "Built by the … session", else "outside session", and `outside` is set
+//   Outside      a taken card no member carries or ever reported on, its branch ahead of main (T852): a session outside the
+//                pool builds it. Its branch: its PR's record's, its brief's `Target: <branch>`, or one named for it. Building,
+//                until `ringmaster reviewed` records its head now: then Review (Checks with its PR open there). Its `who`
+//                is its brief's "Built by the … session", else "outside session"
 //   Merged       a merge commit on main naming the code in its final parenthetical ("Merge t57-fold: … (T57, T56)")
-// The furthest stage reached wins. A member carries the codes of the brief `ringmaster team` opened it with (the session
-// registry): its file name's run (T50-T63-….md) and its title's head, before the colon ("# T57 (+ T56): …"); plus the
-// run of codes its `now` starts with ("T23 · T29: …"). Codes later in a line don't count ("# T65: … (T64, D348)" is
-// T65's alone), and the PM's own line is left out. A member whose `now` is cleared carries nothing, but still owns its
-// brief's codes: their cards show it, never PM. A code no member owns that way (a bundle named only in a `now` that's
-// since been cleared) falls to the registered member whose inbox has a line led by it, since that member's brief
-// started (T72). A card taken from the queue (taken.json) stays listed, as started, until it finishes: its taken entry
-// has `finished: {by, at}` (written by `ringmaster merge` and `ringmaster done` on the cards they name, T114), a merge
-// on main names it, or the PM closed it (`ringmaster next close`, its entry's `closed`). A done line on the board no
-// longer finishes a card by itself: an old line ending with a reused code would finish a fresh card (T114).
+// The furthest stage reached wins. A member carries its brief's codes (its file name's run, T50-T63-….md, and its title's
+// head, "# T57 (+ T56): …") and the run its `now` starts with ("T23 · T29: …"), never codes later in a line, nor the PM's
+// own line. With its `now` cleared it carries nothing but still owns its brief's codes: their cards show it, never PM. A
+// code no member owns falls to the registered member with an inbox line led by it since its brief started (T72). A taken
+// card (taken.json) stays listed, as started, until its entry is `finished` (`ringmaster merge` and `done`, T114) or
+// `closed` (`ringmaster next close`), or a merge on main names it; an old done line with a reused code finishes nothing.
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -59,8 +54,7 @@ export function namesCode(it, code) {
 }
 
 /** A queued or taken card's code (T575): its id when that is a code, else the code it was taken as (`was`: `ringmaster next
- *  take <n> --as <id>` keeps the queued id there), else null. A sentence for an id ("Sliders snap to the grid",
- *  one project's T336 taken --as its title) is no card code, so it makes no card of its own. */
+ *  take <n> --as <id>` keeps the queued id there), else null: a sentence for an id makes no card of its own. */
 export function cardCode(t) {
   const code = (c) => typeof c === "string" && new RegExp(`^${CODE}$`).test(c);
   return code(t?.id) ? t.id : code(t?.was) ? t.was : null;
@@ -88,9 +82,9 @@ const WORDS_MIN = 20;
 /**
  * The taken, unfinished cards a landed card's request names (T784: T803 made T802's covers, and T802 stayed taken), for the
  * PM to close: `{card, by}`, never closed here. A landed card is one a done line or a merge on main names in its final
- * parenthetical, or marked finished. It names another by the code, in its done line, its merge or its own words, or by
- * the other's words, in those or in its brief. A code in its brief alone doesn't count (a brief names many), nor
- * does a card under way (`busy`) or one taken after the other was finished. A card goes by its real code (cardCode).
+ * parenthetical, or marked finished. It names another by the code or its words, in its done line, its merge or its own
+ * words, or by those words in its brief (a code there doesn't count: a brief names many). Not a card under way (`busy`),
+ * nor one taken after the other was finished. A card goes by its real code (cardCode).
  */
 export function maybeFinished({ taken = [], done = [], merges = [], busy = () => false, brief = () => "" }) {
   const flat = (s) => String(s ?? "").toLowerCase().replace(/[\s>*_`"“”]+/g, " ").trim();
@@ -110,10 +104,9 @@ export function maybeFinished({ taken = [], done = [], merges = [], busy = () =>
   });
 }
 
-/** Marks the taken cards `codes` names finished (`finished: {by, at}`, T114): `ringmaster merge` and `ringmaster done`
- *  write it, and progression reads it. A card is named by its id or its real code (cardCode, T581: one taken under a
- *  sentence is named by its `was`). A card already finished or closed is left as it is. Returns the codes marked (a
- *  card's real code, else its id). */
+/** Marks the taken cards `codes` names finished (`finished: {by, at}`, T114), for `ringmaster merge` and `ringmaster done`,
+ *  each named by its id or its real code (cardCode, T581). One already finished or closed is left as it is. Returns the
+ *  codes marked (a card's real code, else its id). */
 export function markFinished(taken, codes, by, at = new Date().toISOString()) {
   const want = new Set(codes);
   const marked = [];
@@ -146,9 +139,8 @@ export const leadingCodes = memo(text => {
   return out;
 });
 
-// One inbox can cover many successive cards. Only done creates a handoff.
-// A conflict temporarily suspends it. An ordinary send-back ends it, even
-// when main moves during the fix. Keep the original done for review dates.
+// One inbox can cover many successive cards. Only done creates a handoff. A conflict temporarily suspends it. An ordinary
+// send-back ends it, even when main moves during the fix. Keep the original done for review dates.
 export function handoffs(lines, bundle = []) {
   const cards = new Map(), branches = new Map();
   let latest, slot;
@@ -158,7 +150,7 @@ export function handoffs(lines, bundle = []) {
     const lead = leadingCodes(l.text);
     if (l.kind === "done") {
       const codes = lead.length ? lead : branchCodes(l.branch);
-      latest = slot = { done: l, ready: l, back: -1, index: i };
+      latest = slot = { done: l, ready: l, back: -1, last: -1, index: i };
       if (l.branch) branches.set(l.branch, latest);
       if (codes.some(c => bundle.includes(c))) codes.push(...bundle);
       for (const c of codes) cards.set(c, latest);
@@ -170,6 +162,7 @@ export function handoffs(lines, bundle = []) {
       // A reply can resume an earlier branch after another card finished.
       if (slot?.ready) latest = slot = h;
       if (h.back < 0) h.back = i;
+      h.last = i;
       h.ready = null;
       if (l.notice !== "rebase") h.sentBack = true;
       return;
@@ -191,24 +184,29 @@ export function handoffs(lines, bundle = []) {
   return { cards, branches, finished: slot?.ready };
 }
 
-/** A brief's step count: the numbered lines under its `## Steps` heading (blank lines between them allowed). */
+/** A brief's step count: the numbered lines under its Steps line, a heading, bold or plain ("Steps (20 minutes each):").
+ *  Lines on how to do them may stand right under it, and blank and indented ones among them. */
 export function stepCount(brief) {
-  const lines = String(brief ?? "").split("\n");
-  const at = lines.findIndex(l => /^##\s+Steps\b/.test(l));
-  if (at < 0) return null;
-  let n = 0;
-  for (const l of lines.slice(at + 1)) {
-    if (/^\d+\.\s/.test(l)) n++;
-    else if (l.trim()) break;
+  const lines = String(brief ?? "").split("\n"), numbered = (l) => /^\d+[.)]\s/.test(l);
+  for (let [i, line] of lines.entries()) {
+    if (!/^(#+\s+)?\**Steps\**\s*([:,(–—-]|$)/.test(line)) continue;
+    let n = 0;
+    while (/^(?!#|Done\b)\S/.test(lines[++i] ?? "") && !numbered(lines[i]));
+    for (; i < lines.length && (numbered(lines[i]) || !/^\S/.test(lines[i])); i++) if (numbered(lines[i])) n++;
+    if (n) return n;
   }
-  return n || null;
+  return null;
 }
 
-/** The highest step a progress line names: "T31 step 2: …" → 2, "HF1 steps 1-3 committed" → 3. */
+/** The highest step a progress line reports, right after its codes: "T31 step 2: …" → 2, "HF1 steps 1-3 committed" → 3.
+ *  "T26 round 3 step 1: …" → 1. None for one said later (another card's, a passing mention) or only started; "T5 step 2, starting step 3" → 2 (T1100). */
+const STEP = new RegExp(String.raw`^(?:\s*(?:[·,+&/]|and)?\s*${CODE}(?![A-Za-z0-9]))+[\s:·,–—-]*(?:(?:(?:round|part)\s+\d+|resume|rework)[\s:·,–—-]+)?[Ss]tep(?:\s+(\d+(?:[-–+&]\d+)*)|s\s+(\d+(?:\s*(?:[-–+&]|and|to|,(?=\s*\d+\s*(?:[:,&(]|and|$)))\s*\d+)*))(?!\d)`);
 const stepOf = (text) => {
-  const m = /\bsteps?\s+(\d+)(?:\s*[-–+]\s*(\d+))?/i.exec(text);
-  return m ? Math.max(Number(m[1]), Number(m[2] ?? 0)) : null;
+  const m = STEP.exec(text);
+  return m && !/^[a-z]?(\s+of\s+\d+)?([\s,–—-]+(started|starting|next)|:\s*starting)\b(?!:?(\s+(is|on|with))?\s+steps?\s+\d)/.test(text.slice(m[0].length)) ? Math.max(...(m[1] ?? m[2]).match(/\d+/g).map(Number)) : 0;
 };
+/** A line's words after its worker's own name ("eng3 T23 step 3: …"). */
+const said = (who, text) => text?.startsWith(who) ? text.slice(who.length).replace(/^[\s:,·–—-]+/, "") : text;
 
 /** Who builds a card outside the pool (T852), from its brief's (or its own) words "Built by the designer's night
  *  session": "night session"; "outside session" when neither says. */
@@ -262,9 +260,9 @@ const POOL_NAME = /^eng\d+$/;
 /** Whether a registry entry is a slot of a worker with its own name whose Claude has ended: it's as closed as a window
  *  the registry dropped, though the slot's entry stays (T1089). */
 const endedSlot = (r) => Boolean(r?.slot && r.exited) && !POOL_NAME.test(r.name);
-/** Whether project `name`'s registry ever had a session by a worker's name: its `session-open` and `slot-open` lines in agents.jsonl
- *  (core/sessions.mjs), read once and only when asked, which is for a row with a `now` and no open session. A window
- *  opened untracked (team.sh: another terminal, with systemd) has none, so nothing says whether it's closed (T1089). */
+/** Whether project `name`'s registry ever had a session by a worker's name: its `session-open` and `slot-open` lines in
+ *  agents.jsonl (core/sessions.mjs), read once and only when asked. A window opened untracked (team.sh: another terminal,
+ *  with systemd) has none, so nothing says whether it's closed (T1089). */
 export function openedIn(name) {
   let names;
   return (who) => (names ??= new Set(openings(name))).has(who);
@@ -275,12 +273,10 @@ function openings(name) {
   return text.split("\n").filter(l => /"(session|slot)-open"/.test(l)).flatMap(l => { try { return [JSON.parse(l).name]; } catch { return []; } });
 }
 /**
- * The board's people with the workers whose name is their own, not a pool name (T1089). `ringmaster team` gives those no
- * row, so each is read from the session registry: an open one with a brief and no `now` carries that brief's codes, in the
- * words of `say`, with its latest commit's subject; none once it has reported done since it started (`inbox`: its lines).
- * Closing its session takes it out of the registry (or marks a slot's `exited`), so nothing is left to clear; a `now` on the
- * row of one whose session is closed (`had`: whether the registry ever had one by that name, openedIn) says nothing any
- * more. Pool members' rows, and a name the registry never had, are left as they are. New rows; `people` isn't changed.
+ * The board's people with the workers whose name is their own, not a pool name (T1089), read from the session registry, as
+ * `ringmaster team` gives them no row: an open one with a brief and no `now` carries that brief's codes, in the words of
+ * `say`, with its latest commit's subject; none once it has reported done since it started (`inbox`). A `now` on the row
+ * of one whose session is closed (`had`, openedIn) says nothing any more. Other rows stay. New rows; `people` isn't changed.
  * @param {{who: string, now?: string, since?: string, tree?: string}[]} people
  * @param {{name: string, task?: string, tree?: string, started?: number, slot?: boolean, exited?: number}[]} registry
  * @param {{had?: (name: string) => boolean, inbox?: (name: string) => any[] | undefined, say?: (codes: string[], commit?: string) => string}} [o]
@@ -366,7 +362,7 @@ export function progression(f) {
     }
     ls.forEach((l, i) => {
       if (!l) return;
-      for (const c of new Set(leadingCodes(l.text))) {
+      for (const c of new Set(leadingCodes(said(who, l.text)))) {
         if (!index.has(c)) index.set(c, []);
         index.get(c).push({ l, who, i });
       }
@@ -452,10 +448,15 @@ export function progression(f) {
     if (outside) Object.assign(s, { who: outsideName(brief, (f.taken ?? []).find(t => t.id === code)?.text), outside: true });
     if (stage === "checks") s.checks = { ...checksOf(pr), ...(pr.number ? { pr: pr.number } : {}) };
     if (stage === "building") {
-      const counted = back >= 0 ? led.filter(e => e.who === reporter && e.i > back) : led;
-      const steps = stepCount(brief), n = Math.max(0, ...counted.filter(e => e.l.kind === "progress").map(e => stepOf(e.l.text) ?? 0));
+      const steps = stepCount(brief), told = led.filter(e => e.l.kind === "progress").map(({ l, who, i }) => ({ n: Math.min(stepOf(said(who, l.text)), steps ?? Infinity), at: l.at, own: who === reporter, i }));
+      const top = (of) => Math.max(0, ...of.map(e => e.n));
+      // sent back: a number said before it (the last one, if there are more), whoever said it, is no step of the fix (T1100)
+      const last = back < 0 ? -1 : handoff.last, old = back < 0 ? 0 : top(told.filter(e => e.own ? e.i < last : Date.parse(e.at) < Date.parse(own[last].at)));
+      const counted = back < 0 ? told : told.filter(e => e.own && e.i > last && e.n > old), n = top(counted);
       if (steps) s.steps = steps;
-      if (n) s.step = steps ? Math.min(n, steps) : n;
+      if (n) s.step = n;
+      const at = n ? counted.filter(e => e.n === n).map(e => e.at).sort()[0] : last > back && own[last].at;
+      if (at) s.stepAt = at;
       if (back >= 0 && own[back].at) s.since = own[back].at;
     }
     stages[code] = s;
@@ -585,9 +586,8 @@ const aheadIn = (root) => { let main; return (branch) => aheadOf(`${root} ${bran
   } catch {}
 }) ?? null; };
 
-/** Progression for a project: `p` from projectPaths, its board, queue, next and taken as read, and git (gitFor); its
- *  PRs, recorded reviews and earlier members' branches from its state folder's prs.json (core/pr.mjs), reviewed.json
- *  (core/reviewed.mjs) and sessions.json (core/sessions.mjs). */
+/** Progression for a project: `p` from projectPaths, its board, queue, next and taken as read, git (gitFor), and its state
+ *  folder's prs.json, reviewed.json and sessions.json. */
 export function progressFor(p, { held, landing, work, queue, answers = {}, next, taken, registry, git, prs = recordsOf(p, "prs.json"), reviewed = recordsOf(p, "reviewed.json"), sessions = recordsOf(p, "sessions.json"), now = Date.now(), titleOf, inbox = inboxAll(p.inbox) }) {
   return progression({
     now, titleOf, held, landing, next, taken, people: work.people, registry, queue, answers,

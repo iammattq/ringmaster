@@ -5,12 +5,14 @@ import SwiftUI
     let scene: MapScene, motion: MapMotion, camera: MapCamera
     let landing: LandingProgress?, pm: PmVitals?
     let now: Date, time: Double
+    /// Settings' Dependency lines: off, the dashed lines are left out and nothing else changes.
+    let lines: Bool
     nonisolated static let ring: CGFloat = 15
 
     /// Where each card's chip is now, for the lines to it.
     private func chip(_ p: MapScene.Place, _ moving: [String: CGPoint]) -> CGPoint {
         if let at = moving[p.card.id] { return at }
-        let node = MapLayout.node(p.station)
+        let node = scene.map.node(p.station)
         if p.run != nil { return motion.seat(p, time, now)?.at ?? node }
         guard let spot = p.spot else { return node }
         return CGPoint(x: node.x + (spot.x - node.x) * camera.items, y: node.y + (spot.y - node.y) * camera.items)
@@ -23,9 +25,12 @@ import SwiftUI
         g.scaleBy(x: unit, y: unit); g.translateBy(x: camera.x, y: camera.y); g.scaleBy(x: camera.scale, y: camera.scale)
         let moving = motion.moving(time, now), at = Dictionary(moving.map { ($0.card.id, $0.at) }, uniquingKeysWith: { a, _ in a })
         rails(g)
-        waits(g, at, unit)
+        if lines { waits(g, at, unit) }
         for card in scene.seated[1].cards { lane(g, scene.places[card.id]) }
-        for i in scene.stops.indices { station(g, i) }
+        for i in scene.stops.indices {
+            let shows = scene.map.shows(i)
+            if shows == 1 { station(g, i) } else if shows > 0 { var g = g; g.opacity = shows; g.drawLayer { station($0, i) } }
+        }
         self.pm(g)
         for m in moving { travel(g, m) }
         returns(g)
@@ -56,15 +61,15 @@ import SwiftUI
         var g = g
         // cut where it would cross a station's name or words
         var gaps = Path()
-        for i in scene.stops.indices {
-            let l = MapLayout.label(i)
+        for i in scene.stops.indices where scene.map.has(i) {
+            let l = scene.map.label(i)
             if camera.detail < 1 {
                 for (text, y) in [(name(scene.stops[i].name), l.y)] + caption(i).enumerated().map({ ($1, l.y + 18 + CGFloat($0) * leading) }) {
                     let s = g.resolve(text).measure(in: CGSize(width: 400, height: 40)); gaps.addRect(CGRect(x: l.x - 4, y: y - s.height * 0.8 - 1, width: s.width + 8, height: s.height + 2))
                 }
             }
             if camera.detail > 0 {
-                let s = g.resolve(compact(scene.stops[i].name)).measure(in: CGSize(width: 400, height: 40)), n = MapLayout.node(i)
+                let s = g.resolve(compact(scene.stops[i].name)).measure(in: CGSize(width: 400, height: 40)), n = scene.map.node(i)
                 gaps.addRect(CGRect(x: n.x + 1, y: n.y + 29 - s.height * 0.8 - 1, width: s.width + 8, height: s.height + 2))
             }
         }
@@ -111,18 +116,18 @@ import SwiftUI
         }
     }
     private func station(_ g: GraphicsContext, _ i: Int) {
-        let s = scene.stops[i], c = MapLayout.node(i)
+        let s = scene.stops[i], c = scene.map.node(i)
         node(g, c, i == 8 ? .link : s.tone.color, filled: i == 8)
         if i == 8 {
             var p = Path(); p.move(to: CGPoint(x: 8, y: -5.5)); p.addLine(to: CGPoint(x: -3, y: 5.5)); p.addLine(to: CGPoint(x: -8, y: 0.5))
             g.stroke(p.applying(.init(translationX: c.x, y: c.y).scaledBy(x: Self.ring / 17, y: Self.ring / 17)), with: .color(.canvas), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
         } else { g.draw(Text(s.count).font(type(7 + 4.4 * camera.type, .medium)).foregroundStyle(Color.ink), at: c) }
-        label(g, s.name, caption(i), at: MapLayout.label(i), compact: CGPoint(x: c.x + 5, y: c.y + 29))
+        label(g, s.name, caption(i), at: scene.map.label(i), compact: CGPoint(x: c.x + 5, y: c.y + 29))
         if i > 1 { for card in scene.seated[i].cards { lane(g, scene.places[card.id]) } }
         guard camera.items > 0 else { return }
         if scene.seated[i].more > 0 {
             var g = g; g.opacity = camera.items
-            g.draw(Text("+\(scene.seated[i].more) more").font(type(8.75)).foregroundStyle(Color.muted), at: MapLayout.more(i), anchor: .leading)
+            g.draw(Text("+\(scene.seated[i].more) more").font(type(8.75)).foregroundStyle(Color.muted), at: scene.map.more(i), anchor: .leading)
         }
         if !MapLayout.fans.contains(i) {
             for card in Station.chips(s.cards, at: i).prefix(6) {

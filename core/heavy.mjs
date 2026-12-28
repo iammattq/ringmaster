@@ -1,92 +1,35 @@
 #!/usr/bin/env node
 // `ringmaster heavy`: runs a heavy job (a whole test suite, a capture, a benchmark, a build) on the designer's PC when it
-// answers, else on the laptop, under that machine's slot locks, for any project. See playbook/PM.md, "Machine time".
+// answers, else on the laptop, under that machine's slot locks, for any project. See docs/heavy-jobs.md, and each function.
 //
 //   ringmaster heavy <label> [--kind suite|repeat|capture|bench|build] [--on pc|laptop|<a computer you added>] [--out <dir> [--resume]] [--limit <min>|none] [--timing <why>] [--later | --close-pc] [--card <ID>] <command…>
 //   ringmaster heavy <label> --on mac --kind ios [--out <dir>] [--limit <min>|none] [<checks…>]
 //
-// - The Mac (T776) takes one kind, `ios`: the project's iOS simulator build and its checks, and nothing else goes there.
-//   It is an SSH host: RINGMASTER_MAC, else the machine config's `mac` (core/machine.mjs macHost); no host, no answer or a
-//   missing tool: exit 75, never another machine. The project's config says what to build (`ios`, iosConfig). The working
-//   tree is copied to ~/ringmaster-heavy/<repo>/tree there, its dependencies installed, `ios.build` run, the simulator app
-//   built with xcodebuild and started on a simulator device of the project's own, erased first. Then the checks run in the same
-//   folder of the copy, with HEAVY_OUT, IOS_UDID, IOS_BUNDLE_ID and IOS_APP set; with none, a screenshot is taken. --out
-//   <dir> brings HEAVY_OUT back, not the same path in the copy. One job at a time: a lock here, and one on the Mac for a
-//   job whose link dropped. Nothing is signed or installed on the Mac itself. See macScript.
-// - The PC is an SSH host: the project config's `heavy.pc`, else the machine config's `pc` (RINGMASTER_PC overrides).
-//   No host, no PC: the job runs on the laptop. It counts as on when it answers within 2 s. Its info file there (the
-//   machine config's `pcInfo`, a path from the PC's home, default .ringmaster-pc.json) says whether its headless
-//   Chromium has a hardware GPU, which `capture` and `bench` need, and its slots:
-//   { "gpu": "hardware" | "software", "renderer": "…", "slots": 2 }. A "workers" there is no longer read (T357): a suite
-//   gets TEST_WORKERS = the PC's threads over the suite cap, unless the caller set it (see remoteScript).
-// - On the PC: the working tree (HEAD plus any uncommitted changes, as a snapshot commit that moves no ref) is pushed to
-//   the project's bare repo ~/<repo>.git (`heavy.repo`, default the project's name; made on first use), checked out in
-//   ~/<repo> (slot 0) or ~/<repo>-<n>, dependencies installed when a lockfile changed, the root's or one a folder down
-//   (pnpm-lock.yaml: pnpm, package-lock.json: npm ci, in each folder that has one; `heavy.install` overrides), then the command runs in the same folder relative to the
-//   repo, its output streamed back and its exit code returned. `--out <dir>` comes back to the same path on the laptop
-//   afterwards, without any link that leads out of it (rsync --safe-links, T985). TEST_ALL, TEST_WORKERS, CAPDIR and
-//   any variables named in HEAVY_ENV go with it.
-//   HEAVY_OUT_LOCAL (the Codex launcher's, T657) brings it back there instead.
-// - Slots: the laptop has one, the PC as many as its info file's "slots". The lock files (heavy*.lock in
-//   HEAVY_LOCK_DIR) are plain flocks any other tool on the machine may take too, so jobs from both never put more on a
-//   machine than it has slots. A job takes a
-//   free slot, on the PC first when it would go there and the laptop when only the laptop has one free, else it waits
-//   for whichever frees first, in arrival order (a ticket per waiting job in heavy*.queue/; a tool that doesn't know
-//   tickets still works, it just isn't ordered). A bench takes every slot of its machine. On the PC the job also takes
-//   a slot there, any free <pcLockDir>/<i>.lock (machine config, from the PC's home, default .heavy-slots), held until
-//   the command ends, so other tools on the PC (a project's CI) share its slots; and there each kind has a cap
-//   (machine config pcLimits, default suite 3, files 2, repeat 1, capture 4, build 4; CI counts as a suite). A bench
-//   never closes the PC on its own (T516, D-T516): it waits for an empty machine with the gate free, however long that
-//   takes, so other jobs keep starting, and takes every slot at once when all are free; a PC side that still finds a
-//   job from elsewhere lets go and the laptop side waits again (BENCH_BUSY). Benches queue in order (bench.lock).
-//   `--close-pc` (only with the designer's yes: a member's needs its brief's `Bench: close-pc` line, closePcRefusal)
-//   takes the gate at once, so nothing new starts, then each slot as it frees. `--later` (T516): the bench is queued
-//   and heavy returns at once. Its waiter starts it during benchLaterHours with no waiting tickets and posts results
-//   (core/bench-later.mjs). See takeMachine and slotLockLines. A repeat (T359: one test file run 20 times to prove it steady) waits in a line of its own, one at a
-//   time, so it never holds a suite place a merge check needs; it gets a suite's TEST_WORKERS (pcShare). So does a
-//   few-file suite run (T514, placeKind: `--kind suite` naming test files), as kind `files`, two at a time.
-// - Nothing a PC job starts outlives it (T117): the command runs in its own process group and session there, stopped
-//   whole when it ends, fails, or the ssh drops (the PC script watches its stdin, a pipe the laptop holds open), servers
-//   it started included; and a PC slot held by a job whose laptop side is gone is freed by the next job that wants one,
-//   logged in <pcLockDir>/freed.log. See guardLines, runLines and reapLines.
-// - Stopping a running job on the laptop (SIGINT, SIGTERM, SIGHUP to its pid, or its terminal closing) stops its child
-//   too: ssh for a PC job, so the PC side's watcher sees its stdin end and stops the job; then the laptop's slot and the
-//   job's card go, and heavy exits 128 + the signal (130, 143, 129) (T350). See stopRunning.
-// - A slot held by a job whose branch has merged into main is freed (T121): the watchdog stops the job's laptop side,
-//   which stops its PC side, and logs it. See mergedJobs and freeMerged. Its watch.json lists every held slot (heldSlots).
-// - A PC job's link is kept alive (T284): its own ssh connection (never a shared ControlMaster), asking the PC every
-//   15 s and giving up after 4 unanswered (about a minute of silence from the PC, not from the command: a job that
-//   prints nothing for an hour is answered by the PC's sshd all along); an ssh config's own keepalive is kept. A link that drops ends the job on the laptop with exit LOST_PC (76) and "lost the PC after N min"; its
-//   card stays, marked lost, so the board says so (jobs(), until the same tree starts another job or LOST_KEEP_H pass).
-//   The PC side stops itself when its sshd sees the channel close, or the next job reaps its slot (reapLines).
-// - Every PC job has a time limit (T360): 3 times its longest recent run, at least 20 minutes, 60 with no runs to go by
-//   (limitFor; machine config pcJobLimit); `--limit <min>` sets it, `--limit none` drops it. It counts from when the
-//   command starts on the PC, so a wait for a slot or an install there never uses it up. At the limit the PC side stops
-//   the command's whole group, frees its slot and exits LIMIT (124); heavy says so, exits 124 too, and the job's card
-//   stays, marked "limit", so the board says it was stopped at its limit, not that it failed. Laptop jobs have none.
-// - A suite or repeat job on the PC that prints nothing for 5 minutes is stopped there the same way (T769, silentLimit;
-//   machine config pcJobLimit.silentMin, 0 for never; `--limit none` drops it too): exit LIMIT, a "limit" card marked
-//   `silent`, and the test files still running by the runner's output (testProgress). It counts from the command's start.
+// - The Mac (T776, macScript): an SSH host (RINGMASTER_MAC, else the machine config's `mac`) for the project's iOS simulator
+//   build (`ios`, iosConfig) and its checks, nothing else; no host, no answer or a missing tool: exit 75, never another
+//   machine. The checks get HEAVY_OUT, IOS_UDID, IOS_BUNDLE_ID and IOS_APP; with none, a screenshot is taken.
+// - The PC (remoteScript): an SSH host (RINGMASTER_PC, `heavy.pc`, else the machine config's `pc`) that answers within 2 s. Its
+//   info file there (`pcInfo`, default .ringmaster-pc.json) gives its GPU, which `capture` and `bench` need, and its slots:
+//   { "gpu": "hardware" | "software", "renderer": "…", "slots": 2 }. The working tree goes to its bare repo ~/<repo>.git
+//   (`heavy.repo`) as a snapshot commit that moves no ref, and is checked out in ~/<repo> or ~/<repo>-<n>. `--out <dir>` comes
+//   back to the same path (HEAVY_OUT_LOCAL: there instead), without links out of it (T985). TEST_ALL, TEST_WORKERS, CAPDIR and
+//   the variables named in HEAVY_ENV go with it.
+// - Slots (takeMachine, slotLockLines): plain flocks, heavy*.lock in HEAVY_LOCK_DIR here and <pcLockDir>/<i>.lock on the PC,
+//   that other tools may take too; first come, first served (heavy*.queue/), each kind with a cap there (pcLimits). A bench
+//   takes the whole machine once it is empty (T516); `--close-pc` closes the gate for it, only with the designer's yes
+//   (closePcRefusal), and `--later` queues it for the night (core/bench-later.mjs). A job whose branch has merged is stopped
+//   and its slot freed (T121, freeMerged).
+// - Nothing a job starts outlives it (T117, T350: guardLines, runLines, reapLines, stopRunning). On the PC a dropped link
+//   (T284) ends it with LOST_PC (76); a time limit (T360, limitFor), or for a suite or repeat 5 silent minutes (T769,
+//   silentLimit), with LIMIT (124). Each leaves its card marked, so the board says which. A laptop job has no limit.
 // - A discovery worker's job (T1042) goes with `--behind`: it gets a slot only when no other job waits for one. `--in <dir>`
 //   sends a folder that is in no commit along with the job, to the job's own temp folder on the PC (HEAVY_IN), gone with it.
 //   HEAVY_SENT names that folder on its way there; `--unsend <name>` takes it off the PC, for a caller who killed the job.
 // - Each job finds HEAVY_MACHINE (pc|laptop) in its environment; a bench with --out leaves <out>/machine.json.
-// - Each run's time goes in <state>/heavy-times.jsonl; the last line of output gives the other machine's last time.
-//   A line (T376): {at, machine, kind, label, cmd, secs, code, card, branch, commit, dirty, tree, waitSecs, quietSecs,
-//   runSecs, timing?}. secs runs from the laptop slot to the end, as before; waitSecs is the wait for the laptop slot plus the PC
-//   slot (the PC side says when it has its slot: PC_SLOT_MARK); quietSecs (T493) the PC-side wait for a quiet PC after
-//   the slot (loadWaitLines, timed by its own lines: QUIET_WAIT_MARK to a QUIET_END_MARKS line, read only until
-//   JOB_START_MARK so the job's own output never counts), 0 with none; runSecs
-//   the rest, so quietSecs + runSecs is secs less the PC slot's wait. card is the branch's card, commit its HEAD,
-//   tree the content run (HEAD's plus the uncommitted changes), so a rerun of the same content is told (rerunPasses).
-// - A bench that is its card's 7th or later today (local day, by card, from heavy-times.jsonl) gets a warning line;
-//   nothing is refused (T493). See benchWarning.
-// - PC set up but not answering: the job falls back to the laptop and the project's watch.json gets one run item until
-//   a probe gets an answer.
-// - A member's whole-suite run is refused while the project runs it once per card (T487, memberSuiteRefusal), trimmed
-//   output or not (T496), and so is a member's run of a script the config's wholeSuite.scripts lists, arguments or
-//   not (T513, listedScript). `--timing "<why>"` marks a deliberate whole-suite timing run (a T330 or T335 measurement): it
-//   goes through, and its times line carries `timing: "<why>"`, so such runs can be counted.
+// - Each run's time goes in <state>/heavy-times.jsonl (timesFields, T376): secs is the whole, waitSecs the slots' wait, quietSecs
+//   (T493) the wait for a quiet PC, runSecs the rest; `tree` is the content run, so a rerun of the same is told (rerunPasses).
+// - A member's whole-suite run is refused while the project runs it once per card (T487, T513, memberSuiteRefusal);
+//   `--timing "<why>"` marks a deliberate timing run, which goes through and is counted.
 // HEAVY_COMMIT=<ref> runs that commit instead of the working tree: on the laptop in a worktree of its own (T578, commitTree).
 // Env for tests: HEAVY_SSH and HEAVY_RSYNC (the programs), HEAVY_LOCK_DIR (default /tmp/claude-<uid>), HEAVY_STATE, HEAVY_IOS_SETTLE (seconds before
 // the Mac's screenshot, default 40), HEAVY_SIMCTL_WAIT (seconds a short simctl call there may take, default 60).

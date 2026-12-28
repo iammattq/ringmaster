@@ -141,7 +141,7 @@ enum Silence: String, CaseIterable, Sendable {
 
 /// The calls beside `BoardSource`'s own that answering needs. Both sources have them.
 protocol AnswerSource: BoardSource {
-    func press(_ press: Press, project: String) async throws -> BoardState
+    func press(_ press: Press, id: UUID, project: String) async throws -> BoardState?
     /// What a Drop of this idea, or of one study of it, would delete now. Fails with why when it can't be dropped.
     func dropAsk(_ id: String, study: String?, project: String) async throws -> DropAsk
     /// Keeps a picture or a text with the project, and gives the path an answer names it by.
@@ -155,6 +155,7 @@ protocol AnswerSource: BoardSource {
     func cardChat(_ id: String, project: String) async throws -> CardThread
 }
 extension AnswerSource {
+    func press(_ press: Press, project: String) async throws -> BoardState? { try await self.press(press, id: UUID(), project: project) }
     func cardChat(_: String, project _: String) async throws -> CardThread { throw CardThread.tooOld }
     func silence(_: String, _: Silence, project _: String) async throws -> String? { throw BoardError.refused("This board can’t silence alerts.") }
 }
@@ -178,9 +179,9 @@ extension LiveSource: AnswerSource {
         return try await reply(to: request)
     }
 
-    func press(_ press: Press, project: String) async throws -> BoardState {
+    func press(_ press: Press, id: UUID, project: String) async throws -> BoardState? {
         if press.needsSocket { _ = try await newKey(project, not: nil, within: 5) } // the first socket may still be opening
-        return try await send(.press(press), project: project)
+        return try await send(.press(press), id: id, project: project)
     }
     func dropAsk(_ id: String, study: String?, project: String) async throws -> DropAsk {
         let (data, http) = try await ask("/api/idea-drop", ["id": id].merging(study.map { ["study": $0] } ?? [:]) { $1 }, project: project)
@@ -218,11 +219,12 @@ extension LiveSource: AnswerSource {
 }
 
 extension Board {
-    /// Does a press, once: it is done, or this fails with why. It goes to the project that was open when it was pressed.
-    func press(_ press: Press, project: String? = nil) async throws {
+    /// Does a press, once: it is done, or this fails with why. It goes to the project that was open when it was pressed. One that
+    /// no one answered can be pressed again by the `id` it had, and is still done once.
+    func press(_ press: Press, id: UUID = UUID(), project: String? = nil) async throws {
         guard let source = answers else { throw BoardError.refused("This board can’t take answers.") }
         let project = project ?? self.project
-        take(try await source.press(press, project: project), project)
+        try await pressed(project) { try await source.press(press, id: id, project: project) }
     }
     /// The made-up board's address, for the pages and the pictures that show one.
     static let sampleAddress = BoardAddress("studio.example.ts.net")!

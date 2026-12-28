@@ -1,7 +1,7 @@
 // The check-in's flow watch (T767): a PC job, a card or a member's worktree well past its own history rings the PM once,
 // before a member's silence alarm would. Pure: core/checkin.mjs reads the files and keeps `seen` in its snapshot.
 //
-// - A running PC job past JOB_TIMES the p90 of its class's past runs (jobClass; heavy-times.jsonl).
+// - A running PC job past JOB_TIMES the p90 of its class's past runs (jobClass; heavy-times.jsonl), both without the wait for a slot (T1103).
 // - A card past CARD_TIMES its tier's p90 from its latest fresh launch to its first PR (metrics/events.jsonl), no PR yet.
 // - A member's worktree with DIRTY_MIN uncommitted files and no PC run of its branch in RUN_GAP_MIN minutes. (A times
 //   line's `tree` is the content's hash, not the folder, so its branch is what ties a run to a worktree.)
@@ -75,13 +75,13 @@ export function flowWatch({ now, jobs = [], jobsAt = now, runs = [], events = []
   else {
     const past = new Map();
     for (const r of jobs.length ? runs : []) {
-      if (r?.machine !== "pc" || !Number.isFinite(r.secs) || CUT_SHORT.has(r.code)) continue;
+      if (r?.machine !== "pc" || !Number.isFinite(r.runSecs ?? r.secs) || CUT_SHORT.has(r.code)) continue;
       const c = jobClass(r);
-      (past.get(c) ?? past.set(c, []).get(c)).push(r.secs);
+      (past.get(c) ?? past.set(c, []).get(c)).push(r.runSecs ?? r.secs);
     }
     for (const j of jobs) {
       const c = jobClass(j), secs = past.get(c) ?? [], p90 = percentile(secs, 90);
-      const age = Math.min(now, jobsAt) - Date.parse(j.since);
+      const age = Math.min(now, jobsAt) - Date.parse(j.startedAt);
       const due = j.own && j.state === "running" && secs.length >= MIN_PAST && age > JOB_TIMES * p90 * 1000;
       const whose = branchCodes(j.branch).join(", ") || j.member;
       ring("jobs", JSON.stringify([j.pid, j.label, j.branch]), age, due,

@@ -93,7 +93,6 @@ struct MetricsTests {
         #expect(done.prs?.counts.map(\.merged) == [2, 9, 36])
         #expect(done.prs?.recent.map(ReleaseWords.checks) == ["checks running", "checks failed", "merged"])
         #expect(state.metrics?.all.map(\.version) == ["v1.0.0", "v1.1.0", "v1.2.0", "v1.3.0", "v1.4.0"])
-        #expect(state.evals?.latest.passed == 4)
         let odd = try JSONDecoder().decode(ReleaseMetricsList.self, from: Data(#"[{"version":"v0.1.0"},{"version":"v0.2.0","to":null,"partial":["ledger"],"cards":{"merged":null},"ledger":{"merge":null,"choice":null},"breakages":{},"perCard":{"usd":null}}]"#.utf8))
         #expect(odd.all.map(\.version) == ["v0.2.0"])
     }
@@ -130,7 +129,6 @@ struct MetricsTests {
         #expect(ReleaseWords.waits(latest) == "Your answer time: 9\u{a0}min (median) · from your go to main: 18\u{a0}min (median)")
         #expect(ReleaseWords.landed(landed.releases.last) == "done to go 17\u{a0}min · go to main 10\u{a0}min (1 card with no go time left out) · slowest tenth 1\u{a0}h 15\u{a0}min")
         #expect(ReleaseWords.waiting(landed.waiting) == "Waiting now: 1 card, T41, 1\u{a0}h 14\u{a0}min, on its checks")
-        #expect(ReleaseWords.replay(try #require(state.evals)) == "Replay test v1.4.0 against the baseline v1.2.0: 4/5 pass (+1), $12.40 (−$1.10), 96 PM turns (−8), 70 min (+4)")
         #expect(ReleaseWords.areas(latest).map(\.name) == ["Harness", "Board", "Project"])
     }
 

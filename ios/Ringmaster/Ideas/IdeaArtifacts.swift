@@ -176,7 +176,7 @@ extension Idea {
 extension Question {
     /// Its messages, oldest first. Its own first one leads, but after a join the other chat's may be older.
     var turns: [Turn] {
-        let thread = thread ?? [], first = Turn(id: id, text: text, answer: answer, at: at, images: images, model: model)
+        let thread = thread ?? [], first = Turn(id: id, text: text, answer: answer, at: at, images: images, model: model, activity: activity)
         let n = (thread.lastIndex { $0.at != nil && When.later(at, than: $0.at) } ?? -1) + 1
         return thread[..<n] + [first] + thread[n...]
     }
@@ -187,18 +187,29 @@ extension Question {
     func newest(_ study: String) -> Making? { work?.last { $0.name == study } }
     /// Whether that run's page has its buttons in the chat where it ended: the newest ended one of its study.
     func isNewestEnded(_ run: Making) -> Bool { work?.last { $0.name == run.name && !$0.isLive }?.id == run.id }
+    /// Its last message: a Make's reply is a card, not an answer.
+    private var lastTurn: Turn? { turns.last { $0.makeIdea == nil && $0.makeTask == nil && $0.makeStudy == nil && $0.makeConcept == nil } }
+    /// The PM's newest answer to words sent from here (T1107), while it is newer than the last message.
+    var toldNews: Told? {
+        (picks ?? []).flatMap { $0.answers ?? [] }.filter { When.later($0.at, than: lastTurn?.at) }.reduce(nil) { best, a in best == nil || When.later(a.at, than: best?.at) ? a : best }
+    }
+    /// The newest thing said in it: its last answer, or the PM's to words sent from here.
+    var newestAnswer: Told? {
+        let last = turns.last?.answer.map { Told(at: $0.at, text: $0.text) }
+        guard let told = toldNews else { return last }
+        return last.map { When.later($0.at, than: told.at) } == true ? last : told
+    }
     /// When the newest thing to read in it came: an answer, or a page that was made.
     var newsAt: String {
-        let answer = turns.last { $0.makeIdea == nil && $0.makeTask == nil && $0.makeStudy == nil && $0.makeConcept == nil }?.answer?.at
+        let answer = lastTurn?.answer?.at
         let made = work?.last { !$0.isLive && $0.pressed != true }?.endedAt
-        return [answer, made].compactMap(\.self).reduce(nil) { When.later($1, than: $0) ? $1 : $0 } ?? at
+        return [answer, toldNews?.at, made].compactMap(\.self).reduce(nil) { When.later($1, than: $0) ? $1 : $0 } ?? at
     }
     /// Something in it is new to read, by the board's one rule (core/board/unread.mjs). The board marks an idea and a card's chat
     /// itself; this is for a question that no idea has.
     var isNew: Bool {
         guard dismissed == nil else { return false }
-        let answer = turns.last { $0.makeIdea == nil && $0.makeTask == nil && $0.makeStudy == nil && $0.makeConcept == nil }?.answer
-        if let answer, done == nil, archived == nil, unarchived == nil, [read, opened].allSatisfy({ $0 == nil || When.later(answer.at, than: $0) }) { return true }
+        if done == nil, archived == nil, unarchived == nil, [lastTurn?.answer?.at, toldNews?.at].contains(where: { at in at != nil && [read, opened].allSatisfy { $0 == nil || When.later(at, than: $0) } }) { return true }
         let looked = ["2026-12-26T22:00:00.000Z", read, opened, seen, done, closed, unarchived, idea == nil && task == nil && study == nil ? archived : nil] // a page from before that was never marked
         return work?.contains { run in !run.isLive && run.pressed != true && run.endedAt != nil && looked.allSatisfy { $0 == nil || When.later(run.endedAt, than: $0) } } == true
     }

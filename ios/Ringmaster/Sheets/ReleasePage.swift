@@ -14,7 +14,6 @@ struct ReleasePage: View {
             ForEach(Array(view.groups.enumerated()), id: \.offset) { group($0.element) }
             if !view.moved.isEmpty { Quiet("Not landed yet, so moving on to \(view.to ?? "the next version"): \(view.moved.joined(separator: ", ")).") }
             if !view.command.isEmpty { CommandFold(command: view.command) }
-            if let eval = view.eval { Quiet(eval) }
             Quiet("When it’s tagged, its notes are saved to knowledge/releases/\(view.version).md. Deploy shows them.")
             if phase == .ready, view.isOlder(than: live), let live {
                 VStack(alignment: .leading, spacing: 12) {

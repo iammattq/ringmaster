@@ -6,8 +6,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { answer, asksFile, LOCK_STALE_MS, sessionsFile, startAsker, sweepAskers } from "../core/asker.mjs";
 import { projectPaths } from "../core/paths.mjs";
 import { proc } from "../core/proc.mjs";
-import { questionsFor } from "../core/board/questions.mjs";
-import { savesFile } from "../core/knowledge.mjs";
 
 let dir: string, p: ReturnType<typeof projectPaths>;
 const job = { id: "Q1", thread: "Q1", text: "Why?" };
@@ -144,26 +142,6 @@ it("never turns the failure message into a queued task", () => {
   fs.writeFileSync(p.questions, JSON.stringify([{ id: "Q1", makeTask: "Q0" }]));
   sweepAskers(p, { spawn: fake });
   expect(read(p.questionAnswers).Q1).toMatchObject({ failed: true, text: "" });
-});
-
-it("shows a failed concept as lost after the writing window", () => {
-  leftover({ pid: gone, retry: 1 });
-  const at = "2026-01-01T00:00:00Z";
-  fs.writeFileSync(p.questions, JSON.stringify([
-    { id: "Q0", text: "Which rim?", brainstorm: true, at },
-    { id: "Q1", text: "Summarize Q0 to doc", makeConcept: "Q0", at },
-  ]));
-  sweepAskers(p, { spawn: fake });
-  const later = Date.parse(at) + 86_400_000;
-  expect(read(p.questionAnswers).Q1).toMatchObject({ failed: true, text: "" });
-  expect(questionsFor(p, Date.parse(at))[0].concepts).toEqual([{ id: "Q1", at, writing: true }]);
-  expect(questionsFor(p, later)[0].concepts).toEqual([{ id: "Q1", at, lost: true }]);
-
-  // Earlier recovery records included a message. The failure flag still applies.
-  fs.writeFileSync(p.questionAnswers, JSON.stringify({ Q1: { at, failed: true, text: "The answer was lost: ask again" } }));
-  expect(questionsFor(p, later)[0].concepts).toEqual([{ id: "Q1", at, lost: true }]);
-  fs.writeFileSync(savesFile(p), JSON.stringify({ Q1: { saved: at, text: "# Saved rim" } }));
-  expect(questionsFor(p, later)[0].concepts[0]).toMatchObject({ draft: { text: "# Saved rim" }, save: { saved: at } });
 });
 
 it("waits for a legacy lock to go stale and fails a job older than a day without a retry", () => {

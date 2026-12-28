@@ -73,7 +73,7 @@ function selected(kept: KeptLine[]): Picked | null {
   };
   // the first message it holds words of: one can start at the very end of the message before
   // (a message still coming in isn't on the board yet, so nothing of it can be kept)
-  const row = [...pane.querySelectorAll<HTMLElement>('[data-message-id]:not([data-thread-waiting])')].find(r => { const w = wordsOf(r); return !!w && all.intersectsNode(w) && !!inOf(w).toString().trim(); });
+  const row = [...pane.querySelectorAll<HTMLElement>('[data-message-id]:not([data-thread-waiting], [data-told])')].find(r => { const w = wordsOf(r); return !!w && all.intersectsNode(w) && !!inOf(w).toString().trim(); });
   if (!row) return null;
   const range = inOf(wordsOf(row)!), inside = range.toString();
   // the selection's own text has the breaks between paragraphs; the range's has none

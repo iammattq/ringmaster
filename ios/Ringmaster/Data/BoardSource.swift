@@ -12,8 +12,12 @@ protocol BoardSource: Sendable {
     func notes(_ slug: String, project: String) async throws -> String?
     /// The live socket, for as long as it is read: it reconnects by itself.
     func live(project: String) -> AsyncStream<LiveEvent>
-    /// Does a press, and answers with the board after it.
-    func send(_ action: BoardAction, project: String) async throws -> BoardState
+    /// Does a press, and answers with the board after it; nil when it is done and the board couldn't be read. The board does an
+    /// `id` once, however often it comes.
+    func send(_ action: BoardAction, id: UUID, project: String) async throws -> BoardState?
+}
+extension BoardSource {
+    func send(_ action: BoardAction, project: String) async throws -> BoardState? { try await send(action, id: UUID(), project: project) }
 }
 
 enum LiveEvent: Equatable, Sendable {

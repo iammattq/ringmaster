@@ -20,7 +20,7 @@ ios/tools/mac.sh ios-studies out/studies ios/tools/push.sh studies # studies and
 
 `ONLY=<regex> HEAVY_ENV=ONLY` takes some of the frames. A debug build opens any screen by launch arguments
 (`App/Launch.swift`): `-board sample`, `-tab`, `-page`, `-menu yes`, `-sheet`, `-connect start|checks|failed|approve`, `-look`,
-`-demo`, `-idea <id>` (its chat; `new` is an empty one), `-ask yes` (the keyboard up, in a new chat if there is no `-idea`),
+`-demo`, `-dependencyLines NO` (the map without its dashed lines), `-visited <names>` (the sample's projects opened before, the newest first and open), `-idea <id>` (its chat; `new` is an empty one), `-ask yes` (the keyboard up, in a new chat if there is no `-idea`),
 `-search <words>`, `-open done,line` and `-scroll end|done` (the list), `-drop <id>` (its confirm, on the list or over `-idea`), `-scroll top` (a chat), `-line <id>` (a chat opened at that line), `-list open` (what there is to answer on it), `-refine <study>|guide` (its box open), `-rename <id>`, `-join <id>` (its list to join to), `-lines yes` (Prod's list open), `-unread yes` (that list), `-study look` (a study in For you), `-item <id>` with `-sheet foryou`, `-fill note|box`,
 `-press <n>` (an answer of the card), `-play merge` (with `-stack yes`: Merge pressed once on the front card), `-report <id>`, and `-add feature|task|ask` (New's
 window on that tab, with `-keys yes` for the keyboard, `-fill` for words, `-send yes` to send them and `-fail yes` for a board
@@ -85,6 +85,10 @@ with `board.send`.
 - **A card's chat (T1077):** `Sheets/CardChat.swift`, the web's `board/src/ly1/CardChat.tsx`. `CardTalk` has its rules (the thread's order, the
   host's note and where it goes) and is tested on the web's own `board/e2e/fixture/card-chats.json`; `CardSend` sends, and reads the thread first so
   a note never goes twice. Only `GET /api/card-chat` was added to `APP_ROUTES`: a board without it says it needs its update. Wake and Stop stay on the board.
+- **Tell the PM (T1107):** an answer's option that sends its own words to the PM. `ToldWords` in `Ideas/IdeaThread.swift` draws them as they stand,
+  never as Markdown, with where they are (sent, answered); the PM's answers are lines of the thread, and `toldNews` in `Ideas/IdeaArtifacts.swift`
+  is what brings a question back to For you. The web's are `board/src/options.tsx`, `board/src/ly1/QuestionThread.tsx` and `core/board/unread.mjs`.
+  `-demo tell`, `tell-sent`, `tell-answered`, `tell-guide` and `tell-none` show the chat in each state.
 - **Silence (T1076):** `Silence` in `Data/Actions.swift`, drawn by `AlarmActions` in `Ideas/ForYouStack.swift`. Only a board that sends `silences` offers it.
 - **Drop (T1029):** `Ideas/DropConfirm.swift`. It asks `GET /api/idea-drop` what goes, says that in the system's alert and sends the
   key it came with; when the board says the list changed, it asks again. Never send a Drop without a key someone was shown.
