@@ -50,6 +50,8 @@ function what(a: BoardAction): { it: string; typed: boolean } {
     case 'card-note': return { it: `Your note to ${c.id}'s builder`, typed: true };
     case 'card-wake': return { it: `Wake on ${c.id}`, typed: false };
     case 'card-stop': return { it: `Stop on ${c.id}`, typed: true };
+    case 'card-pause': return { it: `Pause on ${c.id}`, typed: true };
+    case 'card-resume': return { it: `Resume on ${c.id}`, typed: false };
   }
   switch (a.kind) {
     case 'answer': return { it: `Your answer to ${a.id}`, typed: true };

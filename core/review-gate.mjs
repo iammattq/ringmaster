@@ -46,8 +46,6 @@ import { ANSWERS, CONFIG, DATA, LEDGER, MACHINE, PROJECT, QUEUE, needProject, pr
 import { readLedger } from "./ledger.mjs";
 import { isMain, readJson } from "./queue-lib.mjs";
 import { readEvents } from "./metrics-events.mjs";
-import { checkPress, ledgerWords } from "./press-sign.mjs";
-import { pressHome } from "./stack.mjs";
 import { CARD_ID, briefOf } from "./card-chat.mjs";
 
 /** The send-back kinds the designer approves: the reviewer's findings, on the code or on the pictures. */
@@ -78,10 +76,9 @@ export const usedApprovals = (events = []) => new Set(events.filter(e => e?.kind
 
 /**
  * Whether a send-back on `card` may go: { ok: true, id } names the approval it uses; { ok: false, why } says why not, in
- * the words reply prints. `why` is the send-back's --why: only GATED_WHY are gated. `signed(decide)` says whether the designer
- * signed it (T803), as checkPress does.
+ * the words reply prints. `why` is the send-back's --why: only GATED_WHY are gated.
  */
-export function approval(card, { why = "review", config = {}, queue, answers, ledger, events = [], signed = () => ({ ok: true }) } = {}) {
+export function approval(card, { why = "review", config = {}, queue, answers, ledger, events = [] } = {}) {
   if (!gateOn(config) || !GATED_WHY.includes(why)) return { ok: true, id: null };
   const refuse = (more) => ({ ok: false, why: `${card ?? "this card"}: the designer hasn't approved this send-back; run ringmaster review-ask ${card ?? "<card>"} <review file>. ${more} Nothing recorded.` });
   if (!card) return refuse("No card is known for it (its branch names no code): name it with --branch.");
@@ -91,8 +88,6 @@ export function approval(card, { why = "review", config = {}, queue, answers, le
   if (!latest.answer) return refuse(`${latest.id} isn't answered yet.`);
   if (!/^send it back\b/i.test(latest.answer)) return refuse(`${latest.id} was answered "${latest.answer.slice(0, 80)}", not "${SEND}…".`);
   if (usedApprovals(events).has(latest.id)) return refuse(`${latest.id}'s approval was used by an earlier send-back: each covers one.`);
-  const press = signed(latest);
-  if (!press.ok) return refuse(`${press.why}.`);
   return { ok: true, id: latest.id };
 }
 
@@ -255,9 +250,7 @@ export function shapeDryRun(projects = MACHINE.projects ?? []) {
 /** The gate's verdict in this project, from its files: none read when the switch is off or the send-back isn't gated. */
 export function approvalHere(card, why) {
   if (!gateOn(CONFIG) || !GATED_WHY.includes(why)) return { ok: true, id: null };
-  const queue = readJson(QUEUE, {});
-  const signed = ({ id, answer }) => { const item = [].concat(queue?.decide ?? []).find(d => d?.id === id); return checkPress("review-gate", pressHome(), { id, words: ledgerWords(answer), ...(item ? { item } : {}) }); };
-  return approval(card, { why, config: CONFIG, queue, answers: readJson(ANSWERS, {}), ledger: readLedger(LEDGER), events: readEvents(DATA), signed });
+  return approval(card, { why, config: CONFIG, queue: readJson(QUEUE, {}), answers: readJson(ANSWERS, {}), ledger: readLedger(LEDGER), events: readEvents(DATA) });
 }
 
 if (isMain(import.meta.url)) {

@@ -3,5 +3,7 @@
 export const secondsSince = (iso?: string | null) => (iso ? (Date.now() - Date.parse(iso)) / 1000 : NaN);
 /** True when `iso` is more than `hours` ago. */
 export const olderThan = (iso: string, hours: number) => Date.now() - Date.parse(iso) > hours * 3600_000;
+/** Its day and time, as the board's server writes them (core/board/feedback.mjs sentAt). */
+export const dayTime = (at: string) => new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 /** "22 Nov" */
 export const day = (date: string) => new Date(date + (date.length === 10 ? 'T12:00:00' : '')).toLocaleDateString('en-CA', { day: 'numeric', month: 'short' });

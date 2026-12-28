@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkTouches } from "../core/brief-checks.mjs";
-import { parseTouches, refreshHolds } from "../core/tiers.mjs";
+import { parseTouches } from "../core/tiers.mjs";
 import { fakeClaude } from "./helpers/fake-claude";
 import { BIN, CORE, PM, data, dir, env, git, read, repo, state, teamEnv, write } from "./helpers/harness";
 
@@ -293,14 +293,6 @@ describe("the landing notice names what the takes allow (finding 3)", () => {
   const takes = (...ids: string[]) => ids.filter(id => spawnSync("node", [CORE + "/next.mjs", "take", id, "--tier", "H"], { env: env(PM), encoding: "utf8" }).status === 0);
   const building = (...ids: string[]) => { for (const id of ids) brief(id, `core/${id}.mjs`); taken(...ids.map(id => ({ id, text: id, at: ago(60), tier: "H" }))); };
 
-  it("two overlapping H cards queued: only the first, and a separate third", () => {
-    queue(card("T1", H), card("T2", H), card("T3", H));
-    brief("T1", "core/x.mjs"); brief("T2", "core/x.mjs core/y.mjs"); brief("T3", "core/z.mjs");
-    const names = named();
-    expect(names).toEqual(["T1", "T3"]);
-    expect(takes("T1", "T2", "T3")).toEqual(names);
-  });
-
   it("the four places: three building leaves one, given to the first queued", () => {
     building("T50", "T51", "T52");
     queue(card("T1", H), card("T2", H), card("T3", { text: "a board card" }));
@@ -322,36 +314,10 @@ describe("the landing notice names what the takes allow (finding 3)", () => {
     queue(card("T1", { ...H, ...after }), card("T2", H), card("T3", { ...H, ...after }), card("T4", { ...H, ...after }));
     brief("T1", "core/x.mjs"); brief("T2", "core/x.mjs"); brief("T3", "core/z.mjs"); brief("T4", "core/z.mjs");
     const names = named();
-    expect(names).toEqual(["T2", "T3"]);
+    expect(names).toEqual(["T2", "T1", "T3", "T4"]);
     expect(takes("T2", "T1", "T3", "T4")).toEqual(names);
   });
 
-  it("a queued H card whose brief only speaks of a Touches isn't shown separate, with or without the template (round 5, 3)", () => {
-    queue(card("T1", H), card("T2", H));
-    brief("T1", "core/x.mjs"); write(data("tasks/T2-x.md"), "# T2: x\n\nExplain why Touches: test/example.ts is rejected.\n");
-    expect(named()).toEqual(["T1"]);
-  });
-
-  it("a card the line keeps back takes no member: the free one goes to the next card", () => {
-    write(data("settings.json"), { pool: 2 });
-    queue(card("T1", H), card("T2", H), card("T3", { text: "a board card" }));
-    brief("T1", "core/x.mjs"); brief("T2", "core/x.mjs"); brief("T3", "src/a.ts");
-    expect(named()).toEqual(["T1", "T3"]);
-  });
-
-  it("refreshHolds is steady: the same queue again changes nothing, and lifts once the card ahead is gone", () => {
-    brief("T1", "core/x.mjs"); brief("T2", "core/x.mjs");
-    // in process it reads this repo's own data folder for briefs, so the cards carry their Touches and codes no brief has
-    const list: Record<string, any>[] = [card("ZZ901", { tier: "H" }), card("ZZ902", { tier: "H" })];
-    const io = { taken: [], board: { people: [] }, members: () => ({ size: 3, free: ["eng1", "eng2"], busy: [] }), log: () => {}, states: () => ({}), saveStates: () => {} };
-    expect(refreshHolds(list, io)).toBe(true);
-    expect(list[0].hold).toBeUndefined();
-    expect(list[1].hold).toMatchObject({ auto: { after: "ZZ901", why: "H" } });
-    expect(refreshHolds(list, io)).toBe(false);
-    const alone = list.slice(1);
-    expect(refreshHolds(alone, io)).toBe(true);
-    expect(alone[0].hold).toBeUndefined();
-  });
 });
 
 describe("the builds warning follows the pool (finding 9, D-review060, D-pool5)", () => {

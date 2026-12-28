@@ -4,14 +4,13 @@
 // stop at (L-T370b's Good stopped there, and a run item was needed to clear it).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { ANSWERS, DATA, INBOX, PROJECT, QUEUE, STATE, TAKEN, projectPaths, stateFor } from "./paths.mjs";
+import { ANSWERS, DATA, INBOX, PROJECT, QUEUE, STATE, TAKEN } from "./paths.mjs";
 import { readJson, writeJson } from "./queue-lib.mjs";
 import { stampOf } from "./merge-heads.mjs";
 import { recOption } from "./ledger.mjs";
 import { baseMove, baseOf, cardsClosed, cardsFinished, cardsOf, gitRead, holds, inMain, lastNoticeVoided, memberBranches } from "./notices.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { append, readEvents, sendBacks } from "./metrics-events.mjs";
-import { checkPress } from "./press-sign.mjs";
 import { onCardAt, relayedOnCard } from "./stop-relay.mjs";
 
 const words = s => String(s ?? "").toLowerCase().replace(/’/g, "'").replace(/[^a-z0-9']+/g, " ").trim();
@@ -65,27 +64,20 @@ export function lookApproves(answer) {
   return /^good$/i.test(String(answer ?? "").trim());
 }
 
-/** The folders checkPress (press-sign.mjs, T803) reads and logs in for the project at `root`. */
-export const pressHome = (root = PROJECT) => {
-  if (root === PROJECT) return { project: PROJECT, data: DATA, state: STATE };
-  const p = projectPaths(root);
-  return { project: p.project, data: p.data, state: stateFor(p.name) };
-};
-
 /** The decides and looks alone on the queue that merge `base` (its own branch, or a paired look's), a decide first. */
 const mergesOf = (base, q) => [...(q.decide ?? []), ...(q.look ?? []).filter(l => !l.for)].filter(item => stampOf(item, q)?.branch === base);
 
 /**
  * The approved decide or look that merges `base` (T245): an item on the queue whose branch is `base` (its own, or a
- * paired look's), answered with an approval (approves for a decide; a look alone's bare Good) the designer signed (T803;
- * its head is checked when the base itself merges), as { id, answer }; null for none. A decide comes before a look.
+ * paired look's), answered with an approval (approves for a decide; a look alone's bare Good; its head is
+ * checked when the base itself merges), as { id, answer }; null for none. A decide comes before a look.
  */
 export function baseApproval(base, q = readJson(QUEUE, {}), given = readJson(ANSWERS, {}), root = PROJECT) {
   for (const item of mergesOf(base, q)) {
     const answer = String(given[item.id] ?? "").trim();
     if (!answer) continue;
     const isLook = (q.look ?? []).includes(item);
-    if ((isLook ? lookApproves(answer) : approves(answer, item, root)) && checkPress("stack", pressHome(root), { id: item.id, words: answer, item, branch: base }).ok) return { id: item.id, answer };
+    if (isLook ? lookApproves(answer) : approves(answer, item, root)) return { id: item.id, answer };
   }
   return null;
 }

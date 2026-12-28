@@ -2,7 +2,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
-import { CORE, PM, data, dir, env, git, guard, read, repo, state, write } from "./helpers/harness";
+import { CORE, PM, data, dir, env, git, read, repo, state, write } from "./helpers/harness";
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const node = (script: string, ...a: string[]) => { const r = spawnSync("node", [`${CORE}/${script}.mjs`, ...a], { env: env({ ...PM, HEAVY_LOCK_DIR: dir + "/locks" }), encoding: "utf8", cwd: repo }); return { code: r.status, out: r.stdout, err: r.stderr }; };
@@ -181,29 +181,27 @@ describe("4: the idle alarm rings only beside a card that can start", () => {
   const startable = queued("T22", { tier: "V", ...hold("step 3 of 5") });
   beforeEach(() => { brief("T20", "core/next.mjs"); brief("T21", "core/next.mjs"); brief("T22", "board/src/b.tsx"); for (const id of four) brief(id, `doorbell/${id}.sh`); });
 
-  it("quiet beside cards held by the harness room, an overlap, the designer's answer and a release, and says why in one line", () => {
+  it("quiet beside cards held by the harness room, the designer's answer and a release, and says why in one line", () => {
     taken("T20", ...four);
-    brief("T20", "core/next.mjs, board/src/c.tsx"); brief("T23", "bin/x"); brief("T24", "board/src/c.tsx");
-    write(data("next.json"), [queued("T21", { tier: "H", ...hold("its file is busy", ["T20"]) }), queued("T23", { tier: "H", ...hold("the line is full", ["T30"]) }), queued("T24", { tier: "V", ...hold("after T20's change", ["T20"]) }),
+    brief("T23", "bin/x");
+    write(data("next.json"), [queued("T21", { tier: "H", ...hold("its file is busy", ["T20"]) }), queued("T23", { tier: "H", ...hold("the line is full", ["T30"]) }),
       queued("T25", hold("waits for the designer on D-T25a")), queued("T26", hold("waits for v1.2.0"))]);
     expect(ring()).toBe("");
     const said = line().split("\n").filter(l => l.startsWith("idle: "));
     expect(said).toHaveLength(1);
     expect(said[0]).toMatch(/^idle: eng1, eng2; every waiting card is held by a real limit: /);
-    for (const w of ["T21", "T23", "four harness cards", "T24", "same board/src/c.tsx as T20"]) expect(said[0]).toContain(w);
+    for (const w of ["T21", "T23", "four harness cards", "T25", "T26"]) expect(said[0]).toContain(w);
     expect(line()).not.toContain("idle: ");
-    expect(guard({})).not.toContain("idle while");
   });
   it("a done harness card is no limit: a card sharing its file can stack on it", () => {
     taken("T20"); brief("T24", "core/next.mjs");
     write(data("inbox/eng5.jsonl"), JSON.stringify({ at: ago(5), kind: "done", text: "T20: built", branch: "t20-work" }) + "\n");
     write(data("next.json"), [queued("T24", { tier: "H", ...hold("step 2 of 5") })]);
     expect(ring()).toContain("idle over 20 min");
-    expect(guard({})).toContain("T24 (");
   });
   it("a card with no hold rings once a limit holds the rest, and not again as limits come and go", () => {
-    taken("T20"); brief("T24", "core/next.mjs");
-    const t24 = queued("T24", { tier: "V", ...hold("after T20's change", ["T20"]) }), t29 = queued("T29", { tier: "V" });
+    taken(...four); brief("T24", "core/next.mjs");
+    const t24 = queued("T24", { tier: "H", ...hold("after T30's change", ["T30"]) }), t29 = queued("T29", { tier: "V" });
     idle();
     const again = () => node("checkin", "--ring").out; // the same members, idle since the same time
     write(data("next.json"), [t24, t29]);
@@ -220,38 +218,14 @@ describe("4: the idle alarm rings only beside a card that can start", () => {
     taken("T20", ...four);
     write(data("next.json"), [queued("T21", { tier: "H", ...hold("its file is busy", ["T20"]) }), startable]);
     expect(ring()).toContain("alarm: eng1, eng2 idle over 20 min");
-    const why = guard({});
-    expect(why).toContain('T22 ("step 3 of 5": no --after)');
-    expect(why).not.toContain("T21 (");
   });
-  it("the Stop check leaves a card with no --after alone while a real limit holds it", () => {
-    taken("T20");
-    write(data("next.json"), [queued("T24", { tier: "V", ...hold("step 2 of 5") })]);
-    brief("T24", "core/next.mjs");
-    idle();
-    expect(guard({})).not.toContain("idle while");
-    taken();
-    expect(guard({})).toContain('T24 ("step 2 of 5": no --after)');
-  });
-  it("a limit that ends rings: the running card finished, or the blocker's done that the card stacks on", () => {
-    taken("T20");
-    write(data("next.json"), [queued("T24", { tier: "V", ...hold("after T20's change", ["T20"]) })]);
+  it("a limit that ends rings: one of the four on the harness line is done", () => {
+    taken(...four);
+    write(data("next.json"), [queued("T24", { tier: "H", ...hold("after T30's change", ["T30"]) })]);
     brief("T24", "core/next.mjs");
     expect(ring()).toBe("");
-    write(data("inbox/eng5.jsonl"), JSON.stringify({ at: ago(5), kind: "done", text: "T20: built", branch: "t20-work" }) + "\n");
+    write(data("inbox/eng5.jsonl"), JSON.stringify({ at: ago(5), kind: "done", text: "T30: built", branch: "t30-work" }) + "\n");
     expect(ring()).toContain("idle over 20 min");
-  });
-  it("a running card's stacked branch doesn't count its base's files", () => {
-    const commit = (branch: string, from: string, f: string) => { git("checkout", "-q", "-b", branch, from); write(`${repo}/${f}`, branch); git("add", f); git("commit", "-qm", branch); };
-    git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "start");
-    commit("t40-base", "main", "core/base.mjs"); commit("t20-top", "t40-base", "core/top.mjs");
-    git("config", "branch.t20-top.ringmasterBase", "t40-base"); git("checkout", "-q", "main");
-    write(data("metrics/events.jsonl"), JSON.stringify({ kind: "launched", codes: ["T20"], member: "eng3", branch: "t20-top", at: ago(6) }) + "\n");
-    taken("T20"); brief("T20", "docs/x.md"); idle();
-    for (const [file, rings] of [["core/base.mjs", true], ["core/top.mjs", false]] as const) {
-      brief("T24", file); write(data("next.json"), [queued("T24", { tier: "V", ...hold(`step 2, ${file}`) })]);
-      expect(guard({}).includes("T24 ("), file).toBe(rings);
-    }
   });
   it("two cards naming one folder, or two patterns, share no file: it rings", () => {
     // two harness patterns do hold a card: its take is refused for them (T934)
@@ -259,7 +233,6 @@ describe("4: the idle alarm rings only beside a card that can start", () => {
       taken("T20"); brief("T20", theirs); brief("T24", mine);
       write(data("next.json"), [queued("T24", { tier: "V", ...hold(`step 2 of 5, ${mine}`) })]);
       expect(ring()).toContain("idle over 20 min");
-      expect(guard({})).toContain("T24 (");
     }
   });
   it("a card that waits only on another's code still rings", () => {

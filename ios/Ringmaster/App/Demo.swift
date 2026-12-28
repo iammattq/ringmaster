@@ -21,15 +21,8 @@ enum Demo {
         case "answer": await wait(15) // Ideas/Played.swift does the pressing
         case "guide": // read, then queued: what its Queue sends
             guard let board = session.board, let idea = board.state?.ideas?.first(where: { $0.id == "Q9" }), let its = board.state?.questions?.first(where: { $0.id == "Q9" })?.guides.last, let digest = its.guide.digest else { return }
-            await wait(1.6); _ = await session.nav.answers.press(.guide(.queue, idea: idea.id, on: its.on, digest: digest), at: StudyDesk.key(idea.id, "guide-" + its.on, in: board.project), "", idea: idea.id, on: board) { _ in }
+            await wait(1.6); _ = await session.nav.answers.press(.guide(.queue, idea: idea.id, on: its.on, digest: digest), at: StudyDesk.key(idea.id, "guide-" + its.on, in: board.project), "", on: board)
             await wait(1.8); withAnimation(.snappy(duration: 0.2)) { session.nav.talk.lists[IdeaChat.Talk.key(idea, in: board.project)] = true }; await wait(2.4)
-        case "approve": // two pressed on their cards, one taken out, the other sent
-            guard let board = session.board else { return }
-            let desk = session.nav.desk
-            await wait(0.6); await Approvals.press("D-14", desk, board); await wait(1.6); await Approvals.press("L-T39", desk, board); await wait(1.8)
-            session.nav.sheet = .approvals; await wait(2)
-            if let look = desk.approvals.entries(in: board.project).last { desk.approvals.take(look, in: board.project) }
-            await wait(1.6); await desk.approve(board); await wait(2)
         case "sign-in": // with `-scan <what the code says>`: tools/sign-in.sh
             for _ in 0..<80 where session.connect.phase != .connected { await wait(0.25) }
             await wait(1.4); session.connect.open(); await wait(2.4)
@@ -40,7 +33,7 @@ enum Demo {
     }
     /// The states of the sentence and of the queue that the sample isn't in: put there at once and left, for a picture.
     private static func shown(_ name: String, _ session: Session) async -> Bool {
-        guard ["now-long", "now-old", "now-server", "queue", "alarm", "alarm-silenced", "alarm-server", "joined"].contains(name) else { return false }
+        guard ["now-long", "now-old", "now-server", "queue", "alarm", "alarm-silenced", "alarm-server", "joined", "report"].contains(name) else { return false }
         while session.board?.state == nil { await wait(0.05) }
         guard let board = session.board, var state = board.state else { return true }
         switch name {
@@ -51,8 +44,10 @@ enum Demo {
             state.watch?.runs = [Run(id: "W-3", title: "eng2 has said nothing for an hour", what: "T44 has had no new commit since 1:38 PM. It may be stuck.", commands: [])]
             if name == "alarm-silenced" { state.silences = ["Alarm:W-3": "2026-12-24T18:40:00.000Z"] }
             if name == "alarm-server" { state.silences = nil } // a board that can't silence
+        case "report": // a held one's item, as core/board/feedback.mjs writes it
+            state.queue.run = [Run(id: "R-21held", title: "Fieldnotes's PM reported a problem with Ringmaster", what: "Sent Dec 24, 6:00 AM. Your workers can't see it until you've looked. Write what should change, leaving out links, file names, commands and card numbers, and press Make it a task. Or press Dismiss. Its own words are on its page in In-market.", commands: [], options: ["Make it a task", "Dismiss"], auto: "feedback", feedback: "F-21")]
         case "joined": // a real one, on the sample
-            _ = try? await board.press(.join("Q9", into: "Q14"), item: "Q9"); return true
+            _ = try? await board.press(.join("Q9", into: "Q14")); return true
         default:
             state.queueCards?["T47"]?.wait = .init(on: "cards", cards: ["T39", "T42", "T48"])
             state.queueCards?["T48"]?.wait = .init(on: "cards", cards: ["T41", "T40"])
@@ -61,6 +56,7 @@ enum Demo {
         }
         if name != "now-old" { board.take(state, board.project) }
         if name.hasPrefix("alarm") { session.nav.item = "W-3" }
+        if name == "report" { session.nav.item = "R-21held" }
         return true
     }
     private static func mark(_ s: String) { print("MARK \(s) \(Date().timeIntervalSince1970)"); fflush(stdout) }

@@ -74,8 +74,6 @@ export function queueCards(next, open = [], facts = {}, titles = {}) {
   let first = true;
   const say = item => {
     const { hold } = item, rule = ruleHold(hold);
-    // it can start stacked on the card it shares files with (T1038)
-    if (hold?.auto?.base) return { on: "ready" };
     const wait = waitOf(item);
     if (wait.on === "ready" || wait.on === "cards" || wait.on === "version") return wait;
     if (wait.on === "harness" && rule && !rule.on) return { on: "place" }; // full; its other holds name a card
@@ -84,8 +82,8 @@ export function queueCards(next, open = [], facts = {}, titles = {}) {
     const { all, pending } = cardsOf(item), version = versionOf(item);
     if (pending.length) return { on: "cards", cards: pending };
     if (version) return { on: "version", version };
-    // done but not landed: a safety question is open, one must land first (T1038: any one of them), or the PM has yet to lift it
-    const cards = (rule?.on ?? all).filter(id => !landed(id)).slice(0, hold.auto?.lands ? 1 : undefined);
+    // done but not landed: a safety question is open, or the PM has yet to lift it
+    const cards = (rule?.on ?? all).filter(id => !landed(id));
     return cards.length ? { on: "cards", cards } : { on: "other" };
   };
   for (const item of next) {

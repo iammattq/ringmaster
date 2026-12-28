@@ -299,7 +299,7 @@ describe("pm-guard", () => {
     config({ dataDir: "docs" });
     write(path.join(repo, "docs/decisions-answers.json"), { D9: "no" });
     write(path.join(repo, "docs/team-status.json"), { updated: new Date().toISOString(), people: [] });
-    expect(guard({})).toBe('PM guard: The designer answered on the board: D9 "no". Act on each, then clear it with ringmaster answer <id>.');
+    expect(guard({})).toBe('PM guard: The designer answered on the board: D9 "no". Now: act on D9, then ringmaster answer D9.');
   });
 
   it("says once when the PM's doorbell runs an older harness version than the current one", () => {
@@ -341,43 +341,6 @@ describe("pm-guard", () => {
     expect(guard({ session_id: "s2" })).toContain("older harness version (aaaa; current is cccc)");
   });
 
-  it("sends the PM back while a queued card waits with no hold; quiet when all are held or none are queued", () => {
-    write(data("next.json"), [{ category: "feature", at: "t", text: "a", id: "T30" }, { category: "feature", at: "t", text: "b", id: "T31" }, { category: "feature", at: "t", text: "c", id: "T29", hold: { reason: "after LY4", at: "t" } }]);
-    expect(guard({})).toBe('PM guard: 2 queued cards are waiting with no reason: T30, T31. Start each one that doesn\'t conflict with running work (ringmaster next take <id>), or hold it: ringmaster next hold <id> "<reason>".');
-    expect(guard({ stop_hook_active: true })).toBe("");
-    // every stop, not once: a card still waiting is still a reason
-    expect(guard({})).toContain("T30, T31");
-    write(data("next.json"), [{ category: "feature", at: "t", text: "a", id: "T30", hold: { reason: "x", at: "t" } }, { category: "feature", at: "t", text: "b", id: "T31" }]);
-    expect(guard({})).toContain("1 queued card is waiting with no reason: T31.");
-    write(data("next.json"), [{ category: "feature", at: "t", text: "a", id: "T30", hold: { reason: "x", at: "t" } }]);
-    expect(guard({})).toBe("");
-    write(data("next.json"), []);
-    expect(guard({})).toBe("");
-    fs.rmSync(data("next.json"));
-    expect(guard({})).toBe("");
-  });
-
-  it("sends the PM back when a hold's reason names a known card its --after doesn't list (T116)", () => {
-    // T12 finished: its taken card says so (T131: a done line naming it no longer makes it known)
-    write(data("taken.json"), [{ id: "T87", text: "running", at: "t" }, { id: "T12", text: "the rim", at: "t", finished: { by: "merge", at: "t" } }]);
-    write(data("team-status.json"), { updated: new Date().toISOString(), people: [] });
-    const held = (reason: string, after?: string[]) => ({ reason, at: "t", ...(after ? { after } : {}) });
-    write(data("next.json"), [
-      { category: "feature", at: "t", text: "a", id: "T30", hold: held("after T87 and T12") },
-      { category: "feature", at: "t", text: "b", id: "T31", hold: held("after T87 and T12", ["T87"]) },
-      // linked; an unknown code (LY4) can't be linked; the automatic hold names its own; a plain reason names none
-      { category: "feature", at: "t", text: "c", id: "T32", hold: held("after T87, then LY4", ["T87"]) },
-      { category: "feature", at: "t", text: "d", id: "T33", hold: { reason: "after T87, one harness card at a time", at: "t", auto: { after: "T87", why: "H" } } },
-      { category: "feature", at: "t", text: "e", id: "T34", hold: held("waits on the designer") },
-      // its own code in its reason: never asked for (--after refuses it)
-      { category: "feature", at: "t", text: "f", id: "T35", hold: held("T35's chips wait on T87", ["T87"]) },
-    ]);
-    expect(guard({})).toBe('PM guard: A hold\'s reason names cards its --after doesn\'t list: T30 names T87, T12; T31 names T12. Re-hold each with them linked, so the board shows their state: ringmaster next hold <id> "<reason>" --after <ids>.');
-    execFileSync("node", [CORE + "/next.mjs", "hold", "T30", "after T87 and T12", "--after", "T87,T12"], { env: env(PM) });
-    execFileSync("node", [CORE + "/next.mjs", "hold", "T31", "after T87", "--after", "T87"], { env: env(PM) });
-    expect(guard({})).toBe("");
-  });
-
   it("runs the project's own guards, one reason a line, and says when one fails", () => {
     write(path.join(repo, "guards/tags.mjs"), `let s = ""; process.stdin.on("data", d => s += d).on("end", () => { const i = JSON.parse(s); console.log("Tag v1 has no release (" + (i.session_id ?? "") + ")"); console.log(""); console.log("second line"); });`);
     write(path.join(repo, "guards/broken.mjs"), "throw new Error('no gh here')");
@@ -400,8 +363,8 @@ describe("a queued card whose bell hasn't reached the PM (T1054)", () => {
     fs.writeFileSync(f, [{ type: "user", timestamp: ago(m), message: { role: "user", content: "go" } }, { type: "assistant", timestamp: ago(0), message: { role: "assistant", content: [{ type: "text", text: "Done." }] } }].map(l => JSON.stringify(l)).join("\n") + "\n");
     return { transcript_path: f };
   };
-  const NAMED = ["1 queued card has no category: T50.", "1 queued card is waiting with no reason: T50."];
-  const named = (g: string) => { for (const n of NAMED) expect(g).toContain(n); };
+  const NAMED = "1 queued card has no category: T50.";
+  const named = (g: string) => expect(g).toContain(NAMED);
   beforeEach(() => {
     write(data("next.json"), [{ at: ago(1), text: "a card", id: "T50" }]);
     write(state + "/doorbell.json", { version: "abc1234567", live: true });
@@ -445,31 +408,10 @@ describe("a queued card whose bell hasn't reached the PM (T1054)", () => {
     named(guard(turn(5)));
   });
 
-  it("is named with its bell unread once the PM classified it, as the doorbell won't ring it then; not on the board's guess, nor a study's own category", () => {
-    const card = (extra: object) => write(data("next.json"), [{ at: ago(1), text: "a card", id: "T50", ...extra }]);
-    bell("T50", 1);
-    card({ category: "feature" });
-    expect(guard(turn(5))).toContain(NAMED[1]);
-    card({ category: "feature", categoryBy: "board" });
-    expect(guard(turn(5))).toBe("");
-    card({ category: "research" });
-    expect(guard(turn(5))).toContain(NAMED[1]);
-    fs.writeFileSync(state + "/bell.jsonl", JSON.stringify({ v: 1, at: ago(1), kind: "next", id: "T50", text: "a card", study: true }) + "\n");
-    expect(guard(turn(5))).toBe("");
-  });
-
   it("is named with its bell unread once it is held with no category, as the doorbell drops a held card's bell", () => {
     write(data("next.json"), [{ at: ago(1), text: "a card", id: "T50", hold: { at: ago(1), reason: "after the holidays" } }]);
     bell("T50", 1);
-    expect(guard(turn(5))).toContain(NAMED[0]);
-  });
-
-  it("isn't named once classified after its bell was read this turn, as that bell still rings; the next turn's stop names it", () => {
-    bell("T50", 1);
-    readAll();
-    write(data("next.json"), [{ at: ago(1), text: "a card", id: "T50", category: "feature" }]);
-    expect(guard(turn(5))).toBe("");
-    expect(guard(turn(0))).toContain(NAMED[1]);
+    expect(guard(turn(5))).toContain(NAMED);
   });
 
   it("still names a second card with no unread bell, and only that one; a member's ask line hides no card", () => {

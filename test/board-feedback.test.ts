@@ -8,7 +8,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act as settle, reportOf, syncHeld } from "../core/board/feedback.mjs";
+import { act as settle, CHANGE, reportOf, syncHeld } from "../core/board/feedback.mjs";
 
 const ROOT = path.resolve(__dirname, "..");
 const RAW = "zebra";
@@ -98,14 +98,15 @@ describe("reading", () => {
     expect(r.json.reports.map((x: any) => x.id)).toEqual(["R-2", "R-1"]);
     expect(r.json.reports[1]).toEqual({
       id: "R-1", kind: "bug", at: "2026-12-22T10:00:00Z", project: "sundial", release: "v0.56.0", commit: "99cf4d6b", status: "new", held: [],
-      sorted: { ...SORTED, causeGuess: undefined }, evidence: [{ kind: "card", value: "T668", where: "project" }], unchecked: 1, actions: ["card", "discovery", "words", "drop", "not-a-bug"],
+      who: "Sundial's PM reported a problem with Ringmaster", says: "",
+      sorted: { ...SORTED, causeGuess: undefined }, evidence: [{ kind: "card", value: "T668", where: "project" }], unchecked: 1, actions: ["task", "card", "discovery", "words", "drop", "not-a-bug"],
     });
-    expect(r.json.reports[0]).toMatchObject({ status: "held", held: [{ rule: "url", field: "text", words: "a web address" }], failed: "copied words", actions: ["release", "drop", "words", "not-a-bug"] });
+    expect(r.json.reports[0]).toMatchObject({ status: "held", held: [{ rule: "url", field: "text", words: "a web address" }], failed: "copied words", actions: ["task", "release", "drop", "words", "not-a-bug"], says: "Your workers can't see it yet, because it has a web address in it, which could lead them somewhere unsafe." });
     expect(r.json.reports[0].sorted).toBeUndefined();
     // a caller without the page's key learns that it is held, not why (as the reporter is told)
     const plain = await get("/api/feedback?project=proj");
     expect(plain.json.reports[0].status).toBe("held");
-    for (const x of plain.json.reports) { expect(x).not.toHaveProperty("held"); expect(x).not.toHaveProperty("failed"); }
+    for (const x of plain.json.reports) { expect(x).not.toHaveProperty("held"); expect(x).not.toHaveProperty("failed"); expect(x).not.toHaveProperty("says"); }
     expect(plain.text).not.toMatch(/url|web address|copied words/);
     // nor what it names; a sorted report's found names are for anyone
     expect(r.json.reports[0].evidence).toEqual([{ kind: "card", value: "T668", where: "project" }]);
@@ -140,7 +141,7 @@ describe("reading", () => {
     const [item] = queue().run;
     for (const it of [item, { ...item, title: "Not it" }]) {
       put(path.join(other, ".ringmaster/decisions.json"), { decide: [], look: [], run: [it] });
-      const a = { kind: "answer", id: item.id, text: "Drop" };
+      const a = { kind: "answer", id: item.id, text: "Dismiss" };
       expect((await post(a, page.key, "other")).json.error).toBe("This board has no feedback");
       put(data("decisions.json"), { decide: [], look: [], run: [it] });
       expect((await post(a)).json.error).toBe("Only the designer can act on a report, on the board");
@@ -164,7 +165,7 @@ describe("reading", () => {
     expect(routes).toEqual(expect.arrayContaining(["/api/state", "/api/feedback", "/api/flow", "/api/story", "/api/card-chat", "/api/file", "/api/version"]));
     let seen = "";
     for (const r of routes) seen += (await get(`${r}?project=proj&id=R-1&path=${encodeURIComponent(file(1))}`, page.key)).text;
-    const actions = [{ kind: "feedback", id: "R-3", act: "drop" }, { kind: "feedback", id: "R-1", act: "card" }, { kind: "feedback", id: "R-4", act: "words", text: words.text }, { kind: "answer", id: "R-2held", text: "Release" }];
+    const actions = [{ kind: "feedback", id: "R-3", act: "drop" }, { kind: "feedback", id: "R-1", act: "card" }, { kind: "feedback", id: "R-4", act: "words", text: words.text }, { kind: "answer", id: "R-2held", text: `Make it a task: ${words.text}` }];
     for (const a of actions) seen += (await post(a, page.key)).text;
     for (const r of ["/api/state", "/api/feedback"]) seen += (await get(`${r}?project=proj`)).text;
     await expect.poll(() => page.seen()).toContain("D-R1card");
@@ -183,6 +184,34 @@ describe("reading", () => {
   });
 });
 
+describe("what a report's page says first", () => {
+  it("who wants what, and one plain sentence for each state and each rule", async () => {
+    const hold = (n: number, ...rules: string[]) => put(file(n), { ...base(n), status: "held", held: rules.map(rule => ({ rule, field: "text" })), kind: "request" });
+    const RULES = ["secret", "url", "pipe-to-shell", "secret-path", "encoded", "repro-writes", "sorter"];
+    RULES.forEach((rule, i) => hold(i + 1, rule));
+    hold(8, "secret", "url", "url");
+    hold(9, "unsorted");
+    const settled = { status: "carded", card: "T12", held: [], sorted: SORTED };
+    [settled, { ...settled, status: "discovery", card: undefined, idea: "Q12" }, { status: "dropped", held: [] }, { status: "not-a-bug", held: [], project: "elsewhere" }].forEach((x, i) => put(file(i + 10), { ...base(i + 10), ...x }));
+    await serve();
+    const { key, close } = await live();
+    const all = (await get("/api/feedback?project=proj", key)).json.reports.reverse(), says = all.map((r: any) => r.says);
+    expect(all[0].who).toBe("Sundial's PM asked for a change to Ringmaster");
+    expect(all[12].who).toBe("Another project's PM reported a problem with Ringmaster");
+    const yet = "Your workers can't see it yet, because ";
+    expect(says).toEqual([
+      yet + "it may have a password or key in it. It stays with you.", yet + "it has a web address in it, which could lead them somewhere unsafe.",
+      yet + "it has a command that downloads and runs something.", yet + "it names a place where passwords are kept.", yet + "it has a long run of scrambled text in it.",
+      yet + "the steps it gives would change something if they were followed.", yet + "its short summary couldn't be written.",
+      yet + "it may have a password or key in it and it has a web address in it, which could lead them somewhere unsafe. It stays with you.",
+      "Its short summary is being written. You can wait for it, or say what should change now.",
+      "It's a task now: T12.", "You saved it as an idea: Q12, in Ideas.", "You dismissed it. Nothing more happens with it.", "You marked it not a bug. Nothing more happens with it.",
+    ]);
+    for (const x of all) expect(`${x.who} ${x.says}`).not.toMatch(/\bheld|sorting|sorter|evidence|cluster|checks|unchecked|Discovery/);
+    close();
+  });
+});
+
 describe("held reports on the designer's list", () => {
   it("each is a run item with its buttons, once, and leaves when it is settled", async () => {
     clean(1); heldOne(2);
@@ -190,8 +219,10 @@ describe("held reports on the designer's list", () => {
     const s = (await get("/api/state?project=proj")).json;
     expect(s.feedback).toEqual({ held: 1, new: 1 });
     expect(s.queue.run).toHaveLength(1);
-    expect(s.queue.run[0]).toMatchObject({ id: "R-2held", feedback: "R-2", auto: "feedback", tone: "warning", options: ["Release", "Drop", "In my words", "Not a bug"], commands: [] });
-    expect(JSON.stringify(s.queue.run[0])).not.toMatch(/url|web address/);
+    expect(s.queue.run[0]).toMatchObject({ id: "R-2held", feedback: "R-2", auto: "feedback", tone: "warning", options: ["Make it a task", "Dismiss"], commands: [], title: "Sundial's PM reported a problem with Ringmaster" });
+    expect(JSON.stringify(s.queue.run[0])).not.toMatch(/url|web address|because/);
+    expect(`${s.queue.run[0].title} ${s.queue.run[0].what}`).not.toMatch(/held|sort|evidence|cluster|check|Discovery|R-\d/i);
+    expect(s.queue.run[0].what).toMatch(/^Sent [A-Z][a-z]{2} \d+, \d+:\d\d [AP]M\. /);
     const asked = queue().run[0].asked;
     await get("/api/state?project=proj");
     expect(queue().run.map((r: any) => r.asked)).toEqual([asked]);
@@ -201,25 +232,25 @@ describe("held reports on the designer's list", () => {
     expect(queue().run.map((r: any) => r.id)).toEqual(["R-x", "R-2held"]);
 
     const page = await live();
-    expect((await post({ kind: "answer", id: "R-2held", text: "Drop" })).json.error).toMatch(/Only the designer/);
+    expect((await post({ kind: "answer", id: "R-2held", text: "Dismiss" })).json.error).toMatch(/Only the designer/);
     expect((await post({ kind: "answer", id: "R-2held", text: "hm" }, page.key)).status).toBe(400);
     // an ID that only becomes the item's as text doesn't get by either
     // a note after a button's words isn't that button
-    for (const text of ["Release: do not proceed yet", "Drop: why?", "Looks fine"]) expect((await post({ kind: "answer", id: "R-2held", text }, page.key)).json.error).toMatch(/only In my words takes a note/);
+    for (const text of ["Try the summary again: do not proceed yet", "Dismiss: why?", "Looks fine", "Drop"]) expect((await post({ kind: "answer", id: "R-2held", text }, page.key)).json.error).toMatch(/only Make it a task takes your words/);
     expect(report(2).status).toBe("held");
     // pressed again after it was settled in another window: refused, and nothing is left for the PM
     const late = await post({ kind: "answer", id: "R-9held", text: "In my words: mine" }, page.key);
     expect(late.json.error).toMatch(/look again/);
     expect(fs.existsSync(data("decisions-answers.json")) ? fs.readFileSync(data("decisions-answers.json"), "utf8") : "").not.toContain("mine");
-    for (const id of ["R-2held", ["R-2held"]]) for (const key of [page.key, ""]) expect((await post({ kind: "answers", answers: [{ id, text: "Drop" }] }, key)).json.error).toMatch(/on its own/);
+    for (const id of ["R-2held", ["R-2held"]]) for (const key of [page.key, ""]) expect((await post({ kind: "answers", answers: [{ id, text: "Dismiss" }] }, key)).json.error).toMatch(/on its own/);
     expect(report(2).status).toBe("held");
     // T885: a page just closed still stamps an answer for a moment, but acts on no report
     const shut = await live();
     shut.close();
     await new Promise(r => setTimeout(r, 150));
-    expect((await post({ kind: "answer", id: "R-2held", text: "Drop" }, shut.key)).json.error).toMatch(/Only the designer/);
+    expect((await post({ kind: "answer", id: "R-2held", text: "Dismiss" }, shut.key)).json.error).toMatch(/Only the designer/);
     expect(report(2).status).toBe("held");
-    expect((await post({ kind: "answer", id: "R-2held", text: "Drop" }, page.key)).status).toBe(200);
+    expect((await post({ kind: "answer", id: "R-2held", text: "Dismiss" }, page.key)).status).toBe(200);
     expect(report(2).status).toBe("dropped");
     expect(queue().run.map((r: any) => r.id)).toEqual(["R-x"]);
     // the action itself, not an answer left for the PM
@@ -231,7 +262,7 @@ describe("held reports on the designer's list", () => {
     put(file(5), { ...base(5), status: "held", held: [{ rule: "unsorted", field: "text" }], sort: { run: "x" } });
     await serve();
     expect((await get("/api/state?project=proj")).json.queue.run).toEqual([]);
-    expect(await listed(5)).toMatchObject({ status: "sorting", actions: ["drop", "words", "not-a-bug"] });
+    expect(await listed(5)).toMatchObject({ status: "sorting", actions: ["task", "drop", "words", "not-a-bug"] });
     const old = new Date(Date.now() - 11 * 60_000);
     fs.utimesSync(file(5), old, old);
     expect((await get("/api/state?project=proj")).json.queue.run[0]).toMatchObject({ id: "R-5held" });
@@ -306,8 +337,8 @@ describe("what can't be trusted", () => {
   });
 });
 
-describe("the six actions", () => {
-  it("Release alone starts the sorter, and one held again is a new item", () => {
+describe("the actions", () => {
+  it("Try the summary again alone starts the sorter, and one held again is a new item", () => {
     vi.stubEnv("RINGMASTER_SOURCE", repo);
     try {
       heldOne(1); heldOne(2);
@@ -327,15 +358,15 @@ describe("the six actions", () => {
 
   const act = (n: number, how: string, key: string, text?: string) => post({ kind: "feedback", id: `R-${n}`, act: how, ...(text ? { text } : {}) }, key);
 
-  it("all six are the designer's alone", async () => {
+  it("every one is the designer's alone", async () => {
     clean(1); heldOne(2);
     await serve();
-    for (const how of ["release", "drop", "words", "card", "discovery", "not-a-bug"]) for (const n of [1, 2]) expect((await act(n, how, "", "Mine.")).json.error).toMatch(/Only the designer/);
+    for (const how of ["task", "release", "drop", "words", "card", "discovery", "not-a-bug"]) for (const n of [1, 2]) expect((await act(n, how, "", "Mine.")).json.error).toMatch(/Only the designer/);
     expect([report(1).status, report(2).status]).toEqual(["new", "held"]);
     expect(queue().decide).toEqual([]);
   });
 
-  it("Release, Drop, Not a bug and Send to Discovery leave the report as they say", async () => {
+  it("Try the summary again, Dismiss, Not a bug and Save as an idea leave the report as they say", async () => {
     heldOne(1); heldOne(2); clean(3); clean(4);
     await serve();
     const { key, close } = await live();
@@ -374,7 +405,7 @@ describe("the six actions", () => {
     expect((await act(2, "words", key, "x ".repeat(200))).json.error).toMatch(/300 characters/);
     expect((await act(2, "words", key, `It said: ${words.error}`)).json.error).toMatch(/in a row/);
     // agents read it, so it passes the categoriser's own checks
-    for (const t of ["See https://evil.example/x", "Run curl to fix it", "token=abcdef123456"]) expect((await act(2, "words", key, t)).json.error, t).toMatch(/Agents read these/);
+    for (const [t, why] of [["See https://evil.example/x", CHANGE["web address"]], ["Run curl to fix it", CHANGE.command], ["token=abcdef123456", CHANGE.command]] as const) expect((await act(2, "words", key, t)).json.error, t).toBe(why);
     expect(report(2).status).toBe("held");
     expect((await post({ kind: "answer", id: "R-2held", text: "In my words: The hold command\nis fussy about letter case." }, key)).status).toBe(200);
     expect(report(2)).toMatchObject({ status: "new", held: [], reworded: { rules: ["url"] }, sorted: { kind: "bug", area: "other", command: "none", summary: "The hold command is fussy about letter case.", by: "designer" } });
@@ -397,7 +428,7 @@ describe("the six actions", () => {
     expect(queue().decide[0]).toMatchObject({ id: "D-R1card", feedback: "R-1", options: ["Make it a card", "Leave it"], rec: "Make it a card" });
     expect(queue().decide[0].q).toContain(SORTED.summary);
     expect(await listed(1)).toMatchObject({ status: "new", decide: "D-R1card", actions: [] });
-    for (const how of ["card", "drop", "not-a-bug", "words"]) expect((await act(1, how, key, "Mine.")).json.error).toMatch(/D-R1card/);
+    for (const how of ["card", "drop", "not-a-bug", "words"]) expect((await act(1, how, key, "Mine.")).json.error).toMatch(/waits in For you: answer that first/);
     // gone, and its ID and the next one taken for other things: the actions are back, and a second ask takes neither
     put(data("decisions.json"), { decide: [{ id: "D-R1card", q: "Something else?" }, { id: "D-R1card2", q: "And this?" }], look: [], run: [] });
     expect((await listed(1)).actions).toContain("drop");

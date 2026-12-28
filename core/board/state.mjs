@@ -15,7 +15,7 @@ import { numberAll } from "./ids.mjs";
 import { askOf, latestLine } from "./asks.mjs";
 import { contextRuns } from "../context-warning.mjs";
 import { cardTitles } from "./card-titles.mjs";
-import { cardCode, namesCode, progressFor } from "./progress.mjs";
+import { briefsIn, cardCode, namesCode, openedIn, progressFor, withNamed } from "./progress.mjs";
 import { originsFor } from "./origins.mjs";
 import { oneCard } from "./onecard.mjs";
 import { poolAnswered, poolSlots } from "./pool-slots.mjs";
@@ -41,6 +41,7 @@ import { prsFor, withPrs } from "./prs.mjs";
 import { waitsOf } from "./waiting.mjs";
 import { workersFor } from "./worker.mjs";
 import { holdersFor } from "./holder.mjs";
+import { reviewsByCard } from "./review-state.mjs";
 import { isLanding, nowLine, usualSecs } from "./now-line.mjs";
 import { estimatesFor } from "./estimate.mjs";
 import { readRepeat } from "./notify.mjs";
@@ -48,17 +49,24 @@ import { versionCompare } from "../eval/score.mjs";
 import { cardChats } from "../card-chat.mjs";
 import { withBuilders } from "../card-note.mjs";
 import { releaseNotes } from "../knowledge.mjs";
+import { nowLine as commitLine } from "../commit-hook.mjs";
 
 /**
  * The team as the board has it (MP1): the board file's people, with every pool member (eng1…eng<pool>) in it, and the
  * members outside the pool only while they have something: a task (`now`), their own queued lines (`next`), or a
- * window in the registry. A finished one drops off. The PM always stays.
+ * window in the registry. A finished one drops off. The PM always stays. A worker with a name of its own is on its brief's
+ * card while its session is open, with no row in the file (withNamed, T1089).
  */
-export function teamOf(work, p) {
+export function teamOf(work, p, inboxes = readInboxes(p.inbox)) {
   const pool = poolNames(poolSize(poolSource(p.data, p.config), () => {}));
-  const open = new Set((readJson(stateFor(p.name) + "/sessions.json", {}).members ?? []).map(e => e.name));
+  const members = readJson(stateFor(p.name) + "/sessions.json", {})?.members ?? [];
+  const open = new Set(members.map(e => e.name)), briefs = briefsIn(p.tasks);
+  const all = withNamed(work.people, members, { had: openedIn(p.name), inbox: (who) => inboxes[who], say: (codes, commit) => {
+    const brief = { id: codes.join(" · "), title: briefTitle(briefs(codes[0]) ?? "") || "started" };
+    return commit ? commitLine(brief, commit) : `${brief.id}: ${brief.title}`;
+  } });
   const name = (x) => x.who.split(" ")[0];
-  const people = work.people.filter(x => name(x) === "PM" || pool.includes(name(x)) || x.now || x.next?.length || open.has(name(x)));
+  const people = all.filter(x => name(x) === "PM" || pool.includes(name(x)) || x.now || x.next?.length || open.has(name(x)));
   const have = new Set(people.map(name));
   return { ...work, people: [...people, ...pool.filter(n => !have.has(n)).map(who => ({ who }))] };
 }
@@ -471,7 +479,8 @@ export function readState(root, { readOnly = false, later } = {}) {
   if (Object.keys(bad).length) { queue.hidden = bad; queue.look = queue.look.filter(l => !(l.id in bad)); }
   // each merge card's PR (T321)
   Object.assign(queue, withPrs(queue, stateFor(p.name)));
-  const board = readBoard(p.board), work = teamOf(board, p);
+  const inboxes = readInboxes(p.inbox); // read once, for the team, the stages and what each held card waits for
+  const board = readBoard(p.board), work = teamOf(board, p, inboxes);
   const pool = poolSize(poolSource(p.data, p.config), () => {});
   const taken = readJson(p.taken, []);
   const completed = completedFor(p, gitOf(root), ids.done);
@@ -488,7 +497,6 @@ export function readState(root, { readOnly = false, later } = {}) {
   const watch = watched || runs.length ? { ...watched, runs } : watched;
   const sessions = readJson(stateFor(p.name) + "/sessions.json", {}) ?? {};
   const landingState = readJson(`${stateFor(p.name)}/landing.json`, null), heldMerges = [].concat(readJson(`${stateFor(p.name)}/held-merges.json`, []) ?? []);
-  const inboxes = readInboxes(p.inbox); // read once, for the stages and for what each held card waits for
   const { titles, ...progress } = progressFor(p, { inbox: inboxes, titleOf: briefTitle, held: heldMerges, landing: landingState, work, queue, answers, next, taken, registry: sessions.members ?? [], git: gitOf(root) });
   // the approvals that wait for the PM's turn to end, for the card's status line (T1080)
   const going = goingCards(readJson(`${stateFor(p.name)}/bell-pending.json`, []), [asked.decide, asked.look].flatMap(l => Array.isArray(l) ? l : []), Object.keys(progress.stages), answers);
@@ -517,7 +525,7 @@ export function readState(root, { readOnly = false, later } = {}) {
   try { featurePick = featureDefault(pm, pmConfig); } catch {}
   const jobs = pcJobs(p), down = readJson(`${stateFor(p.name)}/pc-down.json`, null)?.since;
   const landingSeen = fromItsStart(landingState, jobs.filter(j => j.project === p.name), pid => landingRuns(p.name, landingState, pid));
-  const holders = holdersFor({ progress, waiting, watch, inbox: lines, landing: landingSeen, held: heldMerges, prs: readJson(`${stateFor(p.name)}/prs.json`, {}) ?? {} });
+  const holders = holdersFor({ progress, waiting, watch, inbox: lines, landing: landingSeen, held: heldMerges, prs: readJson(`${stateFor(p.name)}/prs.json`, {}) ?? {}, reviews: reviewsByCard(stateFor(p.name)) });
   const waitFacts = { taken, questions, answers, stages: progress.stages, inbox: inboxes };
   // one card per code (T127): started cards go to In progress, the PM's line drops what a card there shows
   return oneCard({

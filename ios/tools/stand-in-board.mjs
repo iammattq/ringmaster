@@ -1,5 +1,5 @@
 // A board for the simulator to sign in to: the real server with a made-up project and a registered key, behind https at
-// studio.localhost, as Tailscale puts a real one. node ios/tools/stand-in-board.mjs <folder> [push|drop|sign|studies] (its cert.pem and key.pem
+// studio.localhost, as Tailscale puts a real one. node ios/tools/stand-in-board.mjs <folder> [push|drop|approve|studies] (its cert.pem and key.pem
 // are there; push: with one item for each kind of button a notification has, for push.sh): writes <folder>/port, and <folder>/requests.log, which says how each request was let in, never with what.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -11,13 +11,13 @@ import { passkey } from "../../test/helpers/passkey.ts";
 
 const NAME = "studio.localhost", root = fs.realpathSync(process.argv[2]), repo = `${root}/Trailhead`, keys = `${root}/etc/press-keys.json`;
 const push = process.argv[3] === "push" ? {
-  decide: [{ id: "D-15", title: "Show the ferry times on the map?", q: "They change twice a year.", rec: "Yes" }],
-  look: [{ id: "L-7", title: "The snow line in winter colours", what: "The map with the snow line drawn." }, { id: "L-8", title: "The trail list, sorted by length", what: "The list on a phone." }, { id: "L-9", title: "The new trail signs", what: "Three signs." }],
+  decide: [{ id: "D-15", title: "Show the ferry times on the map?", q: "They change twice a year.", rec: "Yes" }, { id: "D-8", title: "Sort the trails by length?", q: "By name now.", rec: "Yes" }],
+  look: [{ id: "L-7", title: "The snow line in winter colours", what: "The map with the snow line drawn." }, { id: "L-8", title: "The trail list, sorted by length", what: "The list on a phone.", for: "D-8" }, { id: "L-9", title: "The new trail signs", what: "Three signs." }],
   run: [{ id: "R-3", title: "Plug in the walking watch", what: "It needs its cable once.", commands: [] }],
   runs: [{ id: "W-1", title: "eng4 has said nothing for an hour", what: "It may be stuck.", commands: [] }],
 } : { decide: [], look: [], run: [], runs: [] };
-// sign: a look and its merge, which one signature answers (sign.sh)
-if (process.argv[3] === "sign") {
+// approve: a look and its merge, which one press answers (approve.sh)
+if (process.argv[3] === "approve") {
   push.look.push({ id: "L-T42", title: "New trail signs", what: "Three signs, drawn again.", for: "D-T42", branch: "feature/t42-trail-signs" });
   push.decide.push({ id: "D-T42", title: "Merge the new trail signs?", q: "Their review passed.", rec: "Merge", options: ["Merge", "Hold"], branch: "feature/t42-trail-signs" });
 }

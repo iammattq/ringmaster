@@ -98,11 +98,9 @@ final class Adding {
                 #if DEBUG
                 if Launch.on("fail") { throw BoardError.offline }
                 #endif
-                let answer = try await board.press(tab.press(words, images), project: project)
+                try await board.press(tab.press(words, images), project: project)
                 time.end()
-                if case let .key(page) = answer { return failed("needs your key. Send it from the board’s page in Safari.", key, visit, page) }
                 while leaving { try? await Task.sleep(for: .milliseconds(20)) } // the window goes first, however fast the board is: words taken out of a box on its way out bring the keyboard back
-                if answer == .unsigned { return failed("wasn’t signed, so nothing was sent.", key, visit) }
                 draft.sent(words, images)
                 guard visit == self.visit else { return }
                 if tab == .feature, project == board.project, !open, nav.spot == spot, let made = board.state?.questions?.last(where: { $0.brainstorm == true && $0.text == words })?.id { return nav.open(idea: made) }
@@ -113,11 +111,11 @@ final class Adding {
             } catch { failed("wasn’t sent: \(Desk.why(error))", key, visit) }
         }
     }
-    private func failed(_ why: String, _ key: Key, _ visit: Int, _ page: URL? = nil) {
+    private func failed(_ why: String, _ key: Key, _ visit: Int) {
         guard visit == self.visit else { return }
         let line = "Your \(key.tab.what) \(why)"
         notes[key] = line
-        let word = Desk.Word(item: "", text: line + " The words are still in New.", page: page, project: key.project)
+        let word = Desk.Word(item: "", text: line + " The words are still in New.", project: key.project)
         dismiss(key); failures.append(Failure(key: key, word: word)); tell(word)
     }
     private func tell(_ word: Desk.Word) { AccessibilityNotification.Announcement(word.text).post() }

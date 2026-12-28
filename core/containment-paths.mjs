@@ -27,11 +27,11 @@ export const containmentPaths = [
   "board/src/join/",
   // and the installer, which runs commands as root on a computer that is being added, as core/join/ does (T1056)
   "install.sh",
-  // signed presses (T803): the check, what asks for a touch, the readers that act on an answer or a pick
-  "core/press-sign.mjs", "core/press-check.mjs", "core/board/press-touch.mjs", "core/board/press-open.mjs",
+  // the designer's key, which lets a computer join (T803), what a press lets through, the readers that act on an answer or a pick
+  "core/press-sign.mjs", "core/board/press-touch.mjs",
   "core/pm-config.mjs", "core/next.mjs", "core/looks.mjs", "core/board/questions.mjs", "core/board/options.mjs",
   "core/pm-interactive.mjs", "core/doorbell-check.mjs", "core/release.mjs", "doorbell/hooks/",
-  // and the page's half: the touch, a new key's code, the confirm list, the revision an answer says was read
+  // and the page's half: the touch for a computer, a new key's code, the revision an answer says was read
   "board/src/passkey.ts", "board/src/Keys.tsx", "board/src/pairs.ts",
   "core/suite.mjs", "core/ledger.mjs", "core/answer.mjs", "core/ask.mjs", "core/kept-asks.mjs",
   "core/back-count.mjs",

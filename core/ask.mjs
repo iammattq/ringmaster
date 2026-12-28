@@ -52,12 +52,6 @@
 // A decide with `branch` whose title, q or rec states a number of send-backs is refused when the metrics log has another
 // number for the branch (T925, D-T915m).
 //
-// `touch` (optional, T1011) says which answers need a touch of the designer's key: "reviewer", on a question of who does
-// a card's safety review (`ringmaster security-review <ID> --reviewer … --decide <id>` acts on it), one that names a
-// reviewer (Claude, Opus, Sonnet or Codex); "allowance", on one about a start past a worker's allowance
-// (AGY_PAST_FLOOR=<id>), any but No or Not now. Without it the board asks for none, and once the project requires
-// signatures both refuse the answer. Every other approval is known by its own fields.
-//
 // `followed: "<D-id>"` (optional, T1030): the answered decide this one follows. It goes on that decide's idea; one on no
 // idea that the designer answered in their own words starts one now (core/board/followed.mjs).
 //
@@ -107,7 +101,6 @@ import { fullHead } from "./reviewed.mjs";
 import { headOf } from "./merge-heads.mjs";
 import { INTERNAL } from "./pm-asks.mjs";
 import { keepChange, ruleChange, ruleWords } from "./knowledge-docs.mjs";
-import { TOUCHES } from "./board/press-touch.mjs";
 
 needProject();
 // T571 (b): `ringmaster ask --settled <id> "<why>"` marks a choice the PM offered in a reply (an Options block) settled
@@ -236,7 +229,6 @@ if (item?.kind === "run") {
 if (item?.kind !== undefined && item.kind !== "decide" && !KINDS.includes(item.kind)) { console.error(`kind is "run", "fix", "feature" or "breaking" (a decide's done line), or left out (a decide), not ${JSON.stringify(item.kind)}`); process.exit(2); }
 if (item.kind === "decide") delete item.kind;
 for (const k of ["id", "title", "q"]) if (!item[k]) bad(`a decide item needs ${k}`);
-if (item.touch !== undefined && !TOUCHES.includes(item.touch)) bad(`${item.id} not added: "touch" is ${TOUCHES.map(t => `"${t}"`).join(" or ")}, what a yes to it lets through, or left out, not ${JSON.stringify(item.touch)}`);
 // T286 (PM review v0.20.0, finding 5: "Mac 5?", "Mac groundwork 2?"): a title that is only a code name, a word or two
 // and a bare number once its task codes, decision ids and a leading "Merge"/"Merge:" are gone. A short title with no
 // number ("Split order", "Merge: notifications (T59)") names the work and passes (review 1).

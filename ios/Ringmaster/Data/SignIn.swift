@@ -3,7 +3,7 @@ import Security
 
 // The board lets the app in by a token of its own (core/board/server.mjs `x-board-app`): `ringmaster phone`'s one-time code
 // is traded for it once, and it goes in a header with every request after that. The app never pretends to be a browser: no
-// made-up Origin, no cookie taken from Safari. That token lets it in and signs nothing: an approval takes a key of its own (PressKey.swift).
+// made-up Origin, no cookie taken from Safari. That token lets it in, and lets it answer; a new computer joins on the board's page, with a key the app never has.
 protocol SignIn: Sendable {
     /// Adds what says "this phone is approved" to a request.
     func authorize(_ request: inout URLRequest) async throws

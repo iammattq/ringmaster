@@ -23,7 +23,6 @@ private struct Cards: View {
     @Environment(Board.self) private var board
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scene
     @State var at: String?
     /// Where the open card stood, so that the one after it is next.
@@ -34,7 +33,6 @@ private struct Cards: View {
     @FocusState private var typing: Bool
 
     private var desk: Desk { session.nav.desk }
-    private var list: Approvals { desk.approvals }
 
     var body: some View {
         let items = desk.left(board), now = items.first { $0.id == at } ?? items.first
@@ -92,7 +90,7 @@ private struct Cards: View {
     private var empty: some View {
         VStack(spacing: 14) {
             Icon("st-done", 30).foregroundStyle(Color.good)
-            Text(list.entries(in: board.project).isEmpty ? "Nothing waits for you." : "Nothing else waits for you.").font(.inter(17, .medium)).foregroundStyle(Color.ink)
+            Text("Nothing waits for you.").font(.inter(17, .medium)).foregroundStyle(Color.ink)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -102,15 +100,13 @@ private struct Cards: View {
     @ViewBuilder private func foot(_ item: ForYouItem?) -> some View {
         VStack(spacing: 10) {
             if let word = desk.line(in: board) { SaidLine(word: word) { desk.word = nil } }
-            ForEach(list.said(from: board.project), id: \.project) { line in SaidLine(word: line) { list.hush(line.project) } }
             if let held = desk.held, held.project == board.project { line("“\(held.label)” goes in a moment", "Undo") { at = held.item; desk.undo() } }
-            if !list.entries(in: board.project).isEmpty { line(Approvals.wait(list.places(in: board)), "Open") { session.nav.sheet = .approvals } }
             if let item, item.takesWords, let box = AnswerBox(item, desk, board) {
                 Composer(draft: box.draft, prompt: box.prompt, busy: desk.asking != nil || box.waits, files: box.files, alone: box.alone, send: { words(item, box) }, typing: $typing).id(box.key)
             }
         }
         .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 10)
-        .animation(.snappy(duration: 0.2), value: desk.held).animation(.snappy(duration: 0.2), value: desk.word).animation(.snappy(duration: 0.2), value: list.entries(in: board.project))
+        .animation(.snappy(duration: 0.2), value: desk.held).animation(.snappy(duration: 0.2), value: desk.word)
     }
     private func line(_ text: String, _ name: String, _ go: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
@@ -131,17 +127,19 @@ private struct Cards: View {
             let words = box.draft.words, images = box.draft.images
             return send(.reply(to: q.id, text: words, images: images), item, "Your reply") { box.draft.sent(words, images) }
         }
+        // a report's words go as its Make it a task: that is all they can be
+        if item.isReport, let task = item.choices.first(where: { $0.words == .must }) { return press(task, item) }
         hold(desk.press(for: box.draft.words, in: box, of: item, on: board), "Your answer", item)
     }
     private func hold(_ press: Press?, _ label: String, _ item: ForYouItem) {
         typing = false
         guard let press else { return }
-        Task { if let page = await desk.press(press, item: item.id, label: label, on: board) { openURL(page) } }
+        Task { await desk.press(press, item: item.id, label: label, on: board) }
     }
     private func send(_ press: Press, _ item: ForYouItem, _ label: String) { send(press, item, label) {} }
     private func send(_ press: Press, _ item: ForYouItem, _ label: String, then: @escaping () -> Void) {
         typing = false
-        Task { let r = await desk.now(press, item: item.id, label: label, on: board); if let page = r.page { openURL(page) } else if r.sent { then() } }
+        Task { if await desk.now(press, item: item.id, label: label, on: board) { then() } }
     }
 }
 
@@ -158,15 +156,15 @@ private struct Cards: View {
             let first = at(l.id)
             if let d, first.first != nil { id = d.id; draft = at(d.id); prompt = "Or answer in your own words" } else { id = l.id; draft = first; prompt = "Or say what you see" }
         case let .run(r):
-            id = r.id; draft = at(r.id); files = r.auto != "permission"
-            prompt = r.auto == "permission" ? "Notes, or deny in your own words" : "Or say what happened"
+            id = r.id; draft = at(r.id); files = r.auto != "permission" && !item.isReport
+            prompt = item.isReport ? "What should change? In your words" : r.auto == "permission" ? "Notes, or deny in your own words" : "Or say what happened"
         case let .answer(q) where q.made == nil: id = item.id; draft = at(item.id); alone = true; waits = q.isWaiting; prompt = q.isWaiting ? "Waiting for \(q.answerer)…" : "Respond…"
         default: return nil
         }
     }
 }
 
-/// What became of the last press, with the page that finishes it when it needs the key.
+/// What became of the last press.
 struct SaidLine: View {
     let word: Desk.Word
     /// It went: nothing to mend, so no red edge.
@@ -175,27 +173,20 @@ struct SaidLine: View {
     var again: (() -> Void)?
     let close: () -> Void
     @Environment(Board.self) private var board
-    @Environment(\.openURL) private var openURL
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(word.said(in: board.project)).font(.inter(14)).foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
-                if word.page != nil || again != nil {
-                    VStack(alignment: .leading, spacing: 20) { // so that neither takes the other's taps
-                        if let page = word.page { link("Open the board") { openURL(page) } }
-                        if let again { link("Open New", again) }
-                    }
+                if let again {
+                    // as tall as its line, and 44 to the touch
+                    Button(action: again) { Text("Open New").font(.inter(14, .semibold)).foregroundStyle(Color.link).frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain).padding(.vertical, -10)
                 }
             }
             .padding(.vertical, 12)
             Spacer(minLength: 0)
             Button(action: close) { Icon("x", 16).foregroundStyle(Color.muted).frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("Close this message")
         }
-        .padding(.leading, 14).background(Color.elevated, in: .rect(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(good ? Color.lineStrong : word.page == nil ? .red : .amber) }
-    }
-    /// As tall as its line, and 44 to the touch.
-    private func link(_ text: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { Text(text).font(.inter(14, .semibold)).foregroundStyle(Color.link).frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain).padding(.vertical, -10)
+        .padding(.leading, 14).background(Color.elevated, in: .rect(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(good ? Color.lineStrong : .red) }
     }
 }
 
@@ -218,7 +209,7 @@ struct ItemCard: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) { Text(item.kind).font(.inter(12, .semibold)).foregroundStyle(Color.amber); Text(item.code).font(.inter(12)).foregroundStyle(Color.muted) }
+                    HStack(spacing: 8) { Text(item.kind).font(.inter(12, .semibold)).foregroundStyle(Color.amber); Text(item.number).font(.inter(12)).foregroundStyle(Color.muted) }
                     Text(item.title).font(.inter(20, .medium)).foregroundStyle(Color.ink).lineSpacing(3).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 }
                 switch item.ask {
@@ -310,6 +301,7 @@ struct ItemCard: View {
         if r.title != nil { MarkdownText(r.what) }
         if let note = r.note { Text(note).font(.inter(14)).foregroundStyle(Color.muted) }
         links(r.links, nil)
+        if let report = r.feedback, item.isReport { Button("Open the report") { session.nav.open(report: report) }.buttonStyle(BrandButton(kind: .outline)) }
         Commands(commands: r.commands, lead: r.auto == "permission" || own ? nil : "In a terminal, run \(r.commands.count > 1 ? "these in order" : "this"):")
         if own { Lettered(choices: choices, off: !ready(r.id), words: written(r.id), press: press) } else { Button(choices[0].label) { press(choices[0]) }.buttonStyle(BrandButton(wide: true)).disabled(!ready(r.id)) }
         if let verify = r.verify { Text("Done also runs \(Text(verify).font(.system(size: 13, design: .monospaced)))").font(.inter(13)).foregroundStyle(Color.muted) }
@@ -439,14 +431,14 @@ struct Lettered: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(MarkdownText.inline(choice.label, 16, .medium)).foregroundStyle(Color.ink).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                             if choice.recommended { Text("Recommended").font(.inter(12, .medium)).foregroundStyle(Color.muted) }
-                            if wait { Text("Write what needs work first.").font(.inter(12)).foregroundStyle(Color.muted) }
+                            if wait { Text(choice.words == .must ? "Write what should change first." : "Write what needs work first.").font(.inter(12)).foregroundStyle(Color.muted) }
                         }
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 12).frame(minHeight: 52).contentShape(.rect)
                     .background(Color.card, in: .rect(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(choice.recommended ? Color.ink : .lineStrong) }
                 }
-                .buttonStyle(.plain).disabled(off || wait).opacity(off || wait ? 0.5 : 1)
+                .buttonStyle(.plain).disabled(off || wait) // which fades it: a fade of our own on top left it unreadable
             }
         }
     }

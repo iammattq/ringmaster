@@ -106,7 +106,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Ringmaster;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "To scan the code your computer shows, and to take photos you add to an idea or an answer.";
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "To sign what you approve with this phone’s own key.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "To add photos you choose to an idea or an answer.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -130,7 +129,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Ringmaster;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "To scan the code your computer shows, and to take photos you add to an idea or an answer.";
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "To sign what you approve with this phone’s own key.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "To add photos you choose to an idea or an answer.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

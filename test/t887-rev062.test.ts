@@ -461,7 +461,7 @@ const queued = (id: string, extra: object = {}) => ({ id, text: "y", at: ago(100
 const doneLine = (who: string, code: string, min: number) => write(data(`inbox/${who}.jsonl`), JSON.stringify({ at: ago(min), kind: "done", text: `${code}: built`, branch: `${code.toLowerCase()}-work` }) + "\n");
 const firstHold = () => read(data("next.json"))[0].hold;
 
-describe("11: one harness-room check for take, hold --after harness, the automatic hold and the guard", () => {
+describe("11: one harness-room check for take, hold --after harness, the automatic hold and the start", () => {
   const stacked = { reason: "after T20: builds on it", at: ago(60), after: ["T20"], stacked: ["T20"] };
   /** What each of the four says of queued card T21: true when it says there is room. */
   const says = (hold?: object) => {
@@ -470,24 +470,17 @@ describe("11: one harness-room check for take, hold --after harness, the automat
     queue(); const take = node("next", "take", "T21", "--tier", "H").code === 0; write(data("taken.json"), takenBefore);
     queue(); const h = node("next", "hold", "T21", "--after", "harness"); const line = /has room for T21 now/.test(h.err);
     expect(line || /on the harness line/.test(h.out)).toBe(true);
-    queue(); fs.rmSync(state + "/ready-rung.json", { force: true });
-    const said = guard({});
-    return { take, line, guard: /queued card is waiting|held card is ready/.test(said) };
+    queue();
+    return { take, line, start: /T21: would start/.test(node("start-next", "--dry").out) };
   };
   beforeEach(() => { brief("T20", "core/next.mjs"); brief("T21", "core/next.mjs"); doneLine("eng1", "T20", 30); });
 
-  it("not stacked: all say no while the other card's files overlap, all say yes when they don't", () => {
-    taken({ id: "T20", tier: "H" });
-    expect(says()).toEqual({ take: false, line: false, guard: false });
-    brief("T21", "doorbell/ring.sh");
-    expect(says()).toEqual({ take: true, line: true, guard: true });
-  });
   it("stacked on the overlapping card: all say yes; with four others being built, all say no", () => {
     taken({ id: "T20", tier: "H" });
-    expect(says(stacked)).toEqual({ take: true, line: true, guard: true });
+    expect(says(stacked)).toEqual({ take: true, line: true, start: true });
     taken({ id: "T20", tier: "H" }, ...["T30", "T31", "T32", "T33"].map(id => ({ id, tier: "H" })));
     for (const id of ["T30", "T31", "T32", "T33"]) brief(id, `doorbell/${id}.sh`);
-    expect(says(stacked)).toEqual({ take: false, line: false, guard: false });
+    expect(says(stacked)).toEqual({ take: false, line: false, start: false });
   });
   it("a refused take keeps what the card is stacked on, so it doesn't flip (T859), and the PM's hold comes back when the line has room", () => {
     const four = ["T30", "T31", "T32", "T33"].map(id => ({ id, tier: "H" }));
@@ -501,65 +494,37 @@ describe("11: one harness-room check for take, hold --after harness, the automat
     expect(firstHold()).toEqual(stacked);
     expect(node("next", "take", "T21", "--tier", "H").code).toBe(0);
   });
-  it("a card known to be H is held again when the line fills before it is taken", () => {
-    taken({ id: "T20", tier: "H" });
-    write(data("next.json"), [queued("T21", { tier: "H" })]);
-    node("next");
-    expect(firstHold()).toMatchObject({ reason: "after T20, same core/next.mjs", auto: { after: "T20", why: "H" } });
-  });
   it("a card marked H is H for a take with no --tier too: refused with no room, recorded as H with it; a given tier wins", () => {
-    taken({ id: "T20", tier: "H" });
+    const four = ["T30", "T31", "T32", "T33"].map(id => ({ id, tier: "H" }));
+    taken(...four);
     const queue = () => write(data("next.json"), [queued("T21", { tier: "H" })]);
     const t21 = () => read(data("taken.json")).find((t: any) => t.id === "T21")?.tier;
     queue();
     const no = node("next", "take", "T21").err;
-    expect(no).toContain("T20"); expect(no).toContain("No --tier was given, so the H saved on T21");
+    expect(no).toContain("T30"); expect(no).toContain("No --tier was given, so the H saved on T21");
     expect(node("next", "take", "T21", "--tier", "H").err).not.toContain("No --tier was given");
     expect([read(data("next.json")).length, t21()]).toEqual([1, undefined]);
-    brief("T21", "doorbell/ring.sh"); queue();
+    taken(...four.slice(1)); queue();
     expect([node("next", "take", "T21").code, t21()]).toEqual([0, "H"]);
     brief("T21", "board/src/a.tsx"); queue();
     expect([node("next", "take", "T21", "--tier", "L").code, t21()]).toEqual([0, "L"]);
   });
 });
 
-describe("12: a hold that is ready rings once, until the hold changes", () => {
+describe("12: a hold that is ready is started, unless it was held again knowing", () => {
   const hold = (extra: object = {}) => ({ reason: "after T50: stacks on it", at: ago(60), after: ["T50"], stacked: ["T50"], ...extra });
-  const ring = () => node("checkin", "--ring").out.split("\n").filter(l => / can start: /.test(l) && !l.startsWith("new: "));
-  const back = (min: number) => fs.appendFileSync(data("inbox/eng5.jsonl"), JSON.stringify({ at: ago(min), kind: "answer", back: true, branch: "t50-work", text: "fix it" }) + "\n");
-  const doneAgain = (min: number) => fs.appendFileSync(data("inbox/eng5.jsonl"), JSON.stringify({ at: ago(min), kind: "done", text: "T50: fixed", branch: "t50-work" }) + "\n");
-  beforeEach(() => { taken({ id: "T50" }); write(data("next.json"), [queued("T60", { hold: hold() })]); });
+  const starts = () => node("start-next", "--dry").out;
+  beforeEach(() => { taken({ id: "T50" }); brief("T60", "src/a.ts"); write(data("next.json"), [queued("T60", { tier: "L", hold: hold() })]); });
 
-  it("the check-in: at the done, not at a later done or at the merge; a new hold's own blocker rings", () => {
-    node("checkin");
+  it("at its blocker's done, on the blocker's branch", () => {
+    expect(starts()).toBe("");
     doneLine("eng5", "T50", 30);
-    expect(ring()).toEqual(["T60 can start: T50 is done (stack on t50-work)"]);
-    back(25); ring();
-    doneAgain(20);
-    expect(ring()).toEqual([]);
-    taken({ id: "T50", finished: { by: "merge", at: ago(10) } }, { id: "T51" });
-    expect(ring()).toEqual([]);
-    write(data("next.json"), [queued("T60", { hold: hold({ after: ["T51"], stacked: ["T51"], at: ago(9) }) })]);
-    ring();
-    doneLine("eng6", "T51", 5);
-    expect(ring()).toEqual(["T60 can start: T51 is done (stack on t51-work)"]);
+    expect(starts()).toMatch(/T60: would start: .* --base t50-work/);
   });
-  it("a hold written after its blocker was done doesn't ring at all", () => {
+  it("a hold written after its blocker was done isn't started: the PM held it knowing", () => {
     doneLine("eng5", "T50", 30);
-    write(data("next.json"), []);
-    node("checkin");
-    write(data("next.json"), [queued("T60", { hold: hold({ at: ago(5) }) })]);
-    expect(ring()).toEqual([]);
-  });
-  it("the guard asks once per hold, the check-in doesn't repeat what it named, and a changed hold is asked about again", () => {
-    node("checkin");
-    doneLine("eng5", "T50", 30);
-    expect(guard({})).toContain("A held card is ready");
-    expect(guard({})).not.toContain("A held card is ready");
-    expect(ring()).toEqual([]);
-    expect(node("next").out).toMatch(/ready: T50 done at/);
-    write(data("next.json"), [queued("T60", { hold: hold({ at: ago(50), reason: "after T50: its look" }) })]);
-    expect(guard({})).toContain("A held card is ready");
+    write(data("next.json"), [queued("T60", { tier: "L", hold: hold({ at: ago(5) }) })]);
+    expect(starts()).toBe("");
   });
 });
 

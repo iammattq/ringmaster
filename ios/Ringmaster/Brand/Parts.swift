@@ -89,18 +89,6 @@ struct BrandCard<Content: View>: View {
     }
 }
 
-struct Badge: View {
-    enum Kind: String { case held = "Held", sorting = "Sorting", bug = "Bug", request = "Request" }
-    let kind: Kind
-    var body: some View {
-        Text(kind.rawValue).font(.inter(12, .medium)).foregroundStyle(ink).padding(.horizontal, 11).padding(.vertical, 4).background(ground, in: .capsule).fixedSize()
-    }
-    private var ink: Color { switch kind { case .held: .pair(0x8A5700, 0xD09945); case .bug: .red; case .request: .info; case .sorting: .muted } }
-    private var ground: Color {
-        switch kind { case .held: .pair(0xFDE0B9, 0x120200); case .bug: .pair(0xFFD6D1, 0x170000); case .request: .pair(0xB9EFFF, 0x000815); case .sorting: .component }
-    }
-}
-
 /// A name and the card of rows under it.
 struct Rows<Content: View>: View {
     var name = ""

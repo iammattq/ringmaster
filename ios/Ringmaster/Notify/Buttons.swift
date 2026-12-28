@@ -2,7 +2,7 @@ import UserNotifications
 
 /// The buttons a notification can have. iOS wants every set of them before one arrives, with titles that never change, so
 /// a decide's options are numbered in the notification's words and its category says which numbers have a button
-/// ("choice.1.3"). core/board/apns.mjs picks the category: only answers that need no key ever get a button.
+/// ("choice.1.3"). core/board/apns.mjs picks the category.
 enum Buttons {
     static let most = 4
     static let repeats = "repeat"

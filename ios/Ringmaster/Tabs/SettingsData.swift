@@ -118,48 +118,19 @@ extension Computers.Check {
     }
 }
 
-/// GET /api/press-keys: the keys that sign what you approve, and what was approved without one.
+/// GET /api/press-keys: the keys that let a new computer join.
 struct Keys: Decodable, Equatable, Sendable {
-    struct Key: Decodable, Equatable, Sendable, Identifiable { var id: String; var name: String; var origin: String; var code: String; /** An iPhone app's own (T1013). */ var app: Bool? }
-    /// An approval no key signed that can still be acted on.
-    struct Approval: Decodable, Equatable, Sendable {
-        var key: String
-        var id: String
-        var title: String
-        /// What was pressed.
-        var words: String
-        var why: String
-        var pressed: Bool
-        var branch: String?
-    }
+    struct Key: Decodable, Equatable, Sendable, Identifiable { var id: String; var name: String; var origin: String; var code: String; /** One an earlier version of this app made: it does nothing any more, so it isn't shown. */ var app: Bool? }
     /// none, bad or ok.
     var state: String
     var why: String?
     var keys: [Key]
     var waiting: [Key]
-    var open: [Approval]
-    var openError: String?
+    var saved: [Key] { keys.filter { $0.app != true } }
+    var toSave: [Key] { waiting.filter { $0.app != true } }
 }
 
-/// How far this phone's own key has come.
-enum MyKey: Equatable {
-    case none
-    /// Made here, and the board shows it; `sent` false: the board has forgotten it, as it does after an hour.
-    case waiting(PressKey, sent: Bool)
-    case saved(PressKey)
-    case changed
-    /// The board has another key under this one's name for it.
-    case other(PressKey)
-
-    init(_ key: PressKey?, in all: Keys) {
-        guard let key else { self = .none; return }
-        let saved = all.keys.first { $0.id == key.id }, waits = all.waiting.first { $0.id == key.id }
-        self = key.changed ? .changed : (saved ?? waits).map { $0.code != key.code } == true ? .other(key) : saved != nil ? .saved(key) : .waiting(key, sent: waits != nil)
-    }
-}
-
-extension Keys.Key { func line(saved: Bool) -> String { "\(app == true ? "iPhone app, for " : "")\(origin) · code \(code) · \(saved ? "saved" : "not saved yet")" } }
-extension Keys.Approval { var line: String { ["\(id) · “\(words)”", branch, pressed ? nil : why].compactMap { $0 }.joined(separator: " · ") } }
+extension Keys.Key { func line(saved: Bool) -> String { "\(origin) · code \(code) · \(saved ? "saved" : "not saved yet")" } }
 
 extension Project {
     /// What it's doing, for the list in Settings.

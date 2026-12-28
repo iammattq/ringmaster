@@ -15,18 +15,15 @@ final class StudyDesk {
     /// Its row says something else now: should it say this again later, that is another time.
     func moved(_ key: String) { refused[key] = nil }
 
-    /// True once the board has taken it. `stands` is what its row says as it is pressed. `page` is where one that needs a key is finished.
-    func press(_ press: Press, at key: String, _ stands: String, idea: String, on board: Board, page: (URL) -> Void) async -> Bool {
+    /// True once the board has taken it. `stands` is what its row says as it is pressed.
+    func press(_ press: Press, at key: String, _ stands: String, on board: Board) async -> Bool {
         guard !sending.contains(key) else { return false }
         sending.insert(key); refused[key] = nil
         defer { sending.remove(key) }
         let why: String
         do {
-            switch try await board.press(press, item: idea) {
-            case .done: return true
-            case .unsigned: why = "That wasn’t signed, so nothing was sent."
-            case let .key(url): why = "This needs your key. Finish it on the board’s page in Safari."; page(url)
-            }
+            try await board.press(press)
+            return true
         } catch { why = if case .stop = press { Self.stopWhy(error) } else { Self.why(error) } }
         refused[key] = (why, stands)
         AccessibilityNotification.Announcement(why).post()
@@ -114,7 +111,7 @@ struct StudyAnswer: View {
                     if can.contains(.approve) { act(.approve, row.look == nil ? .outline : .main, !ready) { give(.approve, box ? draft : nil) } }
                     if can.contains(.refine) { act(.refine, .outline, busy) { refining.toggle() } }
                     if can.contains(.proceed) { act(.proceed, .outline, !ready) { give(.proceed, box ? draft : nil) } }
-                    if can.contains(.change) { act(.change, .outline, busy) { Task { _ = await nav.answers.press(.change(idea.id), at: key, row.state, idea: idea.id, on: board) { openURL($0) } } } }
+                    if can.contains(.change) { act(.change, .outline, busy) { Task { _ = await nav.answers.press(.change(idea.id), at: key, row.state, on: board) } } }
                     if can.contains(.discard) { act(.discard, .outline, busy) { refining = false; Task { await nav.drop.ask(idea.id, study: row.name, on: board) } } }
                 }
             }
@@ -135,7 +132,7 @@ struct StudyAnswer: View {
     private func give(_ how: Press.Verdict, _ noted: Draft?) {
         let words = noted?.words ?? "", images = noted?.images ?? []
         Task {
-            guard await nav.answers.press(.verdict(idea: idea.id, on: row.shown, how, text: words, images: images), at: key, row.state, idea: idea.id, on: board, page: { openURL($0) }) else { return }
+            guard await nav.answers.press(.verdict(idea: idea.id, on: row.shown, how, text: words, images: images), at: key, row.state, on: board) else { return }
             noted?.sent(words, images); refining = false
             answered()
         }
@@ -191,7 +188,7 @@ struct GuideAnswer: View {
             if refining, can.contains(.refine) {
                 RefineBox(draft: draft, place: place, most: 2000 - row.refine("").utf16.count, files: false, busy: busy, writing: $writing) {
                     let words = draft.words
-                    Task { if await nav.answers.press(.reply(to: chat, text: row.refine(words), images: []), at: key, row.state, idea: idea.id, on: board, page: { openURL($0) }) { draft.sent(words, []); refining = false } }
+                    Task { if await nav.answers.press(.reply(to: chat, text: row.refine(words), images: []), at: key, row.state, on: board) { draft.sent(words, []); refining = false } }
                 }
             }
         }
@@ -208,7 +205,7 @@ struct GuideAnswer: View {
     }
     private func send(_ what: Press.Guide) {
         guard let digest = row.guide.digest else { return }
-        Task { _ = await nav.answers.press(.guide(what, idea: idea.id, on: row.on, digest: digest), at: key, row.state, idea: idea.id, on: board) { openURL($0) } }
+        Task { _ = await nav.answers.press(.guide(what, idea: idea.id, on: row.on, digest: digest), at: key, row.state, on: board) }
     }
     private func line(_ card: Idea.Item) -> some View {
         let there = board.state.flatMap { CardInfo(card.card, in: $0, now: board.now) } != nil
@@ -300,7 +297,6 @@ struct AnswerListView: View {
 struct MakingRows: View {
     @Environment(Board.self) private var board
     @Environment(Session.self) private var session
-    @Environment(\.openURL) private var openURL
     let idea: String, work: [Question.Making]
     var body: some View {
         BrandCard(padding: 0) {
@@ -323,7 +319,7 @@ struct MakingRows: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("Stop") { Task { _ = await answers.press(.stop(run.id), at: key, run.stands, idea: idea, on: board) { openURL($0) } } }.buttonStyle(BrandButton(kind: .outline)).disabled(off).opacity(off ? 0.5 : 1).accessibilityLabel("Stop: \(run.title)")
+            Button("Stop") { Task { _ = await answers.press(.stop(run.id), at: key, run.stands, on: board) } }.buttonStyle(BrandButton(kind: .outline)).disabled(off).opacity(off ? 0.5 : 1).accessibilityLabel("Stop: \(run.title)")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
     }

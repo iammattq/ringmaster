@@ -7,16 +7,13 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { randomUUID } from "node:crypto";
-import { touchLines } from "../core/board/press-touch.mjs";
-import { pressPayload } from "../core/press-sign.mjs";
 import { keyFile, passkey } from "./helpers/passkey";
 import { pmAsks } from "./helpers/rounds-ask";
 
 const CORE = path.resolve(__dirname, "../core");
 let dir: string, repo: string, work: number[];
-/** T803: with a key, the scripts read the test's own key list, and press() can sign. */
-let key: ReturnType<typeof passkey> | null = null;
+/** With a key saved, the scripts read the test's own key list. */
+let keyed = false;
 const git = (...a: string[]) => {
   const r = spawnSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", ...a], { encoding: "utf8" });
   if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
@@ -26,7 +23,7 @@ function env(pm: boolean) {
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("RINGMASTER_") && !k.startsWith("HEAVY_")) e[k] = v;
   return { ...e, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: dir + "/state", RINGMASTER_HARNESS: dir + "/h", RINGMASTER_CONFIG: dir + "/machine.json", RINGMASTER_TMP: dir + "/tmp", CLAUDE_BIN: dir + "/claude", ...(pm ? { RINGMASTER_PM: "1" } : {}),
-    ...(key ? { NODE_OPTIONS: `--import ${path.resolve(__dirname, "helpers/press-keys-hook.mjs")}`, TEST_PRESS_KEYS: `${dir}/etc-ringmaster/press-keys.json` } : {}) };
+    ...(keyed ? { NODE_OPTIONS: `--import ${path.resolve(__dirname, "helpers/press-keys-hook.mjs")}`, TEST_PRESS_KEYS: `${dir}/etc-ringmaster/press-keys.json` } : {}) };
 }
 const cmd = (pm: boolean, script: string, ...args: string[]) => spawnSync("node", [`${CORE}/${script}.mjs`, ...args], { env: env(pm), encoding: "utf8", cwd: repo });
 const run = (script: string, ...args: string[]) => cmd(true, script, ...args);
@@ -402,94 +399,44 @@ describe("the rounds question counts the card's own commits", () => {
   });
 });
 
-describe("signed presses (T803)", () => {
-  const keys = (cutover: object = {}) => { key = passkey(); keyFile(dir, { keys: [key.entry], cutover }); };
-  const cut = () => keys({ [repo]: "2026-01-01T00:00:00Z" });
-  /** A press on the board's page, and its row in the record of presses. */
-  function touch(id: string, text: string, signed = true) {
-    const items = touchLines(repo, json("decisions.json"), [{ id, words: text }], () => null);
-    expect(items.length).toBe(text === FIX || text === "Hold" ? 0 : 1);
-    fs.appendFileSync(data("answer-presses.jsonl"), JSON.stringify({ at: new Date().toISOString(), press: randomUUID(), kind: "answer", ids: [id], status: "received", ...(signed ? { signed: key!.sign(pressPayload({ project: repo, items })) } : {}) }) + "\n");
-    press(id, text);
-  }
+describe("no signature is looked for (T1086), with a key saved and an old cut-over in its file", () => {
   const minor = () => { round(at(20)); const r = verdict("dismiss"); expect(r.status, r.stderr).toBe(0); expect(ask().status).toBe(0); };
-  const misses = () => { try { return fs.readFileSync(dir + "/state/press-misses.jsonl", "utf8").trim().split("\n").map(l => JSON.parse(l)); } catch { return []; } };
-  afterEach(() => { key = null; });
+  beforeEach(() => { keyed = true; keyFile(dir, { keys: [passkey().entry], cutover: { [repo]: "2026-01-01T00:00:00Z" } }); });
+  afterEach(() => { keyed = false; expect(fs.existsSync(dir + "/state/press-misses.jsonl")).toBe(false); });
 
-  it("in the trial an unsigned dismissal counts, and is logged", () => {
-    keys(); minor();
-    touch("D-T1m", DISMISS, false);
-    expect(guard()).toBe("");
-    expect(misses()).toMatchObject([{ reader: "security-review", id: "D-T1m", why: "it isn't signed", refused: false }]);
-  });
-
-  it("after the cut-over only a signed one dismisses the minor points, on the board and once cleared", () => {
-    cut(); minor();
-    touch("D-T1m", DISMISS, false);
+  it("one press dismisses the minor points, on the board and once cleared", () => {
+    minor();
     expect(guard()).toContain("no answer from the designer dismisses");
-    touch("D-T1m", DISMISS);
+    press("D-T1m", DISMISS);
     expect(guard()).toBe("");
     landed();
     expect(rulings()).toEqual(["dismissed"]);
   });
 
-  it("Require a fix needs no touch", () => {
-    cut(); minor();
-    touch("D-T1m", FIX, false);
+  it("Require a fix is read as before", () => {
+    minor();
+    press("D-T1m", FIX);
     expect(guard()).toContain(`answered "${FIX}" on D-T1m`);
   });
 
-  it("One more round on the rounds question needs the signature", () => {
-    cut(); three(); fix(60);
+  it("one press of One more round on the rounds question is the go", () => {
+    three(); fix(60);
     expect(round(at(80)).stderr).toContain("D-T1rounds3, which the PM asks");
-    touch("D-T1rounds3", "One more round", false);
-    const no = round(at(80));
-    expect(no.status).not.toBe(0);
-    expect(no.stderr).toContain("the designer's touch on D-T1rounds3 doesn't check out: it isn't signed");
-    touch("D-T1rounds3", "One more round");
+    press("D-T1rounds3", "One more round");
     const r = round(at(80));
     expect(r.status, r.stderr).toBe(0);
   });
 
-  it("on a question that replaced it by way of another, each step is signed", () => {
-    cut(); three(); fix(60);
+  it("a press on a question counts by what that question says it replaces when it is read: not while that is another question, and from when it is this one, with no new press", () => {
+    three(); fix(60);
     expect(round(at(80)).stderr).toContain("D-T1rounds3, which the PM asks");
     const queue = questions(), asked = new Date().toISOString(), next = { title: "What next? (T1)", options: ["One more round", "Stop"], asked };
     const chain = (middle: string) => put("decisions.json", { decide: [...queue, { id: "D-T1b", supersedes: middle, ...next }, { id: "D-T1c", supersedes: "D-T1b", ...next }], look: [] });
-    chain("D-T8other"); touch("D-T1c", "One more round");
-    chain("D-T1rounds3");
-    const no = round(at(80));
-    expect(no.status).not.toBe(0);
-    expect(no.stderr).toContain("it wasn't signed as replacing D-T1rounds3");
-    touch("D-T1c", "One more round");
-    const r = round(at(80));
-    expect(r.status, r.stderr).toBe(0);
-  });
-
-  it("a name asked again after the one that replaced it (T949) is signed back to the first question", () => {
-    cut(); three(); fix(60);
-    expect(round(at(80)).stderr).toContain("D-T1rounds3, which the PM asks");
-    const post = (id: string, supersedes: string) => { const r = run("ask", JSON.stringify({ id, supersedes, feature: "T1 safety", title: "T1: another safety round?", q: "The last fix hasn't been read.", options: ["One more round", "Stop"], rec: "One more round", wake: true, newBecause: "new", noBranch: "nothing merges on it" })); expect(r.status, r.stderr).toBe(0); };
-    const answered = (id: string, text: string, signed = true) => { if (text === "One more round") touch(id, text, signed); else press(id, text); const r = run("answer", id); expect(r.status, r.stderr).toBe(0); };
-    answered("D-T1rounds3", "What's going on here?");
-    post("D-T1again", "D-T1rounds3"); answered("D-T1again", "What does it cost?");
-    post("D-T1more", "D-T1again"); answered("D-T1more", "Who asked for it?");
-    post("D-T1again", "D-T1more"); touch("D-T1again", "One more round", false);
-    expect(round(at(80)).stderr).toContain("the designer's touch on D-T1again doesn't check out: it isn't signed");
-    answered("D-T1again", "One more round");
-    const r = round(at(80));
-    expect(r.status, r.stderr).toBe(0);
-  });
-
-  it("and so does one on the PM's own safety question", () => {
-    cut(); three();
-    const T897 = { id: "D-T1fix", title: "T1's safety round found a real hole: fix it?" };
-    asked(T897, "One more round"); fix(60);
+    chain("D-T8other"); press("D-T1c", "One more round");
     expect(round(at(80)).status).not.toBe(0);
-    touch("D-T1fix", "One more round");
+    chain("D-T1rounds3");
     const r = round(at(80));
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("D-T1fix is the go");
   });
 });
 

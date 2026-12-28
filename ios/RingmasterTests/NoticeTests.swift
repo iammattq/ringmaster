@@ -8,16 +8,14 @@ import UserNotifications
 private actor Stand: NotifySource {
     var sent: [String] = []
     var now: BoardState
-    var touch = false
     var fails: BoardError?
     var wait = 0.0
     var list = Phones(host: "", devices: [])
     init(_ now: BoardState) { self.now = now }
-    func set(touch: Bool = false, fails: BoardError? = nil, wait: Double = 0) { self.touch = touch; self.fails = fails; self.wait = wait }
+    func set(fails: BoardError? = nil, wait: Double = 0) { self.fails = fails; self.wait = wait }
     func set(_ phones: [Phones.Phone]) { list.devices = phones }
 
-    func touch(_ press: Press, project: String) throws -> Touch { sent.append("key?"); return Touch(touch: touch) }
-    func press(_ press: Press, signed: Signed?, project: String) async throws -> BoardState {
+    func press(_ press: Press, project: String) async throws -> BoardState {
         try await Task.sleep(for: .seconds(wait))
         if let fails { throw fails }
         if case let .answer(a) = press { sent.append("\(project) \(a.id) \(a.text) \(a.rev ?? "-")") }
@@ -104,7 +102,7 @@ struct AnsweringTests {
     @Test func sendsAnAnswer() async throws {
         let stand = Stand(try board(one))
         #expect(await Answering.send(notice, "1", words: nil, to: stand) == nil)
-        #expect(await stand.sent == ["key?", "Trailhead D1 Blue r1"])
+        #expect(await stand.sent == ["Trailhead D1 Blue r1"])
     }
     @Test func sendsNeedsWorkWithItsWords() async throws {
         let stand = Stand(try board(one)), look = Notice(project: "Trailhead", id: "L1", say: ["work": "Needs work"], rev: "l1")
@@ -129,10 +127,11 @@ struct AnsweringTests {
         #expect(await Answering.send(look, "good", words: nil, to: stand) == "There’s more to it now. Open it to answer.")
         #expect(await Answering.send(look, "work", words: "Bigger", to: stand) == nil)
     }
-    @Test func aPressThatNeedsTheKeyIsNeverSent() async throws {
-        let stand = Stand(try board(one)); await stand.set(touch: true)
-        #expect(await Answering.send(notice, "1", words: nil, to: stand) == "It needs your key. Open it to finish.")
-        #expect(await stand.sent == ["key?"])
+    /// From the lock screen too: a board from before T1085 says what to do, and has nothing (T1087).
+    @Test func aBoardThatStillWantsAKeyNeedsAnUpdate() async throws {
+        let stand = Stand(try board(one)); await stand.set(fails: .refused("Ringmaster on studio needs an update first, so nothing was sent"))
+        #expect(await Answering.send(notice, "1", words: nil, to: stand) == "Ringmaster on studio needs an update first, so nothing was sent.")
+        #expect(await stand.sent.isEmpty)
     }
     @Test func saysWhyItDidNotGo() async throws {
         let stand = Stand(try board(one)); await stand.set(fails: .offline)

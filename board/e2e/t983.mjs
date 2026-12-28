@@ -1,21 +1,22 @@
-// T983: a phone's passkey as the only approval key. Run from the repo root on the PC (t983-pc.sh, which builds the board).
+// T983: a phone's passkey as the only key. Run from the repo root on the PC (t983-pc.sh, which builds the board).
 //   node board/e2e/t983.mjs              keys-<width>-<mode>-after.png into HEAVY_OUT, then the designer's test steps
 //   node board/e2e/t983.mjs <root>       the befores alone, from main's built tree at <root>
 //   node board/e2e/t983.mjs steps        the test steps alone
 // The steps, as a phone would do them: `ringmaster phone` approves it, /keys at the tailnet address makes its passkey, the
-// laptop's page at localhost ticks it by its code, the command shown there saves it, Merge on the phone is signed by it,
-// and the commands in the report say so. Then localhost: it can't use that passkey, and what is pressed there goes unsigned
-// in the trial and is refused after the cut-over. Three stand-ins: Chromium's virtual authenticator for the phone's own,
-// an https proxy with `tailscale serve`'s headers (as t957.mjs), and a `sudo` that runs the save command in a scratch folder.
+// laptop's page at localhost ticks it by its code, and the command shown there saves it. Then, with it saved (T1085): Merge
+// goes with one press on the phone and at localhost, no key asked for, past a cut-over too; and a computer that asks to
+// join is let in by that passkey and by nothing less. Stand-ins: Chromium's virtual authenticator for the phone's own, an
+// https proxy with `tailscale serve`'s headers (as t957.mjs), Tailscale's CLI, `ssh -G`, and a `sudo` that runs the save
+// command in a scratch folder.
 import { chromium, devices } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { pressKeys, signedPress } from '../../core/press-sign.mjs';
 
 const alone = process.argv[2] === 'steps', main = alone ? '' : process.argv[2], repo = path.resolve(new URL('../..', import.meta.url).pathname), root = main ? path.resolve(main) : repo, out = process.env.HEAVY_OUT;
 const HOST = 'laptop.example-tail.ts.net', REMOTE = `https://${HOST}/`, HEAD = '0123456789abcdef0123456789abcdef01234567';
@@ -38,16 +39,20 @@ put(`${dir}/bin/sudo`, '#!/bin/sh\n[ "$1" = install ] && { eval "last=\\${$#}"; 
 execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', `/CN=${HOST}`, '-addext', `subjectAltName=DNS:${HOST}`, '-keyout', `${dir}/key.pem`, '-out', `${dir}/cert.pem`], { stdio: 'ignore' });
 
 const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(RINGMASTER|GIT)_/.test(k) && k !== 'INVOCATION_ID'));
-const env = { ...clean, HOME: dir, RINGMASTER_CONFIG: `${dir}/machine.json`, RINGMASTER_HARNESS: `${dir}/h`, RINGMASTER_STATE: `${dir}/state`, RINGMASTER_STATE_ROOT: `${dir}/state`, RINGMASTER_CLAUDE_SESSIONS: `${dir}/sessions`, RINGMASTER_BOARD_DIST: `${root}/board/dist`, RINGMASTER_NOTIFY: 'off', RINGMASTER_ASKER: 'off', RINGMASTER_USAGE_DIR: `${dir}/usage` };
+const env = { ...clean, HEAVY_SSH: `${dir}/ssh`, HOME: dir, RINGMASTER_CONFIG: `${dir}/machine.json`, RINGMASTER_HARNESS: `${dir}/h`, RINGMASTER_STATE: `${dir}/state`, RINGMASTER_STATE_ROOT: `${dir}/state`, RINGMASTER_CLAUDE_SESSIONS: `${dir}/sessions`, RINGMASTER_BOARD_DIST: `${root}/board/dist`, RINGMASTER_NOTIFY: 'off', RINGMASTER_ASKER: 'off', RINGMASTER_USAGE_DIR: `${dir}/usage` };
 let server, proxy, browser;
 
 async function start() {
+  const pc = net.createServer(c => c.on('error', () => {})); // where the new computer's ssh would answer
+  await new Promise(r => pc.listen(0, '127.0.0.1', r)); pc.unref();
+  put(`${dir}/ssh`, `#!/bin/sh\necho hostname 127.0.0.1\necho port ${pc.address().port}\n`, 0o755);
   server = spawn(process.execPath, [`${root}/test/helpers/keyed-board.mjs`, keyed], { cwd: dir, env, stdio: ['ignore', 'pipe', 'inherit'] });
   const port = await new Promise((ok, no) => { let t = ''; server.stdout.on('data', d => { t += d; const m = /localhost:(\d+)/.exec(t); if (m) ok(Number(m[1])); }); server.once('exit', c => no(new Error(`board exited ${c}`))); });
   put(`${dir}/tailscale`, `#!/bin/sh
 case "$1 $2" in
   "status --json") echo '${JSON.stringify({ BackendState: 'Running', Self: { DNSName: HOST + '.' } })}' ;;
   "serve status") echo '${JSON.stringify({ TCP: { 443: { HTTPS: true } }, Web: { [`${HOST}:443`]: { Handlers: { '/': { Proxy: `http://127.0.0.1:${port}` } } } } })}' ;;
+  "whois --json") echo '${JSON.stringify({ Node: { StableID: 'n-workshop', Name: 'workshop.example-tail.ts.net.', Addresses: ['100.64.0.9/32'], Hostinfo: { OS: 'linux' } }, UserProfile: { LoginName: 'sam@example.test' } })}' ;;
   *) exit 64 ;;
 esac
 `, 0o755);
@@ -102,7 +107,7 @@ async function pictures({ port, local }) {
     assert.ok(wide <= view, `${w}: nothing runs off the side`);
     assert.ok(tall <= high, `${w}: the form is on the first screen (${tall} in ${high})`);
     assert.equal(dark, m === 'dark');
-    if (!main) for (const t of ['your phone or a USB key', 'won’t sign at localhost', 'Add a backup: a second phone or a USB key', 'can’t tell what kind of key']) assert.ok((await p.locator('main').innerText()).includes(t), `${w}: ${t}`);
+    if (!main) for (const t of ['A key here lets a new computer join. Nothing else asks for it.', 'won’t work at localhost', 'Add a backup: a second phone or a USB key', 'can’t tell what kind of key']) assert.ok((await p.locator('main').innerText()).includes(t), `${w}: ${t}`);
     await p.waitForTimeout(400);
     if (out) await p.screenshot({ path: `${out}/keys-${w}-${m}-${main ? 'before' : 'after'}.png`, animations: 'disabled', caret: 'hide' });
     await p.context().close();
@@ -112,8 +117,9 @@ async function pictures({ port, local }) {
 
 const answers = () => { try { return JSON.parse(fs.readFileSync(`${data}/decisions-answers.json`, 'utf8')); } catch { return {}; } };
 const lastPress = id => fs.readFileSync(`${data}/answer-presses.jsonl`, 'utf8').trim().split('\n').map(l => JSON.parse(l)).findLast(r => r.status === 'received' && r.ids.includes(id));
+const rung = () => execFileSync('find', [dir, '-name', 'bell.jsonl'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean).flatMap(f => fs.readFileSync(f, 'utf8').trim().split('\n').map(l => JSON.parse(l)));
 /** Presses Merge on an item from the board's own deck of questions. */
-async function merge(p, url, t, tapped) {
+async function merge(p, url, t, tapped, then) {
   const tap = l => (tapped ? l.tap() : l.click());
   await p.goto(`${url}?mode=dark`);
   await ready(p);
@@ -123,6 +129,7 @@ async function merge(p, url, t, tapped) {
   const front = p.locator('.fy-deck-card[data-depth="0"]');
   for (let i = 0; i < 8 && !(await front.innerText()).includes(`Merge ${t}?`); i++) { await p.keyboard.press('ArrowDown'); await p.waitForTimeout(500); }
   assert.match(await front.innerText(), new RegExp(`Merge ${t}\\?`));
+  then();
   await tap(front.locator('button.fy-more-opt[data-letter="a"]'));
 }
 
@@ -159,44 +166,44 @@ async function steps({ port, local }) {
   await desk.getByText('· saved').waitFor();
   say(`step: ticked by its code at localhost, the command saves it and prints nothing; the check prints: ${listed.trim()}`);
 
-  await merge(phone, REMOTE, 'T1', true);
-  await until('T1 answered', () => answers()['D-T1m'] === 'Merge');
-  const keys = pressKeys({ file: keyed, owner: process.getuid() });
-  const got = signedPress({ project: proj, data }, { id: 'D-T1m', words: 'Merge', item: items[0], branch: items[0].branch, head: HEAD }, keys);
-  assert.ok(got.ok, got.why);
-  say('step: Merge pressed on the phone at the tailnet address is signed, and the signature checks');
-
-  // the passkey itself, at localhost: the browser won't use it there, whoever asks
-  const refused = await desk.evaluate(async ([rpId, id]) => {
-    try { await navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), rpId, timeout: 3000, allowCredentials: [{ type: 'public-key', id: Uint8Array.from(atob(id), c => c.charCodeAt(0)) }] } }); return 'signed'; } catch (e) { return e.name; }
-  }, [HOST, credentials[0].credentialId]);
-  assert.equal(refused, 'SecurityError');
-  await merge(desk, local, 'T2', false);
-  await until('T2 answered', () => answers()['D-T2m'] === 'Merge');
-  assert.equal(lastPress('D-T2m').unsigned, 'address');
-  say('localhost: the browser refuses that passkey (SecurityError); in the trial Merge pressed there goes through unsigned');
-
-  // the report's two commands
-  const jq = 'select(.status=="received") | .signed.id as $i | [.at, (.ids|join(" ")), ([$k[0].keys[]|select(.id==$i).name][0] // "not signed")] | join("  ")';
-  const list = execFileSync('jq', ['-r', '--slurpfile', 'k', keyed, jq, `${data}/answer-presses.jsonl`], { encoding: 'utf8' }).trim().split('\n').slice(-3);
-  assert.match(list.find(l => l.includes('D-T1m')), /D-T1m {2}iPhone$/);
-  assert.match(list.find(l => l.includes('D-T2m')), /D-T2m {2}not signed$/);
-  const open = execFileSync(`${repo}/bin/ringmaster`, ['press-check', '--open'], { cwd: dir, encoding: 'utf8', env: { ...env, NODE_OPTIONS: `--import ${repo}/test/helpers/press-keys-hook.mjs`, TEST_PRESS_KEYS: keyed } });
-  assert.ok(!open.includes('D-T1m') && open.includes('D-T2m'), open);
-  say('step: the check names the key that signed each press:\n     ' + list.join('\n     '));
-  say('step: ringmaster press-check --open lists the unsigned one alone:\n     ' + open.trim().split('\n').join('\n     '));
-
-  // after the cut-over
+  // every ask for a key from here on is counted; at localhost the browser couldn't use the phone's anyway
+  for (const p of [phone, desk]) await p.addInitScript(() => { const c = navigator.credentials, get = c.get.bind(c); window.asks = 0; c.get = o => { window.asks++; return window.untouched ? Promise.reject(new DOMException('no touch', 'NotAllowedError')) : get(o); }; });
+  const once = async (p, url, t, tapped, where) => {
+    const sent = [], note = q => { if (/\/api\/(action|touch)$/.test(new URL(q.url()).pathname)) sent.push([new URL(q.url()).pathname, q.postDataJSON()]); };
+    await merge(p, url, t, tapped, () => p.on('request', note));
+    await until(`${t} answered`, () => answers()[`D-${t}m`] === 'Merge');
+    p.off('request', note);
+    const row = lastPress(`D-${t}m`), of = sent.filter(([at, a]) => at === '/api/touch' || a.id === `D-${t}m`);
+    assert.equal(of.length, 1, JSON.stringify(of)); assert.equal(await p.evaluate(() => window.asks), 0);
+    assert.equal(rung().findLast(b => b.id === `D-${t}m`)?.designer, true, 'the bell says whose press it was');
+    for (const k of ['signed', 'unsigned', 'tray']) assert.ok(!(k in row) && !(k in of[0][1]), k);
+    say(`${where}: Merge goes with one press and one request, no key asked for, and its row has no signature`);
+  };
+  await once(phone, REMOTE, 'T1', true, 'the phone');
+  await once(desk, local, 'T2', false, 'localhost');
   put(keyed, { ...JSON.parse(fs.readFileSync(keyed, 'utf8')), cutover: { [proj]: new Date(Date.now() - 1000).toISOString() } });
-  await merge(desk, local, 'T3', false);
-  const why = desk.getByText(/No key is registered for http:\/\/localhost/).first();
-  await why.waitFor();
-  assert.ok(!('D-T3m' in answers()));
-  say(`localhost, after a cut-over: nothing is done, and the board says “${(await why.innerText()).trim()}”`);
-  await merge(phone, REMOTE, 'T3', true);
-  await until('T3 answered', () => answers()['D-T3m'] === 'Merge');
-  assert.ok(lastPress('D-T3m').signed);
-  say('the phone still approves after the cut-over');
+  await once(desk, local, 'T3', false, 'localhost, past a cut-over');
+
+  // a new computer asks, as join.sh does. Its code alone, or a touch that doesn't come, lets nothing in
+  const approved = `${dir}/state/.computers/approved.json`, asked = await new Promise((ok, no) => {
+    const q = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/api/join', headers: { host: HOST, 'x-forwarded-for': '100.64.0.9', 'x-forwarded-proto': 'https', 'content-type': 'application/json' } }, r => r.once('data', d => ok({ status: r.statusCode, code: /^code (\S+)/.exec(d)?.[1], text: String(d) })));
+    q.on('error', no); q.end(JSON.stringify({ v: 1, key: `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${'B'.repeat(43)}` }));
+  });
+  assert.equal(asked.status, 200, asked.text); assert.ok(asked.code, asked.text);
+  await phone.goto(`${REMOTE}?mode=dark`); await ready(phone);
+  await phone.locator('[data-menu-button]').tap(); await phone.locator('[data-menu-row="settings"]').tap();
+  await phone.locator('[data-asking]').tap();
+  const go = phone.getByRole('button', { name: 'Approve with your key' }), replies = [];
+  phone.on('response', a => { if (a.url().endsWith('/api/computers/approve')) replies.push(a.status()); });
+  await phone.getByLabel(/^Code shown on/).fill(asked.code);
+  await phone.evaluate(() => { window.untouched = true; });
+  await go.tap(); await phone.getByText('Your key wasn’t touched, so nothing was approved').waitFor();
+  assert.deepEqual(replies, [428]); assert.ok(!fs.existsSync(approved));
+  say('a new computer: its code with no touch gets a 428, and nothing is approved');
+  await phone.evaluate(() => { window.untouched = false; });
+  await go.tap(); await phone.getByRole('heading', { name: 'workshop is approved' }).waitFor();
+  assert.deepEqual(replies, [428, 428, 200]); assert.equal(JSON.parse(fs.readFileSync(approved, 'utf8')).length, 1);
+  say('with the phone’s passkey it is let in');
 }
 
 try {

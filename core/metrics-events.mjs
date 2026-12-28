@@ -39,7 +39,7 @@
 //   {at, kind: "held", code, on: "designer" | "release" | "other" | null}
 //
 // Queue states (T603, D-effq D): each change of a queued card's state, as `ringmaster next` and the PM's stop check
-// work out its holds (core/tiers.mjs refreshHolds): "blocked" (a real dependency: the PM's hold, a Touches overlap),
+// work out its holds (core/tiers.mjs refreshHolds): "blocked" (a real dependency: the PM's hold),
 // "startable" (ready, but no free pool member or no H slot: a capacity or harness-line hold), "free" (ready, a member
 // free beside it); "gone" when it leaves the queue with no `started` of its own (unqueued, taken under another code,
 // gone by any other route). Its `started` ends the last one. A card held for want of a member is "free" from when its
@@ -52,7 +52,7 @@
 // was opened with and where each came from.
 //
 //   {at, kind: "launched", codes, member, branch, agent, model, modelFrom, effort, effortFrom, why?, tier, resume,
-//    experiment?, side?, touches?}
+//    experiment?, side?}
 //
 // Pull requests (T321): each merge PR on the dev repository opened, merged and closed (core/pr.mjs); the board counts
 // them per day, week and month (core/board/prs.mjs).
@@ -117,8 +117,7 @@ export function freeMinutes(events, { from = 0, until = Date.now() } = {}) {
 }
 
 /** What a hold's `reason` waits on (T607): "designer" when it names a decide or look ("D-T501base", "L-T4"), "release"
- *  when it names a version ("v0.38.0"), else "other" (another card, a step). The same test as the PM guard's
- *  idle-beside-held, which lets these two stand. */
+ *  when it names a version ("v0.38.0"), else "other" (another card, a step). */
 export const holdOn = (reason) => {
   const r = String(reason ?? "");
   return /\b[DL]-[A-Za-z0-9]+/.test(r) ? "designer" : /\bv\d+\.\d+/.test(r) ? "release" : "other";
@@ -140,10 +139,6 @@ export const REFUSAL_RULES = {
   "member-ask": "a member's question or blocker with no answer",
   "board-stale": "the board is stale and a member runs with no now",
   "no-category": "a queued card with no category",
-  "queued-no-reason": "a queued card waiting with no hold",
-  "hold-drift": "a hold's reason names cards its --after doesn't list",
-  "hold-ready": "a held card whose --after cards are all done, neither started nor held again since",
-  "idle-beside-held": "a pool member idle while a held card names no code it waits for, or waits on a done blocker's merge (T515)",
   "look-gate": "a look on the board fails its gate",
   "pr-passed-idle": "a passed PR with no decide or look naming it, every stop until one or the PR closes (T571)",
   "choice-open": "a choice offered in a reply's Options with no decide covering it and not settled (T571)",

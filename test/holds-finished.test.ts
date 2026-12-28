@@ -51,7 +51,6 @@ function mergeOnMain(codes: string) {
 const OLD_DONE = "Fix: an old card that once had this code (T50, D9)";
 const board = (done: string[]) => write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "PM" }], done });
 const taken = (t50: Record<string, unknown> = {}) => write(data("taken.json"), [{ id: "T50", text: "the blocker", at: "2026-11-24T10:00:00Z", ...t50 }]);
-const canStartLines = (out: string) => out.split("\n").filter(l => / can start: /.test(l));
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-t131-"));
@@ -87,9 +86,9 @@ describe("finishedCodes reads the taken card and main's merges, never done lines
   });
 });
 
-describe("a held card --after T50 (the check-in's can start)", () => {
+describe("a held card --after T50 (ringmaster next's ready line)", () => {
   const held = () => write(data("next.json"), [{ id: "T60", text: "after the blocker", at: "t", hold: { reason: "after T50", at: "t", after: ["T50"] } }]);
-  const ring = () => canStartLines(run("checkin", ["--ring"]).out).filter(l => !l.startsWith("new: "));
+  const ring = () => [...run("next", []).out.matchAll(/ready: (.*?)(?: at \d\d:\d\d)?; start it/g)].map(m => `T60 can start: ${m[1]}`);
 
   it("stays held while only an old done line names T50", () => {
     taken();
@@ -127,20 +126,6 @@ describe("next hold --after", () => {
     mergeOnMain("T50");
     expect(run("next", ["hold", "T60", "after T50", "--after", "T50"]).code).toBe(0);
     expect(read(data("next.json"))[0].hold.after).toEqual(["T50"]);
-  });
-});
-
-describe("the automatic Touches hold after T50", () => {
-  it("stays while only an old done line names T50; clears when T50's card is finished", () => {
-    write(data("tasks/T50-blocker.md"), "# T50: the blocker\n\nTouches: src/a.ts\n");
-    write(data("tasks/T60-after.md"), "# T60: after the blocker\n\nTouches: src/a.ts\n");
-    taken();
-    write(data("next.json"), [{ id: "T60", text: "after the blocker", at: "t" }]);
-    run("next");
-    expect(read(data("next.json"))[0].hold).toMatchObject({ reason: "after T50, same src/a.ts", auto: { after: "T50" } });
-    taken({ finished: { by: "merge", at: "t" } });
-    run("next");
-    expect(read(data("next.json"))[0].hold).toBeUndefined();
   });
 });
 

@@ -2,7 +2,7 @@
 // The page never writes files; every change is an action the server applies, rings the doorbell for, and answers with
 // the new state.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionReply, AddRefusal, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, ComputersReply, DevicesReply, DoneLine, DropAsk, FeedbackQuote, FeedbackReply, FeedbackReport, FindCardsReply, FoundChat, Hello, JoinLineReply, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, SaidElsewhere, SaidElsewhereReply, Sign, StoryReply, UploadReply } from '../../core/types';
+import type { ActionReply, AddRefusal, BoardAction, BoardState, CardChatLine, CardChatReply, CardHistoryEntry, ComputersReply, DevicesReply, DoneLine, DropAsk, FeedbackQuote, FeedbackReply, FeedbackReport, FindCardsReply, FoundChat, Hello, JoinLineReply, LandedReply, Live, LiveMessage, MetricsSnapshot, MonthReply, PmVitals, Releases, Run, SaidElsewhere, SaidElsewhereReply, StoryReply, UploadReply } from '../../core/types';
 /** One of the release samples (e2e/fixture/releases.mjs): the lines it adds, their numbers, the plan. */
 type ReleaseSample = { done: string[]; lines: DoneLine[]; ids: Record<string, string>; releases: Releases };
 import type { Added, AddFolder, BrowseReply, FoldersReply, GitHubDone, GitHubLook, GitHubPress, GitHubRefusal, Saved, SaveList, SavePress, SaveRefusal } from '../../core/setup/folders';
@@ -15,8 +15,6 @@ import { oneCard } from '../../core/board/onecard.mjs';
 import { ACTION_TIMEOUT_MS, keepLive, LOAD_TIMEOUT_MS, lostLine, passDelta, PRESS_AGAIN_MS, PRESS_RETRY, retryAfter, type Lost } from './connection';
 import { dropTasks, dropWords } from '../../core/board/drop-words.mjs';
 import { silenceUntil } from '../../core/board/silence.mjs';
-import { unsignedFor, withTouch } from './passkey';
-import type { TrayGuard } from './stack/tray';
 import { START_OFFLINE, START_UNHEARD } from './vitals';
 
 /** The preview build (`pnpm build:demo`): a frozen snapshot, no server, actions applied in memory and lost on reload. */
@@ -256,8 +254,6 @@ const PICKED = 'rm-project';
 let defaultName: string | null = null;
 /** The project an address names, by name: a bare address ('') is the default project, when the page knows its name. */
 export const named = (want: string, bareName: string | null) => want || bareName || '';
-/** The project shown, by name, at the bare address too: the approvals tray's key (T1011), one tray however it was opened. */
-export const boardName = (at = shown) => named(at, defaultName);
 /** The project a press goes to, read once for all its tries (T908): at a bare address the one whose board is on screen, by
  *  name, since the server that takes over may have another default. */
 const pressTo = (screen: BoardState | null, at = shown) => qFor(at === shown ? named(at, screen?.project.name ?? null) : named(at, defaultName));
@@ -430,11 +426,8 @@ const newKey = (at: string, dead: string | undefined) => new Promise<boolean>(do
 export const inFlight = () => flying > 0;
 /** A signal that aborts a request after `ms` (T173: a request on a dropped link can hang for minutes). */
 const timeout = (ms: number): AbortSignal | undefined => (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(ms) : undefined);
-/** How an action went: `error`, the board's refusal; `held` (T1011), it needs the designer's key, so the tray has it, or says why it couldn't take it. */
-export type Told = { ok: boolean; error?: string; held?: boolean };
-/** What to do when an action needs the key (T1011): `hold` takes it into the tray of `at`, its project, and no touch is asked;
- *  `guard` is the tray's own check round the touch it asks (passkey.ts withTouch). Neither: asked at once. */
-export type TouchHow = { hold?: (s: Sign, at: string) => void; guard?: TrayGuard };
+/** How an action went: `error`, the board's refusal. */
+export type Told = { ok: boolean; error?: string };
 /** The stack's held presses (T804) send through the board's own actions (model.tsx answer, dismissQuestion…), not a
  *  second copy of them: `told(fn, away)` runs `fn`, and the one action it starts at once goes with keepalive when `away`
  *  (the page is hidden or unloading, so the request outlives it); what comes back is how it went, the board's refusal
@@ -446,14 +439,6 @@ export function told(fn: () => unknown, away = false, at?: string): Promise<Told
   telling = t;
   try { fn(); } finally { telling = null; }
   return t.result ?? Promise.resolve({ ok: false });
-}
-/** Whether an answer needs a touch of the designer's key (T803): asked at the press, and nothing is done. False when it can't be asked: the press finds out as it goes. */
-export async function needsTouch(a: BoardAction, at?: string): Promise<boolean> {
-  if (DEMO) return false;
-  try {
-    const r = await fetch('/api/touch' + (at ? `?project=${encodeURIComponent(at)}` : ''), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS) });
-    return r.ok && ((await r.json()) as { touch?: boolean }).touch === true;
-  } catch { return false; }
 }
 /** The browser says there's no network: an action fails at once instead of hanging. */
 const offlineNow = () => typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -506,7 +491,7 @@ export type Board = {
    *  failure leaves no state to replace it (T319). */
   act: (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => Promise<boolean>;
   /** `act`, saying why the board refused (`error`; none when the network lost it) */
-  tell: (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState, how?: TouchHow) => Promise<Told>;
+  tell: (a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState) => Promise<Told>;
   /** `at`'s state read from the server now, shown too when it's the board on screen; null when it couldn't be had (T804). */
   fresh: (at: string) => Promise<BoardState | null>;
   /** Restart PM (T50): "" when the board took it, else why not, said where it was pressed (no notice). */
@@ -705,7 +690,7 @@ export function useBoard(): Board {
 
   /** An action, and why it didn't go: `error` is the board's refusal in its own words; none when the network lost it
    *  (the header says that). */
-  const send = async (a: BoardAction, away: boolean, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState, at = shown, how: TouchHow = {}): Promise<Told> => {
+  const send = async (a: BoardAction, away: boolean, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState, at = shown): Promise<Told> => {
     if (DEMO) {
       // the preview: the same rules as the server, in memory
       void optimistic;
@@ -727,36 +712,20 @@ export function useBoard(): Board {
     flying++;
     try {
       const id = pressId(), to = pressTo(current.current, at);
-      const without = away ? 'away' : how.hold || how.guard ? null : unsignedFor(a); // the tray's goes through its checks first (withTouch)
-      let body: object = without ? { ...a, unsigned: without } : a;
       // the key is read at each try: a new server's socket brings a new one
-      const post = (waits: boolean, going: boolean) => reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id, ...(liveKeys[at] ? { 'x-board-key': liveKeys[at] } : {}), ...(waits ? { 'x-board-key-wait': '1' } : {}) }, body: JSON.stringify(body), signal: timeout(ACTION_TIMEOUT_MS), ...(going ? { keepalive: true } : {}) }));
+      const post = (waits: boolean, going: boolean) => reach<ActionReply>(() => fetch('/api/action' + to, { method: 'POST', headers: { 'content-type': 'application/json', ...id, ...(liveKeys[at] ? { 'x-board-key': liveKeys[at] } : {}), ...(waits ? { 'x-board-key-wait': '1' } : {}) }, body: JSON.stringify(a), signal: timeout(ACTION_TIMEOUT_MS), ...(going ? { keepalive: true } : {}) }));
       // T885: with a key that died with its socket (a dropped link, a restarted server) the server does nothing and says 409;
       // the action goes again with the new socket's key. Never asked for by a page that is going, or for a project no
       // longer shown: no new key would come
       const key = liveKeys[at];
       let r = await post(!away && at === shown, away);
       if (r.status === 409) r = await post(false, await newKey(at, key));
-      // T1011: one that approves something waits in the tray; the board did nothing with it yet, so what it changed here goes back
-      const sign = r.status === 428 && how.hold ? (r.reply as { sign?: Sign }).sign : undefined;
-      if (sign && how.hold) {
-        const { before, after } = undo;
-        if (load === loads.current) setState(s => (s && revert ? revert(s) : s === after && before ? before : s));
-        how.hold(sign, at);
-        return { ok: false, held: true };
-      }
-      // T803: a press that approves something goes again with the designer's touch
-      const sent = await withTouch(a, r, signed => { body = signed; return post(false, false); }, how.guard);
-      if ('r' in sent) r = sent.r;
-      else { r = { status: 400, reply: { ok: false, error: sent.error } as ActionReply }; if (!revert && undo.after) setState(s => (s === undo.after ? undo.before : s)); }
       const { reply } = r;
       // a reply that lands after a switch belongs to the project left behind
       if (load !== loads.current) return { ok: reply.ok === true };
       // a refusal without a state (another origin, a second "updating"): `revert` takes back what this action changed (T319)
       if (isState(reply.state)) receive(reply.state);
       else if (!reply.ok && revert) setState(s => (s ? revert(s) : s));
-      // the tray says why its own didn't go
-      if (!reply.ok && how.guard) return { ok: false, error: reply.error ?? notABoard(reply) };
       if (!reply.ok) setError(revert && !isState(reply.state) ? `${(reply.error ?? notABoard(reply)).replace(/[.\s]+$/, '')}. ${a.kind === 'idea-model' ? "The model wasn't changed: pick it again." : "Your answer didn't go: send it again."}` : reply.error ?? notABoard(reply));
       else setLost(null);
       return reply.ok === true ? { ok: true } : { ok: false, error: reply.error ?? notABoard(reply) };
@@ -779,13 +748,13 @@ export function useBoard(): Board {
       flying--;
     }
   };
-  const tell = useCallback((a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState, how?: TouchHow): Promise<Told> => {
+  const tell = useCallback((a: BoardAction, optimistic?: (s: BoardState) => BoardState, revert?: (s: BoardState) => BoardState): Promise<Told> => {
     // inside told() (T804): this one action is its, keepalive when the page is going
     const t = telling;
     telling = null;
     // a held press whose board was switched away from: to its own project, and nothing changed on the board shown
     const elsewhere = t?.at !== undefined && t.at !== shown;
-    const result = elsewhere ? send(a, t.away, undefined, undefined, t.at, how) : send(a, t?.away ?? false, optimistic, revert, shown, how);
+    const result = elsewhere ? send(a, t.away, undefined, undefined, t.at) : send(a, t?.away ?? false, optimistic, revert);
     if (t) t.result = result;
     return result;
   }, [receive]); // eslint-disable-line react-hooks/exhaustive-deps -- `send` reads refs and setters only, as tell did

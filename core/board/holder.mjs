@@ -20,8 +20,9 @@
 //                                                                    (the watchdog's silent alarm: no transcript,
 //                                                                    commit or edit for 15 min and no PC job)
 //   pm        its member reported done; no look or decide yet (age from the done)
-//                                                                    "PM reviewing · 5 min"         red past PM_LATE
-//             checks passed: still the PM's (age from the done)      "PM reviewing"
+//             by its review (review-state.mjs)                       "Reviewer reading · 5 min"
+//                                                                    "PM · judging the review"      red past PM_LATE
+//                                                                    "PM · review not started"      red past PM_LATE
 //             checks failed                                          "PM · checks failed"           red past PM_LATE
 //   checks    PR checks pending at the reviewed head                 "Checks running · 3 min"       red past twice their
 //                                                                    usual time (the median of the last PRs' runs)
@@ -74,6 +75,17 @@ export function ended(w, line, at) {
   return !(ms(line?.at) > (ms(at) ?? Infinity));
 }
 
+/** What a card in review waits on, by its review's record (review-state.mjs): { lead, late }, `late` whether the PM's clock runs. One with no record is the PM's to start. */
+function reviewWords(r) {
+  switch (r?.state) {
+    case "running": return { lead: r.round > 1 ? `Reviewer checking the fixes` : "Reviewer reading", late: false };
+    case "findings": return { lead: "PM · judging the review", late: true };
+    case "failed": return { lead: r.tries >= 2 ? "PM · review didn't run" : "Review runs again soon", late: r.tries >= 2 };
+    case "passed": return { lead: "PM · review passed, next step", late: true };
+    default: return { lead: "PM · review not started", late: true };
+  }
+}
+
 /** When a PR's checks started at its head: its suite's start there, else its opening. */
 const checksStart = (r) => (r?.suite?.head === r?.head && r?.suite?.at ? r.suite.at : r?.opened);
 
@@ -102,14 +114,15 @@ export function usualChecksMin(prs) {
  *   usualChecks?: number | null,
  *   fallback?: boolean,
  *   seen?: string,
+ *   review?: { state?: string, at?: string, round?: number, tries?: number } | null,
  * }} f   `stage`, `fact`: progression's (progress.mjs); `started`: when the card was taken; `wait`: its member's wait
  *        (waiting.mjs); `w`: its member in watch.json; `line`: its member's latest inbox line; `landing`, `held`: the
  *        landing queue's state and queue; `pr`: the open PR carrying the code; `usualChecks`: usualChecksMin; `fallback`:
  *        its member builds nothing and this is the card its question, prompt or block shows on (holdersFor picks it);
- *        `seen`: when watch.json was written
+ *        `seen`: when watch.json was written; `review`: its review's record (review-state.mjs)
  * @returns {{ kind: string, who: string, lead: string, at?: string, of?: number, late?: number, red?: true } | null}
  */
-export function holderOf(code, { stage = null, fact = null, started, wait = null, w = null, line = null, landing = null, held = [], pr = null, usualChecks = null, fallback = false, seen } = {}) {
+export function holderOf(code, { stage = null, fact = null, started, wait = null, w = null, line = null, landing = null, held = [], pr = null, usualChecks = null, fallback = false, seen, review = null } = {}) {
   const s = stage?.stage;
   if (!s || s === "queued" || s === "briefed" || s === "merged") return null;
   // progression's `who` is the bare name already; a session outside the pool's is several words (T852)
@@ -153,10 +166,11 @@ export function holderOf(code, { stage = null, fact = null, started, wait = null
   const doneAt = fact?.doneAt ?? (line?.kind === "done" ? line.at : undefined);
   // built outside the pool, it's reviewed already: its session's, with no clock on the PM (T852)
   if (s === "review" && stage.outside) return out("member", who, `With ${who}`, doneAt);
-  if (s === "review") return out("pm", "PM", "PM reviewing", doneAt ?? started, { late: PM_LATE });
+  const reviewing = (since) => { const { lead, late } = reviewWords(review); return out("pm", "PM", lead, review?.state === "running" ? review.at : since, late ? { late: PM_LATE } : {}); };
+  if (s === "review") return reviewing(doneAt ?? started);
   if (s === "checks") {
     const c = stage.checks?.state ?? "running";
-    if (c === "passed") return out("pm", "PM", "PM reviewing", doneAt ?? fact?.at, { late: PM_LATE });
+    if (c === "passed") return reviewing(doneAt ?? fact?.at);
     if (c === "failed") return out("pm", "PM", "PM · checks failed", fact?.at, { late: PM_LATE });
     return out("checks", "checks", "Checks running", checksStart(pr) ?? fact?.at, Number.isFinite(usualChecks) && usualChecks > 0 ? { late: 2 * usualChecks, of: Math.max(1, Math.round(usualChecks)) } : {});
   }
@@ -166,10 +180,10 @@ export function holderOf(code, { stage = null, fact = null, started, wait = null
 /**
  * Every started or in-review card's holder, by code.
  * @param {{ progress?: { stages?: Record<string, any>, facts?: Record<string, any>, started?: { id: string, at?: string }[] }, waiting?: Record<string, any>,
- *   watch?: { at?: string, people?: Record<string, any> } | null, inbox?: Record<string, any>, landing?: any, held?: any[], prs?: Record<string, any> }} f
- *   `inbox`: each member's latest line, by name; `prs`: prs.json by branch
+ *   watch?: { at?: string, people?: Record<string, any> } | null, inbox?: Record<string, any>, landing?: any, held?: any[], prs?: Record<string, any>, reviews?: Record<string, any> }} f
+ *   `inbox`: each member's latest line, by name; `prs`: prs.json by branch; `reviews`: reviewsByCard
  */
-export function holdersFor({ progress = {}, waiting = {}, watch = null, inbox = {}, landing = null, held = [], prs = {} } = {}) {
+export function holdersFor({ progress = {}, waiting = {}, watch = null, inbox = {}, landing = null, held = [], prs = {}, reviews = {} } = {}) {
   const usualChecks = usualChecksMin(prs);
   const started = new Map((progress.started ?? []).map(t => [t.id, t.at]));
   // a member with no Building card: its wait goes to one card, its latest taken in review or checks (T559);
@@ -192,7 +206,7 @@ export function holdersFor({ progress = {}, waiting = {}, watch = null, inbox = 
     const h = holderOf(code, {
       stage, fact: progress.facts?.[code], started: started.get(code), wait: who ? waiting?.[who] ?? null : null,
       w: who ? watch?.people?.[who] ?? null : null, line: who ? inbox?.[who] ?? null : null, landing, held, pr, usualChecks,
-      fallback: !!who && carrier[who] === code, seen: watch?.at,
+      fallback: !!who && carrier[who] === code, seen: watch?.at, review: reviews[code] ?? null,
     });
     if (h) out[code] = h;
   }

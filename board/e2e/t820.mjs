@@ -20,18 +20,20 @@ fs.writeFileSync(base, JSON.stringify(state));
 fs.writeFileSync(file, JSON.stringify({ ...state, feedback: { held: 1, new: 5 } }));
 
 const ago = hours => new Date(Date.parse(state.recordedAt) - hours * 3600_000).toISOString();
-const NEW = ['card', 'discovery', 'words', 'drop', 'not-a-bug'];
-const report = (n, release, hours, sorted, over = {}) => ({ id: 'R-' + n, kind: sorted?.kind ?? 'bug', at: ago(hours), project: 'sundial', release, commit: null, status: 'new', ...(sorted && { sorted: { symptom: 'wrong', command: 'none', ...sorted } }), held: [], evidence: [], unchecked: 0, actions: NEW, ...over });
+const NEW = ['task', 'card', 'discovery', 'words', 'drop', 'not-a-bug'];
+// the server's own sentences (core/board/feedback.mjs whoOf, sayOf)
+const whoOf = (project, kind) => `${project[0].toUpperCase()}${project.slice(1)}'s PM ${kind === 'bug' ? 'reported a problem with' : 'asked for a change to'} Ringmaster`;
+const report = (n, release, hours, sorted, over = {}) => ({ id: 'R-' + n, kind: sorted?.kind ?? 'bug', at: ago(hours), project: 'sundial', release, commit: null, status: 'new', ...(sorted && { sorted: { symptom: 'wrong', command: 'none', ...sorted } }), held: [], evidence: [], unchecked: 0, actions: NEW, who: whoOf(over.project ?? 'sundial', over.kind ?? sorted?.kind ?? 'bug'), says: '', ...over });
 const taken = { kind: 'bug', area: 'board', clusterKey: 'taken-card-nobody-on-it', summary: 'A card that was taken still shows as In progress after its member has gone, so it looks as if somebody is working on it.' };
 const reports = [
-  report(41, 'v0.56.1', 2, null, { kind: 'request', status: 'held', held: [{ rule: 'url', field: 'text', words: 'a web address' }, { rule: 'repro-writes', field: 'repro', words: 'steps that change something' }], actions: ['release', 'drop', 'words', 'not-a-bug'], evidence: [{ kind: 'command', value: 'ringmaster land' }] }),
+  report(41, 'v0.56.1', 2, null, { kind: 'request', status: 'held', held: [{ rule: 'url', field: 'text', words: 'a web address' }, { rule: 'repro-writes', field: 'repro', words: 'steps that change something' }], says: "Your workers can't see it yet, because it has a web address in it, which could lead them somewhere unsafe and the steps it gives would change something if they were followed.", actions: ['task', 'release', 'drop', 'words', 'not-a-bug'], evidence: [{ kind: 'command', value: 'ringmaster land' }] }),
   report(40, 'v0.56.1', 5, { ...taken, causeGuess: 'The member’s session ended without a done line, and nothing cleared the card.' }, { evidence: [{ kind: 'card', value: 'T785', where: 'queued' }, { kind: 'command', value: 'ringmaster team auto' }, { kind: 'file', value: 'core/team.mjs', where: 'in v0.56.1' }], unchecked: 1 }),
   report(38, 'v0.56.1', 20, taken, { project: 'lantern' }),
-  report(39, 'v0.56.1', 9, { kind: 'request', area: 'landing', clusterKey: 'pause-landing', summary: 'A way to pause the landing queue while a release is being checked by hand.', ask: 'A pause and a resume, each saying who pressed it.' }, { project: 'lantern', actions: [], decide: 'D-R39card' }),
-  report(35, 'v0.56.1', 30, { kind: 'bug', area: 'team', clusterKey: 'branch-no-code', summary: 'Starting a member accepts a branch whose name holds no card code.' }, { status: 'discovery', actions: [] }),
+  report(39, 'v0.56.1', 9, { kind: 'request', area: 'landing', clusterKey: 'pause-landing', summary: 'A way to pause the landing queue while a release is being checked by hand.', ask: 'A pause and a resume, each saying who pressed it.' }, { project: 'lantern', actions: [], decide: 'D-R39card', says: 'A question about it is waiting in For you. Answer that first.' }),
+  report(35, 'v0.56.1', 30, { kind: 'bug', area: 'team', clusterKey: 'branch-no-code', summary: 'Starting a member accepts a branch whose name holds no card code.' }, { status: 'discovery', says: 'You saved it as an idea: Q12, in Ideas.', actions: [] }),
   report(33, 'v0.56.0', 70, { kind: 'bug', area: 'holds', clusterKey: 'lower-case-code', summary: 'A hold can’t find a card whose code has a lower-case letter in it.' }),
   report(31, 'v0.56.0', 90, { kind: 'bug', area: 'pc-jobs', clusterKey: 'picture-limit', summary: 'A capture that reaches the picture limit is reported as a failure, though its files are complete.' }),
-  report(29, 'v0.55.0', 200, { kind: 'request', area: 'metrics', clusterKey: 'send-backs', summary: 'Show the number of send-backs for each card beside its time to land.' }, { status: 'dropped', actions: [] }),
+  report(29, 'v0.55.0', 200, { kind: 'request', area: 'metrics', clusterKey: 'send-backs', summary: 'Show the number of send-backs for each card beside its time to land.' }, { status: 'dropped', says: 'You dismissed it. Nothing more happens with it.', actions: [] }),
 ];
 const words = {
   'R-41': { text: 'Cards that come from our PM should skip the review and land on their own. The case for it is at https://example.com/why.', repro: '1. Turn the review off for our project\n2. Land any card' },
@@ -80,8 +82,8 @@ const row = p => p.evaluate(() => {
   return { row: r(sw), left: r(left), wide: document.documentElement.scrollWidth - innerWidth,
     tabs: [...left.querySelectorAll('[role=tab]')].filter(t => t.checkVisibility()).map(t => ({ ...r(t), name: t.textContent, hit: hit(t), cut: t.scrollWidth > t.clientWidth + 1 })) };
 });
-// scrolls to the page's end; the report's buttons that something else (For you, +) covers there
-const covered = p => p.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); return [...document.querySelectorAll('[data-report-actions] button')].filter(b => { const r = b.getBoundingClientRect(); return [[r.x + 6, r.y + 6], [r.right - 6, r.y + 6], [r.x + 6, r.bottom - 6], [r.right - 6, r.bottom - 6]].some(([x, y]) => !b.contains(document.elementFromPoint(x, y))); }).map(b => b.textContent); });
+// scrolls to the page's end; the report's buttons, its closed Details last, that something else (For you, +) covers there
+const covered = p => p.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); return [...document.querySelectorAll('[data-report-actions] button, [data-details] summary')].filter(b => { const r = b.getBoundingClientRect(); return [[r.x + 6, r.y + 6], [r.right - 6, r.y + 6], [r.x + 6, r.bottom - 6], [r.right - 6, r.bottom - 6]].some(([x, y]) => !b.contains(document.elementFromPoint(x, y))); }).map(b => b.textContent); });
 const flat = async (p, where) => { const n = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); check(where, 'no sideways scroll', () => assert.equal(n, 0)); };
 
 try {
@@ -113,7 +115,7 @@ try {
     }
     const a = got.after, b = got.before;
     console.log(where, JSON.stringify({ tabs: a.tabs.map(t => [t.name, t.x, t.w, t.hit]), switchEnds: a.left.r }));
-    check(where, 'the third option (at 320 the menu has it)', () => assert.deepEqual(a.tabs.map(t => t.name), ['Knowledge and Ideas', 'Build and Deploy', ...(width === 320 ? [] : ['In-market6, 1 held, 5 new'])]));
+    check(where, 'the third option', () => assert.deepEqual(a.tabs.map(t => t.name), ['Ideas', 'Build and Deploy', 'In-market6, 6 reports to look at']));
     check(where, 'main’s two tabs and its row haven’t moved', () => { for (const i of [0, 1]) for (const k of ['x', 'y', 'w', 'h']) near(a.tabs[i][k], b.tabs[i][k]); for (const k of ['x', 'y', 'w', 'h']) near(a.row[k], b.row[k]); });
     check(where, 'nothing cut, no sideways scroll', () => { assert.ok(a.tabs.every(t => !t.cut)); assert.equal(a.wide, 0); });
     if (phone) check(where, '44 px to touch', () => { for (const t of a.tabs) assert.ok(t.hit >= 43 && t.w >= 32, `${t.name}: ${t.w} x ${t.hit}`); });
@@ -123,7 +125,9 @@ try {
     const press = async sel => { const at = p.locator(sel).first(); if (phone) await at.tap(); else await at.click(); await p.waitForTimeout(400); };
     const list = await p.evaluate(() => [...document.querySelectorAll('[data-market-group]')].map(g => [g.dataset.marketGroup, [...g.querySelectorAll('[data-report-row]')].map(r => r.dataset.reportRow)]));
     check(where, 'the list: held, then by release, clustered', () => assert.deepEqual(list, [['held', ['R-41']], ['v0.56.1', ['R-40', 'R-39', 'R-35']], ['v0.56.0', ['R-33', 'R-31']], ['v0.55.0', ['R-29']]]));
-    check(where, 'no quote asked for yet', () => assert.deepEqual(asked.quotes, []));
+    if (!phone) await p.waitForSelector('blockquote[data-quote="R-41"]');
+    // beside the list the first one waiting is open, and with no summary its words come by themselves (T1083)
+    check(where, 'no quote but the open held report’s', () => assert.deepEqual(asked.quotes, phone ? [] : ['R-41']));
     await flat(p, where + ' list');
     await shot(p, 'list');
     const from = phone && await p.evaluate(() => { window.scrollTo(0, 100); return scrollY; });
@@ -135,8 +139,8 @@ try {
     const top = phone && await p.evaluate(() => scrollY);
     if (phone) {
       const under = await covered(p);
-      check(where, 'report: at the page’s end all five buttons are clear of For you and +', () => assert.deepEqual(under, []));
-      assert.equal(await p.locator('[data-report-actions] button').count(), 5);
+      check(where, 'report: at the page’s end its buttons and Details are clear of For you and +', () => assert.deepEqual(under, []));
+      assert.equal(await p.locator('[data-report-actions] button').count(), 3);
       await p.waitForTimeout(300);
     }
     await shot(p, 'report');
@@ -146,25 +150,29 @@ try {
       check(where, 'a report opens at its top, the list comes back where it was', () => { assert.ok(from > 0); assert.deepEqual([top, back], [0, from]); });
     }
     await press('[data-report-row="R-41"]');
-    await press('[data-show-quote]');
     await p.waitForSelector('blockquote[data-quote="R-41"]');
     await p.mouse.move(0, 0);
     await flat(p, where + ' held');
     await shot(p, 'held');
     if (phone) {
+      await p.locator('[data-report-actions] textarea').fill('typed'); // a disabled button takes no press for the check to find
       const under = await covered(p);
-      check(where, 'held: at the page’s end every button is clear of For you and +', () => assert.deepEqual(under, []));
+      check(where, 'held: at the page’s end every button and Details is clear of For you and +', () => assert.deepEqual(under, []));
     }
     const buttons = await p.locator('[data-report-actions] button').allTextContents();
-    check(where, 'the held view’s buttons', () => assert.deepEqual(buttons, ['In my words…', 'Release', 'Not a bug', 'Drop']));
-    await press('[data-act=words]');
+    check(where, 'the held view’s buttons', () => assert.deepEqual(buttons, ['Make it a task', 'Dismiss', 'More']));
+    await press('[data-act=more]');
+    await p.waitForSelector('[data-more]');
+    const more = await p.evaluate(() => [...document.querySelectorAll('[data-more]')].map(e => { const b = e.closest('button').getBoundingClientRect(); return { name: e.firstChild.textContent, cut: e.scrollWidth > e.clientWidth + 1, on: b.x >= 0 && b.right <= innerWidth && b.y >= 0 && b.bottom <= innerHeight, h: b.height }; }));
+    check(where, 'More: the rest, each on the screen and whole', () => { assert.deepEqual(more.map(m => m.name), ['Write its summary anyway', 'Not a bug']); for (const m of more) assert.ok(!m.cut && m.on && m.h >= 44, JSON.stringify(m)); });
+    await p.keyboard.press('Escape');
     await p.locator('[data-report-actions] textarea').fill('Another project asks to land its own cards without a review.');
     await press('[data-report-actions] button[type=submit]');
     await p.waitForSelector('[data-report-actions] [role=status], [data-report-actions] [role=alert]');
-    check(where, 'In my words goes in one action', () => assert.deepEqual(asked.acts.map(({ kind, id, act, text }) => ({ kind, id, act, text })), [{ kind: 'feedback', id: 'R-41', act: 'words', text: 'Another project asks to land its own cards without a review.' }]));
+    check(where, 'Make it a task goes in one action', () => assert.deepEqual(asked.acts.map(({ kind, id, act, text }) => ({ kind, id, act, text })), [{ kind: 'feedback', id: 'R-41', act: 'task', text: 'Another project asks to land its own cards without a review.' }]));
     await flat(p, where + ' words');
     if (phone && mode === 'dark') { await p.locator('[data-report-actions]').evaluate(e => e.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); await shot(p, 'words'); }
-    check(where, 'each quote asked for once, on its press', () => assert.deepEqual(asked.quotes, ['R-40', 'R-41']));
+    check(where, 'a held report’s words come as it opens, another’s on the press', () => assert.deepEqual(asked.quotes, phone ? ['R-40', 'R-41'] : ['R-41', 'R-40', 'R-41']));
     await p.close();
   })));
 } finally {

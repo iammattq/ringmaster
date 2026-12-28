@@ -1,4 +1,4 @@
-// T929, T906's follow-ups: the turn-end check doesn't tell the PM to start a card that waits for the designer; their Start
+// T929, T906's follow-ups: the designer's Start
 // it next settles a card whose question is still open, and what `ringmaster answer` says of it is true; a condition the
 // designer approved a card on outlives the wait for their answer; and a small brief's Done isn't a quoted rule's. A made-up
 // project; no model is called.
@@ -60,13 +60,6 @@ const run = (script: string, ...a: string[]) => {
   const r = spawnSync("node", [`${CORE}/${script}.mjs`, ...a], { env: { ...process.env, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: dir + "/states/proj", RINGMASTER_PM: "1" }, encoding: "utf8", cwd: repo });
   return { code: r.status, said: r.stdout + r.stderr };
 };
-/** The PM's turn-end check with eng1 idle; what it says, or "". */
-const guard = () => {
-  write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "PM" }, { who: "eng1", tree: "/x/eng1" }], done: [] });
-  const r = spawnSync("node", [`${CORE}/pm-guard.mjs`], { input: "{}", encoding: "utf8", cwd: repo, env: { ...process.env, RINGMASTER_PROJECT: repo, RINGMASTER_STATE: dir + "/states/proj", RINGMASTER_PM: "1", RINGMASTER_HOOK: "1", RINGMASTER_TMP: dir + "/tmp", RINGMASTER_TMP_USAGE: "0,100", RINGMASTER_CLAUDE_SESSIONS: dir + "/sessions", SESSIONS_PROBE: dir + "/probe.json", SESSIONS_SYSTEMCTL: "false" } });
-  expect(r.status, r.stderr).toBe(0);
-  return r.stdout ? JSON.parse(r.stdout).reason as string : "";
-};
 /** A card made from the rule, queued: being sorted. */
 const sorting = () => {
   expect(act({ kind: "task", text: "Say it better", passage: FROM })).toBe("");
@@ -109,23 +102,6 @@ beforeEach(() => {
   setAskerStarter(() => {});
 });
 afterEach(() => { setAskerStarter(null); return removeScratch(dir); }, 45_000);
-
-describe("the turn-end check", () => {
-  it("doesn't list a card being sorted, or one that waits for the designer's answer, as held for nothing", () => {
-    const { id } = sorting();
-    expect(guard()).not.toContain(id);
-    settleSort(p(), id, { label: "unsure", why: "It could be either." });
-    expect(card(id).hold.reason).toContain(`D-${id}wording`);
-    expect(guard()).not.toContain(id);
-  });
-
-  it("still lists one the PM held with no card named", () => {
-    act({ kind: "task", text: "one" });
-    const { id } = next()[0];
-    expect(run("next", "hold", id, "step 3 of 5").code).toBe(0);
-    expect(guard()).toContain(`${id} ("step 3 of 5": no --after)`);
-  });
-});
 
 describe("the designer's Start it next while the question is open", () => {
   it("settles it: a PM clear doesn't say the card stays held, and a requeue doesn't hold it again", () => {

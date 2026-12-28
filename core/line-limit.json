@@ -1,0 +1,4 @@
+{
+  "why": "The harness may not grow: a change that adds lines to core/, bin/ or playbook/ removes as many. Lower this number when lines come out (recount after a merge that conflicts here); raising it needs the designer's yes.",
+  "lines": 72966
+}

@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import { assetOk, draftKey, noteAfter, pageAssets, reloadAction } from '../../core/board/reload.mjs';
 import { inFlight } from './api';
 import { retryAfter, UPDATE_RETRY } from './connection';
-import { tray } from './stack/tray';
 
 /** Shown to the designer: not inside a hidden part of the page, as the closed add menu's panel and its forms stay mounted
  *  (T259: levain's FabMenu marks them aria-hidden and inert). A draft there is kept in the browser anyway (useDraft). */
@@ -13,9 +12,7 @@ const shown = (el: Element) => !el.closest('[aria-hidden="true"], [inert]');
 /** What the page is in the middle of, read from the page itself so every part counts without wiring. */
 export function busy() {
   const dialog = [...document.querySelectorAll('[role="dialog"]')].some(shown);
-  const unsent = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('textarea, input[type="text"], input:not([type])')].some(el => shown(el) && el.value.trim() !== '')
-    // approvals waiting in the tray live only in this page (T1011), another project's too: a reload the designer didn't make would drop them
-    || tray.waiting();
+  const unsent = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('textarea, input[type="text"], input:not([type])')].some(el => shown(el) && el.value.trim() !== '');
   return { dialog, unsent, inFlight: inFlight() };
 }
 
@@ -107,11 +104,6 @@ export function addToDraft(project: string, id: string, text: string) {
  *  so they go with it). */
 export function hasDraft(project: string, id: string) {
   try { return [id, id + '#images'].some(k => !!localStorage.getItem(draftKey(project, k))?.trim()); } catch { return false; }
-}
-
-/** Forgets what was kept for an item's answer once the tray has sent it (T1011): its words, its images, a pair's held verdict. */
-export function dropDraft(project: string, id: string) {
-  try { for (const k of [id, id + '#images', id + '#verdict']) localStorage.removeItem(draftKey(project, k)); } catch {}
 }
 
 /** A text field's value kept in the browser per project and item, so it survives a reload; `clear` after sending. */

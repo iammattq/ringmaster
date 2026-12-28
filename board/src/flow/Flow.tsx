@@ -10,7 +10,7 @@ import { maybeThrow } from '../boundary';
 import { SignalLine } from './Signal';
 import { StopList } from './StopList';
 import { useCamera } from './camera';
-import { carry, chipsOf, codeOf, elapsed, landingCaption, seated, stations, versionsOf, type Card, type Feed, type Tag } from './model';
+import { captionLines, carry, chipsOf, codeOf, elapsed, landingCaption, seated, stations, versionsOf, type Card, type Feed, type Tag } from './model';
 import { DeployActions, GREEN } from '../Release';
 import { LandingLine } from '../ly1/PmLog';
 import { ThinkingMark } from '../ly1/ThinkingMark';
@@ -235,7 +235,8 @@ export function Flow({ state, phone, pm, arrangeAt }: { state: BoardState; phone
               <g className="station-label" transform={`translate(${lx} ${ly})`} textAnchor={anchor}>
                 <text>{name}</text>
                 <text className="caption" y={phone ? 18 : 24}>{i === 4 && caption.startsWith('Running')
-                  ? <TimeLeft round={state.landingProgress} queued={cards.length} /> : caption}</text>
+                  ? <TimeLeft round={state.landingProgress} queued={cards.length} />
+                  : i ? caption : captionLines(caption).map((words, j) => <tspan key={j} x={0} dy={j ? '1.25em' : undefined}>{words}</tspan>)}</text>
               </g>
               {i === 1 && !!seats[1].folded.length && <g className="lanes">{fold(1)}</g>}
               {!!lanes[i] && <g className="lanes" data-dense={packed(i,lanes[i]) || undefined}>{seats[i].cards.map((c,j) =>

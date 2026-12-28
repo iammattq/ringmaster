@@ -101,8 +101,10 @@ extension QueuedCard {
         (time, timeSaid) = Self.time(row.since, now: now)
         let known = s.queueCards?[row.id], held = s.next.contains { $0.id == row.id && $0.hold != nil }
         title = known?.title.flatMap { $0.isEmpty ? nil : $0 } ?? Self.start(row.text == row.id ? nil : row.text)
-        // taken, and no one on it: the map has it here, but it isn't ready for anyone
+        // taken, and no one on it, or taken up: the map has it here, but it isn't ready to start, as its caption says
+        let taken = !s.next.contains { $0.id == row.id } && s.progress?.started?.contains { $0.id == row.id } == true
         wait = s.progress?.stages[row.id]?.nobody == true ? QueuedWait(words: "Nobody on it", said: "Not started: taken, and nobody is on it")
+            : taken ? QueuedWait(words: "Taken up", said: "Taken up")
             : QueuedWait(known?.wait ?? .init(on: held ? "other" : "ready"), in: s)
     }
 

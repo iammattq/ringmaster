@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// T914: a card held by a team rule (four harness cards at once, or the same files as a running card) says which rule, in
+// T914: a card held by a team rule (four harness cards at once, or the PM's hold on a card with the same files) says which rule, in
 // the hold's blue, on its Queued card, in its dialog and on the Flow map. A hold on another card's work stays as it was,
 // red on Flow (T847), and a blocked member stays red. As painted: board/e2e/t914.mjs, on the PC.
 import fs from 'node:fs';
@@ -22,22 +22,6 @@ describe('the rule a hold names', () => {
     const hold = harnessHold(harnessBlock('T9999', { touches: ['core/a.mjs'], taken, board: { people: [] }, inbox: {} }));
     expect(ruleHold(hold)).toEqual({ what: 'Waits for a place', why: `${H_MAX} Ringmaster cards run at once`, text: `Waits for a place: ${H_MAX} Ringmaster cards run at once` });
     expect(ruleHold(auto(LIMIT))?.text).toBe('Waits for a place: 4 Ringmaster cards run at once');
-  });
-  it('the same files, as the harness writes it: which card and which file', () => {
-    for (const why of ['H', 'touches']) expect(ruleHold(auto('after T907, same core/tool-guard.mjs', why, 'T907')))
-      .toEqual({ what: 'Waits for T907 to be done', why: 'both change core/tool-guard.mjs', text: 'Waits for T907 to be done: both change core/tool-guard.mjs', on: ['T907'] });
-    // in the harness's own words, from the harness
-    const words = harnessBlock('T9999', { taken: [{ id: 'T9901', tier: 'H', at }], board: { people: [] }, inbox: {} });
-    expect(ruleHold(harnessHold(words))?.text).toBe("Waits for T9901: this card doesn't say which files it changes");
-    expect(ruleHold(auto("after T817, no Touches line to show it's separate"))?.text).toBe("Waits for T817: this card doesn't say which files it changes");
-    expect(ruleHold(auto("after T817, T817 has no Touches line to show it's separate"))?.text).toBe("Waits for T817: T817 doesn't say which files it changes");
-  });
-  it('ready (T1038): it says it can start, never that it waits; two done on branches apart: one must land', () => {
-    const on = (more: object) => ruleHold({ ...auto('after T907, same core/a.mjs', 'touches', 'T907'), auto: { after: 'T907', why: 'touches', cards: ['T907'], ...more } } as never);
-    expect(on({ base: 'feature/t907-x' })).toEqual({ what: 'Can start', why: 'T907 is done, both change core/a.mjs', text: 'Can start: T907 is done, both change core/a.mjs' });
-    expect(on({ base: 'feature/t908-x', cards: ['T907', 'T908'] })?.text).toBe('Can start: T907 and T908 are done');
-    expect(on({ lands: true, cards: ['T907', 'T908'] })).toMatchObject({ text: 'Waits for T907 or T908 to land: it changes files of each', on: ['T907', 'T908'] });
-    expect(on({ lands: true })).toMatchObject({ text: 'Waits for T907 to land: both change core/a.mjs', on: ['T907'] });
   });
   it('the same files, as the PM writes it (T910\'s own hold); only the two known endings may follow', () => {
     expect(ruleHold({ ...byHand('same core/tool-guard.mjs as T907', 'T907'), stacked: ['T907'] } as never)).toMatchObject({ text: 'Waits for T907: both change core/tool-guard.mjs', on: ['T907'] });
@@ -71,7 +55,7 @@ const card = (id: string, hold?: object) => ({ id, text: 'Sample ' + id, at, ...
 const blocked = { kind: 'blocked', text: 'the PC is down', at };
 /** T817 being built, T818 blocked, T831 in review; Queued has one card of each kind of hold. */
 const state = { ...fixture, recordedAt: undefined, inReview: [{ id: 'T831', text: 'Sample T831' }],
-  next: [card('T841', auto(LIMIT)), card('T842', auto('after T817, same core/tool-guard.mjs')), card('T843', byHand('same core/tool-guard.mjs as T817', 'T817')), card('T844', byHand('needs the intake from T831', 'T831'))],
+  next: [card('T841', auto(LIMIT)), card('T843', byHand('same core/tool-guard.mjs as T817', 'T817')), card('T844', byHand('needs the intake from T831', 'T831'))],
   progress: { started: ['T817', 'T818', 'T831'].map(id => card(id)), members: { eng1: ['T817'], eng2: ['T818'], eng3: ['T831'] }, facts: {},
     stages: { T817: { stage: 'building', who: 'eng1' }, T818: { stage: 'building', who: 'eng2' }, T831: { stage: 'review', who: 'eng3' } } },
   holders: { T818: { kind: 'member', who: 'eng2', lead: 'eng2 blocked · the PC is down', at, red: true } }, waiting: { eng2: blocked }, inbox: { eng2: { kind: 'blocked', text: 'T818: the PC is down', at } },
@@ -96,7 +80,7 @@ async function open() {
 }
 /** The words of `el` that carry a status colour, and all of them. */
 const flags = (el: Element | null) => [...el?.querySelectorAll('.flag') ?? []].map(f => [f.className, f.textContent]);
-const HOLDS = { T841: ['Waits for a place', '4 Ringmaster cards run at once'], T842: ['Waits for T817 to be done', 'both change core/tool-guard.mjs'], T843: ['Waits for T817', 'both change core/tool-guard.mjs'] };
+const HOLDS = { T841: ['Waits for a place', '4 Ringmaster cards run at once'], T843: ['Waits for T817', 'both change core/tool-guard.mjs'] };
 
 describe('on the board', () => {
   it('a rule leads a queued card\'s window in blue; another card\'s work reads as before', async () => {
@@ -120,12 +104,12 @@ describe('on the board', () => {
   it('on the map a rule\'s chip and line are its own tone, and the card that needs another\'s work stays red', async () => {
     await open();
     const chip = (id: string) => document.querySelector<HTMLElement>(`.flow-map [data-station="0"] [data-chip="${id}"]`)!;
-    expect(['T841', 'T842', 'T843', 'T844'].map(id => chip(id).dataset.tone)).toEqual(['rule', 'rule', 'rule', 'stop']);
+    expect(['T841', 'T843', 'T844'].map(id => chip(id).dataset.tone)).toEqual(['rule', 'rule', 'stop']);
     for (const [id, [what, why]] of Object.entries(HOLDS)) expect(chip(id).getAttribute('aria-label')).toBe(`${id}: Sample ${id}. ${what}: ${why}`);
     expect(chip('T844').getAttribute('aria-label')).toBe('T844: Sample T844. Waits for T831');
     // the limit waits for a place, not for one card: no line
     expect([...document.querySelectorAll<SVGPathElement>('.flow-waits [data-waits]')].map(p => [p.dataset.waits, p.dataset.tone]).sort())
-      .toEqual([['T842 T817', 'rule'], ['T843 T817', 'rule'], ['T844 T831', undefined]]);
+      .toEqual([['T843 T817', 'rule'], ['T844 T831', undefined]]);
     // Queued's details (T1051): a card says neither its rule nor the hold's own words; its window does, as above
     const closed = (id: string) => document.querySelector(`.flow-panel [data-row="${id}"]`)!.textContent;
     for (const [id, [, why]] of Object.entries(HOLDS)) expect(closed(id), id).not.toContain(why);

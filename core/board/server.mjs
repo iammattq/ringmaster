@@ -6,8 +6,6 @@
 //                                     pulse every few seconds
 //   POST /api/action?project=<name>   a BoardAction; replies ActionReply. A task with a model needs x-board-key: a live key.
 //                                     x-board-press: <id> (T908) is applied once, however often it is sent
-//                                     428 { sign } (T803): the press approves something and needs a passkey's touch: nothing
-//                                     was done; it comes again with `signed`, or `unsigned` and why
 //   GET  /api/card-chat?project=&id=  a card's chat (T451): CardChatReply; while a reply streams, the live socket gets
 //                                     { type: "card-chat-delta", id, text } with its text so far
 //   GET  /api/knowledge?project=&slug=   a saved concept (T508), <knowledge dir>/<slug>.md as plain text; or a release's
@@ -114,8 +112,8 @@
 // or it gets the page that says how to approve it (pair-page.mjs), and 403 { unpaired: true } from every /api route.
 // Whatever comes from this computer itself is let in as before.
 // The iPhone app (T1000) is approved with the same code and sends its token in `x-board-app`, at `remoteHost` alone. That way in
-// stands beside the browser's: a request with anything a browser adds (Origin, a cookie, sec-fetch-*) can't use it, it
-// reaches APP_ROUTES only, and an approval that needs a key is always refused there (428, no `sign`): Safari has the key.
+// stands beside the browser's: a request with anything a browser adds (Origin, a cookie, sec-fetch-*) can't use it, and it
+// reaches APP_ROUTES only: letting a computer join, which takes the key, isn't one of them.
 // Its notifications (T1006) go straight to Apple (apns.mjs), to the address it gives at POST /api/app-push.
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -133,10 +131,9 @@ import { browse, place, problem, projectsFolder, unknownWho } from "../setup/fol
 import { UNREADABLE, addProject, addable, listed, withGitHub } from "../setup/projects.mjs";
 import { putOnGitHub } from "../setup/github.mjs";
 import { saveFiles } from "../setup/save.mjs";
-import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, WENT_WRONG, applyOnce, imageFile, imageKind, isPlainText, isText, pageWords, pressedBefore, saveImage, saveText, tooBig, touchOf, videoKind } from "./actions.mjs";
-import { keysShown, newKey, touch } from "./press-touch.mjs";
-import { openShown } from "./press-open.mjs";
-import { enforced, pressKeys, pressRows } from "../press-sign.mjs";
+import { IMAGE, RECORDING, SVG_CSP, TAKES, TEXT, WENT_WRONG, applyOnce, changedSince, imageFile, imageKind, isPlainText, isText, pageWords, pressedBefore, saveImage, saveText, tooBig, videoKind } from "./actions.mjs";
+import { keysShown, newKey } from "./press-touch.mjs";
+import { pressKeys } from "../press-sign.mjs";
 import { pulse } from "./pulse.mjs";
 import { check as notifyCheck, checkRepeats, silence, silenceUntil, workItems } from "./notify.mjs";
 import { desktopOn, desktopSender } from "./desktop.mjs";
@@ -331,9 +328,8 @@ const APP = "x-board-app";
 const browserLike = (req) => ["origin", "cookie", "referer"].some(k => req.headers[k] !== undefined) || Object.keys(req.headers).some(k => k.startsWith("sec-fetch-"));
 /** All the app may ask for, beside its socket: what its screens read, answering, and its notifications with their Silence. */
 const APP_ROUTES = new Set([...["hello", "state", "usage", "flow", "knowledge", "knowledge-docs", "month", "landed", "devices", "computers", "press-keys", "file", "attachment", "feedback", "feedback-quote", "idea-drop", "card-chat"].map(r => `GET /api/${r}`),
-  "POST /api/action", "POST /api/touch", "POST /api/press-keys", "POST /api/upload", "POST /api/app-push", "POST /api/silence"]);
-/** `line` (/api/computers) starts a program here and `save` (/api/press-keys) writes a root command: for the page alone. A key
- *  the app sends there is only shown, until the designer saves it on the page and as root (T1013). */
+  "POST /api/action", "POST /api/touch", "POST /api/upload", "POST /api/app-push", "POST /api/silence"]);
+/** `line` (/api/computers) starts a program here and `save` (/api/press-keys) writes a root command: for the page alone. */
 const appMay = (req, url) => APP_ROUTES.has(`${req.method} ${url.pathname}`) && !["line", "save"].some(k => url.searchParams.has(k));
 /** The files a browser asks for with no cookie (a Home Screen app's name and icons): they say nothing of any project. */
 const OPEN_FILES = ["/manifest.webmanifest", "/favicon.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"];
@@ -416,21 +412,9 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     return w.done ? null : w.ready;
   };
   /** Builds a project's state, always from its files as they are now. */
-  /** What /keys shows for a project: the keys, and what was approved there without one (T803). `save`: the ticked codes. */
-  const keysNow = (root, save = []) => {
-    const keys = readKeys(), shown = { ...keysShown(keys, save), open: [] };
-    try { return keys.state === "ok" ? { ...shown, open: openShown(root, keys) } : shown; } catch (e) { return { ...shown, openError: pageWords(e, "the board can't read its files") }; }
-  };
-  /** How many open approvals wait for a confirming touch, once the project's cut-over refuses them; 0 before it. A record
-   *  that can't be read never stops the board: /keys says why. */
-  const unsignedOpen = (root) => {
-    const keys = readKeys();
-    try { return keys.state === "ok" && enforced(keys, root) ? openShown(root, keys).length : 0; } catch (e) { console.error(`board: the open approvals can't be read: ${e.code ?? e.message}`); return 0; }
-  };
   const build = (root) => {
     const from = performance.now(), w = warm.get(root);
-    const { at, ...plain } = read(root), left = unsignedOpen(root), rest = left ? { ...plain, unsignedOpen: left } : plain;
-    const body = JSON.stringify(rest), last = kept.get(root);
+    const { at, ...plain } = read(root), body = JSON.stringify(plain), last = kept.get(root);
     const text = `${body.slice(0, -1)},"at":${JSON.stringify(at)}}`;
     let msg;
     const k = { n: last?.body === body ? last.n : (last?.n ?? 0) + 1, body, text, msg: () => msg ??= message(`{"type":"state","state":${text}}`), time: performance.now(), watched: watchers.has(root), stale: false };
@@ -971,9 +955,9 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         return;
       }
       if (url.pathname === "/api/version" && req.method === "GET") return json(res, 200, { version: VERSION, current: currentVersion(), pages: [...pages.values()] });
-      if (url.pathname === "/api/press-keys" && req.method === "GET") return json(res, 200, keysNow(proj.root, url.searchParams.getAll("save")));
-      // /api/press-keys (T803) takes a new key to show on /keys; /api/touch takes an action and only says whether it needs one,
-      // to the app with what its own key is to sign (T1013)
+      if (url.pathname === "/api/press-keys" && req.method === "GET") return json(res, 200, { ...keysShown(readKeys(), url.searchParams.getAll("save")), ...(from.device?.app ? { open: [] } : {}) }); // an app built before T1087 can't read it without `open`
+      // /api/press-keys (T803) takes a new key to show on /keys. /api/touch: an app built before T1087 asks it before each press
+      // whether that needs a key, and sends the press at once when it doesn't
       if (["/api/action", "/api/touch", "/api/press-keys"].includes(url.pathname) && req.method === "POST") {
         if (!originOk(req) || !String(req.headers["content-type"] ?? "").startsWith("application/json")) return json(res, 403, { ok: false, error: "not from the board" });
         if (readOnly) return json(res, 403, { ok: false, error: "the board is read-only", state: read(proj.root) });
@@ -984,15 +968,10 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
         // whatever an action holds, taking it never ends the server: what is thrown here nothing else would catch
         req.on("end", () => { try { take(); } catch (e) { if (!res.headersSent) json(res, 400, { ok: false, error: `bad action: ${pageWords(e, WENT_WRONG)}` }); else res.destroy(); } });
         const take = () => {
-          const app = from.device?.app ? `https://${remote}` : "";
           let a, error;
           try { a = JSON.parse(body); } catch (e) { error = `bad action: ${e.message}`; }
-          if (url.pathname === "/api/press-keys") { error ??= newKey(a, app ? { app } : { origin: String(req.headers.origin ?? "") }); return json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true, ...keysNow(proj.root) }); }
-          if (url.pathname === "/api/touch") {
-            const keys = readKeys(), of = error || keys.state === "none" ? { lines: [] } : touchOf(proj.root, a, keys);
-            const { sign, error: no, page } = app && of.lines.length ? touch({ keys, project: proj.root, a: { ...a, signed: undefined }, ...of, app, rows: [] }) : {};
-            return json(res, 200, { ok: true, touch: of.lines.length > 0, ...(sign ? { sign } : no && !page ? { refused: no } : {}) });
-          }
+          if (url.pathname === "/api/press-keys") { error ??= newKey(a, String(req.headers.origin ?? "")); return json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true, ...keysShown(readKeys()) }); }
+          if (url.pathname === "/api/touch") return json(res, 200, { ok: true, touch: false });
           // its kind, never its words, for the journal (T908)
           const named = typeof a?.kind === "string" && /^[a-z-]{1,30}$/.test(a.kind) ? `action ${a.kind}` : "action";
           job(named, proj.name, () => {
@@ -1002,18 +981,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
             // T908: a press sent again (its ID was seen) was already taken, so it is answered as it was then, whatever its key
             const id = String(req.headers["x-board-press"] ?? ""), before = error ? null : pressedBefore(proj.root, id, a);
             if (before === null && !live && req.headers["x-board-key-wait"]) return json(res, 409, { ok: false, error: "the page's key is out of date" });
-            // T803: an approval waits for a touch of the designer's key. Nothing is done or kept yet, so the same press comes again
-            let touched = {};
-            if (!error && before === null) {
-              const keys = readKeys(), of = keys.state === "none" ? { lines: [] } : touchOf(proj.root, a, keys), { data } = projectPaths(proj.root);
-              // T1000, T1013: the app's own key signs, once it is saved; with none it never gets past this, in the trial neither
-              touched = touch({ keys, project: proj.root, a, ...of, origin: req.headers.origin, app, rows: of.lines.length && a.signed ? pressRows(data) : [] });
-              if (touched.page) return json(res, 428, { ok: false, error: touched.error });
-              if (touched.sign) return json(res, 428, { ok: false, error: "This approval needs a touch of your key", sign: touched.sign });
-              error = touched.error;
-            }
-            // what an unsigned one approved is kept only from the designer's page: the confirm list ticks by it (press-open.mjs)
-            if (!error) try { error = before ?? applyOnce(proj.root, a, { designer, live, signed: touched.signed, unsigned: touched.unsigned, lines: designer ? touched.lines : undefined }, id); } finally { outdate(); }
+            if (!error) try { error = (before ?? changedSince(proj.root, a, !!from.device?.app)) || applyOnce(proj.root, a, { designer, live }, id); } finally { outdate(); }
             // the page reads nothing from this reply (T912): each item seen cost a whole build
             if (a?.kind === "viewed") return json(res, error ? 400 : 200, error ? { ok: false, error } : { ok: true });
             const answer = () => {
@@ -1317,7 +1285,7 @@ export function start({ notifyMs = Number(process.env.RINGMASTER_NOTIFY_MS || 30
     const later = apple.replaced(), web = (wants) => pushing.then(c => c?.send(n, wants));
     void web(d => !later.has(d));
     inFlight++;
-    void apple.send(n, () => { const x = all().find(p => p.name === n.project); return x ? buttons(x.root, n, readKeys()) : null; })
+    void apple.send(n, () => { const x = all().find(p => p.name === n.project); return x ? buttons(x.root, n) : null; })
       .then(took => later.size && web(d => later.has(d) && !took.has(d)))
       .finally(() => inFlight--);
   };

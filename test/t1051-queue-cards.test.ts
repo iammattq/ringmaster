@@ -30,7 +30,7 @@ const card = (id: string, hold?: Record<string, unknown>, text = `Words of ${id}
 // the queue of every kind, in its own order: what is held first isn't what starts next
 const next = [
   card('T1', { after: ['T41'] }), card('T2'), card('T3'), card('T4', { after: ['T41', 'T42'] }), card('T5', { reason: `${WHY}, once v0.79.0 is out` }),
-  card('T6', { reason: `${WHY}: D-T6` }), card('T7', { auto: { after: 'T41', why: 'touches', cards: ['T41'], base: 'feature/t41' }, reason: 'after T41, same core/a.mjs' }),
+  card('T6', { reason: `${WHY}: D-T6` }), card('T7', { after: ['T41'], reason: 'after T41, same core/a.mjs' }),
   card('T8', undefined, LONG), card('T9', { reason: 'after T41, two harness cards being built', auto: { after: 'T41', why: 'H' } }), card('T10', {}),
 ];
 const taken = ['T41', 'T42'].map(id => ({ id, text: id, at })), open = [{ id: 'D-T6' }];
@@ -57,7 +57,7 @@ describe('what a card says', () => {
     const cards = queueCards(next as never, open as never, { taken } as never, titles());
     expect(Object.fromEntries(Object.entries(cards).map(([id, c]) => [id, statusOf(c.wait)]))).toEqual({
       T1: 'Waits for T41', T2: 'Starts next', T3: 'Ready', T4: 'Waits for T41 T42', T5: 'Waits for v0.79.0', T6: 'Waits for you',
-      T7: 'Ready', T8: 'Ready', T9: 'Waits its turn', T10: 'On hold' });
+      T7: 'Waits for T41', T8: 'Ready', T9: 'Waits its turn', T10: 'On hold' });
     expect(JSON.stringify(cards)).not.toContain(WHY);
   });
   const built = { eng1: ['T41', 'T42'].map(id => ({ kind: 'done', text: id + ': built', at: '2026-12-22T12:00:00Z' })) };

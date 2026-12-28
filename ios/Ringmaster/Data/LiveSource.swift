@@ -198,12 +198,13 @@ actor LiveSource: BoardSource {
             if http.statusCode == 409, request.value(forHTTPHeaderField: "x-board-key-wait") != nil {
                 do { request.setValue(try await newKey(project, not: key, within: keyWait), forHTTPHeaderField: "x-board-key") } catch let e as BoardError {
                     // no new key came: words and marks go without one, as the page sends them
-                    guard case .press(let press, _) = action, !press.needsSocket else { throw e }
+                    guard case .press(let press) = action, !press.needsSocket else { throw e }
                 }
                 request.setValue(nil, forHTTPHeaderField: "x-board-key-wait")
                 start = .now; continue
             }
-            if http.statusCode == 428 { throw NeedsKey() }
+            // a board from before one press approved, which wants a key for it (T1087)
+            if http.statusCode == 428 { throw BoardError.refused("Ringmaster on \(address.computer) needs an update first, so nothing was sent") }
             // the board restarting: tried again for up to 6 seconds, as the page does
             if [502, 503, 504].contains(http.statusCode), start.duration(to: .now) < .seconds(6) {
                 try await Task.sleep(for: .seconds(wait)); wait = min(wait * 2, 1); continue

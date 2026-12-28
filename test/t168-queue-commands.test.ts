@@ -75,7 +75,7 @@ describe("the Stop guard's release-go line (T168)", () => {
     write(data("decisions-answers.json"), { "R-cut-v0.12.0": "go", D2: "Blue" });
     const g = guard({});
     expect(g).toContain(`The designer answered R-cut-v0.12.0 (Cut v0.12.0): "go". If it's a go, run its tag command:\n${cmd}\nthen ringmaster release tagged v0.12.0`);
-    expect(g).toContain('The designer answered on the board: D2 "Blue". Act on each');
+    expect(g).toContain('The designer answered on the board: D2 "Blue". Now: act on D2, then ringmaster answer D2.');
     expect(g).not.toMatch(/on the board: [^.]*R-cut/);
   });
 

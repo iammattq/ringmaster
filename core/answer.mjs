@@ -27,8 +27,7 @@
 // `ringmaster ask` and `looks add`; null on an item from before T179 or added elsewhere), merge whether it carries a branch
 // (a decide also when its paired look does, or it carries a done line's kind; false for an approving answer the landing
 // cleared beside the one that merged it, T773: it wasn't the merge's go, core/metrics.mjs approvalToMainMin), tag how the
-// answer stood to the rec (as decided.md records it), approved by merge.mjs's own rule (a run item has none) and, once the
-// project's cut-over has passed, only on the designer's own signed press (T803): words typed here approve nothing. A review send-back's decide and its
+// answer stood to the rec (as decided.md records it), approved by merge.mjs's own rule (a run item has none). A review send-back's decide and its
 // look (`sendBack: true`, T485) log merge false and sendBack true.
 // A look answered with anything but a bare "Good" (T195: "Needs work: <notes>", "Good: <notes>") goes in the ledger too,
 // under the look's feature (else --feature, else "General"), so new-task's Settled, the PM's session start, ask and
@@ -37,12 +36,11 @@
 // decisions-answer-images.json, beside its words: the ledger line names them after a " · " ("· Images: <absolute paths>"),
 // so a brief's Settled points at them, and a look's Good with images isn't bare, so it gets its line too. They leave that
 // file with the answer. An answer from before T396 (T382: a Needs work's last line "Images: <paths>") reads the same.
-import { ANSWERS, ANSWER_IMAGES, DATA, LEDGER, PROJECT, QUEUE, STATE, needProject, projectPaths, rel, tidyLooks } from "./paths.mjs";
+import { spawnSync } from "node:child_process";
+import { ANSWERS, ANSWER_IMAGES, DATA, LEDGER, PROJECT, QUEUE, STATE, TAKEN, needProject, projectPaths, rel, tidyLooks } from "./paths.mjs";
 import { bucketOf, record, recText, supersede } from "./ledger.mjs";
 import { keep, stampOf } from "./merge-heads.mjs";
-import { approves, lookApproves, pressHome } from "./stack.mjs";
-import { checkPress } from "./press-sign.mjs";
-import { touchLines } from "./board/press-touch.mjs";
+import { approves, lookApproves } from "./stack.mjs";
 import { withAnswerLock } from "./answer-lock.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { finalCodes, leadingCodes } from "./board/progress.mjs";
@@ -68,7 +66,7 @@ const USAGE = `usage: ringmaster answer <id> ["<answer>"] [--feature "<feature>"
          --expect    does it only while the answer on the board is still exactly this
        ringmaster answer --hold <id> "<why>"
          clears nothing: parks an answer you can't act on yet, so the Stop check and the doorbell stay quiet about it
-An approved merge isn't cleared here: ringmaster merge does it once it has landed.`;
+An approved merge isn't cleared here until its branch is in main: ringmaster merge does it once it has landed.`;
 
 if (isMain(import.meta.url)) {
   needProject();
@@ -137,7 +135,7 @@ export function mergeAnswers(id, branch) {
 }
 
 // The branch an item is about: its own, or that of the decide or look it is paired with.
-const branchOf = (x, q) => x.branch || (x.for ? q.decide?.find(d => d.id === x.for) : q.look?.find(l => l.for === x.id))?.branch;
+function branchOf(x, q) { return x.branch || (x.for ? q.decide?.find(d => d.id === x.for) : q.look?.find(l => l.for === x.id))?.branch; }
 
 // The decides and looks about a branch, looks first, as a pair is cleared.
 // known: ids on it whose pair (and with it their branch) may have been cleared.
@@ -168,8 +166,9 @@ export class ChangedDuringMerge extends Error {
 // change to the approving pair stops it: the code is on main and nothing runs this step again. Another item never does: one
 // that changed, or that is another queued card's approval, stays on the board; one that left it meanwhile
 // (`ringmaster answer` cleared it) is skipped.
-// Returns the others it cleared, and those it left: { id, why }.
-export function clearMerged(id, before, ids, others = []) {
+// Returns the others it cleared, and those it left: { id, why }. words: what to record for one the designer hasn't
+// answered, merged by the overnight switch (core/overnight.mjs).
+export function clearMerged(id, before, ids, others = [], words = {}) {
   const done = withAnswerLock(QUEUE, () => {
     const q = readJson(QUEUE, {}), cleared = [], left = [];
     // the approving pair's rows come first, told by place: another item may have become the pair's look meanwhile
@@ -186,7 +185,7 @@ export function clearMerged(id, before, ids, others = []) {
       else if (held) left.push({ id: o, why: `${codesOf(held).join(", ")}'s approval in the landing queue` });
       else { clear(o, { landed: true, other: true }); cleared.push(o); }
     }
-    for (const x of ids) clear(x, { landed: true });
+    for (const x of ids) clear(x, { landed: true, typed: words[x] });
     return { cleared, left };
   });
   releaseKept(); // its branch is in main now (T936)
@@ -196,8 +195,33 @@ export function clearMerged(id, before, ids, others = []) {
 // What a landed branch still has on the board (T773): { id, answer }, answer "" for none.
 export const leftOnBranch = (branch, waiting) => withAnswerLock(QUEUE, () => onBranch(branch, readJson(QUEUE, {}), readJson(ANSWERS, {}), waiting));
 
+/** The branch only a merge can clear this answer for, or "" when `ringmaster answer` may: its decide or look, answered with
+ *  an approval, is about a branch not in main yet. The Stop guard words its nudge by it, so it never asks for a clear that
+ *  is refused here. */
+export function mergeOf(id, q, given) {
+  const kind = ["decide", "look"].find(k => (q[k] ?? []).some(x => x.id === id));
+  if (!kind) return "";
+  const item = q[kind].find(x => x.id === id), pair = kind === "decide" ? (q.look ?? []).find(l => l.for === id) : undefined;
+  const forDecide = kind === "look" && item.for ? (q.decide ?? []).find(d => d.id === item.for) : undefined;
+  const answer = String(given[id] ?? "").trim();
+  return approvalRefusal({ held: heldFor(item), landed: inMainAlready(item, q), kind, item, pair, forDecide, given, answer }) ? branchOf(item, q) ?? "" : "";
+}
+
+/** Whether what an item is about has landed: its branch is in main (once that is deleted, the head it was asked at), and
+ *  none of its cards is still open. One in main with its card open is a landing cut short, whose merge has steps left (T684). */
+function inMainAlready(item, q) {
+  const branch = branchOf(item, q);
+  if (!branch) return false;
+  const codes = branchCodes(branch);
+  if ((readJson(TAKEN, []) ?? []).some(t => codes.includes(t.id) && !t.finished && !t.closed)) return false;
+  const stamp = stampOf(item, q)?.head, git = (...a) => spawnSync("git", ["-C", PROJECT, ...a], { encoding: "utf8" });
+  const tip = git("rev-parse", "-q", "--verify", `refs/heads/${branch}^{commit}`).stdout?.trim() || (/^[0-9a-f]{7,40}$/i.test(stamp ?? "") ? stamp : "");
+  return !!tip && git("merge-base", "--is-ancestor", tip, "refs/heads/main").status === 0;
+}
+
 // Pure so a read-only project snapshot can use the same refusal logic.
-// held is the existing landing guard, checked before any new refusal.
+// held is the existing landing guard, checked before any new refusal. An item with no branch is never a merge's: `kind`
+// alone names no code, and ringmaster merge refuses it too, so nothing else could ever clear it (R-9).
 export function approvalRefusal({ held, landed, kind, item, pair, forDecide, given, answer }) {
   if (held) return "held";
   if (landed || kind === "run" || item.sendBack === true || forDecide?.sendBack === true) return;
@@ -205,10 +229,10 @@ export function approvalRefusal({ held, landed, kind, item, pair, forDecide, giv
   const approving = text => kind === "look" ? lookApproves(text) : approves(text, item);
   if (kind === "look" && item.for) {
     // A paired Good can be filed once its decision was declined.
-    if (!forDecide || !(forDecide.branch || forDecide.kind || item.branch)) return;
+    if (!forDecide || !(forDecide.branch || item.branch)) return;
     const decision = String(given[forDecide.id] ?? "").trim();
     if (decision) return approves(decision, forDecide) ? "approval" : undefined;
-  } else if (!(item.branch || pair?.branch || (kind === "decide" && item.kind))) return;
+  } else if (!(item.branch || pair?.branch)) return;
   if (approving(answer) || approving(board)) return "approval";
 }
 
@@ -275,7 +299,7 @@ function clear(id, { typed, expected, featureArg, landed = false, other = false,
   const board = String(given[id] ?? "").trim();
   // T916: only the designer gives a card more rounds, so the PM's words never stand in for a missing answer
   if (kind === "decide" && !board && ROUNDS.test(id)) throw new Error(`${id}: the designer hasn't answered it, and only the designer answers a safety rounds question, on the board. Wait for their answer, or take the question off with ringmaster withdraw ${id} "<why>". Nothing was cleared`);
-  const refusal = approvalRefusal({ held, landed, kind, item, pair, forDecide, given, answer });
+  const refusal = approvalRefusal({ held, landed: landed || inMainAlready(item, q), kind, item, pair, forDecide, given, answer });
   if (refusal === "held") throw new Error(`${id} is ${codesOf(held).join(", ")}'s approval in the landing queue (${held.branch}): the landing queue clears it when the card lands, so don't clear it yourself. Nothing was cleared`);
   if (expected !== undefined && String(given[id] ?? "").trim() !== expected) { console.error(`${id}: the designer's answer is now "${String(given[id] ?? "").trim()}", not "${expected}": not cleared`); process.exit(3); }
   if (refusal) throw new Error(`${id}: the merge clears this approval when it lands. Nothing was cleared`);
@@ -308,10 +332,7 @@ function clear(id, { typed, expected, featureArg, landed = false, other = false,
   if (kind !== "run") keep(item, q); // the head a merge was asked at stays known to the tool guard
   // the head it was answered at, on the metrics log (T571: a Hold keeps the passed-PR alarm cleared until the head moves)
   const stamp = kind === "run" ? null : stampOf(item, q);
-  // whether it approves, and the designer signed it (T803): asked while the question is still here to check it against
   const approved = kind !== "run" && (kind === "look" ? lookApproves(answer) : approves(answer, item));
-  const press = (approved && merge) || touchLines(PROJECT, q, [{ id, words }], () => null).length
-    ? checkPress("answer", pressHome(), { id, words, item, ...(stamp ? { branch: stamp.branch } : {}) }) : { ok: true };
   // the designer's own words on the board, before they leave: the metrics log's answered time is when the board took them
   // (T605), not now (a Merge or a Good is cleared when the landing queue lands it, minutes or hours later)
   const boardWords = String(given[id] ?? "").trim();
@@ -326,11 +347,10 @@ function clear(id, { typed, expected, featureArg, landed = false, other = false,
     return {
     kind: "answered", id, ...(kind === "decide" || noted ? { feature: String(feature).trim() } : {}), code: codeOf(item) ?? (pair ? codeOf(pair) : forDecide ? codeOf(forDecide) : null), asked: item.asked ?? null, answered, cleared: now,
     merge: merge && !(other && approved), ...(item.branch || pair?.branch || forDecide?.branch ? { branch: item.branch || pair?.branch || forDecide?.branch } : {}), ...(stamp?.head ? { head: stamp.head } : {}), ...(sendBack ? { sendBack: true } : {}), rec: item.rec ? recText(item.rec) : null, tag: bucket,
-    ...(kind === "run" ? {} : { approved: approved && press.ok }),
+    ...(kind === "run" ? {} : { approved }),
     };
   });
   say(kind === "decide" || noted ? `${id} recorded in ${rel(LEDGER)} and cleared` : `${id} cleared`);
-  if (!press.ok) say(`${id} is recorded as words only, not as an approval: ${press.why}`);
   // T906: a sorted card's question (`sorts`) cleared while its card, which the designer's own answer lets go (board/actions.mjs
   // answeredSort), still waits: the words weren't their press, or were on the board and weren't carried out (T929)
   if (typeof item.sorts === "string") {

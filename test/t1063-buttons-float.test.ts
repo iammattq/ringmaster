@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// T1063: on a computer's Ideas and Knowledge the panes run down to the page's own small margin, and For you, the approvals
-// and the + float over them. The room for the three is the panes' own: at the end of each scroll, and beside the chat's foot.
+// T1063: on a computer's Ideas and Knowledge the panes run down to the page's own small margin, and For you
+// and the + float over them. The room for the two is the panes' own: at the end of each scroll, and beside the chat's foot.
 // Here: which parts of a drawn page float.css reaches, and that it reaches nothing of a phone's or of Build and Deploy's.
 // Where they stand on a real page, to the pixel, is board/e2e/t1063.mjs's.
 import { readFileSync } from "node:fs";
@@ -55,8 +55,8 @@ describe("the buttons float over a computer's panes", () => {
     expect(reaches("main[data-shell=idea]", /(^|;)\s*padding-bottom:/)).toBe(true);
     expect(reaches(".rm-ideas-groups", /padding-bottom:/)).toBe(true);
     expect(reaches("[data-chat-foot]", /padding-right:/)).toBe(true);
-    // the foot's room isn't asked of whether an approval waits: it is there always, so the box never changes width
-    expect(css).not.toContain(".tray-fab");
+    // room for the + alone, one button wide
+    expect(css).toContain("--rm-beside: calc(1.5rem + var(--safe-right, 0px) + var(--rm-round) + 12px - var(--spacing-lg));");
   });
   it("Ideas with This idea open: its own scroll has the room", async () => {
     await draw("?tab=idea&idea=Q1");
@@ -69,19 +69,13 @@ describe("the buttons float over a computer's panes", () => {
     expect(reaches("main[data-shell=knowledge]", /(^|;)\s*padding-bottom:/)).toBe(true);
     expect(reaches(".rm-docs-list", /padding-bottom:/)).toBe(true);
   });
-  it("Metrics, with no +: the approvals' place beside one, and the page scrolls clear", async () => {
-    await draw("?tab=metrics");
-    expect(reaches("body", /--tray-fab-right: calc\(1\.5rem \+ var\(--rm-round\) \+ 12px/)).toBe(true);
-    expect(reaches("main", /padding-bottom:/)).toBe(true);
-    expect(reached()).toHaveLength(2);
-  });
-  it.each([["Build and Deploy", "?tab=project", false], ["In-market", "?tab=market", false],
+  it.each([["Build and Deploy", "?tab=project", false], ["Metrics, with neither", "?tab=metrics", false], ["In-market", "?tab=market", false],
     ["a phone's Metrics", "?tab=metrics", true], ["a phone's Ideas", "?tab=idea&idea=Q1", true], ["a phone's Knowledge", "?tab=knowledge", true], ["a phone's Build and Deploy", "?tab=project", true]])("%s is as it was", async (_, at, narrow) => {
     await draw(at, narrow);
     expect(document.querySelector("[data-shape]")).toBeTruthy();
     expect(reached()).toEqual([]);
   });
-  it("moves none of the three itself", () => {
-    expect(css).not.toMatch(/\.fy-|\[data-fab|\.tray-fab/);
+  it("moves neither itself", () => {
+    expect(css).not.toMatch(/\.fy-|\[data-fab/);
   });
 });

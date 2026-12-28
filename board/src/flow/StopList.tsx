@@ -72,7 +72,10 @@ export function closedCard(state: BoardState, card: Card) {
   const wait = known?.wait ?? { on: hold ? 'other' as const : 'ready' as const };
   // taken, and no one on it (T784): the map has it here, but it isn't ready for anyone
   const nobody = state.progress?.stages?.[card.id]?.nobody && { words: 'Nobody on it', tags: [], more: [], said: 'Not started: taken, and nobody is on it' };
-  return { id: card.id, time: elapsed(card.age).split(' ')[0]!, title: known?.title || startOf(card.title === card.id ? '' : card.title), wait: nobody || waitOf(state, wait) };
+  // taken, with someone on it or no time to say no one is: not ready to start either, as the caption has it (T1089)
+  const up = card.taken === 'up' && say('Taken up');
+  const paused = card.taken === 'paused' && say('Paused');
+  return { id: card.id, time: elapsed(card.age).split(' ')[0]!, title: known?.title || startOf(card.title === card.id ? '' : card.title), wait: paused || nobody || up || waitOf(state, wait) };
 }
 
 const say = (words = ''): Status => ({ words, tags: [], more: [], said: words });

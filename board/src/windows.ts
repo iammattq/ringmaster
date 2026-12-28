@@ -12,7 +12,7 @@ export type WindowKind = 'responds' | 'informs' | 'box';
 export const WINDOWS = {
   // needs a response
   decide: 'responds', look: 'responds', run: 'responds', pair: 'responds',
-  alarm: 'responds', release: 'responds', restart: 'responds', add: 'responds', approvals: 'responds', raise: 'responds',
+  alarm: 'responds', release: 'responds', restart: 'responds', add: 'responds', raise: 'responds',
   // informs, with a box to type in
   note: 'box', member: 'box', card: 'box', ticket: 'box', done: 'box', question: 'box', answer: 'box',
   highlight: 'box', rule: 'box',
@@ -24,9 +24,8 @@ export const WINDOWS = {
 } as const satisfies Record<string, WindowKind>;
 export type WindowName = keyof typeof WINDOWS;
 
-/** A window's own panel: a press in one is inside a window (the list levain's FabMenu keeps, less the backdrops, and the
- *  approvals list). */
-const PANEL = '[role="dialog"], [role="menu"], [role="listbox"], [data-popover], [data-image-viewer], [data-tray]';
+/** A window's own panel: a press in one is inside a window (the list levain's FabMenu keeps, less the backdrops). */
+const PANEL = '[role="dialog"], [role="menu"], [role="listbox"], [data-popover], [data-image-viewer]';
 const BACKDROP = '[data-sheet-overlay], [data-drawer-overlay]';
 const FIELD = 'textarea, [contenteditable="true"], input:not([type]), input[type="text"], input[type="search"], input[type="url"], input[type="email"], input[type="number"]';
 const ATTACHED = '[data-image-field] ul[aria-label="Images"]';

@@ -14,6 +14,7 @@ struct RingmasterApp: App {
             .environment(session)
             .tint(.ink)
             .preferredColorScheme(Launch.text("look") == "dark" ? .dark : Launch.text("look") == "light" ? .light : session.theme.scheme)
+            .task { if UIApplication.shared.isProtectedDataAvailable { OldKey.remove() } }
             #if DEBUG
             .task { if !Launch.text("demo").isEmpty { await Demo.play(Launch.text("demo"), session) } }
             #endif
@@ -59,7 +60,7 @@ final class Session {
         board.removed = { [weak self] in self?.lost() }
         board.start()
         self.board?.stop()
-        self.board = board; nav.desk.approvals.empty() // nothing pressed on the last one is sent to this one
+        self.board = board
         Task { [notices, source = source as? any NotifySource] in await notices.open(source) }
         showTapped()
     }
@@ -90,7 +91,7 @@ final class Session {
         if let address = board?.address {
             // the board is told, with the approval as it was
             notices.leave((try? Keychain().token(for: address.host)).map { LiveSource(address: address, signIn: AppSignIn(tokens: Leaving(token: $0))) })
-            Keychain().forget(address.host); PhoneKeys.here.forget(address.host)
+            Keychain().forget(address.host)
         }
         UserDefaults.standard.removeObject(forKey: Self.kept)
         showing?.cancel(); tapped = nil

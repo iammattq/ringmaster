@@ -40,12 +40,20 @@ export type Card = {
   outside?: boolean;
   /** T942: built outside the pool, at any stage: it keeps its look from before T942 (Trains.tsx) */
   outsider?: boolean;
+  /** T1089: taken from the queue and still at Queued, so not ready to start: no one is on it (T784), or it is taken `up` */
+  taken?: 'nobody' | 'up' | 'paused';
   /** T942: how far its member has got, "step 2 of 5": once a step is reported, and only where its brief lists its steps */
   steps?: string;
 };
 /** T834: what places a card on its lane: when it came there (ms), the stage's usual minutes, and the least it has already
  *  shown (`carry`). */
 export type Ride = { since: number; usual: number; floor?: number };
+/** T1089: a caption on the map, its parts on as few lines as hold them: Queued's can have five, and a line of the phone's ends
+ *  at the PM's stop. */
+export const captionLines = (caption: string, most = 33) => caption.split(' · ').reduce<string[]>((lines, part) => {
+  const last = lines.at(-1), longer = last + ' · ' + part;
+  return last !== undefined && longer.length <= most ? [...lines.slice(0, -1), longer] : [...lines, part];
+}, []);
 /** The cards a station shows as chips, in their order. T847: in Queued, those held on a card and the queued ones they wait on
  *  come first, so a chain has its chips however long the queue is; its details keep the queue's own order. */
 export function chipsOf(cards: Card[], station: number) {
@@ -198,18 +206,22 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     const rule = i ? null : ruleHold(t.hold); // started, it's held no more
     const waitsOn = rule ? rule.on : !i && t.hold?.after?.length ? t.hold.after : undefined;
     const context = worker?.parked || worker?.job || f?.last?.text;
-    const reason = [history?.queue.at(-1)?.state ?? 'Ready for pickup', f?.last?.text ?? 'Building',
+    // T1089: started, but still at Queued: it isn't ready to start, whether or not someone is on it
+    // the designer paused it (Pause on its card): it stays where it stands, and says so with their words
+    const paused = s?.paused;
+    const taken = !i && fallback ? paused ? 'paused' as const : s?.nobody ? 'nobody' as const : 'up' as const : undefined;
+    const reason = [history?.queue.at(-1)?.state ?? (taken ? taken === 'paused' ? 'Paused' : taken === 'nobody' ? 'Nobody on it' : 'Taken up' : 'Ready for pickup'), f?.last?.text ?? 'Building',
       s?.stage === 'you' ? 'Waiting for you' : s?.outside ? 'With ' + s.who : 'Waiting for PM', s?.checks?.state ?? 'Checking',
       f?.running ?? f?.waiting?.on ?? 'Waiting for landing', 'Awaiting release'][i];
     // whoever has it now (core/board/holder.mjs): the server names the builder on every card, also one that waits
     const yours = h ? h.kind === 'you' : s?.stage === 'you';
     const who = i < 1 || i > 4 || yours ? undefined : h?.kind === 'pm' ? 'PM' : member;
     const outside = (i === 2 && s?.stage === 'review' && s.outside && h?.kind !== 'pm' && !stop) || undefined;
-    add(i, { id, title: t.text || id, member, who, outside, age: age(stop ? stop.at : at), history, held: !!t.hold,
+    add(i, { id, title: t.text || id, member, who, outside, age: age(stop ? stop.at : at), history, held: !!t.hold, taken,
       context: context ? signalFor(context) ?? { station:i, label:context, kind:worker?.lost || worker?.limit ? 'Stop' : worker?.parked ? 'Wait' : 'Info' } : undefined,
       ride: rideOf(id, i, t), outsider: s?.outside || undefined,
       steps: i === 1 && s?.step && s.steps ? `step ${s.step} of ${s.steps}` : undefined,
-      wait: t.hold?.reason || waiting?.text || h?.lead || reason, failed: !!stop, stop: stop?.word, waitsOn, rule: !!rule || undefined, reason: stop?.reason ?? rule?.text ?? (waitsOn && 'Waits for ' + waitsOn.join(', ')) });
+      wait: paused ? 'Paused: ' + paused.why : t.hold?.reason || waiting?.text || h?.lead || reason, failed: !!stop, stop: stop?.word, waitsOn, rule: !!rule || undefined, reason: stop?.reason ?? rule?.text ?? (waitsOn && 'Waits for ' + waitsOn.join(', ')) });
   }
   state.next.forEach(t => active(t, 0));
   started.forEach(t => active(t, 1));
@@ -260,8 +272,9 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
     const tone = stop ? 'stop' : oldest > limits[i] ? 'late' : held ? 'good' : 'idle';
     const holds = cards.filter(c => c.held);
     const frozen = holds.filter(c => /freeze/i.test(c.wait)).length;
-    const queue = [frozen && frozen + ' frozen', holds.length > frozen && (holds.length - frozen) + ' held',
-      cards.length > holds.length && (cards.length - holds.length) + ' ready'].filter(Boolean).join(' · ');
+    const open = cards.filter(c => !c.held), nobody = open.filter(c => c.taken === 'nobody').length, up = open.filter(c => c.taken === 'up').length, stood = open.filter(c => c.taken === 'paused').length;
+    const queue = ([[open.length - nobody - up - stood, 'ready'], [nobody, 'nobody on it'], [up, 'taken up'], [stood, 'paused'], [holds.length - frozen, 'held'], [frozen, 'frozen']] as const)
+      .filter(([n]) => n).map(([n, words]) => n + ' ' + words).join(' · ');
     const waits = waitsAt(i, cards);
     const word = [queue, stop ? broke : waits ?? 'In progress', stop ? broke : waits ?? (line ? (cards.some(c => line.waits[c.id] === 'pm') ? WAITING.pm : 'Reviewed') : cards.some(c => /^waiting (on|for) you\b/i.test(c.wait)) ? 'Waiting for you' : cards.every(c => c.outside) ? 'Reviewed' : 'Waiting for PM'),
       stop ? broke : waits ?? 'Checking', paused || stop || waits ? (paused ? 'Paused' : stop ? broke : waits) + ' · ' + cards.length + ' queued' : landingCaption(state.landingProgress, cards.length, now),

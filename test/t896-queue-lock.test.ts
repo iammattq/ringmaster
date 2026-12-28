@@ -168,14 +168,15 @@ describe("a write made between another's read and its write", () => {
     expect([...ids("next.json"), ...ids("todo.json"), ...ids("taken.json")].filter(x => x === "T1")).toHaveLength(1);
   }, T);
   it("next take --tier H: another H take just before its lock leaves this card held, not taken", () => {
+    write(data("taken.json"), ["T7", "T8", "T9"].map(id => ({ id, text: id, at, category: "harness", tier: "H" }))); // one place left
     write(data("next.json"), [{ id: "T1", text: "one", at, category: "harness" }, { id: "T2", text: "two", at, category: "harness" }]);
     const { main, rival } = race("lock", "", next("take", "T1", "--tier", "H"), next("take", "T2", "--tier", "H"));
     expect(rival.code, rival.err).toBe(0);
-    expect(ids("taken.json")).toEqual(["T8", "T9", "T2"]);
+    expect(ids("taken.json")).toEqual(["T7", "T8", "T9", "T2"]);
     expect(main.code).toBe(1);
-    expect(main.err).toContain(`T2 ("two") is the unmerged harness card`);
+    expect(main.err).toContain(`T2 ("two") are being built`);
     expect(ids("next.json")).toEqual(["T1"]);
-    expect(card("next.json", "T1")?.hold?.reason).toContain("after T2");
+    expect(card("next.json", "T1")?.hold?.reason).toContain("four harness cards being built");
   }, T);
   it("next unqueue without --answer: a card that turns out to be the designer's just before its lock stays", () => {
     write(`${dir}/machine.json`, { projects: [repo], previewsDir: `${dir}/previews` });

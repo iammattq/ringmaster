@@ -29,7 +29,7 @@ describe("a member building nothing: its wait on its one In review card (T559)",
     expect(b.T4.red).toBe(true);
   });
   it("a hold is not a question: the In review card stays the PM's", () => {
-    expect(words(only({ kind: "parked", text: "waits for the pick", at: ago(5) }))).toEqual({ T4: "PM reviewing · 8 min" });
+    expect(words(only({ kind: "parked", text: "waits for the pick", at: ago(5) }))).toEqual({ T4: "PM · review not started · 8 min" });
   });
   it("two cards in review: the wait shows on one, its latest taken, never both", () => {
     const hs = holdersFor({
@@ -39,7 +39,7 @@ describe("a member building nothing: its wait on its one In review card (T559)",
       },
       waiting: { eng2: asks },
     });
-    expect(words(hs)).toEqual({ T3: "PM reviewing · 40 min", T4: "Waiting on you · question · 30 min" });
+    expect(words(hs)).toEqual({ T3: "PM · review not started · 40 min", T4: "Waiting on you · question · 30 min" });
   });
   it("a newer card waiting on a look: the wait goes to the card in review, never lost", () => {
     const hs = holdersFor({
@@ -68,13 +68,13 @@ describe("a member building nothing: its wait on its one In review card (T559)",
       progress: { stages: { T4: { stage: "review", who: "eng2" }, T5: { stage: "building", who: "eng2" } }, facts: { T4: { doneAt: ago(8) } }, started: [{ id: "T4", at: ago(60) }, { id: "T5", at: ago(20) }] },
       waiting: { eng2: asks },
     });
-    expect(words(hs)).toEqual({ T4: "PM reviewing · 8 min", T5: "Waiting on you · question · 30 min" });
+    expect(words(hs)).toEqual({ T4: "PM · review not started · 8 min", T5: "Waiting on you · question · 30 min" });
   });
   it("another member's wait never reaches this member's card", () => {
     const hs = holdersFor({
       progress: { stages: { T4: { stage: "review", who: "eng2" } }, facts: { T4: { doneAt: ago(8) } } },
       waiting: { eng3: asks },
     });
-    expect(words(hs)).toEqual({ T4: "PM reviewing · 8 min" });
+    expect(words(hs)).toEqual({ T4: "PM · review not started · 8 min" });
   });
 });

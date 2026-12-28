@@ -1,4 +1,4 @@
-// T1063: on a computer's Ideas and Knowledge the panes run down to the page's own small margin, and For you, the approvals
+// T1063: on a computer's Ideas and Knowledge the panes run down to the page's own small margin, and For you
 // and the + float over them where Build and Deploy has them. Nothing is lost under one: a list scrolls clear of them, and
 // the chat's foot ends beside them. The board and the helpers are t1045.mjs's and t1055.mjs's, whose checks of the foot's
 // states (a tall box, the amber line, a new chat, Parked, the lines over the panes) hold here too.
@@ -8,10 +8,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { ASKED, FORYOU, LOOKED, approve, box, clip, documents, flag, inChat, near, onTop, open, out, pause, rest, run, state, toEnd, wide } from './t1045.mjs';
-import { FAB, TALL, three } from './t1055.mjs';
+import { ASKED, FORYOU, LOOKED, box, clip, documents, flag, inChat, near, onTop, open, out, pause, rest, run, state, toEnd, wide } from './t1045.mjs';
+import { TALL, buttons } from './t1055.mjs';
 
-const FOOT = '[data-chat-foot]', PLUS = '[data-fab-menu] [data-fab-trigger]', THREE = { 'For you': FORYOU, approvals: FAB, '+': PLUS };
+const FOOT = '[data-chat-foot]', PLUS = '[data-fab-menu] [data-fab-trigger]', BUTTONS = { 'For you': FORYOU, '+': PLUS };
 const MARGIN = 16, CLEAR = 8; // the page's margin under the panes; the least between a last line and a button's top
 const SIZES = [[1440, 900], [1024, 768]], LOW = [1440, 480];
 // a full shelf and a long document (made up, as the fixture's are)
@@ -46,12 +46,12 @@ for (const [w, high] of SIZES) for (const mode of ['dark', 'light']) checks[`foo
   all.forEach(x => say(x));
 };
 
-// every page that shows one of the three has it at Build and Deploy's place
+// every page that shows one of the two has it at Build and Deploy's place
 for (const [w, high] of SIZES) checks[`same-${w}`] = async say => {
   const s = await open(w, 'dark', { high, market: true, docs }), { p } = s;
   try {
-    await approve(s); await rest(s); const there = await three(p); for (const n of Object.keys(THREE)) assert.ok(there[n], `${n} is on Build and Deploy`);
-    const same = async (what, gone = []) => { await rest(s); const now = await three(p); say(`${what}: ${JSON.stringify(now)}`); for (const [n, sel] of Object.entries(THREE)) { if (gone.includes(n)) continue; assert.deepEqual(now[n], there[n], `${what}: ${n}`); assert.ok(await onTop(p, sel), `${what}: nothing is over ${n}`); } assert.ok(await wide(p) <= 0, `${what}: nothing off the side`); };
+    await rest(s); const there = await buttons(p); for (const n of Object.keys(BUTTONS)) assert.ok(there[n], `${n} is on Build and Deploy`);
+    const same = async (what, gone = []) => { await rest(s); const now = await buttons(p); say(`${what}: ${JSON.stringify(now)}`); for (const [n, sel] of Object.entries(BUTTONS)) { if (gone.includes(n)) continue; assert.deepEqual(now[n], there[n], `${what}: ${n}`); assert.ok(await onTop(p, sel), `${what}: nothing is over ${n}`); } assert.ok(await wide(p) <= 0, `${what}: nothing off the side`); };
     await same('Build and Deploy, its map');
     await s.section('Ideas'); await same('Ideas');
     await s.pick(LOOKED); await s.press(p.locator('[data-this-idea]'), 1000); await same('Ideas, This idea open'); await s.press(p.locator(w < 1024 ? '[data-side-panel] [aria-label=Close]' : '[data-this-idea]'), 1000);
@@ -62,7 +62,7 @@ for (const [w, high] of SIZES) checks[`same-${w}`] = async say => {
   } finally { await s.close(); }
 };
 
-/** What of `parts` is under one of the three at each place the page scrolls to. */
+/** What of `parts` is under one of the two at each place the page scrolls to. */
 const under = (p, parts) => p.evaluate(async ([parts, sels]) => {
   const max = document.documentElement.scrollHeight - innerHeight, was = scrollY, hits = {}, shows = e => e && getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width;
   dispatchEvent(new Event('wheel'));
@@ -72,9 +72,9 @@ const under = (p, parts) => p.evaluate(async ([parts, sels]) => {
     if (y >= max) break;
   }
   scrollTo(0, was); return { max, hits };
-}, [parts, THREE]);
+}, [parts, BUTTONS]);
 const PARTS = { 'the chat’s foot': `${FOOT} > *`, 'the box': '[data-chat-composer]', send: '[data-chat-composer] button[aria-label="Send"]', 'under the box': '.chat-under > *' };
-/** A scroll and the page at their ends: where its last line of words or its last control ends, and what of the three is over it. */
+/** A scroll and the page at their ends: where its last line of words or its last control ends, and which of the two is over it. */
 const last = (p, sel) => p.evaluate(async ([sel, sels]) => {
   dispatchEvent(new Event('wheel')); const at = document.querySelector(sel); if (!at) return null;
   scrollTo(0, document.documentElement.scrollHeight);
@@ -84,13 +84,13 @@ const last = (p, sel) => p.evaluate(async ([sel, sels]) => {
   if (!ends.length) return null;
   const b = Math.max(...ends.map(r => r.bottom)), top = Math.min(...Object.values(sels).map(x => document.querySelector(x)?.getBoundingClientRect().top ?? Infinity));
   return { b, top, scrolls: inner.length > 0, bg: at.getBoundingClientRect().bottom };
-}, [sel, THREE]);
+}, [sel, BUTTONS]);
 
 for (const [w, high] of [...SIZES, LOW, [874, 402]]) checks[`clear-${w}x${high}`] = async say => {
   const wrong = [], ends = async (p, what, sel) => { const l = await last(p, sel); if (!l) return wrong.push(`${what}: not there`); say(`${what}: ends ${l.b.toFixed(0)}, the buttons start ${l.top.toFixed(0)}${l.scrolls ? '' : ' (it doesn’t scroll)'}`); if (l.b > l.top - CLEAR) wrong.push(`${what}: its last line ends ${l.b.toFixed(0)}, a button starts ${l.top.toFixed(0)}`); };
   const s = await open(w, 'dark', { high, tab: 'idea', idea: LOOKED }), { p } = s;
   try {
-    await approve(s); await toEnd(s); await rest(s);
+    await toEnd(s); await rest(s);
     const foot = async (what, parts = PARTS, atEnd = false) => { const { max, hits } = await under(p, parts); say(`${what}: the page scrolls ${max}; ${Object.keys(hits).join(', ') || 'clear'}`); for (const [k, ys] of Object.entries(hits)) if (!atEnd || ys.at(-1) === max) wrong.push(`${what}: ${k} at ${ys[0]} to ${ys.at(-1)} of ${max}`); };
     await foot('the chat'); await p.locator(`${FOOT} textarea`).first().fill(TALL); await pause(400); await foot('a tall box'); await p.locator(`${FOOT} textarea`).first().fill('');
     await s.pick(ASKED); await foot('the amber line'); await s.pick(LOOKED);
@@ -100,27 +100,22 @@ for (const [w, high] of [...SIZES, LOW, [874, 402]]) checks[`clear-${w}x${high}`
       await s.press(p.locator('[data-this-idea]'), 1000); await rest(s); await foot('This idea open'); await ends(p, 'This idea', '.rm-this-idea [data-side-panel-body]');
       const f = await box(p, `${FOOT} [data-chat-composer]`), c = await box(p, '.rm-pane[data-pane=chat] > .column'); near(c.r - f.r, 24, 'This idea open: the foot takes its whole width');
       await s.press(p.locator('[data-this-idea]'), 1000); await s.queue({}, withSide); await s.press(p.locator('[data-side-open]').first(), 1200); await rest(s);
-      // (the panel is too narrow to end beside the two, so its room is under it: a low window's page scrolls it clear)
+      // (the panel is too narrow to end beside the +, so its room is under it: a low window's page scrolls it clear)
       await foot('a side thread', { 'its reply box': '.rm-this-idea #side-reply', 'its buttons': '.rm-this-idea [data-side-panel-footer] button' }, true);
     }
   } finally { await s.close(); }
   const k = await knowledge(w, 'dark', high);
-  try { await approve(k); await ends(k.p, 'Knowledge’s list', '.rm-docs [data-pane=documents]'); await ends(k.p, 'its document', '.rm-doc-page'); if (await k.p.locator('aside.rm-doc-contents').count()) await ends(k.p, 'its contents', 'aside.rm-doc-contents'); } finally { await k.close(); }
-  const m = await open(w, 'dark', { high });
-  try { await approve(m); await m.section('Metrics'); await ends(m.p, 'Metrics', '[data-view=metrics] main'); } finally { await m.close(); }
+  try { await ends(k.p, 'Knowledge’s list', '.rm-docs [data-pane=documents]'); await ends(k.p, 'its document', '.rm-doc-page'); if (await k.p.locator('aside.rm-doc-contents').count()) await ends(k.p, 'its contents', 'aside.rm-doc-contents'); } finally { await k.close(); }
   assert.deepEqual(wrong, [], 'nothing is lost under a button');
 };
 
-// the box is as wide with approvals waiting as without; and as This idea opens and closes, at every frame, no part of it is under a button
+// as This idea opens and closes, at every frame, no part of it is under a button
 for (const [w, high] of SIZES) checks[`width-${w}`] = async say => {
   const s = await open(w, 'dark', { high, tab: 'idea', idea: LOOKED, motion: true }), { p } = s, wide = async () => { const b = await box(p, '[data-chat-composer]'); return [b.x, b.w]; };
   try {
-    const none = await wide(); assert.ok(none[1] >= 320, `at least 320 wide (${none[1]})`); await p.locator(`${FOOT} textarea`).first().fill('Could the long ones hum lower?'); assert.equal(await p.locator(FAB).count(), 0);
-    await approve(s, 1); assert.deepEqual(await wide(), none, 'an approval came'); assert.equal(await p.locator(`${FOOT} textarea`).first().inputValue(), 'Could the long ones hum lower?');
-    await s.press(p.locator(FAB), 900); await s.press(p.getByRole('button', { name: /^Take out/ }).first(), 1500); await p.keyboard.press('Escape'); await pause(600); assert.equal(await p.locator(FAB).count(), 0, 'the approval went'); assert.deepEqual(await wide(), none, 'it went');
-    await approve(s); await rest(s);
+    const none = await wide(); assert.ok(none[1] >= 320, `at least 320 wide (${none[1]})`); await p.locator(`${FOOT} textarea`).first().fill('Could the long ones hum lower?');
     for (const way of ['opens', 'closes']) {
-      await p.evaluate(([foot, sels]) => { window.seen = []; const read = () => { const f = document.querySelector(foot).getBoundingClientRect(); let gap = Infinity; for (const x of sels) { const c = document.querySelector(x).getBoundingClientRect(); if (c.top < f.bottom && c.bottom > f.top && c.right > f.left) gap = Math.min(gap, c.left - f.right); } window.seen.push([Math.round(f.width), Math.round(gap)]); window.reading = requestAnimationFrame(read); }; read(); }, ['[data-chat-composer]', [FAB, PLUS]]);
+      await p.evaluate(([foot, sels]) => { window.seen = []; const read = () => { const f = document.querySelector(foot).getBoundingClientRect(); let gap = Infinity; for (const x of sels) { const c = document.querySelector(x).getBoundingClientRect(); if (c.top < f.bottom && c.bottom > f.top && c.right > f.left) gap = Math.min(gap, c.left - f.right); } window.seen.push([Math.round(f.width), Math.round(gap)]); window.reading = requestAnimationFrame(read); }; read(); }, ['[data-chat-composer]', [PLUS]]);
       await s.press(p.locator('[data-this-idea]'), 1500);
       const seen = await p.evaluate(() => { cancelAnimationFrame(window.reading); return window.seen; });
       say(`This idea ${way}: the box ${seen[0][0]} to ${seen.at(-1)[0]} wide over ${seen.length} frames, never nearer a button than ${Math.min(...seen.map(x => x[1]))}`);
@@ -130,11 +125,11 @@ for (const [w, high] of SIZES) checks[`width-${w}`] = async say => {
   } finally { await s.close(); }
 };
 
-// a touch screen with two columns: what to do with the rule you picked, and the box to write in, end beside the two
+// a touch screen with two columns: what to do with the rule you picked, and the box to write in, end beside the +
 for (const [w, high] of [[1180, 820], [1024, 768]]) checks[`rule-${w}`] = async say => {
   const s = await open(w, 'dark', { high, tab: 'knowledge', docs, tablet: true }), { p } = s, wrong = [];
   try {
-    await approve(s); await s.press(p.getByText('Light and mirrors').first(), 1200);
+    await s.press(p.getByText('Light and mirrors').first(), 1200);
     await p.locator('.rm-doc-section li p').first().tap(); await p.locator('.rm-doc-foot').waitFor(); await pause(500);
     const foot = async what => { const f = await box(p, '.rm-doc-foot'), { max, hits } = await under(p, { [what]: '.rm-doc-foot button, .rm-doc-foot textarea, .rm-doc-foot p' }), { h } = await page(p); say(`${what}: ${f.w.toFixed(0)} wide, ends ${(h - f.b).toFixed(0)} over the window's foot; the page scrolls ${max}; ${Object.keys(hits).join(', ') || 'clear'}`); wrong.push(...Object.keys(hits)); };
     await foot('the picked rule'); await p.locator('.rm-doc-foot').getByRole('button', { name: /task/i }).first().tap(); await p.locator('.rm-doc-foot textarea').waitFor(); await pause(500); await foot('its box');
@@ -143,29 +138,27 @@ for (const [w, high] of [[1180, 820], [1024, 768]]) checks[`rule-${w}`] = async 
   } finally { await s.close(); }
 };
 
-const chat = async (w, m, { high = 0, id = LOOKED, words = '', n = 2 } = {}) => { const s = await open(w, m, { high, tab: 'idea', idea: id }); if (n) await approve(s, n); await s.arrive(); if (words) { await s.p.locator(`${FOOT} textarea`).first().fill(words); await pause(500); } await toEnd(s); await rest(s); return s; };
+const chat = async (w, m, { high = 0, id = LOOKED, words = '' } = {}) => { const s = await open(w, m, { high, tab: 'idea', idea: id }); await s.arrive(); if (words) { await s.p.locator(`${FOOT} textarea`).first().fill(words); await pause(500); } await toEnd(s); await rest(s); return s; };
 const listEnd = p => p.evaluate(() => { const e = document.querySelector('.rm-ideas-groups'); e.scrollTop = e.scrollHeight; });
 const frames = {
-  ideas: (w, m) => chat(w, m), phone: (w, m) => inChat(w, m, LOOKED, 2),
-  build: async (w, m) => { const s = await open(w, m); await approve(s); await s.arrive(); await rest(s); return s; },
-  knowledge: async (w, m) => { const s = await knowledge(w, m); await approve(s); await s.arrive(); await rest(s); return s; },
-  metrics: async (w, m) => { const s = await open(w, m); await approve(s); await s.section('Metrics'); await rest(s); return s; },
+  ideas: (w, m) => chat(w, m), phone: (w, m) => inChat(w, m, LOOKED, true),
+  build: async (w, m) => { const s = await open(w, m); await s.arrive(); await rest(s); return s; },
+  knowledge: async (w, m) => { const s = await knowledge(w, m); await s.arrive(); await rest(s); return s; },
+  metrics: async (w, m) => { const s = await open(w, m); await s.section('Metrics'); await rest(s); return s; },
   end: async (w, m) => { const s = await chat(w, m); await listEnd(s.p); await rest(s); return s; },
   this: async (w, m) => { const s = await chat(w, m); await s.press(s.p.locator('[data-this-idea]'), 1000); await toEnd(s); await rest(s); return s; },
-  alone: (w, m) => chat(w, m, { n: 0 }),
   tall: (w, m) => chat(w, m, { id: ASKED, words: 'Their own timer reads better at night.\n\nCould the short ones fade first, and the long ones after?\n\nThen I’d keep it as it is.' }),
   narrow: (w, m) => chat(w, m, { high: 768 }),
   low: async (w, m) => { const s = await chat(w, m, { high: 480 }); await s.p.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await rest(s); return s; },
 };
 const both = [['ideas', 1440, 'dark'], ['ideas', 1440, 'light'], ['knowledge', 1440, 'dark'], ['build', 1440, 'dark'], ['metrics', 1440, 'dark'], ['phone', 402, 'dark']];
-const after = [['end', 1440, 'dark'], ['this', 1440, 'dark'], ['alone', 1440, 'dark'], ['tall', 1440, 'dark'], ['narrow', 1024, 'dark'], ['low', 1440, 'dark']];
+const after = [['end', 1440, 'dark'], ['this', 1440, 'dark'], ['tall', 1440, 'dark'], ['narrow', 1024, 'dark'], ['low', 1440, 'dark']];
 const clips = {
   'float-1440-dark': async () => { const s = await open(1440, 'dark', { idea: LOOKED, docs, motion: true, nudge: true }), { p } = s; try {
     await clip(s, 'float-1440-dark', async () => {
       await s.section('Ideas'); await pause(700); await s.section('Knowledge'); await s.press(p.getByText('Light and mirrors').first(), 1300); await s.section('Product').catch(() => {}); await s.section('Ideas'); await pause(500);
       const l = await box(p, '.rm-ideas-groups'); await p.mouse.move(l.cx, l.cy); for (let i = 0; i < 24; i++) { await p.mouse.wheel(0, 50); await pause(40); } await pause(900);
-      const t = p.locator(`${FOOT} textarea`).first(); await t.click(); await t.pressSequentially('Could the long ones hum lower?', { delay: 35 }); await pause(500);
-      await approve(s, 1); await pause(900);
+      const t = p.locator(`${FOOT} textarea`).first(); await t.click(); await t.pressSequentially('Could the long ones hum lower?', { delay: 35 }); await pause(900);
     });
   } finally { await s.close(); } },
 };

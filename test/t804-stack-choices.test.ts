@@ -37,12 +37,20 @@ describe("T804 a card's answers", () => {
     expect(choicesOf(run({})).map(x => x.answer)).toEqual(["Done"]);
     expect(choicesOf(run({ options: ["Allow", "Deny"] })).map(x => x.answer)).toEqual(["Allow", "Deny"]);
   });
+  it("a report on Ringmaster (T1083): Make it a task needs the designer's sentence, so it opens the full card; Dismiss goes", () => {
+    expect(choicesOf(run({ auto: "feedback", options: ["Make it a task", "Dismiss"] })).map(x => [x.label, x.answer])).toEqual([["Make it a task", null], ["Dismiss", "Dismiss"]]);
+  });
 });
 
 describe("T804 the face in For you", () => {
   const press = (pending: StackPress["pending"] = null): StackPress => ({ pending, undo: vi.fn(), press: vi.fn(), answerActions: () => null, alarmActions: () => null });
   const face = (it: Item, p: StackPress | null) => renderToStaticMarkup(p ? createElement(StackPressContext.Provider, { value: p }, createElement(ItemFace, { it })) : createElement(ItemFace, { it }));
 
+  it("a report is headed Report, with no number (T1083); any other run is as it was", () => {
+    const top = (over: Any) => face(run({ options: ["Make it a task", "Dismiss"], ...over }), null).split("<h3")[0]!;
+    expect(top({ auto: "feedback" })).toMatch(/Report/); expect(top({ auto: "feedback" })).not.toMatch(/Run| · /);
+    expect(top({})).toMatch(/Run/);
+  });
   it("outside For you: plain words and Click to answer, no buttons", () => {
     const html = face(decide({ options: ["Keep it", "Drop it"] }), null);
     expect(html).not.toContain("<button");

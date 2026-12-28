@@ -20,7 +20,6 @@ const put = (f: string, v: unknown) => { fs.mkdirSync(path.dirname(f), { recursi
 const TS = "laptop.example-tail.ts.net";
 put(`${root}/machine.json`, { designer: "Sam", projects: [`${root}/proj`], remoteHost: TS });
 const { MOST, appChannel, appPayload, apps, buttons, dropApp, giveApp, hasAppleKey, install, pauseApp, registerApp } = await import("../core/board/apns.mjs");
-const { pressKeys } = await import("../core/press-sign.mjs");
 const { permissionItem } = await import("../core/permission.mjs");
 const { devices, devicesDir, newCode } = await import("../core/board/devices.mjs");
 const { start } = await import("../core/board/server.mjs");
@@ -201,10 +200,9 @@ describe("the apps' addresses", () => {
 });
 
 describe("the buttons", () => {
-  const repo = `${root}/proj`, HEAD = "0123456789abcdef0123456789abcdef01234567", none = { state: "none" };
-  const registered = () => { const f = `${root}/etc/press-keys.json`; fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o755 }); fs.writeFileSync(f, JSON.stringify({ keys: [passkey().entry], cutover: {} }), { mode: 0o644 }); const k = pressKeys({ file: f, owner: process.getuid!() }); expect(k.state).toBe("ok"); return k; };
+  const repo = `${root}/proj`, HEAD = "0123456789abcdef0123456789abcdef01234567";
   const queue = (q: object, answers = {}) => { put(`${repo}/.ringmaster/config.json`, { name: "proj" }); put(`${repo}/.ringmaster/decisions.json`, { decide: [], look: [], run: [], ...q }); put(`${repo}/.ringmaster/decisions-answers.json`, answers); };
-  const of = (kind: string, id: string, keys: object = none, more = {}) => buttons(repo, { ...NOTE, kind, id, ...more }, keys);
+  const of = (kind: string, id: string, more = {}) => buttons(repo, { ...NOTE, kind, id, ...more });
 
   it("a decide's are its options, numbered in the text", () => {
     queue({ decide: [{ id: "D1", q: "Which?", options: ["Blue", "Red"], rec: "Blue" }, { id: "D2", q: "Go?" }, { id: "D3", q: "Many", options: ["a", "b", "c", "d", "e"] }] });
@@ -212,9 +210,8 @@ describe("the buttons", () => {
     expect(of("Decide", "D2")).toMatchObject({ category: "yesno.1.2", say: { 1: "Yes", 2: "No" } });
     expect(of("Decide", "D3")).toMatchObject({ category: "choice.1.2.3.4", lines: expect.arrayContaining(["5. e (open it to choose this)"]) });
   });
-  it("an answer that needs the key has none", () => {
+  it("an approval has one like any answer (T1085)", () => {
     queue({ decide: [{ id: "D-T1m", q: "Merge T1?", options: ["Merge", "Hold"], rec: "Merge", branch: "feature/t1-x", head: HEAD }] });
-    expect(of("Decide", "D-T1m", registered())).toMatchObject({ category: "choice.2", say: { 2: "Hold" }, lines: ["1. Merge (recommended, open it to choose this)", "2. Hold"] });
     expect(of("Decide", "D-T1m")).toMatchObject({ category: "choice.1.2" });
   });
   it("a look's are Good and Needs work, and with a decide or its own options what still is an answer", () => {
@@ -226,7 +223,7 @@ describe("the buttons", () => {
   it("a run's is Done, a repeat's Silence, and the rest have none", () => {
     queue({ run: [{ id: "R1", what: "x" }, { id: "R2", what: "x", auto: "feedback" }] });
     expect(of("Run", "R1")).toMatchObject({ category: "run.done", say: { done: "Done" } });
-    expect(of("Alarm", "W1", none, { key: "Alarm:W1" })).toEqual({ category: "repeat" });
+    expect(of("Alarm", "W1", { key: "Alarm:W1" })).toEqual({ category: "repeat" });
     for (const [kind, id] of [["Run", "R2"], ["Run", "R9"], ["Alarm", "W1"], ["Answer", "Q1"], ["Warning", "C1"]] as const) expect([id, of(kind, id)]).toEqual([id, null]);
   });
   it("a permission prompt can be allowed only when its whole command is there to read", () => {
@@ -271,7 +268,7 @@ describe("the board", () => {
   beforeEach(async () => {
     fs.rmSync(state, { recursive: true, force: true }); fs.rmSync(repo, { recursive: true, force: true });
     put(`${repo}/.ringmaster/config.json`, { name: "proj" }); put(`${repo}/.ringmaster/team-status.json`, { updated: "x", people: [], done: [] }); put(`${root}/dist/index.html`, "the board"); queue({});
-    web = []; keyed = { state: "none", keys: [], cutover: {} };
+    web = []; keyed = { state: "none", keys: [] };
     s = await start(options()) as Board;
     await new Promise(r => setTimeout(r, 200)); // its first look at the project, which announces nothing
   });
@@ -383,27 +380,17 @@ describe("the board", () => {
     expect((await ask("POST", "/api/silence", phone, { project: "proj", key: "k", for: "1h" })).status).toBe(403);
   });
 
-  it("lets the app offer its own key, which waits to be saved, and change nothing else of the board's keys", async () => {
-    const at = "/api/press-keys?project=proj", token = await pairApp(), mine = appKey(), web = passkey("ES256", BOARD).entry, other = appKey().entry, code = await codeOf(mine.sent);
-    keyed = { state: "ok", keys: [web, other], cutover: {} };
-    const before = structuredClone(keyed), saved = [{ id: web.id, name: web.name }, { id: other.id, name: other.name, app: true }], waiting = [{ id: mine.id, name: "iPhone app", origin: BOARD, app: true, code }];
-    // whatever it says of itself, it is kept as the app's, for this board, and is not among the saved
-    const sent = await ask("POST", at, app(token), { ...mine.sent, kind: "passkey", origin: "https://evil.example", board: "https://evil.example" });
-    expect([sent.status, sent.json.waiting, sent.json.command]).toEqual([200, waiting, undefined]);
-    expect(sent.json.keys).toMatchObject(saved);
-    // saving is the page's: no way in for the app, by either method, not even to its own key's command
+  it("shows the app the board's keys, takes none from it, and gives it no command (T1085)", async () => {
+    const at = "/api/press-keys?project=proj", token = await pairApp(), web = passkey("ES256", BOARD).entry, code = await codeOf(web);
+    keyed = { state: "ok", keys: [web] };
+    // `open`: an app built before T1087 can't read the reply without it
+    const { json } = await ask("GET", at, app(token));
+    expect(json).toEqual({ state: "ok", keys: [{ id: web.id, name: web.name, origin: BOARD, code }], waiting: [], open: [] });
+    expect((await ask("GET", at, local())).json).not.toHaveProperty("open");
     const no = { ok: false, error: "The app can’t do that. Open the board’s page instead" };
-    for (const [method, url] of [["GET", `${at}&save=${encodeURIComponent(code)}`], ["POST", `${at}&save=${encodeURIComponent(code)}`], ["PUT", at], ["PATCH", at], ["DELETE", at], ["DELETE", `${at}&id=${other.id}`], ["POST", "/api/press-keys/remove?project=proj"]] as const)
-      expect([method, url, (await ask(method, url, app(token), method === "GET" ? undefined : { ...mine.sent, id: other.id })).json]).toEqual([method, url, no]);
-    // nor does what it sends change a key that is there, saved or waiting: not one again under a new name, not another's id
-    for (const body of [{ ...mine.sent, name: "renamed" }, { ...appKey().sent, id: other.id }, { ...other, name: "renamed" }, { ...web, name: "renamed" }, { id: other.id, remove: true }, {}]) {
-      await ask("POST", at, app(token), body);
-      const { json } = await ask("GET", at, app(token));
-      expect([body, json.waiting, json.command, json.keys]).toEqual([body, waiting, undefined, saved.map(k => expect.objectContaining(k))]);
-    }
-    expect(keyed).toEqual(before);
-    // the page does give its command, so what the app was refused above is there to be had
-    expect((await ask("GET", `${at}&save=${encodeURIComponent(code)}`, local())).json.command).toContain(mine.id);
+    for (const [method, url] of [["GET", `${at}&save=${encodeURIComponent(code)}`], ["POST", at], ["PUT", at], ["DELETE", at], ["POST", "/api/press-keys/remove?project=proj"]] as const)
+      expect([method, url, (await ask(method, url, app(token), method === "GET" ? undefined : appKey().sent)).json]).toEqual([method, url, no]);
+    expect((await ask("GET", at, local())).json.waiting).toEqual([]);
   });
 });
 

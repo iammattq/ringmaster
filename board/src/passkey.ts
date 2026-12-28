@@ -1,55 +1,36 @@
-// The designer's touch on a press that approves something (T803): the browser asks their security key, or the phone's own
-// passkey, to sign what the server gave (core/board/press-touch.mjs). A press whose touch didn't come isn't sent. While
-// signing is on trial, the same press made again goes without one, so a lost key never locks them out.
+// The designer's key in the browser: a USB security key, or the device's own passkey. It is made here for the board's
+// address (Keys.tsx), and its touch signs one thing, letting a new computer join (join/ask.ts, core/join/approved.mjs). What
+// waits for a touch that doesn't come isn't sent.
 import type { BoardAction, Sign, Signed } from '../../core/types';
 
-const TOUCH_MS = 60_000, AGAIN_MS = 5 * 60_000;
+const TOUCH_MS = 60_000;
 export const toBytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 export const toText = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-type Why = 'cancelled' | 'no-prompt';
-let missed: { of: string; why: Why; at: number } | null = null;
-/** Why this press goes unsigned: its touch didn't come a moment ago, in the trial, and it is pressed again. */
-export function unsignedFor(a: BoardAction, now = Date.now()): Why | null {
-  const m = missed?.of === JSON.stringify(a) && now - missed.at < AGAIN_MS ? missed.why : null;
-  if (m) missed = null;
-  return m;
-}
-
 /** Asks for the touch: the signature to send with `a`, or what to tell the designer. */
-async function touched(a: BoardAction, sign: Sign): Promise<{ signed: Signed } | { error: string }> {
-  let why: Why = 'cancelled';
+async function touched(sign: Sign): Promise<{ signed: Signed } | { error: string }> {
+  if (typeof PublicKeyCredential === 'undefined') return { error: 'This browser can’t ask for your key, so nothing was approved' };
   try {
-    if (typeof PublicKeyCredential === 'undefined') { why = 'no-prompt'; throw new Error(); }
     const got = await navigator.credentials.get({ publicKey: {
       challenge: toBytes(sign.challenge), rpId: sign.rpId, timeout: TOUCH_MS, userVerification: 'discouraged',
       allowCredentials: sign.allow.map(id => ({ type: 'public-key' as const, id: toBytes(id) })),
     } }) as PublicKeyCredential | null;
     if (!got) throw new Error();
     const r = got.response as AuthenticatorAssertionResponse;
-    missed = null;
     return { signed: { payload: sign.payload, id: toText(got.rawId), authenticatorData: toText(r.authenticatorData), clientDataJSON: toText(r.clientDataJSON), signature: toText(r.signature) } };
   } catch {
-    missed = sign.trial ? { of: JSON.stringify(a), why, at: Date.now() } : null;
-    return { error: `${why === 'no-prompt' ? 'This browser can’t ask for your key' : 'Your key wasn’t touched'}, so nothing was approved${sign.trial ? '. Press it again to send it without a touch' : ''}` };
+    return { error: 'Your key wasn’t touched, so nothing was approved' };
   }
 }
 
-/** Sends `a` on when the board answered 428 (it approves something, and nothing was done): signed by the designer's key.
- *  Twice at most, for a question that changed meanwhile. The last answer, or what to tell the designer.
- *  `guard` (T1011, the tray's): why what is about to be signed can't be, and, once signed, why it can't go after all; one
- *  going without its touch, in the trial, passes both too. */
-export async function withTouch<R extends { status: number; reply: unknown }>(a: BoardAction, r: R, send: (body: object) => Promise<R>, guard?: { sign: (s: Sign) => string; touched: () => Promise<string> }): Promise<{ r: R } | { error: string }> {
+/** Sends `a` on when the board answered 428 (it needs the designer's key, and nothing was done): signed by it.
+ *  Twice at most, for a request that changed meanwhile. The last answer, or what to tell the designer. */
+export async function withTouch<R extends { status: number; reply: unknown }>(a: BoardAction, r: R, send: (body: object) => Promise<R>): Promise<{ r: R } | { error: string }> {
   for (let n = 0; r.status === 428; n++) {
     const sign = (r.reply as { sign?: Sign } | null)?.sign;
     if (!sign) break;
-    const not = guard?.sign(sign);
-    if (not) return { error: not };
-    const without = guard && sign.trial ? unsignedFor(a) : null;
-    const got = without ? { unsigned: without } : n < 2 ? await touched(a, sign) : { error: 'What this approves keeps changing: look again' };
+    const got = n < 2 ? await touched(sign) : { error: 'What this approves keeps changing: look again' };
     if ('error' in got) return got;
-    const late = await guard?.touched();
-    if (late) return { error: late };
     r = await send({ ...a, ...got });
   }
   return { r };

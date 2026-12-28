@@ -26,18 +26,6 @@ struct ForYouButton: View {
     }
 }
 
-/// The approvals that wait for Face ID, floating between the two: soft green with a check, and nothing else. It is only there while some wait.
-/// How it comes is for who places it to say: a transition of its own would grow from where it is laid out, not from where an offset puts it.
-struct ApprovalsButton: View {
-    @Environment(Board.self) private var board
-    @Environment(Session.self) private var session
-    var body: some View {
-        Button { session.nav.sheet = .approvals } label: { Icon("check", 20).foregroundStyle(Color.onSoft).frame(width: 48, height: 48).contentShape(.circle) }
-            .buttonStyle(.plain).glassEffect(.regular.tint(.soft).interactive(), in: .circle).glassEffectTransition(.materialize)
-            .accessibilityLabel(Approvals.wait(session.nav.desk.approvals.places(in: board))).accessibilityHint("Opens the list")
-    }
-}
-
 /// New, floating: the add button's cream, as Liquid Glass. The add window grows out of it, and it is not there meanwhile.
 struct NewButton: View {
     @Environment(Session.self) private var session

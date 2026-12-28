@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appendLine, cardChats, draftOf, thread } from "../core/card-chat.mjs";
-import { dropMergedNotes, heldNotes, forMember, memberState, priceOf, sendNote, stopMember, wakeNotes, wakePrice, withBuilders } from "../core/card-note.mjs";
+import { dropMergedNotes, heldNotes, forMember, memberState, pauseCard, pausedOn, priceOf, resumeCard, sendNote, stopMember, wakeNotes, wakePrice, withBuilders } from "../core/card-note.mjs";
 import { projectPaths } from "../core/paths.mjs";
 import { readState } from "../core/board/state.mjs";
 
@@ -291,6 +291,49 @@ describe("Wake (step 5) and Stop (step 7)", () => {
     const s = { member: "eng2", branch: "t7-rim", state: "exited", onCard: true, reviewing: false, price: 0.8, held: 1 };
     expect(wakeNotes(p, "T7", { state: s, reply: () => ({ ok: false, out: "no conversation" }) })).toContain("wasn't woken: no conversation");
     expect(notes()[0].status).toBe("held");
+  });
+
+  it("Pause marks the started card with the designer's words, and tells a member on it to commit and stop; Resume takes it off and sends the member on", () => {
+    const taken = () => JSON.parse(fs.readFileSync(data("taken.json"), "utf8"));
+    put(data("taken.json"), [{ id: "T7", text: "the rim", at: NOW, tier: "L" }]);
+    const r = replies(), s = { member: "eng2", branch: "t7-rim", state: "working", onCard: true, reviewing: false, price: null, held: 0 };
+    expect(pauseCard(p, "T7", "  ", { state: s, reply: r.reply })).toContain("needs your words");
+    expect(pauseCard(p, "T7", " frame rate first ", { state: s, reply: r.reply, now: NOW })).toBe("");
+    expect(r.runs).toEqual([["--stop", "eng2", "--", " frame rate first "]]);
+    expect(pausedOn(p, "T7")).toEqual({ at: NOW, why: "frame rate first" });
+    expect(taken()[0]).toMatchObject({ id: "T7", tier: "L", paused: { why: "frame rate first" } });
+    // resumed: a member still there is told; one whose Claude ended has its conversation resumed
+    const rings: string[] = [];
+    expect(resumeCard(p, "T7", { state: { ...s, state: "idle" }, reply: r.reply })).toBe("");
+    expect(r.runs[1]).toEqual(["eng2", "--", 'The designer resumed T7 (paused: "frame rate first"). Carry on from where you stopped.']);
+    expect(pausedOn(p, "T7")).toBeNull();
+    expect(taken()[0]).toEqual({ id: "T7", text: "the rim", at: NOW, tier: "L" });
+    expect(resumeCard(p, "T7", { state: s, reply: r.reply })).toBe("T7 isn't paused");
+    pauseCard(p, "T7", "later", { state: { ...s, state: "exited" }, reply: r.reply });
+    expect(r.runs).toHaveLength(2); // no one working on it: nothing sent
+    expect(resumeCard(p, "T7", { state: { ...s, state: "exited" }, reply: r.reply })).toBe("");
+    expect(r.runs[2].slice(0, 4)).toEqual(["--wake", "--branch", "t7-rim", "eng2"]);
+    expect(rings).toEqual([]);
+  });
+  it("Pause with no one on the card sends nothing; Resume then marks it to be started; a member that can't be told leaves it as it was", () => {
+    put(data("taken.json"), [{ id: "T7", text: "the rim", at: NOW, tier: "L" }, { id: "T8", text: "done", at: NOW, finished: { at: NOW } }]);
+    const r = replies(), none = { member: null, branch: null, state: "none", onCard: false, reviewing: false, price: null, held: 0 };
+    expect(pauseCard(p, "T8", "x", { state: none, reply: r.reply })).toBe("T8 isn't started, so there is nothing to pause");
+    expect(pauseCard(p, "T7", "waits for the PC", { state: none, reply: r.reply })).toBe("");
+    expect(r.runs).toEqual([]);
+    let starts = 0;
+    expect(resumeCard(p, "T7", { state: none, reply: r.reply, start: () => starts++, now: NOW })).toBe("");
+    expect(starts).toBe(1);
+    expect(JSON.parse(fs.readFileSync(data("taken.json"), "utf8"))[0]).toEqual({ id: "T7", text: "the rim", at: NOW, tier: "L", start: { at: NOW } });
+    expect(pauseCard(p, "T7", "waits for the PC", { state: none, reply: r.reply })).toBe(""); // paused again: no longer to be started
+    expect(JSON.parse(fs.readFileSync(data("taken.json"), "utf8"))[0].start).toBeUndefined();
+    resumeCard(p, "T7", { state: none, reply: r.reply });
+    const no = () => ({ ok: false, out: "no conversation" }), on = { ...none, member: "eng2", branch: "t7-rim", state: "working", onCard: true };
+    expect(pauseCard(p, "T7", "x", { state: on, reply: no })).toContain("didn't reach eng2, so T7 isn't paused");
+    expect(pausedOn(p, "T7")).toBeNull();
+    pauseCard(p, "T7", "x", { state: none });
+    expect(resumeCard(p, "T7", { state: { ...on, state: "exited" }, reply: no })).toContain("stays paused: no conversation");
+    expect(pausedOn(p, "T7")).toMatchObject({ why: "x" });
   });
 
   it("Stop runs reply --stop with the words byte for byte, only while the member works or idles on this card", () => {

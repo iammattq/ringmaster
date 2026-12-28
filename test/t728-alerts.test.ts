@@ -47,19 +47,19 @@ it("ignores automatic holds even when their reasons change during an idle spell"
   expect(queueAlerts(input, first.seen).lines).toEqual([]);
 });
 
-it("leaves a waiting deferred bench out of both PC alerts and the line behind other jobs", () => {
+it("leaves a deferred bench out of both PC alerts and the line behind other jobs, waiting or running: it steps aside by itself", () => {
   const later = { pid: 5, own: true, kind: "bench", later: "T15", label: "overnight", state: "waiting", since: since(180) };
   expect(queueAlerts({ now, list, jobs: [later] }).lines).toEqual([]);
   const suite = { pid: 6, own: true, label: "tests", branch: "feature/t16-fix", state: "waiting", since: since(190) };
   const lines = queueAlerts({ now, list, jobs: [suite, later] }).lines;
   expect(lines).toEqual(["alarm: tests (T16) waiting for the PC over 15 min. Behind it: nothing"]);
   const running = { ...later, state: "running", since: since(31) };
-  expect(queueAlerts({ now, list, jobs: [running] }).lines[0]).toContain("overnight (T15) holding the whole PC");
+  expect(queueAlerts({ now, list, jobs: [running] }).lines).toEqual([]);
 });
 
 it("rings once for each long PC wait and exclusive run, including the cards behind it", () => {
   const jobs = [
-    { pid: 1, label: "bench", own: true, kind: "bench", later: "T12", state: "running", since: since(30) },
+    { pid: 1, label: "bench", own: true, kind: "bench", branch: "feature/t12-bench", state: "running", since: since(30) },
     { pid: 2, label: "suite", own: true, branch: "feature/t13-test", state: "waiting", since: since(15) },
     { pid: 3, label: "shots", own: true, branch: "feature/t14-x", state: "waiting", since: since(5) },
     { pid: 4, label: "build", own: true, kind: "build", state: "running", since: since(40) },

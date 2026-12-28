@@ -1,19 +1,18 @@
-// /keys (T803): registers the key that signs the designer's approvals, a USB security key or a phone's passkey, and shows the
-// iPhone app's own, which the app sends from its Settings (T1013). The page
-// only shows what to save: a key counts once root has written it to /etc/ringmaster/press-keys.json. Below the keys, what
-// was approved without one and can still be acted on, for one confirming touch.
+// /keys (T803): registers the designer's key, a USB security key or a phone's passkey. It lets a new computer join
+// (join/Join.tsx) and nothing else asks for it. The page only shows what to save: a key counts once root has written it to
+// /etc/ringmaster/press-keys.json.
 import { Button, Checkbox, Notice, TextInput } from '@levain/ui-react';
 import { Copy } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { muted } from './items';
-import type { BoardAction, KeysShown, OpenApproval, ShownKey } from '../../core/types';
-import { codeOf, makeKey, withTouch } from './passkey';
+import type { KeysShown, ShownKey } from '../../core/types';
+import { codeOf, makeKey } from './passkey';
 import { useStartup } from './startup/handoff';
 
 const About = ({ k, note }: { k: ShownKey; note: string }) => (
   <span className="flex flex-wrap items-baseline justify-between gap-x-md">
     <span className="type-body">{k.name}</span>
-    <span className={'type-body-sm ' + muted}>{k.app ? `iPhone app, for ${k.origin}` : k.origin} · code <span className="type-code">{k.code}</span> · {note}</span>
+    <span className={'type-body-sm ' + muted}>{k.origin} · code <span className="type-code">{k.code}</span> · {note}</span>
   </span>
 );
 
@@ -31,50 +30,6 @@ const keepMade = (list: Made[]) => { try { localStorage.setItem(MADE, JSON.strin
 const url = (path: string) => { const name = new URLSearchParams(location.search).get('project'); return path + (name ? `?project=${encodeURIComponent(name)}` : ''); };
 const post = (path: string, body: object) => fetch(url(path), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   .then(async r => ({ status: r.status, reply: await r.json() }), () => ({ status: 0, reply: { ok: false, error: 'The board isn’t answering' } }));
-
-/** Confirms the listed approvals with one touch: "" when done, else why not. */
-async function confirm(items: string[]): Promise<string> {
-  const a: BoardAction = { kind: 'confirm', items };
-  const send = (body: object) => post('/api/action', body) as Promise<{ status: number; reply: { ok: boolean; error?: string } }>;
-  const got = await withTouch(a, await send(a), send);
-  if ('error' in got) return got.error;
-  return got.r.reply.ok ? '' : got.r.reply.error ?? 'refused';
-}
-
-/** What was approved without a touch: ticked where the record has the designer's own press for it, and no other. */
-function Open({ open, done }: { open: OpenApproval[]; done: () => void }) {
-  const [flipped, setFlipped] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const ticked = open.filter(x => x.pressed !== flipped.includes(x.key));
-  const go = async () => {
-    setBusy(true); setError('');
-    setError(await confirm([...new Set(ticked.map(x => x.key))]));
-    setBusy(false); done();
-  };
-  return (
-    <section className="space-y-xs" data-open-approvals>
-      <h2 className="type-heading-4">Approved without a touch</h2>
-      <p className={'type-body-sm ' + muted}>These can still be acted on. Tick only what you approved, then confirm it with one touch.</p>
-      <ul className="space-y-xs">
-        {open.map(x => (
-          <li key={x.key + x.id} data-open={x.id} className="space-y-2xs [overflow-wrap:anywhere]">
-            <Checkbox className="items-start" checked={ticked.includes(x)} disabled={busy} onChange={() => setFlipped(f => (f.includes(x.key) ? f.filter(k => k !== x.key) : [...f, x.key]))} label={(
-              <span className="block min-w-0 [overflow-wrap:anywhere]">
-                <span className="type-body block">{x.title}</span>
-                <span className={'type-body-sm block ' + muted}>{x.id} · “{x.words}”{x.branch ? ` · ${x.branch}` : ''}{x.pressed ? '' : ` · ${x.why}`}</span>
-              </span>
-            )} />
-            {x.commands?.map((c, i) => <pre key={i} className="type-code ml-7 max-h-60 overflow-auto rounded-[var(--radius-md)] bg-[var(--color-surface-section)] px-xs py-2xs whitespace-pre-wrap">{c}</pre>)}
-            {x.q && <details className={'type-body-sm pl-7 ' + muted}><summary className="cursor-pointer">The question</summary><p className="whitespace-pre-wrap">{x.q}</p></details>}
-          </li>
-        ))}
-      </ul>
-      <Button disabled={busy || !ticked.length} onClick={() => void go()}>{busy ? 'Touch your key' : `Confirm ${ticked.length}`}</Button>
-      {error && <p className="type-body-sm text-[var(--color-error-fg)]" role="alert">{error}</p>}
-    </section>
-  );
-}
 
 export function KeysPage() {
   const [shown, setShown] = useState<(KeysShown & { of: string[] }) | null>(null);
@@ -98,7 +53,7 @@ export function KeysPage() {
   }, [turn, save]);
   const add = async () => {
     setBusy(true); setError('');
-    const got = await makeKey(name.trim(), [...(shown?.keys ?? []), ...(shown?.waiting ?? [])].filter(k => !k.app && k.origin === location.origin).map(k => k.id));
+    const got = await makeKey(name.trim(), [...(shown?.keys ?? []), ...(shown?.waiting ?? [])].filter(k => k.origin === location.origin).map(k => k.id));
     if ('error' in got) setError(got.error);
     else {
       const mine = [...made.filter(m => m.id !== got.key.id), { id: got.key.id, name: got.key.name, code: await codeOf(got.key), at: Date.now() }];
@@ -111,11 +66,11 @@ export function KeysPage() {
   return (
     <main className="mx-auto flex h-dvh max-w-2xl flex-col gap-lg overflow-y-auto p-lg" data-keys-page>
       <header className="space-y-2xs">
-        <h1 className="type-heading-2">Approval keys</h1>
-        <p className={'type-body ' + muted}>A key here signs what you approve on the board: your phone or a USB key. Add a phone at the board’s Tailscale address, a USB key at localhost on the laptop, and the iPhone app’s own key in the app’s Settings.</p>
+        <h1 className="type-heading-2">Your keys</h1>
+        <p className={'type-body ' + muted}>A key here lets a new computer join. Nothing else asks for it. It’s your phone or a USB key: add a phone at the board’s Tailscale address, a USB key at localhost on the laptop.</p>
       </header>
       <ul className={'type-body-sm list-disc space-y-2xs pl-md ' + muted} data-key-advice>
-        <li><Lead>Only a phone?</Lead> Approve on the phone, at the Tailscale address. Its passkey won’t sign at localhost.</li>
+        <li><Lead>Only a phone?</Lead> Approve the new computer on the phone, at the Tailscale address. Its passkey won’t work at localhost.</li>
         <li><Lead>Add a backup:</Lead> a second phone or a USB key.</li>
         <li><Lead>Keep passkeys off the computer that runs the agents.</Lead> Don’t save or sync one to its password manager, its Chrome profile or, on a Mac, iCloud Keychain. Ringmaster can’t tell what kind of key was used.</li>
       </ul>
@@ -154,8 +109,6 @@ export function KeysPage() {
           </div>
         </section>
       )}
-      {shown?.openError && <Notice tone="error">What was approved without a touch can’t be read: {shown.openError}</Notice>}
-      {!!shown?.open.length && <Open open={shown.open} done={load} />}
     </main>
   );
 }

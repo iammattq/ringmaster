@@ -240,11 +240,14 @@ struct SettingsTests {
         #expect(added[2].about.hasPrefix("What’s wrong: its firewall rules are gone. "))
     }
 
+    /// A board from before T1085 also sends the approvals no key signed, and may still have the key an earlier app made: neither is shown.
     @Test func readsTheKeys() throws {
-        let all: Keys = try read(#"{"state":"bad","why":"anyone can write its file","keys":[],"waiting":[{"id":"k","name":"iPhone","origin":"https://tower.example.ts.net","code":"AB12"}],"command":"sudo save","open":[{"key":"x","id":"D-T9","title":"Merge it","words":"Merge","why":"pressed with no key","pressed":false,"branch":"feature/t9","q":"Shall it?"},{"key":"y","id":"R-1","title":"Run it","words":"Run","why":"","pressed":true}],"openError":"it isn’t there"}"#)
-        #expect(all.state == "bad" && all.why == "anyone can write its file" && all.openError == "it isn’t there")
-        #expect(all.waiting[0].line(saved: false) == "https://tower.example.ts.net · code AB12 · not saved yet")
-        #expect(all.open.map(\.line) == ["D-T9 · “Merge” · feature/t9 · pressed with no key", "R-1 · “Run”"])
+        let all: Keys = try read(#"{"state":"bad","why":"anyone can write its file","keys":[{"id":"a","name":"iPhone app","origin":"https://tower.example.ts.net","code":"EF56","app":true},{"id":"u","name":"USB key","origin":"http://localhost:4777","code":"CD34"}],"waiting":[{"id":"k","name":"iPhone","origin":"https://tower.example.ts.net","code":"AB12"}],"command":"sudo save","open":[{"key":"x","id":"D-T9","title":"Merge it","words":"Merge","why":"pressed with no key","pressed":false}]}"#)
+        #expect(all.state == "bad" && all.why == "anyone can write its file")
+        #expect(all.saved.map { $0.line(saved: true) } == ["http://localhost:4777 · code CD34 · saved"])
+        #expect(all.toSave.map { $0.line(saved: false) } == ["https://tower.example.ts.net · code AB12 · not saved yet"])
+        let none: Keys = try read(#"{"state":"none","keys":[],"waiting":[]}"#)
+        #expect(none.saved.isEmpty && none.toSave.isEmpty)
     }
 
     @Test func saysWhatAProjectIsDoing() {

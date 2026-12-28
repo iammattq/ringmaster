@@ -121,7 +121,7 @@ export function MarketTab({ held, fresh, icon, lit }: { held: number; fresh: num
     <span className="rm-market-tab inline-flex items-center gap-3xs whitespace-nowrap">
       {icon && <Inbox aria-hidden className="size-3.5" />}
       <span className={icon ? 'sr-only' : undefined}>{VIEW_NAMES.market}</span>
-      {n > 0 && <><span aria-hidden className="inline-flex"><Count n={n} inherit={lit || !held} className={held && !lit ? 'you' : ''} /></span><span className="sr-only">, {held} held, {fresh} new</span></>}
+      {n > 0 && <><span aria-hidden className="inline-flex"><Count n={n} inherit={lit || !held} className={held && !lit ? 'you' : ''} /></span><span className="sr-only">, {n} {n === 1 ? 'report' : 'reports'} to look at</span></>}
     </span>
   );
 }
@@ -133,7 +133,9 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   const [asked, goTo] = useState<ShapeView>(() => openingView(location.search, state));
   // T960: on Ideas because the project is empty, not by a press: the next one with work shows Build and Deploy again
   const [moved, setMoved] = useState(() => asked !== viewOf(location.search));
-  const setView = (v: ShapeView) => { setMoved(false); goTo(v); };
+  // the report In-market opens on, from its For you item (T1083); going anywhere by hand forgets it
+  const [report, setReport] = useState<{ id: string }>();
+  const setView = (v: ShapeView) => { setMoved(false); setReport(undefined); goTo(v); };
   // In-market is on Ringmaster's own board alone (T820): on another project it is Project
   const view = asked === 'market' && !state.feedback ? 'project' : asked;
   // T960: a project with no task yet opens on Ideas, and Build and Deploy has no map until it has one
@@ -196,7 +198,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   // time it is asked for, `ideaAt` saying Chat already or not
   const [slides, setSlides] = useState(0);
   const toChat = () => { setIdeaAt(CHAT); setSlides(n => n + 1); };
-  const [went, setWent] = useState(0); // the presses that meant to go to an idea's chat: each closes For you's open stack
+  const [went, setWent] = useState(0); // the presses that meant to go to an idea's chat, or to a report: each closes For you's open stack
   useEffect(() => {
     const strip = slides && narrow && shown === 'idea' ? panes.current?.querySelector<HTMLElement>('[data-strip]') : null;
     if (strip) return slideTo(strip, CHAT, reduce ? 'auto' : 'smooth');
@@ -212,8 +214,8 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
     if (!el || narrow) return;
     const set = () => {
       const css = getComputedStyle(el), of = (side: string) => parseFloat(side) || 0;
-      // (Ideas counts the space over its panes too, so the page has nothing to scroll: a scrollbar there moved the + and the
-      // approvals 8 px from where Build and Deploy has them, T1055)
+      // (Ideas counts the space over its panes too, so the page has nothing to scroll: a scrollbar there moved the + 8 px
+      // from where Build and Deploy has it, T1055)
       const pad = of(css.paddingBottom) + (shown === 'idea' ? of(css.paddingTop) : 0);
       el.style.setProperty('--rm-pane-h', `${paneHeight(window.innerHeight, el.getBoundingClientRect().top + window.scrollY, pad)}px`);
     };
@@ -250,6 +252,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
       keepIdea.forget(CHAT); setPicked(null); setAbout(false); setNewAsked(n => n + 1); setView('idea'); toChat();
     },
     newTask: openers.task,
+    toReport: id => { setView('market'); setReport({ id }); setWent(n => n + 1); },
     open: (t: IdeaOpen & { line?: string; version?: string | null }, plain?: boolean) => {
       openers.plain(!!plain);
       if (t.kind === 'card') openers.card(t.id, t.line, t.version)?.();
@@ -268,7 +271,7 @@ export function Shape({ state, m, narrow, brand, picker, bell, themeButton, pmSt
   const [listCol, chatCol] = ideaColumns(state, idea);
   const ideasPane = { ...listCol, hideCount: true, action: <Button size="sm" variant="outline" data-new-idea onClick={() => value.newIdea()}>New</Button> };
   const metrics = <Guard where="Metrics" reset={state}><Metrics list={state.metrics ?? []} completed={state.completed} evals={state.evals} /></Guard>;
-  const market = shown === 'market' && <Guard where={VIEW_NAMES.market} reset={state}><InMarket state={state} act={m.feedback} phone={narrow} /></Guard>;
+  const market = shown === 'market' && <Guard where={VIEW_NAMES.market} reset={state}><InMarket state={state} act={m.feedback} phone={narrow} asked={report} /></Guard>;
   // a pane that throws shows the board's Guard line in its place, under its own head; the other panes stay
   const column = ({ body, ...c }: ColumnSpec & { body: ReactNode }) => <Column key={c.title} {...c}><Guard where={c.title} reset={state}>{body}</Guard></Column>;
   // the part a wipe between Product's views is laid on: the panes, from their top edge (or the bar's, once they have

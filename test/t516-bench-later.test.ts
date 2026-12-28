@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { heavyE2E } from "./helpers/heavy-e2e";
 // @ts-ignore
-import { KEEP_DAYS, START_MIN, noteInbox, pruneBenches, queueLater, recoverBenches, resultLine, waiter, ownLines, startWaiter, waiterRuns } from "../core/bench-later.mjs";
+import { KEEP_DAYS, START_MIN, noteInbox, outdated, pruneBenches, queueLater, recoverBenches, resultLine, waiter, ownLines, startWaiter, waiterRuns } from "../core/bench-later.mjs";
 // @ts-ignore
 import { heavyRuns, laptopRefusal } from "../core/tool-guard.mjs";
 
@@ -118,6 +118,38 @@ describe("the waiter", () => {
     };
     expect(await waiter(file, { run, speak: (_p: any, _i: string, t: string) => (said.push(t), "") })).toBe(0);
     expect(said[0]).toMatch(/^Bench fps: ok/);
+  });
+  it("is dropped, with a line on the thread, once its branch changed the code it was queued on; a guide or a merge of main isn't that", async () => {
+    const g = (...x: string[]) => execFileSync("git", x, { cwd: repo, stdio: "pipe", encoding: "utf8" }).trim();
+    const add = (f: string) => { fs.writeFileSync(path.join(repo, f), `${f} ${Date.now()}\n`); g("add", f); g("commit", "-q", "-m", f); };
+    g("branch", "t318-fps");
+    const rec = { card: "T318", project: repo, branch: "t318-fps", commit: g("rev-parse", "HEAD") };
+    add("main.txt");
+    g("checkout", "-q", "t318-fps"); add("notes.md"); g("merge", "-q", "--no-edit", "main");
+    expect(outdated(rec)).toBe("");
+    add("a.txt");
+    expect(outdated(rec)).toBe("t318-fps has changed a.txt since it was queued");
+    const file = await queue(), said: string[] = [];
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), ...rec }));
+    expect(await waiter(file, { run: async () => { throw new Error("ran"); }, speak: (_p: any, _i: string, x: string) => (said.push(x), "") })).toBe(1);
+    expect(said[0]).toMatch(/^Bench fps dropped: t318-fps has changed a\.txt since it was queued/);
+  });
+  it("waits its turn, and steps aside for a waiting job twice at most", async () => {
+    process.env.HEAVY_LATER_LOOK_MS = "5";
+    const file = await queue(), said: string[] = [];
+    let turns = 0, runs = 0;
+    const run = async (_r: any, rf: string, _c: any, _n: any, _f: any, stop: () => string) => {
+      runs++;
+      fs.writeFileSync(rf + ".dispatch", "{}"); // it runs on the PC
+      if (stop()) return { code: 143, output: "" };
+      fs.writeFileSync(rf, JSON.stringify({ ran: true, code: 0, runSecs: 60 }));
+      return { code: 0, output: "fps 60\n" };
+    };
+    try { expect(await waiter(file, { run, next: () => (turns++ < 2 ? "/another.json" : file), busy: () => true, speak: (_p: any, _i: string, x: string) => (said.push(x), "") })).toBe(0); }
+    finally { delete process.env.HEAVY_LATER_LOOK_MS; }
+    expect(runs).toBe(3);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).yields).toBe(2);
+    expect(said).toHaveLength(1);
   });
   it("gives up after LOST_MAX dropped links", async () => {
     const file = await queue();

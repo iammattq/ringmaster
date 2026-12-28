@@ -10,13 +10,16 @@ import { acquire, dropTicket, laterNightCheck, takeTicket } from "../core/heavy.
 import { waiter } from "../core/bench-later.mjs";
 
 const at = (day: number, hour: number) => new Date(2026, 11, day, hour);
-let file: string, said: string[];
+let root: string, file: string, said: string[];
 const speak = (_paths: unknown, _id: string, text: string) => { said.push(text); return ""; };
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
   vi.setSystemTime(at(14, 12));
   vi.spyOn(console, "error").mockImplementation(() => {});
-  file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "t731-")), "bench.json");
+  // as on a machine, <state>/<project>/benches: whose turn it is reads the other projects' beside it
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "t731-"));
+  file = path.join(root, "proj/benches/bench.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ card: "T731", label: "fps", project: "", state: "waiting", queuedAt: new Date().toISOString() }));
   vi.stubEnv("HEAVY_LATER", "T731");
   vi.stubEnv("HEAVY_LOCK_DIR", path.dirname(file));
@@ -27,7 +30,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.useRealTimers();
-  fs.rmSync(path.dirname(file), { recursive: true, force: true });
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 function unreachable(result: string) {

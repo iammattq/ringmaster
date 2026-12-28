@@ -200,6 +200,8 @@ struct Run: Decodable, Equatable, Sendable, Identifiable {
     var dismiss: Bool?
     var verify: String?
     var member: String?
+    /// The report on Ringmaster it is for.
+    var feedback: String?
 }
 
 struct Work: Decodable, Equatable, Sendable {
@@ -545,6 +547,12 @@ struct FeedbackReport: Decodable, Equatable, Sendable, Identifiable {
     /// The decide waiting on it.
     var decide: String?
     var actions: [String]
+    /// Who wants what and where it stands, in the board's own sentences. A board from before v0.83.0 sends neither.
+    var who: String?
+    var says: String?
+    /// The card it became.
+    var card: String?
+    var commit: String?
 }
 
 /// `GET /api/feedback-quote`: the reporter's own words, by field. Shown as a quote, kept nowhere.

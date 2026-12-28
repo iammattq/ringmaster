@@ -127,19 +127,20 @@ describe("guide trigger hints (T416)", () => {
     expect(formatBellLine({ kind: "deploy-go", version: "v0.4.0", command: "ringmaster release deploy v0.4.0" })).toContain("See ringmaster guide release.");
   });
 
-  it("checkin.mjs appends review and recovery guide hints only on --ring", () => {
+  it("checkin.mjs appends the recovery guide hint only on --ring, and none for a rebase", () => {
     const runCheckin = (args: string[] = []) =>
       spawnSync("node", [path.join(CORE, "checkin.mjs"), ...args], { cwd: repo, encoding: "utf8", env: env() }).stdout.trim();
 
     // initial snapshot
     runCheckin();
 
-    // rebased line triggers review hint on --ring
+    // a rebased line asks for nothing
     const inboxDir = data("inbox");
     fs.mkdirSync(inboxDir, { recursive: true });
     fs.appendFileSync(path.join(inboxDir, "eng2.jsonl"), JSON.stringify({ at: new Date().toISOString(), kind: "rebased", text: "T1 rebased onto main" }) + "\n");
     const ringOut = runCheckin(["--ring"]).split("\n");
-    expect(ringOut).toContain("ringmaster guide review");
+    expect(ringOut).toContain("new: eng2 rebased T1");
+    expect(ringOut).not.toContain("ringmaster guide review");
 
     // PC down alarm triggers recovery hint on --ring, not on plain checkin
     write(data("watch.json"), { runs: [{ id: "W-pc", title: "PC down: unreachable" }] });

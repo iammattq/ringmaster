@@ -164,8 +164,8 @@ if [ -z "${RESUME:-}" ] && [ "${CONTINUE:-}" != 1 ] && [ "$task" != - ]; then
     IFS= read -r card_agent_by || true; IFS= read -r card_ids || true; } <<<"$card_pick"
   if [ "${WAIT:-}" != 1 ]; then
     fresh=1
-    # A card still in Queued isn't started (T897): untaken, it runs outside the harness line and every overlap check
-    node "$here/tiers.mjs" untaken "$branch" "${given[@]}" ${base:+--base "$base"} || exit 1
+    # A card still in Queued isn't started (T897): untaken, it runs outside the harness line
+    node "$here/tiers.mjs" untaken "$branch" "${given[@]}" || exit 1
   fi
 fi
 if [ -z "$agent_from" ] || [ -n "$fresh" ]; then

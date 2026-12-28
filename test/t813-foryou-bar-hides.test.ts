@@ -150,7 +150,7 @@ describe("T813 styles", () => {
 
   // the board's own bottom room is the +'s, the bar being its height (T1045)
   it("keeps the thread's room for it over a chat only while it shows", () => {
-    expect(css).toContain("&:has(.tray-fab), &:has(.fy-floating:not([data-gone])) { --rm-stack: calc(var(--rm-step) + 8px); }");
+    expect(css).toContain("&:has(.fy-floating:not([data-gone])) { --rm-stack: calc(var(--rm-round) + 20px); }");
     expect(css).not.toMatch(/^\.rmb \.rm-shell\.fab-room \{/m);
   });
 });

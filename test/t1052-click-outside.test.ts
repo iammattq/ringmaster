@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T1052: a press outside a window closes one that only informs, never one that needs a response, and one with a box only
 // while the box is empty (board/src/windows.ts). The first part reads the board's source: every window it opens names its
-// kind. The rest drives the rule, then levain's own windows and the approvals list under it, in a DOM.
+// kind. The rest drives the rule, then levain's own windows under it, in a DOM.
 import fs from "node:fs";
 import path from "node:path";
 import { act, createElement as h, useState, type ReactNode } from "../board/node_modules/react";
@@ -10,7 +10,6 @@ import { BottomSheet, Popover, StatusCardDialog } from "../board/node_modules/@l
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AddMenu } from "../board/src/ly1/AddMenu";
 import { closesWhole } from "../board/src/ly1/TodoDialog";
-import { Tray } from "../board/src/ly1/Tray";
 import { closes, holdsWords, WINDOWS, type WindowName } from "../board/src/windows";
 
 const SRC = path.join(import.meta.dirname, "../board/src");
@@ -54,7 +53,7 @@ describe("every window says which it is", () => {
   });
   it("at each window the board draws itself", () => {
     // its own watch for a press outside (or a click on its own backdrop), by the file it is in
-    const own = { "ly1/HeadPopover.tsx": "head", "ly1/Switcher.tsx": "switcher", "ly1/PhoneMenu.tsx": "phone-menu", "ly1/Tray.tsx": "approvals", "stack/CardStack.tsx": "for-you" };
+    const own = { "ly1/HeadPopover.tsx": "head", "ly1/Switcher.tsx": "switcher", "ly1/PhoneMenu.tsx": "phone-menu", "stack/CardStack.tsx": "for-you" };
     for (const [f, name] of Object.entries(own)) expect(namesIn(source[f]!), f).toContain(name);
     // a file that listens for presses, or draws a dialog, and isn't above has to say here why it closes nothing
     const other = {
@@ -205,18 +204,6 @@ describe("a window with nothing drawn behind it", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     await press(under);
     expect(beneath).toHaveBeenCalledTimes(2);
-  });
-  it("the approvals list stays; its ✕ closes it", async () => {
-    const line = { id: "D1", title: "Merge the sample", words: "Merge", branch: "feature/sample", head: "abc1234" };
-    const view = { entries: [{ key: "D1", ids: ["D1"], lines: [line], answers: [] }], notes: [], sending: false, stale: {}, pointed: false };
-    await draw(h(Tray, { view, onTake: () => {}, onSend: async () => {}, onHush: () => {}, onPointed: () => {} } as never));
-    const fab = host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
-    await press(fab);
-    await press(under);
-    expect(fab.getAttribute("aria-expanded")).toBe("true");
-    expect(beneath).not.toHaveBeenCalled();
-    await press(host.querySelector(".tray-x")!);
-    expect(fab.getAttribute("aria-expanded")).toBe("false");
   });
   it("one that only informs closes, and the press goes where it was meant", async () => {
     await draw(h(Note, { name: "more" }));

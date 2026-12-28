@@ -1,7 +1,7 @@
 // T435 (another project's T262 fix 3): a card held --after another is ready once every card it waits for is done (its
-// member's done line, or merged or closed). `ringmaster next` shows it, the PM's Stop guard refuses (hold-ready) until
-// the card is taken or held again with new words, and its take logs the minutes it waited on a started event. Run as
-// the CLI and the hook run them, against a scratch project.
+// member's done line, or merged or closed). `ringmaster next` shows it, core/start-next.mjs starts it (the PM's Stop
+// guard used to refuse until it did, hold-ready) unless it was held again with new words, and its take logs the minutes
+// it waited on a started event. Run as the CLI runs them, against a scratch project.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -22,22 +22,22 @@ function setup({ after = ["T50"], heldAt = 60, reason = "after T50: stacks on it
     { id: "T51", text: "the other blocker", at: ago(120), category: "feature" },
   ]);
   write(data("next.json"), [{ id: "T60", text: "after the blocker", at: ago(100), category: "feature", hold: { reason, at: ago(heldAt), after } }]);
-  write(data("tasks/T60-x.md"), "# T60: x\n");
+  write(data("tasks/T60-x.md"), "# T60: x\n\nTier: L\n");
 }
 /** A member's inbox line, as report.sh writes it. */
 function inbox(who: string, lines: Record<string, unknown>[]) {
   write(data(`inbox/${who}.jsonl`), lines.map(l => JSON.stringify(l)).join("\n") + "\n");
 }
 const done = (code: string, min: number, branch = `${code.toLowerCase()}-work`) => ({ at: ago(min), kind: "done", text: `${code} round 1 landed`, hash: "abc12345", branch });
-const stop = () => guard({});
+/** What start-next would do now (--dry): "T60: would start: …" once its hold is ready and not held again since. */
+const stop = () => spawnSync("node", [`${CORE}/start-next.mjs`, "--dry"], { env: env(), encoding: "utf8", cwd: repo }).stdout;
 
 describe("a hold --after T50", () => {
   it("isn't ready before T50's member reports done: next shows no ready line, the guard says nothing of it", () => {
     setup();
     inbox("eng5", [{ at: ago(30), kind: "progress", text: "T50 step 1" }]);
     expect(run([]).out).not.toMatch(/ready:/);
-    expect(stop()).not.toMatch(/ready/);
-    expect(refusedRules()).not.toContain("hold-ready");
+    expect(stop()).not.toMatch(/T60/);
   });
 
   it("is ready after the done: next names the blocker, its time and the branch to stack on", () => {
@@ -47,22 +47,18 @@ describe("a hold --after T50", () => {
     expect(out).toMatch(/\n {3}ready: T50 done at \d\d:\d\d \(stack on t50-board\); start it stacked: ringmaster next take T60, then ringmaster team … --base t50-board/);
   });
 
-  it("the guard refuses while it's ready, naming the card, the blocker's branch and both ways out", () => {
+  it("it would be started while it's ready, on the blocker's branch", () => {
     setup();
     inbox("eng5", [done("T50", 30, "t50-board")]);
     const why = stop();
-    expect(why).toMatch(/T60 \(T50 done at \d\d:\d\d \(stack on t50-board\)\)/);
-    expect(why).toMatch(/--base t50-board/);
-    expect(why).toMatch(/ringmaster next take T60/);
-    expect(why).toMatch(/hold it again with a new reason/);
-    expect(refusedRules()).toContain("hold-ready");
+    expect(why).toMatch(/T60: would start: ringmaster next take T60 --tier L, then ringmaster team auto feature\/t60-x .* --base t50-board/);
   });
 
   it("a send-back after the done makes it not ready again", () => {
     setup();
     inbox("eng5", [done("T50", 30), { at: ago(20), kind: "answer", text: "more work", back: true }]);
     expect(run([]).out).not.toMatch(/ready:/);
-    expect(stop()).not.toMatch(/ready/);
+    expect(stop()).not.toMatch(/T60/);
   });
 
   it("a done line older than T50's take (a reused code) doesn't count", () => {
@@ -77,7 +73,7 @@ describe("a hold --after T50", () => {
     t[0].finished = { by: "merge", at: ago(10) };
     write(data("taken.json"), t);
     expect(run([]).out).toMatch(/ready: T50 merged at \d\d:\d\d; start it: ringmaster next take T60, then ringmaster team …$/m);
-    expect(stop()).toMatch(/A held card is ready/);
+    expect(stop()).toMatch(/T60: would start/);
   });
 });
 
@@ -85,9 +81,9 @@ describe("what clears the guard", () => {
   it("taking the card clears it, and the started event carries the minutes it waited", () => {
     setup();
     inbox("eng5", [done("T50", 30)]);
-    expect(stop()).toMatch(/ready/);
+    expect(stop()).toMatch(/T60: would start/);
     expect(run(["take", "T60"]).code).toBe(0);
-    expect(stop()).not.toMatch(/ready/);
+    expect(stop()).not.toMatch(/T60/);
     const started = events().filter(e => e.kind === "started");
     expect(started).toHaveLength(1);
     expect(started[0]).toMatchObject({ code: "T60", after: ["T50"] });
@@ -108,7 +104,7 @@ describe("what clears the guard", () => {
     setup();
     inbox("eng5", [done("T50", 30)]);
     expect(run(["hold", "T60", "waits on the designer's pick of T50's board", "--after", "T50"]).code).toBe(0);
-    expect(stop()).not.toMatch(/ready/);
+    expect(stop()).not.toMatch(/T60/);
     expect(run([]).out).toMatch(/ready: T50 done/);
   });
 
@@ -118,25 +114,26 @@ describe("what clears the guard", () => {
     const before = read(data("next.json"))[0].hold.at;
     expect(run(["hold", "T60", "after T50: stacks on its board", "--after", "T50"]).code).toBe(0);
     expect(read(data("next.json"))[0].hold.at).toBe(before);
-    expect(stop()).toMatch(/T60 \(T50 done/);
+    expect(stop()).toMatch(/T60: would start/);
   });
 
   it("a hold first written after the done isn't refused (the PM held it knowing)", () => {
     setup({ heldAt: 5 });
     inbox("eng5", [done("T50", 30)]);
-    expect(stop()).not.toMatch(/ready/);
+    expect(stop()).not.toMatch(/T60/);
   });
 });
 
 describe("a hold on two cards", () => {
-  it("is ready only when both are done", () => {
+  it("is ready only when both are done; done on two branches, it is the PM's to start", () => {
     setup({ after: ["T50", "T51"], reason: "after T50 and T51" });
     inbox("eng5", [done("T50", 30)]);
     expect(run([]).out).not.toMatch(/ready:/);
-    expect(stop()).not.toMatch(/ready/);
+    expect(stop()).not.toMatch(/T60/);
     inbox("eng6", [done("T51", 20, "t51-api")]);
     expect(run([]).out).toMatch(/ready: T50 done at \d\d:\d\d \(stack on t50-work\); T51 done at \d\d:\d\d \(stack on t51-api\); start it stacked: .*--base t50-work \(or t51-api\)/);
-    expect(stop()).toMatch(/T60 \(T50 done/);
+    // built on two branches that aren't merged: which one is the PM's to say
+    expect(stop()).toMatch(/T60: not started: its blockers are done on t50-work and t51-api/);
   });
 });
 
@@ -147,7 +144,7 @@ describe("automatic holds", () => {
     write(data("next.json"), [{ id: "T60", text: "after the blocker", at: ago(100), category: "feature", hold }]);
     inbox("eng5", [done("T50", 30)]);
     expect(run([]).out).not.toMatch(/ready:/);
-    expect(stop()).not.toMatch(/ready/);
+    expect(stop()).not.toMatch(/T60/);
     // T50 is built (D-effq2): T52 to T55 are the four being built now, and the hold names the earliest
     expect(read(data("next.json"))[0].hold).toMatchObject({ reason: "after T52, four harness cards being built", auto: { after: "T52", why: "H" } });
   });
@@ -210,14 +207,13 @@ describe("a hold --after T50 --merged", () => {
       inbox("eng5", [done("T50", 30, "t50-board")]);
       expect(run([]).out).toMatch(/held: .* \(after T50 merges\)/);
       expect(run([]).out).not.toMatch(/ready:/);
-      expect(stop()).not.toMatch(/ready/);
-      expect(refusedRules()).not.toContain("hold-ready");
+      expect(stop()).not.toMatch(/T60/);
       merge(10);
       const out = run([]).out;
       expect(out).toMatch(/ready: T50 merged at \d\d:\d\d; start it: ringmaster next take T60, then ringmaster team …$/m);
       expect(out).not.toMatch(/--base|stack on/);
       const why = stop();
-      expect(why).toMatch(/T60 \(T50 merged at \d\d:\d\d\)/);
+      expect(why).toMatch(/T60: would start/);
       expect(why).not.toMatch(/--base/);
     });
   }
@@ -240,7 +236,7 @@ describe("a hold --after T50 --merged", () => {
     list[0].hold.at = ago(20);
     write(data("next.json"), list);
     merge(10);
-    expect(stop()).toMatch(/T60 \(T50 merged/);
+    expect(stop()).toMatch(/T60: would start/);
   });
 
   it("--merged without --after, or with --after harness, is refused", () => {
@@ -272,39 +268,13 @@ describe("round 1 review", () => {
     list[0].hold.stacked = [];
     write(data("next.json"), list);
   }
-  const ring = () => spawnSync("node", [`${CORE}/checkin.mjs`, "--ring"], { env: env(PM), encoding: "utf8", cwd: repo }).stdout.split("\n").filter(l => / can start: /.test(l) && !l.startsWith("new: "));
-
-  it("the check-in says nothing of a --merged hold at its blocker's done, and says it can start at the merge, unstacked", () => {
-    heldMerged();
-    spawnSync("node", [`${CORE}/checkin.mjs`], { env: env(PM), encoding: "utf8", cwd: repo });
-    inbox("eng5", [done("T50", 30, "t50-board")]);
-    expect(ring()).toEqual([]);
-    const t = read(data("taken.json"));
-    t[0].finished = { by: "merge", at: ago(5) };
-    write(data("taken.json"), t);
-    expect(ring()).toEqual(["T60 can start: T50 merged"]);
-  });
-
-  it("the guard's re-hold hint keeps --merged on a --merged hold, and a plain hold's hint has none", () => {
-    heldMerged();
-    const t = read(data("taken.json"));
-    t[0].finished = { by: "merge", at: ago(5) };
-    write(data("taken.json"), t);
-    expect(stop()).toMatch(/ringmaster next hold <id> "<reason>" --after <ids> --merged\./);
-    setup();
-    inbox("eng5", [done("T50", 30)]);
-    const why = stop();
-    expect(why).toMatch(/--after <ids>\./);
-    expect(why).not.toMatch(/--merged/);
-  });
-
   it("a closed blocker readies the hold, plainly", () => {
     setup();
     const t = read(data("taken.json"));
     t[0].closed = { why: "folded into T51", at: ago(10) };
     write(data("taken.json"), t);
     expect(run([]).out).toMatch(/ready: T50 closed at \d\d:\d\d; start it: ringmaster next take T60/);
-    expect(stop()).toMatch(/T60 \(T50 closed/);
+    expect(stop()).toMatch(/T60: would start/);
   });
 
   it("a merge read only from main (the taken card not marked) readies a --merged hold", () => {
@@ -317,7 +287,7 @@ describe("round 1 review", () => {
     g("checkout", "-q", "main");
     g("merge", "-q", "--no-ff", "side", "-m", "Merge t50-board: the board (T50)");
     expect(run([]).out).toMatch(/ready: T50 merged at \d\d:\d\d; start it: ringmaster next take T60/);
-    expect(stop()).toMatch(/T60 \(T50 merged/);
+    expect(stop()).toMatch(/T60: would start/);
   });
 
   it("holding a taken card typed in lower case still says it's taken; --merged on take or unhold is refused", () => {

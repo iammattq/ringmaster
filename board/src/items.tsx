@@ -133,6 +133,10 @@ export function itemIdea(state: Pick<BoardState, 'cardIdea' | 'ideas'>, it: { id
 }
 /** The release Cut (core/release.mjs cutRun): the whole release's, so it names no idea and isn't a quick task. */
 export const isCut = (it: { kind: string; id: string }) => it.kind === 'run' && it.id.startsWith('R-cut-');
+/** The number an item shows. A report's (T1083) says nothing to the designer, so it is under the report's own Details. */
+export const numberOf = (it: Item) => (it.kind === 'run' && it.r.auto === 'feedback' ? undefined : it.id);
+/** What an item is, over its title: a report has nothing to run (T1083). */
+export const kindOf = (it: Item) => (it.kind === 'run' && it.r.auto === 'feedback' ? 'Report' : KIND[it.kind].label);
 /** A slot's idea: an item's, or a pair's look's, else its decide's. */
 export const slotIdea = (state: Pick<BoardState, 'cardIdea' | 'ideas'>, s: Slot) =>
   (s.kind === 'pair' ? itemIdea(state, s.look) ?? itemIdea(state, s.decide) : itemIdea(state, s));
@@ -165,12 +169,13 @@ const inShape = () => typeof document !== 'undefined' && typeof document.querySe
 export function itemMarkers(it: Item): StatusMarker[] {
   const m: StatusMarker[] = [];
   // its idea, first (T539): the chip, or "quick task"
-  if (inShape() && !isCut(it)) m.push({ label: <ItemIdea it={it} meta /> });
+  const report = kindOf(it) === 'Report';
+  if (inShape() && !isCut(it) && !report) m.push({ label: <ItemIdea it={it} meta /> });
   if (isSample(it.kind === 'decide' ? it.d : it.kind === 'look' ? it.l : it.r)) m.push(SAMPLE);
   if (it.kind === 'decide' && it.d.blocks) m.push({ label: 'blocks ' + it.d.blocks, tone: 'accent', title: 'Blocks ' + it.d.blocks });
   if (it.kind === 'decide' && it.d.options?.length) m.push({ label: it.d.options.length + ' options' });
   if (it.kind === 'look' && it.l.options?.length) m.push({ label: it.l.options.length + ' options' });
-  if (it.kind === 'run') m.push({ label: it.r.commands.length + (it.r.commands.length === 1 ? ' command' : ' commands') });
+  if (it.kind === 'run' && !report) m.push({ label: it.r.commands.length + (it.r.commands.length === 1 ? ' command' : ' commands') });
   const imgs = imagesOf(it).length, links = linksOf(it).filter(l => !isImage(l.url)).length;
   if (imgs) m.push({ icon: ImageIcon, label: String(imgs), title: imgs + (imgs === 1 ? ' image' : ' images') });
   if (links) m.push({ icon: Link2, label: String(links), title: links + (links === 1 ? ' link' : ' links') });
@@ -443,7 +448,8 @@ export function choicesOf(it: Item): Choice[] {
     const own: Choice[] = it.l.options?.length ? lettered(it.l.options, it.l.rec, o => (o === NEEDS_WORK ? null : lookAnswer(it.l, o))) : [{ label: 'Good', answer: 'Good' }];
     return own.some(c => c.label === NEEDS_WORK) ? own : [...own, { label: NEEDS_WORK, answer: null }];
   }
-  return (it.r.options?.length ? it.r.options : ['Done']).map(o => ({ label: o, answer: o }));
+  // a report on Ringmaster (T1083): its first button takes the designer's sentence, so it opens the full card's box
+  return (it.r.options?.length ? it.r.options : ['Done']).map((o, i) => ({ label: o, answer: it.r.auto === 'feedback' && !i ? null : o }));
 }
 
 /** One choice of several, held until Send: picked, it shows active (levain's Button) and says so (aria-pressed). */
@@ -485,7 +491,7 @@ export function PairDialog({ pair, open, onClose, send, project, gone }: { pair:
   // T302: both steps take the look's width, so the stack (its width is the front's) doesn't jump at Next or Back
   const dialog = (id: string, it: Item, n: number, children: ReactNode) => ({
     id, width: LOOK_WIDTH, number: `${it.id} · ${of(n)}`, title: it.title, markers: itemMarkers(it), children,
-    kind: { label: <StatusLabel status={it.kind === 'decide' && it.d.blocks ? 'stack-blocks' : 'stack'}>{KIND[it.kind].label}</StatusLabel> },
+    kind: { label: <StatusLabel status={it.kind === 'decide' && it.d.blocks ? 'stack-blocks' : 'stack'}>{kindOf(it)}</StatusLabel> },
   });
   const steps = [
     dialog(ids.look, look, 0, <LookStep look={look} held={held} notes={lookNotes} images={lookImages} label={of(0)} gone={gone} onNext={v => { held[1](v); setStep(1); }}
@@ -684,6 +690,23 @@ export function ItemBody({ item, answer, project, gone, failed }: {
     );
   }
   const r = item.r;
+  // a report on Ringmaster (T1083, core/board/feedback.mjs itemOf): its first button takes the designer's sentence, and any
+  // other goes alone, whatever is typed: the board takes no note with it
+  if (r.auto === 'feedback') return (
+    <>
+      <DialogBody>
+        <Markdown text={r.what} />
+        {shape && r.feedback && <Button size="sm" variant="outline" className="self-start" data-to-report onClick={() => { shape.m.setOpen(null); shape.toReport(r.feedback!); }}>Open the report</Button>}
+      </DialogBody>
+      {actions(<>
+        <Comment label="What should change? In your words" draft={draft} hint={hint} box={box} busy={busy} />
+        <div className="flex flex-wrap gap-2xs">
+          {r.options?.map((o, i) => <Button key={o} size="sm" variant={i ? 'outline' : 'primary'} disabled={busy || (!i && !draft[0].trim())} onClick={() => void (i ? send(o) : press(o))}>{o}</Button>)}
+          {waiting}
+        </div>
+      </>)}
+    </>
+  );
   const lead = runLead(r);
   return (
     <>

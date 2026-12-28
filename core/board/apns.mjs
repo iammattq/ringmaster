@@ -12,7 +12,7 @@ import http2 from "node:http2";
 import path from "node:path";
 import { projectPaths } from "../paths.mjs";
 import { readJson, isMain, writeState, writeStateText } from "../queue-lib.mjs";
-import { shownRevs, touchOf } from "./actions.mjs";
+import { shownRevs } from "./actions.mjs";
 import { devices, devicesDir } from "./devices.mjs";
 import { isHeld } from "./feedback.mjs";
 import { pushDir } from "./push.mjs";
@@ -101,28 +101,27 @@ const MOST_BUTTONS = 4;
 const whole = (item) => item.auto !== "permission" || (list(item.commands).length > 0 && list(item.commands).every(c => text(item.title).endsWith(` asks: ${c}`)));
 
 /**
- * The buttons the notification `n` can have: only answers that need no key. { category, say?, rev?, lines? } or null for
+ * The buttons the notification `n` can have. { category, say?, rev?, lines? } or null for
  * none: `say` what each button sends, `rev` the wording it answers, `lines` what goes under the title.
  */
-export function buttons(root, n, keys) {
+export function buttons(root, n) {
   if (n.key) return { category: "repeat" };
   const kind = { Decide: "decide", Look: "look", "Look + decide": "look", Run: "run" }[n.kind];
   if (!kind) return null;
   const p = projectPaths(root), q = readJson(p.queue, {}), item = list(q[kind]).find(x => x?.id === n.id);
   if (!item || isHeld(root, q, n.id)) return null;
   const cards = Object.fromEntries(["next", "taken", "todo"].map(k => [k, list(readJson(p[k], []))])), rev = shownRevs(q, cards, p.ledger)[n.id];
-  const free = (words) => keys.state === "none" || !touchOf(root, { kind: "answer", id: n.id, text: words, rev }, keys).lines.length;
   const out = (category, say, more) => (Object.keys(say).length ? { category, say, ...(rev ? { rev } : {}), ...more } : null);
   const own = list(item.options).filter(text);
   if (kind === "look") {
     if (own.length || item.study === true) return null; // a study's is a verdict, on its idea's own card
     // a decide shown with it is answered after Good, so Good alone isn't the answer
     const asks = item.for && list(q.decide).some(d => d?.id === item.for) && !(item.for in (readJson(p.answers, {}) ?? {}));
-    const say = { ...(!asks && free("Good") ? { good: "Good" } : {}), ...(free("Needs work: this") ? { work: "Needs work" } : {}) };
+    const say = { ...(asks ? {} : { good: "Good" }), work: "Needs work" };
     return out(["look", ...Object.keys(say)].join("."), say);
   }
-  if (kind === "run" && !own.length) return free("Done") ? out("run.done", { done: "Done" }) : null;
-  const all = own.length ? own : ["Yes", "No"], seen = whole(item), may = all.map((o, i) => i < MOST_BUTTONS && (seen || !/^allow/i.test(o)) && free(o)), rec = recOption(item.rec, all);
+  if (kind === "run" && !own.length) return out("run.done", { done: "Done" });
+  const all = own.length ? own : ["Yes", "No"], seen = whole(item), may = all.map((o, i) => i < MOST_BUTTONS && (seen || !/^allow/i.test(o))), rec = recOption(item.rec, all);
   const say = Object.fromEntries(all.flatMap((o, i) => (may[i] ? [[String(i + 1), o]] : [])));
   return out([own.length ? "choice" : "yesno", ...Object.keys(say)].join("."), say, own.length ? {
     lines: all.map((o, i) => { const more = [o === rec && "recommended", !may[i] && "open it to choose this"].filter(Boolean).join(", "); return `${i + 1}. ${o}${more && ` (${more})`}`; }),

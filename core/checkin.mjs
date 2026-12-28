@@ -11,7 +11,7 @@
 // The snapshot: each member's inbox (its line count and last line), each worktree's branch and head (team-status people
 // with a `tree`), each person's `now`, whether the board is stale (over 15 minutes), the designer's answers waiting
 // (decisions-answers.json; not those the doorbell already rang, STATE/bell-rung.json and bell-cleared.json), the watchdog's alarms (watch.json runs, and the PM's own in `pm`, T571), and the PC's jobs (heavy-times.jsonl's last 5 lines, pc-down),
-// and the held cards that can start (T125, `canStart`): one line each, kept in the snapshot so it rings once per hold (T887);
+// (a held card whose blockers are done starts by itself, core/start-next.mjs, so nothing here says it can start);
 // the asker's open asks to the PM (T339, asker-asks.jsonl: a line, which rings, per new ask the doorbell hasn't rung, T444),
 // and the open release PRs' checks (T309, `publishing`): a line, which rings, when they pass or fail; the same for the
 // open merge PRs on the dev repo (T321, `pulls`), and a PR's own check that
@@ -33,14 +33,11 @@
 // core/flow-watch.mjs) rings once, and again each time it doubles; what rang is kept in the snapshot's alerts.flow. Quiet
 // for a parked member, and for a card waiting on the designer, queued to land or with no member on it.
 // The idle alarm (T728) leaves out a card a real limit holds (T905, limitOf); with only such cards waiting it's quiet, and the
-// next check-in's lines say why once: "idle: eng1, eng2; every waiting card is held by a real limit: T21 same core/x.mjs as T20".
+// next check-in's lines say why once: "idle: eng1, eng2; every waiting card is held by a real limit: T21 waits for v0.38.0 to be released".
 // Another project's bench holding the whole PC while a job of ours waits (T1066) rings at the first check-in that sees it,
 // not after our own bench's 30 minutes: whose it is, since when, its end from that project's own past runs of the same label
 // (runEnd; "no end time known" without them), how many more of its whole-PC runs wait to start, and which of ours wait. Once
 // per spell (alerts.taken): runs back to back are one, until the PC was open to us again.
-// Two running cards whose branches change the same files (T765, tiers.mjs overlapAlarms) ring once per pair, and again
-// when a new file joins; what rang is kept in the snapshot's alerts.overlaps. A card stacked on the other is quiet, and so
-// is a test or a guide both change (T1039).
 // A card taken NOBODY_MIN (30) minutes ago that the board's state marks `nobody` (T784, board/progress.mjs: no member, no
 // branch ahead of main, no now line) rings once per take (`nobodyLines`); what rang is kept in the snapshot's alerts.nobody.
 // A card In review (board/ideas.mjs `inReview`) REVIEW_STALE_MIN (180) minutes after its member's done with nothing on it
@@ -67,7 +64,7 @@ import { branchCodes } from "./board/origins.mjs";
 import { cardCode, leadingCodes, progressFor } from "./board/progress.mjs";
 import { ideasOf } from "./board/ideas.mjs";
 import { addRun, isMain, localIso, pastBand, readJson, stateFile, writeJson } from "./queue-lib.mjs";
-import { READY_RUNG, blockerDone, briefOf, finishedCodes, folderOverlap, harnessRoom, holdKey, isCapacityHold, onHarnessLine, outsideReason, overlapAlarms, ownFiles, parseTouches, pmHold, refreshHolds, rungHold, runningBranches, runningCards, startWords, startableHolds } from "./tiers.mjs";
+import { blockerDone, finishedCodes, harnessRoom, isCapacityHold, onHarnessLine, outsideReason, pmHold, runningCards } from "./tiers.mjs";
 import { flowWatch, runEnd } from "./flow-watch.mjs";
 import { dirtyCount } from "./pool.mjs";
 import { isTree, treeGit } from "./tree-git.mjs";
@@ -97,34 +94,18 @@ function lines(file) {
  * What really keeps a held card waiting while members sit idle (T905), for the idle alarm and the Stop check's idle rule: a
  * function of the queued card, giving the words, or "" when a member could take it now or another hold would free it.
  * The limits: the designer's answer or a release its reason names; the harness line having no room for an H card
- * (harnessRoom, the check its take is refused by); a file in its Touches that a running card touches too (not a test or a
- * guide, T1039). A done card
- * limits nothing, waited for or not: this one can stack on its branch. A missing Touches line is
- * the PM's to write, so it's no limit; nor is another card's code with no file in common. The running cards' files (git; not
- * those of a branch theirs is stacked on) are read once, on the first card that needs them. `facts` as holdFacts gives them.
+ * (harnessRoom, the check its take is refused by). A done card limits nothing: this one can stack on its branch.
+ * `facts` as holdFacts gives them.
  */
 export function limitOf(facts = {}) {
-  const { taken = [], finished = finishedCodes(taken), inbox = {} } = facts;
-  let running;
-  const theirs = () => running ??= (() => {
-    const cards = runningCards(taken, finished).filter(t => !blockerDone(t.id, facts));
-    const files = new Map(cards.length ? runningBranches({ running: cards, inbox }).flatMap(b => b.ids.map(id => [id, ownFiles(b.branch, b.base)])) : []);
-    return cards.map(t => ({ id: t.id, touches: [...(files.get(t.id) ?? []), ...parseTouches(briefOf(t.id))] }));
-  })();
-  const wide = f => f.includes("*") || f.endsWith("/"); // a folder or a pattern: "core/", "core/**", "core/*.mjs"
+  const { taken = [], inbox = {} } = facts;
   return item => {
     const hold = pmHold(item) ?? item.hold;
     if (outsideReason(hold?.reason)) return cut(hold.reason, 80);
     if (onHarnessLine(item)) {
       const done = [...new Set([...(hold?.after ?? []), ...taken.map(t => t.id)])].filter(c => c && blockerDone(c, facts));
       const full = harnessRoom(item, { stackedOn: [...(hold?.stacked ?? []), ...done], taken, inbox });
-      if (full && !/no Touches line/.test(full.why)) return full.reason;
-    }
-    const mine = [...(Array.isArray(item.touches) ? item.touches : []), ...(item.id ? parseTouches(briefOf(item.id)) : [])];
-    for (const t of mine.length ? theirs() : []) {
-      if (t.id === item.id) continue;
-      const f = folderOverlap(mine, t.touches, wide); // as harnessBlock has it; here two patterns needn't touch one file either
-      if (f) return `same ${f} as ${t.id}`;
+      if (full) return full.reason;
     }
     return "";
   };
@@ -163,10 +144,9 @@ export function queueAlerts({ now, list, idleSince = {}, jobs = [], past = () =>
   const held = list.filter(x => x.hold && !x.hold.auto && !isCapacityHold(x.hold) && !outsideReason(x.hold.reason));
   const why = new Map(idle.length >= 2 ? held.map(x => [x, limit(x)]) : []);
   // a card with no hold can start: it's named when a real limit holds every held one (else those ring, and with no held
-  // card it's the Stop check's, queued-no-reason); it's kept as seen either way, so the change between the two is no news
-  // an automatic hold on shared files that is ready (T1038) can start too: the Stop check asks for it as well
-  const free = held.length ? list.filter(x => !x.hold || x.hold.auto?.base) : [], open = held.filter(x => !why.get(x)), loose = open.length ? open : free;
-  if (idle.length >= 2 && !loose.length && list.length && list.every(x => x.hold && !isCapacityHold(x.hold) && !x.hold.auto?.base))
+  // card it starts by itself, core/start-next.mjs); it's kept as seen either way, so the change between the two is no news
+  const free = held.length ? list.filter(x => !x.hold) : [], open = held.filter(x => !why.get(x)), loose = open.length ? open : free;
+  if (idle.length >= 2 && !loose.length && list.length && list.every(x => x.hold && !isCapacityHold(x.hold)))
     waits = `idle: ${idle.join(", ")}; every waiting card is held by a real limit: ${list.map(x => `${x.id || cut(x.text, 40)} ${why.get(x) || cut(x.hold.reason, 80)}`).join("; ")}`;
   if (idle.length >= 2 && loose.length) {
     const keysOf = l => l.map(x => JSON.stringify([x.id || x.text, x.hold?.reason, x.hold?.after, x.hold?.merged])).sort();
@@ -187,7 +167,7 @@ export function queueAlerts({ now, list, idleSince = {}, jobs = [], past = () =>
         return done || (list.some(x => x.id === code) ? "queued" : "building");
       };
       const words = loose.map(x => {
-        const ids = x.hold?.after ?? (x.hold?.auto?.base ? x.hold.auto.cards : []) ?? [];
+        const ids = x.hold?.after ?? [];
         return [x.id || x.text, x.hold?.reason ?? "no hold", ...ids.map(c => c + " " + state(c))].join(" · ");
       });
       lines.push(`alarm: ${idle.join(", ")} idle over 20 min. Holds: ${words.join("; ")}`);
@@ -203,6 +183,7 @@ export function queueAlerts({ now, list, idleSince = {}, jobs = [], past = () =>
   const live = new Set(jobs.map(jobId));
   const warned = (previous.pc ?? []).filter(entry => live.has(entry.id));
   for (const j of jobs) {
+    if (j.later) continue; // it steps aside by itself for a waiting job (bench-later.mjs)
     const wait = waitingForPc(j);
     if (!j.own || (!wait && (j.state !== "running" || j.kind !== "bench"))) continue; // another project's: below
     const id = jobId(j);
@@ -216,7 +197,7 @@ export function queueAlerts({ now, list, idleSince = {}, jobs = [], past = () =>
   // another project's bench (T1066): once per spell. Between two of its runs the PC isn't ours yet while a job still waits;
   // it was open to us once one of ours runs, or ran since the ring, between two samples (not since this one was taken: its
   // holder is gone by then, and the same sample would ring at each check-in)
-  const theirs = jobs.filter(j => !j.own && !j.ours && j.kind === "bench"), ours = waiting.filter(j => j.own);
+  const theirs = jobs.filter(j => !j.own && !j.ours && !j.later && j.kind === "bench"), ours = waiting.filter(j => j.own);
   const holder = theirs.find(j => j.state === "running");
   const between = !jobs.some(j => j.own && j.state === "running") && (ours.length || theirs.some(waitingForPc));
   const ran = ranAt > previous.taken?.at && ranAt <= now;
@@ -271,16 +252,6 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   const list = readJson(NEXT, []);
   const taken = readJson(TAKEN, []);
   const finished = finishedCodes(taken);
-  // the automatic holds on shared files as they stand now (T1038), on a copy read only for them: nothing written or logged
-  const holds = Array.isArray(list) ? structuredClone(list) : [];
-  if (holds.some(x => x.hold?.auto?.cards)) refreshHolds(holds, { taken, board, members: () => ({ size: 0, free: [], busy: [], since: {} }), log: () => {}, saveStates: () => {} });
-  // the copy's cards with no hold on disk either start first: with no member counted free, the copy has them waiting for one
-  const free = holds.filter((x, i) => !list[i].hold && (!x.hold || isCapacityHold(x.hold)));
-  const held = canStart({ list: holds, free, taken, finished, inbox: boxes, branchOf: who => heads[who]?.branch || "" });
-  // not a card on the harness line (onHarnessLine) while it has no room for it (T887): its take would be refused; it rings once there is room
-  const card = (id) => holds.find(x => x.id === id);
-  for (const id of Object.keys(held)) if (onHarnessLine(card(id)) && harnessRoom(card(id))) delete held[id];
-  const holdKeys = Object.fromEntries(holds.filter(x => x.id && (rungHold(x)?.auto || rungHold(x)?.after?.length)).map(x => [x.id, holdKey(rungHold(x))]));
   const age = (now - Date.parse(board.updated)) / 60000;
   // the PM's own alarms (watch.json `pm`, T571: the passed-PR ones, off the designer's board) ring like the rest
   const w = readJson(WATCH, {}) ?? {};
@@ -294,7 +265,9 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   const queue = readJson(QUEUE, {}) ?? {};
   const designer = ["decide", "look", "run"].flatMap(k => Array.isArray(queue[k]) ? queue[k] : []).filter(it => it?.id && !(it.id in answers));
   const parked = (board.people ?? []).filter(p => typeof p.park === "string" && p.park).map(p => short(p.who));
-  const stalled = stalls({ inboxes: boxes, now, people: readJson(WATCH, {})?.people ?? {}, parked, designer, finished, commitAt: b => Number(git(PROJECT, "log", "-1", "--format=%ct", b, "--")) * 1000 || 0 });
+  // a card the designer paused (core/card-note.mjs) waits on purpose: no one is asked to resume it
+  const pausedCodes = (Array.isArray(taken) ? taken : []).filter(t => t?.paused && !t.finished && !t.closed).map(t => t.id);
+  const stalled = stalls({ inboxes: boxes, now, people: readJson(WATCH, {})?.people ?? {}, parked, designer, finished: new Set([...finished, ...pausedCodes]), commitAt: b => Number(git(PROJECT, "log", "-1", "--format=%ct", b, "--")) * 1000 || 0 });
   // a park past PARK_LONG_MIN (T628): once per park, not while its card waits on the designer
   const landing = new Set(readHeld().filter(h => !h.back).flatMap(codesOf));
   const parks = longParks(board, { now, landing, designer: codes => designer.some(it => codes.some(c => names(it, c))), branchOf: who => heads[who]?.branch || "", branchCodes, open: new Set(designer.map(it => it.id)) });
@@ -334,10 +307,6 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
     trees: Object.entries(heads).filter(([who]) => who !== "PM").map(([who, h]) => ({ who, ...h, dirty: dirtyCount(h.tree), merging: !!git(h.tree, "rev-parse", "-q", "--verify", "MERGE_HEAD"), quiet: !people[who] || parked.includes(who) })),
   }, previous.flow);
   if (Object.keys(flow.seen).length) seen.flow = flow.seen;
-  // two running cards whose branches change the same files (T765): once per pair, again when a new file joins
-  const members = Object.values(heads).filter(h => h.branch && h.branch !== "main" && h.branch !== "master");
-  const shared = overlapAlarms(runningBranches({ running, members, events, inbox: boxes }), previous.overlaps);
-  if (Object.keys(shared.seen).length) seen.overlaps = shared.seen;
   // a taken card nobody is on (T784), as the board's state marks it: once per take
   let nobody = { seen: previous.nobody ?? {}, lines: [] }, review = { seen: previous.review ?? {}, lines: [] };
   try {
@@ -353,8 +322,8 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   } catch (e) { console.error(`checkin: the taken cards nobody is on and the cards In review weren't checked (${e.message})`); }
   if (Object.keys(nobody.seen).length) seen.nobody = nobody.seen;
   if (Object.keys(review.seen).length) seen.review = review.seen;
-  alerts.push(...alarms, ...flow.lines, ...shared.lines, ...nobody.lines, ...review.lines);
-  return { alerts: seen, ...(waits ? { waits } : {}), at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, levels, answers, asks, pc: { last: times.slice(-5), down }, canStart: held, holdKeys, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
+  alerts.push(...alarms, ...flow.lines, ...nobody.lines, ...review.lines);
+  return { alerts: seen, ...(waits ? { waits } : {}), at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, levels, answers, asks, pc: { last: times.slice(-5), down }, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
 }
 
 /** The taken cards nobody is on (T784): `stages` is the board's, `running` the taken cards not finished. A line per card
@@ -482,42 +451,6 @@ export function publishing(gh = process.env.RINGMASTER_GH || "gh") {
     // the checks its publish waits for (T398, stored by release publish); a record from before has none: the two
     try { c = prChecks(gh, r.repo, r.pr, Array.isArray(r.required) ? r.required : undefined, GH_CALL_MS, { macCheck: CONFIG.macCheck }); } catch {}
     out[v] = { pr: r.pr, url: r.url, ...publicResult(c), reported: r.reported };
-  }
-  return out;
-}
-
-/**
- * A blocker's state for a stacked hold (T125, D-T130), or null while it's neither done nor finished:
- *   "T105 merged" / "T105 closed"   finished (a taken card's `finished`, or a merge on main naming it in its final
- *                                   parenthetical; never a done line, T131), or closed by the PM (`ringmaster next close`)
- *   "T105 is done (stack on <branch>)"   a done or rebased line led by its code in a member's inbox, with no send-back
- *                                   (an answer with `back`: `reply --back` or a rebase notice) after it. The branch is the
- *                                   done line's own (report.sh records it), else the member's worktree's
- */
-export function blockerState(code, facts, { merged = false } = {}) {
-  // the one reading of "done" (core/tiers.mjs blockerDone, T435): the PM guard's ready holds use it too. A --merged hold
-  // waits for the merge or close, so a done that isn't merged yet isn't its blocker cleared
-  const b = blockerDone(code, facts);
-  if (!b || (merged && b.state === "done")) return null;
-  return b.state === "done" ? `${code} is done (${b.branch ? `stack on ${b.branch}` : b.who})` : `${code} ${b.state}`;
-}
-
-/** The held cards whose `--after` blockers (T116) are all done or finished (T125): { <card>: "<card> can start: …" }.
- *  Of the automatic holds only those on shared files are listed, once they can start on one branch (T1038, startableHolds),
- *  with the command; the others clear themselves. `free`: the cards with no hold, when `list`'s own don't show them. Nor is a hold written after they were all done (T887):
- *  the PM held it knowing that. */
-export function canStart({ list = [], free, ...facts }) {
-  const out = {};
-  for (const r of list.some(x => x.hold?.auto?.base) ? startableHolds(list, facts, harnessRoom, { free }) : [])
-    if (r.id && r.base) out[r.id] = `${r.id} can start: ${r.blockers.map(b => `${b.code} is done`).join("; ")}; ${startWords(r)}`;
-  for (const item of list) {
-    const after = item.hold?.auto ? [] : item.hold?.after ?? [];
-    if (!item.id || !after.length) continue;
-    const words = after.map(c => blockerState(c, facts, { merged: !!item.hold.merged }));
-    if (!words.every(Boolean)) continue;
-    const ends = after.map(c => { const b = blockerDone(c, facts); return item.hold.merged ? b.end : b.at; });
-    if (Date.parse(item.hold.at) > Math.max(...ends)) continue;
-    out[item.id] = `${item.id} can start: ${words.join("; ")}`;
   }
   return out;
 }
@@ -753,13 +686,6 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
   const seen = new Set((a.pc?.last ?? []).map(parse).filter(Boolean).map(jobKey));
   for (const j of b.pc.last.map(parse).filter(j => j && !seen.has(jobKey(j)))) out.push(`pc job ${j.label} (${j.kind ?? "job"}) on ${j.on ?? `the ${j.machine}`}: exit ${j.code}, ${Math.round(j.secs)} s`);
   if (b.pc.down && !a.pc?.down) out.push(`pc: down since ${b.pc.down}`);
-  // a held card that can start (T125): once per hold (T887, holdKey), not again as its blocker is merged or sent back and
-  // done again, nor after the Stop guard named it (`rang.holds`). A snapshot from before T887 has only the line
-  for (const [id, line] of Object.entries(b.canStart ?? {})) {
-    const key = b.holdKeys?.[id];
-    if (a.canStartRung ? a.canStartRung[id] === key : a.canStart?.[id] === line) continue;
-    if (!key || rang.holds?.[id] !== key) out.push(line);
-  }
   // members idle beside cards that really can't start (T905): said once, and never rings
   if (b.waits && b.waits !== a.waits) out.push(b.waits);
   if (!b.pc.down && a.pc?.down) out.push("pc: answering again");
@@ -882,8 +808,6 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
   const b = snapshot(now, a?.alerts, watch);
   // the last one said stays known while members work or the queue's sample is old, so the same words aren't said again
   if (!b.waits && a?.waits) b.waits = a.waits;
-  // the holds said ready already (T887) stay said while they are the same holds, ready or not in between
-  b.canStartRung = Object.fromEntries(Object.entries(b.holdKeys).filter(([id, key]) => id in b.canStart || a?.canStartRung?.[id] === key));
   // an alarm's level stays the one it last rang at, until it rings again or clears (T887)
   for (const id of Object.keys(b.levels)) if (a && sameBand(a, b, id)) b.levels[id] = a.levels[id];
   const previous = { ...a?.publishing };
@@ -910,7 +834,7 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
     return quiet ? [] : ring ? [newLine(watch), ...watch, ...told] : [...watch, ...told, `first check-in: snapshot saved at ${hhmm(b.at)}; the next one shows what changed`];
   }
   const stamps = new Map();
-  const out = [...watch, ...delta({ ...a, publishing: previous }, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []), holds: readJson(`${STATE}/${READY_RUNG}`, {}) ?? {} }, stamps)];
+  const out = [...watch, ...delta({ ...a, publishing: previous }, b, { rung: readJson(`${STATE}/bell-rung.json`, {}) ?? {}, cleared: [].concat(readJson(`${STATE}/bell-cleared.json`, []) ?? []) }, stamps)];
   const turn = readJson(`${STATE}/pm-turn.json`, {});
   const fresh = ring ? newSince(out, stamps, lastTurn(turn), turnBegan(turn), turn?.heard) : [];
   if ((ring && !fresh.length) || !out.length) {
@@ -925,7 +849,7 @@ export function checkin(now = Date.now(), { ring = false, watch = [] } = {}) {
   writeJson(FILE(), b);
   if (!ring) return out;
   const hints = [];
-  if (fresh.some(l => /^\S+ (done|rebased): |^pr \S+: PR /.test(l))) hints.push("ringmaster guide review");
+  if (fresh.some(l => /^pr \S+: PR /.test(l))) hints.push("ringmaster guide review");
   if (fresh.some(l => /^release \S+: (?:PR |Mac run )/.test(l))) hints.push("ringmaster guide release");
   if (fresh.some(l => /^alarm: (?:PC down|PC set up but unreachable|Laptop pinned|\S+ silent\b)/i.test(l))) hints.push("ringmaster guide recovery");
   return [newLine(fresh), ...out, ...hints];
