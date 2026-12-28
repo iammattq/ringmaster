@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T1055: on a computer For you on Ideas is Build and Deploy's bar in its place, and the approvals button is beside the +:
 // the chat says nothing about its place on a computer, and nothing in the styles moves either there. The phone's chat keeps
-// its circle (t1045-for-you-stays.test.ts). Where they stand on a real page, to the pixel, is board/e2e/t1055.mjs's.
+// its circle (t1045-for-you-stays.test.ts). Where they stand on a real page, to the pixel, is checked in a browser, on the PC.
 import { readFileSync } from "node:fs";
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";

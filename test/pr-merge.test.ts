@@ -385,6 +385,9 @@ describe("the landing queue: the go queues, the runner lands (T517)", () => {
     expect(held()[0].back).toMatchObject({ why: expect.stringContaining("failed Private-data scan"), head: head() });
     const bell = () => (fs.existsSync(state + "/bell.jsonl") ? fs.readFileSync(state + "/bell.jsonl", "utf8") : ""); // no machine's projects: the state's bell
     expect(bell()).toContain("stands, but T50 (L-T50) didn't land");
+    // the fix may change the page its Good approved (T1102)
+    expect(bell()).toContain("it can land. The designer's Good on L-T50 may not hold");
+    expect(bell()).not.toContain("lands by itself. Don't ask the designer again");
     // nothing moves while the branch hasn't: not rung again
     const rung = bell().split("didn't land").length;
     landNow();

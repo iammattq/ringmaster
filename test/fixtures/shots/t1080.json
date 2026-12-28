@@ -1,0 +1,104 @@
+{
+ "card": "T1080",
+ "state": "ideas",
+ "patch": {
+  "queue": {
+   "look": []
+  },
+  "progress": {
+   "stages": {
+    "T520": {
+     "stage": "checks",
+     "checks": {
+      "state": "passed",
+      "failed": [],
+      "pending": []
+     }
+    }
+   },
+   "facts": {
+    "T520": {
+     "item": null,
+     "doneAt": "2026-12-07T14:00:00.000Z",
+     "at": "2026-12-07T14:36:00.000Z",
+     "going": "2026-12-07T14:58:00.000Z"
+    }
+   }
+  },
+  "holders": {
+   "T520": {
+    "kind": "pm",
+    "who": "PM",
+    "lead": "PM · review not started",
+    "at": "2026-12-07T14:00:00.000Z",
+    "late": 20
+   }
+  },
+  "inReview": [
+   {
+    "id": "T520",
+    "text": "Light fades 10% per tile",
+    "line": "Look · waiting on you · 20 min",
+    "who": "eng2"
+   },
+   {
+    "id": "T514",
+    "text": "Save slot naming",
+    "line": "Waiting for review · 8 min",
+    "who": "eng4"
+   },
+   {
+    "id": "T519",
+    "text": "Pool glow brightness",
+    "line": "Waiting for review · 14 min",
+    "who": "eng2"
+   },
+   {
+    "id": "T517",
+    "text": "Wire hover hint",
+    "line": "Tests on the PC · running · 12 min",
+    "who": "eng4"
+   }
+  ]
+ },
+ "query": "?tab=project",
+ "replies": {
+  "/api/flow": {
+   "cards": {},
+   "last": null
+  }
+ },
+ "frames": [
+  {
+   "name": "face",
+   "only": [
+    "desktop-dark",
+    "phone-light"
+   ],
+   "steps": [
+    {
+     "wait": 700
+    },
+    {
+     "centre": {
+      "css": ".flow-map :is(.train, .lane-chip):has([data-chip=\"T520\"]) .car"
+     },
+     "on": "phone"
+    },
+    {
+     "click": {
+      "css": ".flow-map :is(.train, .lane-chip):has([data-chip=\"T520\"]) .car"
+     }
+    },
+    {
+     "waitFor": {
+      "css": "[data-flow-pinned] [data-status-line]"
+     }
+    },
+    {
+     "wait": 700
+    }
+   ]
+  }
+ ]
+}

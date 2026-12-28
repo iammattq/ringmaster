@@ -3,7 +3,7 @@
 // phone: Ideas opens on "What's on your mind?" even with an idea waiting; a pick or an address shows an idea's
 // chat; New goes back; the chat is kept across Build and Deploy; a half-written first message is kept; "This idea" opens
 // and closes from the chat's head. Then the list alone: Active and Parked, the one waiting first, Done folded, and the
-// search over all of it. The swipe, the sizes and the motion: board/e2e/t866.mjs, on the PC.
+// search over all of it. The swipe, the sizes and the motion: in a browser, on the PC.
 import fs from "node:fs";
 import path from "node:path";
 import { act, createElement } from "../board/node_modules/react";

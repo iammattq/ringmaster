@@ -24,7 +24,6 @@
 //   ringmaster stats replies [--dry]   the replies the ledger lacks, appended; --dry counts them, writes nothing
 //   ringmaster stats cost [--card ID] [--days n] [--json]   per card member, PM, reviewer, total and each round's price
 import fs from "node:fs";
-import os from "node:os";
 import { PRICES, eachLine, replyCost, userText } from "./stats.mjs";
 import { median, percentile } from "./board/month.mjs";
 import { localDate } from "./board/usage-collect.mjs";
@@ -383,4 +382,3 @@ export function repliesTable(replies) {
   };
 }
 
-export const homeProjects = () => process.env.RINGMASTER_CLAUDE_PROJECTS || os.homedir() + "/.claude/projects";

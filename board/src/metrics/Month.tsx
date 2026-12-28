@@ -284,7 +284,6 @@ const monthName = (m: string) => { const [y, n] = m.split('-').map(Number); retu
 export const NOT_YET = [
   'First pass by week: not yet. Send-backs are counted per release (Metrics’ Releases), not by week across projects.',
   'Share of the weekly limit: not yet. Limit readings began Dec 5; a week’s share needs a full week of them.',
-  'Experiment readouts: not yet. They come with ringmaster experiment (T474).',
 ];
 
 type Common = { x: XAxis; days: MonthDay[]; sel: number; onPick: (i: number) => void; width: number };

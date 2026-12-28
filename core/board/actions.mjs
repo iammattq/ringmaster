@@ -10,8 +10,8 @@ import { numberAll } from "./ids.mjs";
 import { SORTING, actionOf, pressedOption, sortedText, workerOf } from "./options.mjs";
 import { addPress, letsThrough, questionHash, replacedBy } from "./press-touch.mjs";
 import { categoryNamed, guessCategory, readCategories } from "../categories.mjs";
-import { actedOn, addFollowUp, addMake, dismissKeeps, pendingMakes, addQuestion, addSummary, broughtBack, broughtLine, conclude, decidesOf, ideasFile, marksOf, removeSide, saveMark, setChatModel, sideAsk, sideTurn, startSide, questionsFor, brainstormClose, markSettled, settleOption, studyAsk, brainstormPick, byId, raiseJobLimit, saveConceptDraft, startReview, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionRead, questionUnarchive, rootId } from "./questions.mjs";
-import { contextRuns } from "../context-warning.mjs";
+import { actedOn, addFollowUp, addMake, dismissKeeps, pendingMakes, addQuestion, addSummary, broughtBack, broughtLine, conclude, decidesOf, ideasFile, marksOf, removeSide, saveMark, setChatModel, sideAsk, sideTurn, startSide, questionsFor, markSettled, settleOption, studyAsk, byId, raiseJobLimit, saveConceptDraft, startReview, MAX_QUESTION, questionArchive, questionDismiss, questionRead, questionUnarchive, rootId } from "./questions.mjs";
+import { loginRuns } from "../pm-login-alarm.mjs";
 import { doorbellStatus } from "../doorbell-check.mjs";
 import { openAsks } from "../open-asks.mjs";
 import { WINDOW_UP, askRestart, forceRestart, forceStopped, pmFile, pmProcess, readRestart, realWorld, restartRunning, startWindow } from "../pm-restart.mjs";
@@ -935,42 +935,6 @@ export function writeAnswerImages(p, answers, sent) {
 /** The feature a study's decision goes under in decided.md (T406): the one its card's newest line is under, else "Studies". */
 export const studyFeature = (card, file) => featureOf(card ? [card] : [], file, "Studies");
 
-/**
- * A study's outcome on the board (T406), on an open study in this board's list (not decided, not archived):
- * - Needs work: the designer's words (and images, T396, as an answer's) ring the PM as a `study` bell line, the round it
- *   goes back for counted in the board's outcomes (previews studyRound); the page is redone at the same address.
- * - Go ahead: decided, with a decided.md line under the study's feature (studyFeature), the designer's words if any; the
- *   board then offers New task with the study linked. No bell: the task, if made, rings as any.
- */
-function studyOutcome(root, p, a) {
-  const name = String(a.name ?? "");
-  const { studies, studiesArchived, studiesDecided } = studiesOf(p);
-  const st = studies.find(x => x.name === name);
-  if (!st) return studiesDecided.some(x => x.name === name) ? `${name} is decided already` : studiesArchived.some(x => x.name === name) ? `${name} is archived: restore it first` : `no study ${name} on this board`;
-  const words = String(a.text ?? "").trim(), was = a.kind === "study-drop" ? undefined : studyIdea(p, name);
-  if (a.kind === "study-needs-work") {
-    const long = tooLong("This answer", words, MAX.answer);
-    if (long) return long;
-    const im = imagesFrom(root, a.images, "An answer");
-    if (im.error) return im.error;
-    if (!words) return im.images.length ? "Images go with an answer: say what you see" : "Say what needs work";
-    // another round goes on with its idea (T1027)
-    let round;
-    goesOn(p, was, `asked for another round of ${name}, on`, () => { round = studyRound(p.data, name); return ""; });
-    // a project study (T400: `source`, its folder in the project) is redone in that folder: the board copies it on open, so
-    // its address is the copy's (a full one, not the board's relative /api/study link) and the PM publishes nothing by hand
-    const url = st.source ? previewUrl(name) : st.url;
-    if (!workersPage(p, a)) bell(p, { kind: "study", name, title: st.title, text: words, url, round, ...(st.card ? { card: st.card } : {}), ...(st.source ? { source: st.source } : {}), ...(im.images.length ? { images: im.images.map(i => path.join(p.data, i)) } : {}) });
-    return "";
-  }
-  const long = tooLong("This answer", words, MAX.answer);
-  if (long) return long;
-  // the ledger's id: S- and the study's name (a card's code reads none from it, so no look's notes are matched by it)
-  record({ id: `S-${name}`, date: localIso().slice(0, 10), title: `Study: ${st.title.replace(/\s+/g, " ").replace(/ — /g, " - ")}`, answer: words ? `Go ahead: ${words.replace(/\s+/g, " ")}` : "Go ahead" }, studyFeature(st.card, p.ledger), undefined, p.ledger);
-  // Go ahead on a study of an idea goes on with the idea, as Proceed does (T1027); one with a row of its own is decided
-  return goesOn(p, was?.id === `study:${name}` ? undefined : was, `said Go ahead on ${name}, on`, () => { studyDecided(p.data, name, "go", words); return ""; });
-}
-
 /** The first message to a study with no chat (T1030), idea `it` with id `study:<name>`: it starts one, a Brainstorm that says
  *  it is on that study (`onStudy`), so the study, its cards and its look are the chat's from then (idea-links.mjs). What the
  *  designer pressed on it goes along: a Proceed's build is still its build. One put away is Active again with its cards back
@@ -999,12 +963,6 @@ function studyChat(p, ids, it, id, a, marks) {
     { kind: "idea", id: q.id, how: "pickup", text: `The designer started a chat on the study ${it.title} (${id}): the idea is ${q.id} now.${back.length ? ` Back in Queued: ${back.map(c => c.id).join(", ")}.` : ""}`, ...(back.length ? { cards: back.map(c => c.id) } : {}) },
     ...back.map(c => ({ kind: "next", text: c.text, id: c.id, ...ring(p, c) })));
   return "";
-}
-
-/** The idea study `name` is on, or its own row; undefined for one that takes nothing but Pick up. */
-function studyIdea(p, name) {
-  const { ideas = [], studyIdeas = {} } = readState(p.project, { readOnly: true }), it = ideas.find(i => i.id === (studyIdeas[name] ?? `study:${name}`));
-  return takes(p, it) ? it : undefined;
 }
 
 /** How long a run item's `verify` may take (T434), in seconds. */
@@ -1372,7 +1330,7 @@ function lookless(p, state, it, name, how) {
 
 /** The designer's verdict on an idea's prototype (T867), in one press: its look (`a.look`, the one the page showed) leaves
  *  the queue as an answered one does, with one line in the ledger, and the idea goes on, back or aside. A study with no look
- *  up (`a.study`) takes Approve and Refine, its line under S- and its name as studyOutcome's is (T1030). Everything Change
+ *  up (`a.study`) takes Approve and Refine, its line under S- and its name (T1030). Everything Change
  *  needs to undo it is in the idea's mark (idea-extras.mjs). Returns "" or why not. */
 function ideaVerdict(root, p, a, dry = false) {
   const id = String(a.id ?? ""), how = typeof a.verdict === "string" && Object.hasOwn(VERDICTS, a.verdict) ? a.verdict : "", aside = how === "park";
@@ -1612,14 +1570,14 @@ const onReport = (root, p, a, designer) => feedbackAct(root, p, a, {
  *  process of its own in one hold of it (T1031), and either could else write over the other. Two take the asker's lock too,
  *  which comes first, so they take this one only where they write: a card's chat read, and a side thread removed. Dismiss
  *  takes it itself, once it knows of a worker to stop (withQueueLock says why that order is safe). */
-const QUEUE_KINDS = new Set(["question", "question-done", "question-archive", "question-unarchive", "brainstorm-pick", "brainstorm-review", "brainstorm-raise", "idea-keep", "idea-unkeep", "idea-side", "idea-side-say", "idea-side-back", "brainstorm-close", "todo", "task", "drop", "start", "queue", "edit", "unqueue", "nudge", "category", "idea-park", "idea-option", "idea-pickup", "question-idea", "idea-model", "idea-rename"]);
+const QUEUE_KINDS = new Set(["question", "question-archive", "question-unarchive", "brainstorm-review", "brainstorm-raise", "idea-keep", "idea-unkeep", "idea-side", "idea-side-say", "idea-side-back", "todo", "task", "drop", "start", "queue", "edit", "unqueue", "nudge", "category", "idea-park", "idea-option", "idea-pickup", "idea-model", "idea-rename"]);
 
 /** Whether action `a` starts a discovery worker (pressStudy), whose record is written under the asker's lock: no chat is. */
 const startsWork = (p, a) => a.kind === "question" && a.makeStudy !== undefined && a.makeIdea === undefined && a.makeTask === undefined && askerOn(p);
 
 /** Whether action `a` puts its idea aside or ends it. */
 const shuts = (a, designer) => a?.kind === "idea-park" ? a.how === "later" : a?.kind === "idea-option" ? ["park", ...(designer ? ["decided"] : [])].includes(actionOf(String(a.option ?? "")).kind)
-  : designer && (a?.kind === "idea-verdict" ? a.verdict === "park" : ["idea-done", "idea-reviewed", "brainstorm-close"].includes(a?.kind));
+  : designer && (a?.kind === "idea-verdict" ? a.verdict === "park" : ["idea-done", "idea-reviewed"].includes(a?.kind));
 /** An idea's older actions end a verdict on it, so then they need the page's key as it does (T867), one given on a study
  *  before it joined the idea too (T1026). True when `a` does and didn't come with it. */
 const endsVerdict = (p, a, designer) => !designer && ["idea-park", "idea-option", "idea-pickup"].includes(a?.kind) && !!(marksOf(p)[String(a.id ?? "")]?.verdict || ideaState(p, String(a.id ?? ""))?.prototype?.verdict);
@@ -1652,7 +1610,7 @@ function nextRound(root, p, { idea, name, words, images }, press) {
 }
 /** The page a Refine `a` names, when a discovery worker made it and can go on with it; else null, and the PM is rung as before. */
 export function workersPage(p, a) {
-  const name = a?.kind === "study-needs-work" ? String(a.name ?? "") : a?.kind === "idea-verdict" && a.verdict === "refine" ? String(a.study ?? "") : "";
+  const name = a?.kind === "idea-verdict" && a.verdict === "refine" ? String(a.study ?? "") : "";
   const run = name && askerOn(p) && runsOf(p).findLast(r => r.name === name);
   return run ? { idea: chatOf(run), name, words: a.text, images: a.images } : null;
 }
@@ -1925,7 +1883,7 @@ function applyOne(root, a, { designer = false, live = designer, dry = false } = 
     case "dismiss": {
       // "Not now" on a watchdog alarm: hidden while it stays the same (id and title); the watchdog forgets the dismissal
       // once the alarm clears, so its next spell shows again
-      const run = [...(readJson(p.watch, {}).runs ?? []), ...contextRuns(stateFor(p.name))].find(r => r.id === a.id);
+      const run = [...(readJson(p.watch, {}).runs ?? []), ...loginRuns(stateFor(p.name))].find(r => r.id === a.id);
       if (!run) return `${a.id} isn't on the board`;
       if (run.dismiss === false) return `${a.id} can't be dismissed: ${run.note ?? "it stays until it clears"}`;
       const key = runKey(run);
@@ -2173,7 +2131,6 @@ function applyOne(root, a, { designer = false, live = designer, dry = false } = 
     case "card-pause": return pauseCard(p, String(a.id ?? ""), typeof a.words === "string" ? a.words : "", { reply: replyFor(p) });
     case "card-resume": return resumeCard(p, String(a.id ?? ""), { reply: replyFor(p), start: () => startNextFor(p) });
     case "card-stop": return stopMember(p, String(a.id ?? ""), typeof a.words === "string" ? a.words : "", { reply: replyFor(p) });
-    case "question-done": return questionDone(p, String(a.id ?? ""));
     // an answer opened (T406 step 3): no longer new, and still in For you (T1048); no bell
     case "question-read": {
       const id = String(a.id ?? "");
@@ -2189,17 +2146,6 @@ function applyOne(root, a, { designer = false, live = designer, dry = false } = 
       if (run && !designer) return `“${run.title}” is being made there: stop it first, on the board`;
       // (all in one hold of the queue's lock: when that can't be had, nothing is stopped either, T1031)
       return withQueueLock(p.data, () => (run && (questionDismiss(p, id, at, true) || stopFor(p, id, "Its question was dismissed."))) || questionDismiss(p, id, at));
-    }
-    // a brainstorm's conclusion (T406 step 2): the designer's own response marked as the pick, or Close with conclusion
-    // (a decided.md line, B-<id>; the brainstorm leaves the open list). No bell
-    case "brainstorm-pick": return brainstormPick(p, String(a.id ?? ""), String(a.from ?? ""));
-    // decided while parked (a page from before the park): the park is lifted, as the option's Decided does (T858), or the
-    // idea would stay Parked over its conclusion and a message would reopen it
-    case "brainstorm-close": {
-      const id = String(a.id ?? "");
-      if (!designer) return DONE_ON_BOARD;
-      const it = ideaState(p, id);
-      return it?.dropped && it.state === "done" ? `${id} is dropped already` : brainstormClose(p, id, String(a.text ?? ""), undefined, dry) || ideaDone(p, id, dry);
     }
     // Start a job → Fable review on an open brainstorm (T507): a background asker job on Fable with a spending cap, its
     // result a line in the thread; refused while one runs, without the asker, or past the Brainstorm's job limit. No bell
@@ -2220,10 +2166,6 @@ function applyOne(root, a, { designer = false, live = designer, dry = false } = 
     }
     // Raise a Brainstorm's job limit (T507), from Start's refusal: $10 more, a decided.md line. No bell
     case "brainstorm-raise": return raiseJobLimit(p, String(a.id ?? ""));
-    // a study into or out of this board's archive (T400): kept in the data folder, the page left where it is
-    case "study-archive": case "study-unarchive": return archiveStudy(p.data, String(a.name ?? ""), a.kind === "study-archive");
-    // a study's outcome (T406): Needs work sends it back for another round, Go ahead decides it
-    case "study-needs-work": case "study-go": return studyOutcome(root, p, a);
     // Park an idea (T535): Later → Parked, with a one-line reason if one is sent. Its queued cards
     // leave Queued and stay on the idea (kept whole in the mark, offered back at Pick up); cards in progress finish.
     // `summarize`: a Brainstorm's Summarize to doc turn first (T508), on the session it still has. Rings the PM
@@ -2370,25 +2312,6 @@ function applyOne(root, a, { designer = false, live = designer, dry = false } = 
         ...(fresh ? [{ kind: "idea", id, how: "pickup", text: `The designer picked the idea ${id} (${title}) up again.${back.length ? ` Back in Queued: ${back.map(c => c.id).join(", ")}.` : ""}${left.length ? ` Offered back, not queued: ${left.map(c => c.id).join(", ")}.` : ""}`, ...(back.length ? { cards: back.map(c => c.id) } : {}) }] : []),
         ...back.map(c => ({ kind: "next", text: c.text, id: c.id, ...ring(p, c) })));
       return "";
-    }
-    case "question-idea": {
-      // Make an idea (T69, D356): a new idea from what the designer typed, linked back to the question (and so its
-      // answer); the question is archived with a link to the idea, and the idea carries the question's images (T80).
-      // No bell, as an added idea has none
-      const id = String(a.id ?? ""), text = String(a.text ?? "").trim();
-      const no = ideaRefusal(p, id);
-      if (no) return no;
-      if (!text) return "an empty idea";
-      const long = tooLong("This idea", text, MAX.todo);
-      if (long) return long;
-      const at = new Date().toISOString();
-      // its images, checked again: only our own attachments still on disk are carried (one gone since is left out,
-      // never a refusal the designer couldn't fix)
-      const qi = byId(list(p.questions), id)?.images;
-      const images = (Array.isArray(qi) ? [...new Set(qi)] : []).filter(i => imageFile(root, i)).slice(0, IMAGE.most);
-      writeJson(p.todo, [...list(p.todo), withImages({ at, text, question: id }, images)]);
-      const idea = numberAll(p).todo.findLast(x => x.question === id && x.at === at)?.id;
-      return questionArchive(p, id, idea, at);
     }
     case "restart": {
       // Restart PM (T50): the doorbell in the PM's session carries it out (core/pm-restart.mjs); refused here when it can't

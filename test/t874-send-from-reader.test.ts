@@ -2,7 +2,7 @@
 // T874: sending from a rule of a Knowledge document. The whole board is drawn: words selected in a rule (or, on a touch
 // screen, a tap on it) offer Task, Ask and Idea; each goes to the board with its rule; what was sent is listed under its
 // section; and the rule's link, in the card, the answer and the idea's chat, opens the reader at the rule. How it looks and
-// scrolls: board/e2e/t874.mjs, on the PC.
+// scrolls: in a browser, on the PC.
 import fs from "node:fs";
 import path from "node:path";
 import { act, createElement } from "../board/node_modules/react";

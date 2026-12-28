@@ -470,7 +470,7 @@ describe("the board", () => {
     expect((await send("POST", "/join")).status).toBe(405);
     const from = async (dest: string, mode: string, site: string) => (await send("GET", "/join", { headers: { "sec-fetch-dest": dest, "sec-fetch-mode": mode, "sec-fetch-site": site } })).status;
     expect(await from("document", "navigate", "none")).toBe(200);
-    // through the board's own service worker, typed or from a link on another site (board/e2e/t987.mjs has the real one)
+    // through the board's own service worker, typed or from a link on another site
     for (const site of ["none", "cross-site"]) expect(await from("empty", "navigate", site)).toBe(200);
     // another site's picture, script, fetch or frame
     for (const [dest, mode] of [["image", "no-cors"], ["script", "no-cors"], ["empty", "no-cors"], ["empty", "cors"], ["iframe", "navigate"]] as const) expect([dest, await from(dest, mode, "cross-site")]).toEqual([dest, 403]);

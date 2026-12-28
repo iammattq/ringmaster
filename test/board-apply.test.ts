@@ -145,7 +145,7 @@ describe("Park, Drop and Pick up on an idea, in memory (T535)", () => {
     const look = { id: "L-T5", title: "The rim" }, decide = { id: "D-rim", title: "Which rim?", options: ["Thin", "Thick"] }, task = { id: "L-T8", title: "A task of it" };
     const s1 = { ...s0(), next: [], questions: [q], ideas: [held], answers: {}, queue: { look: [look, task], decide: [decide], run: [] }, studies: [{ name: "rim", title: "The rim" }], studyIdeas: { rim: "Q7" }, ideaItems: { "L-T5": "Q7", "D-rim": "Q7" } };
     const after = (a: object) => { const r = apply(s1, a as any, "now"); expect(r.error).toBeUndefined(); return r.state; };
-    for (const a of [{ kind: "question", makeTask: "Q7" }, { kind: "question", makeStudy: "Q7", option: "Study it" }, { kind: "study-needs-work", name: "rim", text: "thinner" }, { kind: "study-go", name: "rim" },
+    for (const a of [{ kind: "question", makeTask: "Q7" }, { kind: "question", makeStudy: "Q7", option: "Study it" },
       { kind: "answer", id: "L-T5", text: "Needs work: thinner" }, { kind: "answer", id: "D-rim", text: "Thin: on the phone" }, { kind: "answers", answers: [{ id: "D-rim", text: "Neither" }] },
       { kind: "idea-verdict", id: "Q7", look: "L-T5", verdict: "refine", text: "thinner" }, { kind: "idea-verdict", id: "Q7", look: "L-T5", verdict: "proceed" }]) {
       const s = after(a);

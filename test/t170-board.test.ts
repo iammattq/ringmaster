@@ -1,5 +1,5 @@
 // T170: a released version's deploy on the board: its words, its states as markup (the confirm's click runs in a real
-// browser: board/e2e/t170-capture.mjs), and the deploy-go action in memory (board/src/apply.mjs).
+// browser, on the PC), and the deploy-go action in memory (board/src/apply.mjs).
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";

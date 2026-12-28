@@ -42,6 +42,8 @@ export type Card = {
   outsider?: boolean;
   /** T1089: taken from the queue and still at Queued, so not ready to start: no one is on it (T784), or it is taken `up` */
   taken?: 'nobody' | 'up' | 'paused';
+  /** T1091: a card in Building that someone is working on (atWork): its train surges */
+  working?: boolean;
   /** T942: how far its member has got, "step 2 of 5": once a step is reported, and only where its brief lists its steps */
   steps?: string;
 };
@@ -132,6 +134,30 @@ export const overdue = ({ since, usual }: Ride, now: number, times = 1) => now -
 
 type Stops = ReturnType<typeof stations>;
 /**
+ * T1091: whether a card in Building is being worked on, from what the board sends. Not one that is stopped (`failed`),
+ * paused, on nobody or waiting on you; nor one whose member is parked, idle with no job running, or waiting on an answer,
+ * you, another project or a free PC. A member with a job running works, and so does one the watch says nothing about.
+ * A card stacked on another's branch (wait kind `card`) is still its member's to build.
+ * The watch looks every 5 minutes: a member its holder says is building, not red, works though the watch still reads it
+ * stopped, idle or done.
+ */
+export function atWork(state: BoardState, { id, member, failed }: Pick<Card, 'id' | 'member' | 'failed'>) {
+  const stage = state.progress.stages[id];
+  const holder = state.holders?.[id];
+  if (!member || failed || stage?.paused || stage?.nobody || holder?.kind === 'you') return false;
+  const wait = state.waiting?.[member], worker = state.watch?.people?.[member];
+  if (worker?.parked || (wait && !['pc', 'card'].includes(wait.kind))) return false;
+  // the watch's word for a job that runs: one that waits for its machine, or lost its link, doesn't
+  const running = !!wait?.working || !!(worker?.busy && worker.job && !worker.lost && !/^waiting/i.test(worker.job) && worker.pcJob?.state !== 'waiting');
+  if (running) return true;
+  // a job that lost its link leaves its words and its wait on the card: the member may have gone on without it
+  if (!worker?.lost && (wait?.kind === 'pc' || worker?.job)) return false;
+  // resumed by an answer, just started or sent back: the watch's word is from before, its holder's line already says building
+  if (['stopped', 'idle', 'done'].includes(worker?.state ?? '') && holder?.kind === 'member' && !holder.red && holder.lead.endsWith(' building')) return true;
+  return !worker || !!worker.busy || !['idle', 'silent', 'stopped', 'done', 'parked', 'at a prompt'].includes(worker.state);
+}
+
+/**
  * T834: a push never moves a card back on its lane: at the same station since the last push, it keeps at least the place it
  * had then, whatever the push changed (its clock from done to asked, the estimate). A send-back or another station starts
  * over, and so does a landing round: its cards go by its own clock.
@@ -221,6 +247,7 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
       context: context ? signalFor(context) ?? { station:i, label:context, kind:worker?.lost || worker?.limit ? 'Stop' : worker?.parked ? 'Wait' : 'Info' } : undefined,
       ride: rideOf(id, i, t), outsider: s?.outside || undefined,
       steps: i === 1 && s?.step && s.steps ? `step ${s.step} of ${s.steps}` : undefined,
+      working: i === 1 && atWork(state, { id, member, failed: !!stop }) || undefined,
       wait: paused ? 'Paused: ' + paused.why : t.hold?.reason || waiting?.text || h?.lead || reason, failed: !!stop, stop: stop?.word, waitsOn, rule: !!rule || undefined, reason: stop?.reason ?? rule?.text ?? (waitsOn && 'Waits for ' + waitsOn.join(', ')) });
   }
   state.next.forEach(t => active(t, 0));

@@ -5,10 +5,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openNotes, readLedger, record, supersede } from "../core/ledger.mjs";
+import { needsWork, readLedger, record, supersede } from "../core/ledger.mjs";
 import { ledgerEntries } from "../core/metrics.mjs";
 import { readDecisions } from "../core/board/completed.mjs";
 import { answerNotes } from "../core/looks.mjs";
+
+/** A feature's Needs-work lines no later look has answered, oldest first. */
+const openNotes = (feature: string, file: string) => readLedger(file).filter((s: any) => s.feature.toLowerCase() === feature.toLowerCase()).flatMap((s: any) => s.entries).filter((e: any) => needsWork(e) && !e.supersededBy);
 
 const CORE = path.resolve(__dirname, "..") + "/core";
 let dir: string, repo: string;

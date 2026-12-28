@@ -160,9 +160,9 @@ export function addRun(queueFile, item) {
 
 /** A watch.json run item as the designer last saw it: its id and title. A "Not now" on the board (core/board/actions.mjs,
  *  `dismiss`) keeps exactly this pair hidden; a new spell of the same alarm (the PC-down item's "since HH:MM") differs.
- *  An item with `snooze` is keyed by it instead of its title: a member's silence alarm (W-<name>, T101) keeps one key
- *  while its minutes count up, so its Not now holds until the alarm clears. One with a `level` (a percentage: /tmp's, T887)
- *  keeps the level it was answered at too. */
+ *  An item with `snooze` is keyed by it instead of its title: W-pm-idle's is the last turn's end, so its Not now
+ *  holds while its minutes count up. One with a `level` (a percentage) keeps the level it was answered at too. A
+ *  member's, a slot's, the laptop's, /tmp's and the blind alarm are the PM's and take none (T1096). */
 export const runKey = (r) => ({ id: r.id, title: r.snooze ?? r.title ?? r.what, ...(Number.isFinite(r.level) ? { level: r.level } : {}) });
 /** Whether an alarm's level has risen past the next 5-point band above `from`, the level it was answered or last rung at
  *  (T887): from 83 or 84 that is above 85, from 85 above 90. */
@@ -171,7 +171,7 @@ export const pastBand = (level, from) => level > (Math.floor(from / 5) + 1) * 5;
  *  one, that hasn't risen past the next band (T887). */
 export const sameDismissal = (d, r) => { const k = runKey(r); return d.id === k.id && d.title === k.title && !(Number.isFinite(k.level) && Number.isFinite(d.level) && pastBand(k.level, d.level)); };
 /** The runs the designer hasn't dismissed (`dismissed`: watch-dismissed.json's [{id, title}]); one marked `dismiss: false`
- *  (the PM's context card at red, T101) shows whatever was dismissed. */
+ *  (the PM logged out, T152) shows whatever was dismissed. */
 export const notDismissed = (runs, dismissed) => runs.filter(r => r.dismiss === false || !dismissed.some(d => sameDismissal(d, r)));
 
 /** Local date and time with offset, as the board writes it ("2026-11-22T07:03:00-05:00"). */

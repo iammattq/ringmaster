@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// T900: an idea's chat has a model picker under its reply box (Opus, Sonnet, Fable) and New chat in its head; For you
+// T900: an idea's chat has a model picker in its reply box (Opus, Sonnet, Fable) and New chat in its head; For you
 // isn't on the Ideas section. That a pick is kept and used is t900-idea-model.test.ts's; the send button's size and the
-// phone's layout are board/e2e/t900.mjs's, in a real browser.
+// phone's layout are checked in a real browser, on the PC.
 import fs from "node:fs";
 import path from "node:path";
 import { act, createElement } from "../board/node_modules/react";
@@ -69,13 +69,12 @@ describe("the model picker", () => {
     await draw(asked({ featurePick: { agent: "claude", model: "fable" } }));
     expect($("[data-model-picker]")?.textContent).toBe("Fable");
   });
-  it("isn't on an idea Codex answers, on a new idea, or on a question's thread", async () => {
+  it("isn't on an idea Codex answers, or on a question's thread; a new idea has one (T1095)", async () => {
     await draw(asked({ featurePick: { agent: "codex", model: "gpt-6.3-astra" } }));
     expect($("[data-reply-box]")).toBeTruthy();
     expect($("[data-model-picker]")).toBeNull();
     await draw(asked(), { fresh: true });
-    expect($("[data-chat-composer=new]")).toBeTruthy();
-    expect($("[data-model-picker]")).toBeNull();
+    expect($("[data-chat-composer=new] [data-model-picker]")?.textContent).toBe("Opus");
     await act(async () => root.render(createElement(QuestionThread, { q: asked({ brainstorm: undefined }) as Any })));
     expect($("[data-model-picker]")).toBeNull();
   });

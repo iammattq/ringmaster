@@ -220,7 +220,7 @@ export const FRAMES = [
   state('chat-done-shipped', bChat('Q909')),
   state('chat-done-dropped', bChat('Q908')),
   state('chat-none', bView('idea'), 'ideas-empty'),
-  // T541 (D-T541homes2): a study's chat, open and decided, and a Parked idea's. The prototype's card and its verdicts are t872.mjs's
+  // T541 (D-T541homes2): a study's chat, open and decided, and a Parked idea's. The prototype's card and its verdicts aren't shot here
   state('homes-b-study-open', bChat('study:wire-colours')),
   state('homes-b-study-decided', bChat('study:pool-shapes')),
   state('homes-c-parked', bChat('Q910')),
@@ -258,7 +258,7 @@ export const FRAMES = [
   { name: 'stack-from-project', board: async p => { await bView('project')(p); await pause(600); await bStack('L-T520')(p); await pause(1400); } },
   // the same steps and Escape: the board after the look closes (the recording's last second)
   { name: 'stack-from-project-closed', board: async p => { await bView('project')(p); await pause(600); await bStack('L-T520')(p); await pause(1400); await p.keyboard.press('Escape'); await pause(900); } },
-  // T539 step 12: the real board's state under the `ideas-many` fixture's name (t539-live-pc.sh puts it there; never
+  // T539 step 12: the real board's state under the `ideas-many` fixture's name (the run puts it there; never
   // in git), SHAPE_LIVE its ideas to show: the first's track and its release opened, the second's track
   ...(LIVE.length ? [
     { name: 'live-track', fixture: 'ideas-many', board: bTrackOf(LIVE[0]) },

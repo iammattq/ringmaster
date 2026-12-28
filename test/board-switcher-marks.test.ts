@@ -1,6 +1,6 @@
 // T95 (D-T95): a project that waits on the designer shows T76's blue burst in its switcher menu row, the glyph the mark
 // beside the switcher draws; blocked keeps the red mark. Board/src/ly1/Switcher.tsx RowMarks, as markup; the colour
-// and the burst's motion in a real browser: board/e2e/t95-check.mjs, on the PC.
+// and the burst's motion in a real browser, on the PC.
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";

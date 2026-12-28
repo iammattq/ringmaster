@@ -196,7 +196,7 @@ describe("an idea and what came out of its study (T1026)", () => {
     expect(hows(have("ideas.json", {}).Q1.verdict)).toEqual(["refine", "refine", "refine", "proceed"]);
   });
 
-  it("closing its chat ends a verdict that joined from a study", () => {
+  it("Done on its chat ends a verdict that joined from a study", () => {
     start();
     put(file("next.json"), []);
     const chat = have("questions.json", []);
@@ -204,9 +204,8 @@ describe("an idea and what came out of its study (T1026)", () => {
     expect(verdict("proceed", {}, "study:rail")).toBe("");
     put(file("questions.json"), chat);
     expect(idea("Q1")).toMatchObject({ state: "active", build: { total: 0 } });
-    expect(act({ kind: "brainstorm-close", id: "Q1", text: "Done with it" })).toBe("");
+    expect(act({ kind: "idea-done", id: "Q1" })).toBe("");
     expect(idea("Q1")).toMatchObject({ state: "done" });
-    expect(have("questions.json", [])[0].conclusion).toMatchObject({ text: "Done with it" });
     expect(have("ideas.json", {})["study:rail"]).toBeUndefined();
   });
 
@@ -613,7 +612,7 @@ describe("what a verdict and its Change refuse", () => {
   it("Change, once the study was decided or archived on its own card since", () => {
     start();
     expect(verdict("refine", { text: "thinner" })).toBe("");
-    expect(act({ kind: "study-go", name: "rail", text: "" })).toBe("");
+    put(file("studies-outcomes.json"), { ...have("studies-outcomes.json", {}), rail: { ...have("studies-outcomes.json", {}).rail, decided: { how: "go", at: new Date().toISOString() } } });
     refused(() => act({ kind: "idea-change", id: "Q1" }), /rail has changed since/);
     start();
     put(file("ideas.json"), {}); put(file("studies-outcomes.json"), {}); put(file("decided.md"), "");
@@ -648,13 +647,6 @@ describe("what a verdict and its Change refuse", () => {
     refused(() => act({ kind: "idea-pickup", id: "Q1" }, { designer: false }), /^Only the designer/);
     refused(() => act({ kind: "idea-park", id: "Q1", how: "later", reason: "x" }, { designer: false }), /^Only the designer/);
     expect(act({ kind: "idea-pickup", id: "Q1" })).toBe("");
-  });
-  it("closing a Brainstorm over a verdict without the key; closed by the designer, no verdict is left to change", () => {
-    start();
-    expect(verdict("park")).toBe("");
-    refused(() => act({ kind: "brainstorm-close", id: "Q1", text: "Done with it" }, { designer: false }), /^Only the designer/);
-    expect(act({ kind: "brainstorm-close", id: "Q1", text: "Done with it" })).toBe("");
-    refused(() => act({ kind: "idea-change", id: "Q1" }), "Q1 has no verdict to change");
   });
   it("Change puts a look back on its own when its question didn't go with it, whatever has that ID now", () => {
     start({ for: "D-T5n" }, { decide: [{ id: "D-T5n", q: "What next?", title: "What next?" }] });

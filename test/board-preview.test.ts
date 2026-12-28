@@ -1,6 +1,6 @@
 // T174: in the Home Screen app, a same-origin link (a preview on the Tailscale host) opens in a sheet over the board
 // (board/src/preview.tsx), since iOS keeps such a link in the app with no way back. The sheet itself (open, ← Board,
-// the board where it was) runs in a real browser: board/e2e/t174-capture.mjs, on the PC.
+// the board where it was) runs in a real browser, on the PC.
 import { describe, expect, it } from "vitest";
 import { afterLoad, isStandalone, safariHref, sheetLink, showsPage, staysInApp } from "../board/src/preview";
 import { STANDALONE } from "../board/src/ImageViewer";

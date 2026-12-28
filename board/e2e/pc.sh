@@ -2,8 +2,7 @@
 # The board's browser checks and captures, in one job on the PC (browsers never run on the laptop):
 #   ringmaster heavy wb2-e2e --kind capture --on pc --out private/tasks/reports/WB2 sh board/e2e/pc.sh private/tasks/reports/WB2
 # Builds the page, starts the fixture server, runs interact.mjs (PASS/FAIL per check), then capture.mjs into <out>,
-# and stops the server (a free port each run, so two runs at once don't collide); then empty-check.mjs and
-# pair-check.mjs (T36), each with servers of its own. Exits non-zero if a check fails.
+# and stops the server (a free port each run, so two runs at once don't collide). Exits non-zero if a check fails.
 set -u
 out=${1:-private/tasks/reports/WB2}
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -39,10 +38,4 @@ serve
 node e2e/capture.mjs "http://localhost:$port/" "$root/$out"
 captured=$?
 kill "$server" 2>/dev/null; wait "$server" 2>/dev/null
-node e2e/empty-check.mjs "$root/$out"
-empty=$?
-node e2e/pair-check.mjs "$root/$out"
-paired=$?
-node e2e/context-check.mjs "$root/$out"
-contexted=$?
-[ "$checks" -eq 0 ] && [ "$captured" -eq 0 ] && [ "$empty" -eq 0 ] && [ "$paired" -eq 0 ] && [ "$contexted" -eq 0 ]
+[ "$checks" -eq 0 ] && [ "$captured" -eq 0 ]

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T953: on the phone, a press on an idea's card gets to its chat: when the swipe back's own snap pulls the slide back to
 // the list, when the slide is dropped, when the list is still sliding in, and on a list where slides were dropped before
-// (the same card, another, New). A finger that takes over is left alone. The whole board is drawn, as in t866. In a real browser: board/e2e/t953.mjs, on the PC.
+// (the same card, another, New). A finger that takes over is left alone. The whole board is drawn, as in t866. In a real browser: on the PC.
 import fs from "node:fs";
 import path from "node:path";
 import { act, createElement } from "../board/node_modules/react";

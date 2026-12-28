@@ -683,8 +683,8 @@ export function stopJobsOn(id, list = jobs()) {
 export const heldSlots = (list, memberOf = () => undefined) => list.filter((j) => j.state === "running").map((j) => ({ pid: j.pid, label: j.label, kind: j.kind ?? null, machine: j.machine, ...(j.on ? { on: j.on } : {}), since: j.since, member: memberOf(j.tree) ?? null }));
 /**
  * The watchdog's alarms for jobs holding a slot over SLOT_MAX_MIN (T117): one run item per job, naming the job and the
- * member whose worktree started it (`memberOf(tree)`, else the folder's name). Keyed by the job's pid, so a Not now holds
- * while that job runs.
+ * member whose worktree started it (`memberOf(tree)`, else the folder's name). Keyed by the job's pid.
+ * The PM's alone (T1096).
  * @param {{ pid: number, tree: string, label?: string, kind?: string | null, machine?: string, state?: string, since: string }[]} list
  * @param {(tree: string) => string | undefined} memberOf
  */

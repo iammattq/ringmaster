@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T899: a waiting turn's one line (board/src/ly1/QuestionThread.tsx WaitingLine) says what the model is doing, in a
 // question's thread and in an idea's chat alike; "Waiting for …" until the first event. Its cut at the thread's width is
-// board/e2e/t899.mjs's, in a real browser.
+// checked in a real browser, on the PC.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

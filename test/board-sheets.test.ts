@@ -1,7 +1,7 @@
 // T93: on the phone every board dialog is a bottom sheet that fits the screen; desktop keeps its dialog. The sheets are
 // levain's (v0.6.0): StatusCardDialog and StatusCardDialogStack turn into sheets below md themselves, and the PM's restart
 // confirmation, levain's ConfirmationModal on desktop, is levain's BottomSheet on the phone. Checked in a browser at 390,
-// 402 and 1440 on the PC (board/e2e/t93-check.mjs); this guards the wiring and that the board has no sheet of
+// 402 and 1440 on the PC; this guards the wiring and that the board has no sheet of
 // its own.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";

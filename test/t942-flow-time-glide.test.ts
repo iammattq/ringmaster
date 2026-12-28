@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T942: a card glides along its lane by time only, says its step, and is yellow all over once it's past its stage's usual
-// time. In a browser: board/e2e/t942.mjs, on the PC.
+// time. In a browser: on the PC.
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot, type Root } from '../board/node_modules/react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

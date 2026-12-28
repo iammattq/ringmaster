@@ -20,7 +20,6 @@ import { silencedWord } from './SilenceActions';
 import { firstLine, plainText } from '../markdown';
 import { secondsSince } from '../time';
 import { StatusIcon, type Status } from './status';
-import { PmContextBar } from './context';
 import { onItSince } from './stageTip';
 import { allMerged, waitingFor, waitWord, type Waiting } from './waitingFor';
 import { lastOf } from '../apply.mjs';
@@ -311,28 +310,28 @@ export function MemberLine({ a, code, state }: { a: Agent; code?: string; state:
 
 /**
  * An alarm the watchdog raised, in the stack: the red glyph carries it (amber for a warning, D334); the line says what
- * happened. Content only. The PM's context warning (T47) has the context's bar and number for its line (`context`, the tokens).
+ * happened. Content only.
  */
 export const alarmStatus = (r: Run): Status => (r.tone === 'warning' ? 'warning' : 'blocked');
 /** An alarm's card in For you: its face, and in For you its full card's actions (T806), or its held press with Undo. */
-export function AlarmCard({ r, context }: { r: Run; context?: number | null }) {
+export function AlarmCard({ r }: { r: Run }) {
   const press = useStackPress(), key = 'alarm-' + r.id;
   return (
     <div className="card compact" style={{ animation: 'none' }}>
-      <AlarmFace r={r} context={context} />
+      <AlarmFace r={r} />
       {press && <div className="fy-more fy-answer-acts" onClick={ownClick} data-alarm-acts>
         {press.pending?.key === key ? <PendingLine p={press.pending} undo={press.undo} /> : press.alarmActions(r)}
       </div>}
     </div>
   );
 }
-export function AlarmFace({ r, context }: { r: Run; context?: number | null }) {
+export function AlarmFace({ r }: { r: Run }) {
   const warning = r.tone === 'warning';
   return (
     <>
       <Meta left={<><StatusIcon status={alarmStatus(r)} label={warning ? 'Warning' : 'Needs you'} /><Lead>{warning ? 'Warning' : 'Alarm'}</Lead> · {r.id}</>} />
       <h3 className="title" data-card-title>{r.title ?? plainText(r.what)}</h3>
-      {context ? <p className="line"><PmContextBar n={context} /></p> : <p className="line">{r.title && r.what ? plainText(r.what) : 'Needs you'}</p>}
+      <p className="line">{r.title && r.what ? plainText(r.what) : 'Needs you'}</p>
     </>
   );
 }

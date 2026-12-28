@@ -1,7 +1,7 @@
 // T1041: a published page's script can't act as the board, though the two share one address on the phone. The previews server
 // (core/previews.mjs) puts every page in a sandbox with no origin, at an address with a key where it can still load its own
 // files; the board (core/board/server.mjs) refuses what such a page, or one that hides where it is from, sends.
-// The same in real browsers, with the page trying it: board/e2e/t1041.mjs.
+// The same in real browsers, with the page trying it, is checked on the PC.
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -97,7 +97,7 @@ describe("a published page runs with no origin (T1041)", () => {
     const no = () => { throw new Error("SecurityError"); };
     const document = Object.defineProperty({ currentScript: { remove() {} } }, "cookie", { get: no, configurable: true }), window: Record<string, unknown> = {};
     for (const k of ["localStorage", "sessionStorage"]) Object.defineProperty(window, k, { get: no, configurable: true });
-    class Shown { set src(_: string) {} } // the rest of the script is tried in browsers (board/e2e/t1041.mjs)
+    class Shown { set src(_: string) {} } // the rest of the script is tried in browsers, on the PC
     const did = vm.runInNewContext(`${script}; const s = window.localStorage; s.setItem("a", 1); s.b = "two"; document.cookie = "c=3; path=/"; document.cookie = "d=e=4";
       const seen = [s.getItem("a"), s.b, s.getItem("none"), s.length, Object.keys(s).join(), s.key(1), window.sessionStorage.length, document.cookie]; delete s.b; s.removeItem("a"); document.cookie = "c=; Max-Age=0"; document.cookie = "d=; expires=Thu, 01 Jan 1970 00:00:00 GMT"; document.cookie = "f=5; expires=Fri, 01 Jan 2100 00:00:00 GMT"; [...seen, s.length, document.cookie].join("|")`, { window, document, navigator: {}, history: {}, location: { href: "" }, HTMLImageElement: Shown, HTMLMediaElement: Shown, MutationObserver: class { observe() {} } });
     expect(did).toBe("1|two||2|a,b|b|0|c=3; d=e=4|0|f=5");

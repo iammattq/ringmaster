@@ -529,24 +529,15 @@ describe("12: a hold that is ready is started, unless it was held again knowing"
 });
 
 describe("13: the /tmp alarm rings again only past the next 5-point band", () => {
-  const tick = (used: number) => { execFileSync("node", [CORE + "/watchdog.mjs"], { env: env({ RINGMASTER_TMP_USAGE: `${used},100` }) }); return read(data("watch.json")).runs.filter((r: { id: string }) => r.id === "W-tmp"); };
+  const tick = (used: number) => { execFileSync("node", [CORE + "/watchdog.mjs"], { env: env({ RINGMASTER_TMP_USAGE: `${used},100` }) }); const w = read(data("watch.json")); expect(w.runs).toEqual([]); return (w.pm ?? []).filter((r: { id: string }) => r.id === "W-tmp"); };
   const ring = () => node("checkin", "--ring").out.split("\n").filter(l => /^alarm: /.test(l));
-  const notNow = async () => { const { runKey } = await import(CORE + "/queue-lib.mjs"); write(data("watch-dismissed.json"), read(data("watch.json")).runs.map(runKey)); };
   beforeEach(() => write(data("team-status.json"), { updated: new Date().toISOString(), people: [], done: [] }));
 
-  it("after Not now at 83: quiet to 85, back at 86; answered again there, quiet to 90; forgotten once it clears", async () => {
+  it("is the PM's alone (T1096): a Not now from before is dropped and hides nothing", () => {
     expect(tick(83)).toMatchObject([{ title: "/tmp is 83% full: clear some space", level: 83 }]);
-    await notNow();
-    expect(tick(84)).toEqual([]);
-    expect(tick(81)).toEqual([]);
-    expect(tick(85)).toEqual([]);
-    expect(tick(86)).toHaveLength(1);
-    await notNow();
-    expect(tick(90)).toEqual([]);
-    expect(tick(91)).toHaveLength(1);
-    await notNow();
-    tick(70);
-    expect(tick(82)).toHaveLength(1);
+    write(data("watch-dismissed.json"), [{ id: "W-tmp", title: "/tmp is full", level: 83 }]);
+    expect(tick(84)).toHaveLength(1);
+    expect(read(data("watch-dismissed.json"))).toEqual([]);
   });
   it("the check-in rings it once per band, not at every title, and again after it cleared", () => {
     tick(70); node("checkin");

@@ -19,7 +19,6 @@ import { pastBand, readJson, writeJson } from "./queue-lib.mjs";
 import { LOAD_ID } from "./load.mjs";
 import { refreshNext } from "./tiers.mjs";
 import { namesOf, readCategories } from "./categories.mjs";
-import { clearContextWarning, setContextWarning } from "./context-warning.mjs";
 import { gateFailures, heldAnswers } from "./looks.mjs";
 import { doorbellStatus } from "./doorbell-check.mjs";
 import { openAsks } from "./open-asks.mjs";
@@ -33,7 +32,7 @@ import { ASK_FRAME, askPhrase, filedThisTurn, offTopic } from "./pm-asks.mjs";
 import { refreshPmLine } from "./board/pm-line.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
 import { readEvents, refused } from "./metrics-events.mjs";
-import { commitTime, pmAlarmReason, readPrs, sentBackBranches, setPr, standingPrAlarms } from "./pr.mjs";
+import { alarmLine, commitTime, pmAlarmReason, pmsActs, readPrs, sentBackBranches, setPr, standingPrAlarms } from "./pr.mjs";
 import { choiceReason, offered, readAskerLines, readChoices, recordAsk, settle, standing } from "./choices.mjs";
 let input = {};
 try { input = JSON.parse(fs.readFileSync(0, "utf8") || "{}"); } catch {}
@@ -311,21 +310,19 @@ for (const g of CONFIG.extraGuards ?? []) {
   for (const line of (r.stdout ?? "").split("\n").map(l => l.trim()).filter(Boolean)) refuse("project-guard", line);
 }
 
-// The watchdog's alarms: each run item in watch.json is raised to the PM once, so it hears of a stalled
-// agent before the designer does. An alarm that clears and comes back is raised again. Not the PM's own prompt alarm
-// (W-pm-prompt, T171): a PM that reaches its Stop is past that prompt, and the alarm is the designer's.
+// The watchdog's alarms, the designer's and the PM's own (T1096, with their cause: nobody else sees those), are each told
+// to the PM once, and again if one clears and comes back. Not W-pm-prompt (T171): a PM at its Stop is past that prompt.
 // The machine's own two (T1080: /tmp's rang six times in an afternoon) stay quiet when they come back within QUIET_HOURS
-// of their last telling, unless their measure is clearly worse than it was then: /tmp's percentage past the next 5-point
-// band (pastBand, as its Not now has it) or at 95% and more, where no band is left to pass, the laptop's 5-minute load a quarter higher. A measure or a record that can't
-// be read raises it. watch-told.json: { id: { at, measure, up } }, `up` once told in the spell that's on; before T1080
-// it was the list of the ids told.
+// of their last telling, unless clearly worse than then: /tmp's percentage past the next 5-point band (pastBand) or at 95%
+// and more, the laptop's 5-minute load a quarter higher. A measure or a record that can't be read raises it.
+// watch-told.json: { id: { at, measure, up } }, `up` once told in the spell that's on; before T1080, a list of ids.
 {
   const QUIET_HOURS = 3;
   const MACHINE_ALARMS = {
     "W-tmp": { measure: r => r.level, worse: (level, from) => level >= 95 || pastBand(level, from) },
     [LOAD_ID]: { measure: () => readJson(`${STATE}/laptop-load.json`, {})?.load5, worse: (load, from) => load >= from * 1.25 },
   };
-  const runs = (readJson(WATCH, {}).runs ?? []).filter(r => r.id !== "W-pm-prompt");
+  const w = readJson(WATCH, {}), pms = pmsActs(w.pm), runs = [...(w.runs ?? []).filter(r => r.id !== "W-pm-prompt"), ...pms];
   const latch = `${STATE}/watch-told.json`;
   const saved = readJson(latch, {});
   const told = Array.isArray(saved) ? Object.fromEntries(saved.map(id => [id, { up: true }])) : saved && typeof saved === "object" ? saved : {};
@@ -339,27 +336,27 @@ for (const g of CONFIG.extraGuards ?? []) {
   }
   // one that cleared is forgotten, but for a machine's told lately: its next spell is measured against that telling
   for (const [id, was] of Object.entries(told)) if (!(id in next) && MACHINE_ALARMS[id] && recent(was)) next[id] = { ...was, up: false };
-  if (fresh.length) refuse("watch-alarm", `The watchdog flags: ${fresh.map(r => r.title).join("; ")}. Check each now and say what you found on the board; the designer sees it there too.`);
+  if (fresh.length) refuse("watch-alarm", `The watchdog flags: ${fresh.map(r => pms.includes(r) ? alarmLine(r) : r.title).join("; ")}. Check each now and say what you found on the board.`);
   if (JSON.stringify(next) !== JSON.stringify(saved)) writeJson(latch, next);
 }
 
 // The context cap: the context the PM's last reply was given (input + cache read + cache creation, from the
-// transcript the hook names). Each threshold nudges once per session; each one also puts a warning in Your work (core/context-warning.mjs),
-// since only the designer can restart the PM (Restart PM on the board, T50); it goes when the session is a new one or the context is back under the first cap. The caps live in core/settings/context-limits.json beside the thresholds the
-// doorbell compacts the PM at (120k at a finishing point, D-PMctx, then its floor + 80k; from 170k anyway, T142).
+// transcript the hook names). Each threshold nudges the PM once per session; the designer is told nothing (T1092): they
+// read the context on the PM's panel, with Restart PM from the second cap (T50). The caps live in
+// core/settings/context-limits.json beside the thresholds the doorbell compacts the PM at (120k at a finishing point,
+// D-PMctx, then its floor + 80k; from 170k anyway, T142).
 const CAPS = JSON.parse(fs.readFileSync(new URL("./settings/context-limits.json", import.meta.url), "utf8")).caps;
 /** The second cap is the ring's red (T63), where the board offers Restart PM. */
 const RED = CAPS[CAPS.length - 1];
 const used = lastContext(input.transcript_path);
 const crossed = CAPS.filter(c => used > c);
-if (input.session_id) clearContextWarning(STATE, input.session_id, crossed.length > 0);
 if (crossed.length && input.session_id) {
   const latch = `${STATE}/context-${input.session_id}.json`;
   const told = readJson(latch, []);
   const cap = crossed[crossed.length - 1];
   const red = cap >= RED;
   // T101: at red the PM can't put it off. Every stop sends it back to update its handoff until the handoff is newer than
-  // the moment red was crossed, and the card goes up again each time, with no Not now.
+  // the moment red was crossed.
   const redFile = `${STATE}/context-red-${input.session_id}.json`;
   if (red && !readJson(redFile, null)?.at) writeJson(redFile, { at: new Date().toISOString() });
   const redAt = red ? Date.parse(readJson(redFile, {}).at) : 0;
@@ -369,20 +366,6 @@ if (crossed.length && input.session_id) {
     if (!told.includes(cap)) writeJson(latch, [...told, cap]);
     // D255: the harness never suggests /clear, to the PM or on the board; the designer restarts it from the board (T50)
     refuse("context-cap", `Context over ${cap / 1000}k (${Math.round(used / 1000)}k): bring ${rel(HANDOFF)} up to date now. ${red ? "The board offers the designer Restart PM" : `From ${RED / 1000}k the board offers the designer Restart PM`}, which starts you fresh from it.${red ? " Do it in this turn: no merge or other work waits for it, and you're sent back at every stop until it's done." : ""}`);
-  }
-  if (!told.includes(cap) || red) {
-    setContextWarning(STATE, input.session_id, {
-      id: "W-pm-context",
-      title: `PM context over ${cap / 1000}k`,
-      // Restart PM shows from red (the second cap) only (T150): the first cap's words say when it comes
-      what: red
-        ? `The PM's context is over ${cap / 1000}k tokens, which makes every turn slow and costly. Press Restart PM in the PM's vitals at the top of the board: the PM brings its handoff (${rel(HANDOFF)}) up to date and a fresh conversation starts from it.`
-        : `The PM's context is over ${cap / 1000}k tokens, which makes every turn slower and costlier. At ${RED / 1000}k the ring turns red and Restart PM appears in the PM's vitals at the top of the board: the PM brings its handoff (${rel(HANDOFF)}) up to date and a fresh conversation starts from it.`,
-      note: red ? "/compact instead keeps this conversation, with a summary in place of its history. There's no Not now at red: it stays until the PM is restarted or compacted." : "/compact instead keeps this conversation, with a summary in place of its history.",
-      commands: ["/compact"],
-      context: used,
-      ...(red ? { dismiss: false } : {}),
-    });
   }
 }
 

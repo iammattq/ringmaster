@@ -44,7 +44,7 @@
 // free beside it); "gone" when it leaves the queue with no `started` of its own (unqueued, taken under another code,
 // gone by any other route). Its `started` ends the last one. A card held for want of a member is "free" from when its
 // member got free (its done line), so that `at` can be earlier than the run that logged it, never before the card's
-// last state. freeMinutes counts the "free" minutes.
+// last state.
 //
 //   {at, kind: "queue-state", code, state: "blocked" | "startable" | "free" | "gone"}
 //
@@ -90,30 +90,6 @@ export function sendBacks(dataDir, branch) {
   let lines = [];
   try { lines = fs.readFileSync(eventsFile(dataDir), "utf8").split("\n"); } catch {}
   return lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(e => e?.kind === "back" && e.branch === branch && !e.notice);
-}
-
-/**
- * The minutes each card stood ready with a pool member free beside it (T603, D-effq D), from `events` (readEvents):
- * a "free" queue-state until the card's next queue-state, its `started`, or `until` (ms), counted only inside
- * [from, until). { total, cards: { <code>: minutes } }, minutes rounded to one decimal; a card with none is left out.
- */
-export function freeMinutes(events, { from = 0, until = Date.now() } = {}) {
-  const open = {}, mins = {};
-  const close = (code, end) => {
-    const start = open[code];
-    delete open[code];
-    if (start === undefined) return;
-    const ms = Math.min(end, until) - Math.max(start, from);
-    if (ms > 0) mins[code] = (mins[code] ?? 0) + ms / 60_000;
-  };
-  const sorted = (events ?? []).filter(e => e?.code && (e.kind === "queue-state" || e.kind === "started")).map(e => ({ e, t: Date.parse(e.at) })).filter(x => Number.isFinite(x.t)).sort((a, b) => a.t - b.t);
-  for (const { e, t } of sorted) {
-    close(e.code, t);
-    if (e.kind === "queue-state" && e.state === "free") open[e.code] = t;
-  }
-  for (const code of Object.keys(open)) close(code, until);
-  const cards = Object.fromEntries(Object.entries(mins).map(([c, m]) => [c, Math.round(m * 10) / 10]));
-  return { total: Math.round(Object.values(mins).reduce((a, b) => a + b, 0) * 10) / 10, cards };
 }
 
 /** What a hold's `reason` waits on (T607): "designer" when it names a decide or look ("D-T501base", "L-T4"), "release"
@@ -377,7 +353,7 @@ export function alarmEnds(prev, active, bell, now = new Date().toISOString()) {
 //
 //   {at, kind: "watch", code, signals: ["back conflict"], merged, merge}       at the merge (core/merge.mjs)
 //   {at, kind: "watch-result", code, signal, result, before, after, cardHours, pmReplies}   once, when its week is up
-//                                                     (the check-in, core/checkin.mjs); result: WATCH_RESULTS
+//                                                     (the check-in, core/checkin.mjs); result: better, same, worse or too few
 
 /**
  * Every signal a change can watch (T374): its name, what it counts, and the word it takes after it (none, or one of a
@@ -393,8 +369,6 @@ export const WATCH_SIGNALS = {
   incident: { what: "alarms: main red, board restarts, page errors, silent members, a stuck PM, a run item's failed check (incident events); incident <type>: that type's", args: () => INCIDENT_TYPES },
   "answered minutes": { what: "the designer's answer time: the median minutes from asked to answered", perCard: false },
 };
-/** A change's result once its week is up; "waiting" until then. */
-export const WATCH_RESULTS = ["better", "same", "worse", "too few"];
 /** Days in each week of the comparison. */
 export const WATCH_DAYS = 7;
 

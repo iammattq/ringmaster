@@ -97,23 +97,10 @@ function act(name, a) {
   if (String(a.kind).startsWith('card-')) return cardAct(name, a);
   for (const im of a.images ?? []) if (!imageFile(scratch, im)) return `no image ${im}`;
   const item = states[name].todo.find(t => t.id === a.id);
-  // a study's Archive and Restore (T400): the real server keeps them in the data folder's studies-archived.json
-  if (a.kind === 'study-archive' || a.kind === 'study-unarchive') {
-    const s = states[name], on = a.kind === 'study-archive';
-    const st = (on ? s.studies : s.studiesArchived)?.find(x => x.name === a.name);
-    if (!st) return `no study ${a.name}`;
-    const { archived: _, ...back } = st;
-    const studies = on ? s.studies.filter(x => x.name !== a.name) : [...s.studies, back].sort((x, y) => (x.at < y.at ? 1 : -1));
-    const studiesArchived = on ? [{ ...st, archived: new Date().toISOString() }, ...(s.studiesArchived ?? [])] : s.studiesArchived.filter(x => x.name !== a.name);
-    states[name] = { ...s, studies, studiesArchived };
-    return null;
-  }
   const r = apply(states[name], a);
   if (r.error) return r.error;
   states[name] = r.state;
   // what core/board/actions.mjs rings: start, queue and New task carry the images as absolute paths
-  // Needs work on a study (T406) rings the PM: its round from the study, as the server's comes from its record
-  if (a.kind === 'study-needs-work') { const st = states[name].studies.find(x => x.name === a.name); bells.push({ kind: 'study', name: a.name, title: st.title, text: a.text, url: st.url, round: st.round, ...(st.card ? { card: st.card } : {}) }); }
   // New task rings as a queue does, with the images' paths (core/board/actions.mjs case "task")
   if (a.kind === 'task') { const t = states[name].next.findLast(x => x.text === String(a.text ?? '').trim()); if (t) bells.push({ kind: 'next', id: t.id, text: t.text, ...(t.images?.length ? { images: t.images.map(i => path.join(scratch, '.ringmaster', i)) } : {}) }); }
   // T535: Park, Drop and Pick up on an idea ring the PM (core/board/actions.mjs)

@@ -6,9 +6,9 @@
 // takes screen recordings too (Add image or video; MP4, MOV or WebM, 30 MB), within the same 4, shown as a thumbnail of
 // the first frame with a play mark and its length (VideoThumb); a question's takes images only. Its images part
 // (ImageField) is every answer's in Your work too (T382, T396), and takes a drop of files as well as a paste (T396). The actions are the caller's (Add), or an idea's own (IdeaActions: Queue, Assess, Start, Drop).
-import { Button, TextArea } from '@levain/ui-react';
-import { ImagePlus, X } from 'lucide-react';
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { Button, TextArea, Tooltip } from '@levain/ui-react';
+import { ImagePlus, Plus, X } from 'lucide-react';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { attachmentSrc, IMAGE, isRecording, isText, pastesAsFile, RECORDING, upload, uploadText } from '../api';
 import { ImageThumb } from '../ImageViewer';
 import { knowText, TextChip } from '../TextChip';
@@ -90,9 +90,11 @@ export function TodoFields({ id, text, onText, onBlur, onSubmit, autoFocus, imag
  * the add menu keeps all three forms mounted, the ones not on screen, and all of them when it's closed, inert, so a paste
  * goes to the form in view only). Files dropped on it attach too (T396), the field outlined while they're over it.
  * `holds`: what the cap's line names ("A question holds 4 images at most").
+ * With `box`, a message box's field and controls, it's that box (T1095, chat.css .chat-box): the images over the words, Add
+ * image a + in the row under them, a drop taken anywhere on it. `off`: it takes no images just now.
  */
-export function ImageField({ images, onImages, onBusy, holds, recordings = false }: {
-  images: string[]; onImages: (images: string[]) => void; onBusy?: (busy: boolean) => void; holds: string; recordings?: boolean
+export function ImageField({ images, onImages, onBusy, holds, recordings = false, box, off = false }: {
+  images: string[]; onImages: (images: string[]) => void; onBusy?: (busy: boolean) => void; holds: string; recordings?: boolean; box?: ReactNode; off?: boolean
 }) {
   const root = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -103,6 +105,9 @@ export function ImageField({ images, onImages, onBusy, holds, recordings = false
   const current = useRef(images), inFlight = useRef(0);
   current.current = images;
   useEffect(() => { onBusy?.(sending > 0); }, [sending]); // eslint-disable-line react-hooks/exhaustive-deps
+  const isOff = useRef(off);
+  isOff.current = off;
+  useEffect(() => { if (off) setNote(''); }, [off]);
 
   /** Attaches files in order while there's room; the first one refused says why. */
   const attach = async (files: File[]) => {
@@ -136,6 +141,7 @@ export function ImageField({ images, onImages, onBusy, holds, recordings = false
   attachRef.current = attach; attachTextRef.current = attachText;
   useEffect(() => {
     const paste = (e: ClipboardEvent) => {
+      if (isOff.current) return;
       const files = [...(e.clipboardData?.items ?? [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter((f): f is File => !!f);
       if (!files.length) {
         // a long paste into this field's own box becomes a file (T654); any other text pastes as text
@@ -159,29 +165,50 @@ export function ImageField({ images, onImages, onBusy, holds, recordings = false
   const full = images.length + sending >= IMAGE.most;
   const carriesFiles = (e: DragEvent) => [...e.dataTransfer.types].includes('Files');
 
+  const drops = {
+    onDragOver: (e: DragEvent) => { if (off || !carriesFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setOver(true); },
+    onDragLeave: (e: DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); },
+    onDrop: (e: DragEvent) => { if (off || !carriesFiles(e)) return; e.preventDefault(); setOver(false); void attach([...e.dataTransfer.files]); },
+  };
+  const list = (images.length > 0 || sending > 0) && (
+    <ul aria-label="Images" className="flex flex-wrap gap-xs">
+      {images.map((im, i) => <Thumb key={im} src={attachmentSrc(im)} label={labelOf(images, i)} onRemove={() => remove(im)} />)}
+      {Array.from({ length: sending }, (_, i) => (
+        <li key={'sending-' + i} className={'grid place-items-center border-dashed type-caption ' + frame + ' ' + muted}>Adding…</li>
+      ))}
+    </ul>
+  );
+  const most = `${IMAGE.most} ${recordings ? 'attachments' : 'images'}, the most`;
+  // .mov and .mp4 by name too: a desktop browser may give a .mov no type, and the picker then greys it out
+  const files = <input ref={picker} type="file" accept={[...IMAGE.types, ...(recordings ? [...RECORDING.types, '.mov', '.mp4', '.webm'] : [])].join(',')} multiple hidden
+    aria-label={recordings ? 'Choose images or videos' : 'Choose images'}
+    onChange={e => { const chosen = [...(e.target.files ?? [])]; e.target.value = ''; void attach(chosen); }} />;
+  const said = note && <p role="alert" className="type-caption text-[var(--color-error-fg)]">{note}</p>;
+
+  if (box) return (
+    <div ref={root} data-image-field data-chat-box data-off={off || undefined} data-drop-over={over || undefined} className="chat-box" {...drops}>
+      {list}
+      {box}
+      {!off && <>
+        <Tooltip content="Add image, or paste one" placement="top">
+          <Button size="sm" variant="ghost" iconOnly Icon={Plus} aria-label="Add image" className="chat-box-add" disabled={full} onClick={() => picker.current?.click()} />
+        </Tooltip>
+        {full && <span className={'chat-box-full type-caption ' + muted}>{most}</span>}
+        {files}
+      </>}
+      {said}
+    </div>
+  );
   return (
     <div ref={root} data-image-field data-drop-over={over || undefined}
-      className={'flex flex-col gap-sm rounded-[var(--radius-md)]' + (over ? ' outline-dashed outline-2 outline-offset-4 outline-[var(--color-text-muted)]' : '')}
-      onDragOver={e => { if (!carriesFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setOver(true); }}
-      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
-      onDrop={e => { if (!carriesFiles(e)) return; e.preventDefault(); setOver(false); void attach([...e.dataTransfer.files]); }}>
-      {(images.length > 0 || sending > 0) && (
-        <ul aria-label="Images" className="flex flex-wrap gap-xs">
-          {images.map((im, i) => <Thumb key={im} src={attachmentSrc(im)} label={labelOf(images, i)} onRemove={() => remove(im)} />)}
-          {Array.from({ length: sending }, (_, i) => (
-            <li key={'sending-' + i} className={'grid place-items-center border-dashed type-caption ' + frame + ' ' + muted}>Adding…</li>
-          ))}
-        </ul>
-      )}
+      className={'flex flex-col gap-sm rounded-[var(--radius-md)]' + (over ? ' outline-dashed outline-2 outline-offset-4 outline-[var(--color-text-muted)]' : '')} {...drops}>
+      {list}
       <div className="flex flex-wrap items-center gap-xs">
         <Button size="sm" variant="outline" Icon={ImagePlus} disabled={full} onClick={() => picker.current?.click()}>{recordings ? 'Add image or video' : 'Add image'}</Button>
-        <span className={'type-caption ' + muted}>{full ? `${IMAGE.most} ${recordings ? 'attachments' : 'images'}, the most` : 'or paste one'}</span>
-        {/* .mov and .mp4 by name too: a desktop browser may give a .mov no type, and the picker then greys it out */}
-        <input ref={picker} type="file" accept={[...IMAGE.types, ...(recordings ? [...RECORDING.types, '.mov', '.mp4', '.webm'] : [])].join(',')} multiple hidden
-          aria-label={recordings ? 'Choose images or videos' : 'Choose images'}
-          onChange={e => { const files = [...(e.target.files ?? [])]; e.target.value = ''; void attach(files); }} />
+        <span className={'type-caption ' + muted}>{full ? most : 'or paste one'}</span>
+        {files}
       </div>
-      {note && <p role="alert" className="type-caption text-[var(--color-error-fg)]">{note}</p>}
+      {said}
     </div>
   );
 }

@@ -206,13 +206,6 @@ describe("a message in a Parked idea (T1027)", () => {
     expect([read(file("questions.json")), marks(), read(file("next.json"))]).toEqual(was);
     expect(jobs).toEqual([]);
   });
-  it("Close with a conclusion on a dropped one is refused, with nothing written (a page from before)", () => {
-    start();
-    olderDrop(root, "Q1");
-    expect(mod.apply(root, { kind: "brainstorm-close", id: "Q1", text: "Left side" }, { designer: true })).toBe("Q1 is dropped already");
-    expect(read(file("questions.json"))[0].closed).toBeUndefined();
-    expect(fs.existsSync(file("decided.md"))).toBe(false);
-  });
 });
 
 describe("idea-pickup", () => {
@@ -239,7 +232,6 @@ describe("idea-pickup", () => {
   it("its next turn starts a fresh session from its concept and conclusion, never the old chat", () => {
     start();
     put(file("asker-sessions.json"), { Q1: { session: "old-session", model: "opus", at: "2026-12-06T09:00:00.000Z" }, Q5: { session: "other", model: "sonnet", at: "x" } });
-    mod.apply(root, { kind: "brainstorm-pick", id: "Q1", from: "Q1" });
     put(file("questions.json"), read(file("questions.json")).map((q: { id: string }) => (q.id === "Q1" ? { ...q, conclusion: { text: "Go with the rail", at: "2026-12-06T09:30:00.000Z" } } : q)));
     mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "after the release" });
     expect(mod.apply(root, { kind: "idea-pickup", id: "Q1" })).toBe("");

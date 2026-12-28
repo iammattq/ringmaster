@@ -180,7 +180,7 @@ describe("the pinned-laptop alarm", () => {
     write(data("team-status.json"), { people: [] });
     write(dir + "/ps", `#!/bin/sh\nprintf '%s\\n' '  12 250.5 node ${repo}-team/eng3/node_modules/vitest/vitest.mjs run'\n`);
     fs.chmodSync(dir + "/ps", 0o755);
-    const tick = (load: string) => { execFileSync("node", [CORE + "/watchdog.mjs"], { env: env({ WATCHDOG_LOAD: load, WATCHDOG_PS: dir + "/ps", WATCHDOG_SYSTEMCTL: "/nonexistent" }) }); return read(data("watch.json")).runs.filter((r: { id: string }) => r.id === LOAD_ID); };
+    const tick = (load: string) => { execFileSync("node", [CORE + "/watchdog.mjs"], { env: env({ WATCHDOG_LOAD: load, WATCHDOG_PS: dir + "/ps", WATCHDOG_SYSTEMCTL: "/nonexistent" }) }); const w = read(data("watch.json")); expect(w.runs.map((r: { id: string }) => r.id)).not.toContain(LOAD_ID); return (w.pm ?? []).filter((r: { id: string }) => r.id === LOAD_ID); };
     // not the source project: never raised
     write(dir + "/machine.json", { source: dir + "/elsewhere", projects: [repo] });
     expect(tick("12 9.5 8")).toEqual([]);
@@ -194,12 +194,16 @@ describe("the pinned-laptop alarm", () => {
     aged();
     const [item] = tick("12 9.5 8");
     expect(item.title).toBe("Laptop pinned: load 9.5 on 8 cores; top: node vitest.mjs run (proj eng3) 251%");
-    // the designer's Not now holds while it stays up, the numbers moving; it is forgotten once it clears
+    // the PM's alone (T1096): a Not now from before is dropped and hides nothing
     write(data("watch-dismissed.json"), [{ id: LOAD_ID, title: "laptop pinned" }]);
+    // and a Silence with it, another alarm's kept
+    const until = Date.now() + 3_600_000;
+    write(state + "/repeat.json", { items: {}, silences: { [`Alarm:${LOAD_ID}`]: until, "Alarm:PC-down": until } });
     aged();
-    expect(tick("13 10.2 8")).toEqual([]);
-    expect(tick("3 7.9 8")).toEqual([]);
+    expect(tick("13 10.2 8")).toHaveLength(1);
+    expect(read(state + "/repeat.json").silences).toEqual({ "Alarm:PC-down": until });
     expect(read(data("watch-dismissed.json"))).toEqual([]);
+    expect(tick("3 7.9 8")).toEqual([]);
     expect(tick("12 9 8")).toEqual([]);
     aged();
     expect(tick("12 9 8")).toHaveLength(1);

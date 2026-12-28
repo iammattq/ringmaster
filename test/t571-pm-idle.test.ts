@@ -4,6 +4,7 @@
 // holds every stop until a decide names its thread or the PM settles it with why (`ringmaster ask --settled`).
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-ignore
 import { pmAlarmReason, pmIdleItem, standingPrAlarms, stuckPrItems } from "../core/pr.mjs";
@@ -11,7 +12,8 @@ import { pmAlarmReason, pmIdleItem, standingPrAlarms, stuckPrItems } from "../co
 import { ASK_FRAME } from "../core/pm-asks.mjs";
 // @ts-ignore
 import { coveredBy, offered, readChoices, recordAsk, standing } from "../core/choices.mjs";
-import { BIN, CORE, data, env, guard, PM, read, state, write } from "./helpers/harness";
+import { BIN, CORE, data, dir, env, guard, PM, read, repo, state, write } from "./helpers/harness";
+import { memberTree } from "./helpers/member-tree";
 
 const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 const BR = "t537-board-pills";
@@ -60,6 +62,57 @@ describe("(a) the passed-PR alarm is the PM's", () => {
     expect(pmIdleItem([{ branch: BR, codes: ["T537"], since: ago(10) }], { end: ago(120) })).toBeNull();
     // the next turn's end moves the key (a new spell), and clears it until 15 more minutes pass
     expect(pmIdleItem(alarms, { end: ago(1) })).toBeNull();
+  });
+
+  const waits = (mins: number, over = {}) => [{ id: "W-eng1", who: "eng1 (T9)", since: ago(mins), ...over }];
+  it("pmIdleItem on a member's or a slot's alarm (T1096): 15 minutes with no turn ended and none under way since it was raised", () => {
+    const died = { end: ago(90) };
+    const item = pmIdleItem([], died, Date.now(), { alarms: waits(16) });
+    expect(item).toMatchObject({ id: "W-pm-idle", title: "The PM isn't responding", snooze: `pm idle ${died.end}` });
+    expect(item.what).toContain("eng1 (T9)");
+    expect(item.what).not.toContain("Finished work");
+    expect(pmIdleItem([], died, Date.now(), { alarms: waits(14) })).toBeNull();
+    // the middle of a long turn
+    expect(pmIdleItem([], died, Date.now(), { alarms: waits(60), busy: true })).toBeNull();
+    // it died in one: 15 minutes from the last sign of it
+    expect(pmIdleItem([], died, Date.now(), { alarms: waits(60), seen: ago(10) })).toBeNull();
+    expect(pmIdleItem([], died, Date.now(), { alarms: waits(60), seen: ago(16) })).not.toBeNull();
+    // a turn ended since: the stop check told it
+    expect(pmIdleItem([], { end: ago(50) }, Date.now(), { alarms: waits(60) })).toBeNull();
+    // finished work beside it: both named
+    const both = pmIdleItem([{ branch: BR, codes: ["T537"], since: ago(30) }], died, Date.now(), { alarms: waits(20) });
+    expect(both.what).toMatch(/T537.*eng1 \(T9\)/);
+  });
+
+  it("the tick raises it for a silent member, never for the laptop, /tmp or blind (T1096)", () => {
+    const old = (id: string, title = id) => ({ id, title, what: "w", commands: [], auto: "watchdog", since: ago(40) });
+    const tick = (pm: object[], more = {}) => {
+      write(data("watch.json"), { at: "x", people: {}, runs: [], pm, slots: [], ...more });
+      const r = spawnSync("node", [CORE + "/watchdog.mjs", "--dry"], { env: env({ HEAVY_LOCK_DIR: state + "/locks", RINGMASTER_TMP_USAGE: "99,100" }), encoding: "utf8" });
+      expect(r.status, r.stderr).toBe(0);
+      return JSON.parse(r.stdout) as { runs: { id: string; what: string }[]; pm?: { id: string; since?: string }[]; pmSeen?: string };
+    };
+    write(state + "/pm-turn.json", { start: ago(95), end: ago(90) });
+    write(data("team-status.json"), { people: [{ who: "eng1", tree: memberTree(repo, path.join(dir, "eng1"), 40), now: "T9: a task" }] });
+    // up for the first time (an older version kept no time for it): the count starts now
+    let w = tick([]);
+    expect(w.pm?.map(r => r.id)).toContain("W-eng1");
+    expect(w.runs).toEqual([]);
+    // stood 40 minutes, its first sight kept
+    const eng1 = old("W-eng1", "eng1 silent 20 min: check its window");
+    w = tick([eng1]);
+    expect(w.pm?.find(r => r.id === "W-eng1")?.since).toBe(eng1.since);
+    expect(w.runs.map(r => r.id)).toEqual(["W-pm-idle"]);
+    expect(w.runs[0].what).toContain("eng1");
+    // the PM was mid-turn at a tick 5 minutes ago
+    expect(tick([eng1], { pmSeen: ago(5) }).runs).toEqual([]);
+    // it ended a turn after the alarm
+    write(state + "/pm-turn.json", { start: ago(35), end: ago(30) });
+    expect(tick([eng1]).runs).toEqual([]);
+    // the machine's own alone
+    write(state + "/pm-turn.json", { start: ago(95), end: ago(90) });
+    write(data("team-status.json"), { people: [] });
+    expect(tick([old("W-tmp"), old("W-laptop-load"), old("W-blind")]).runs).toEqual([]);
   });
 
   it("the watchdog tick puts W-pr in watch.json's pm and W-pm-idle on the designer's runs after 15 quiet minutes", () => {

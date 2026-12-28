@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T835: Prod's node on the Flow map is a check on a blue disc, whatever is recorded; its version is in its label. How it
-// paints (the blue, its contrast, both themes) is board/e2e/t835.mjs's to check.
+// paints (the blue, its contrast, both themes) is checked in a browser, on the PC.
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot, type Root } from '../board/node_modules/react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

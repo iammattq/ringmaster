@@ -2,7 +2,7 @@
 // T820: In-market, the switch's third view (board/src/InMarket.tsx; Shape.tsx MarketTab): the list by release and cluster,
 // an open report, the held view and its buttons, when the quote is asked for, and the phone's list and report. T1083: in plain
 // words, its two choices first and the rest behind More.
-// How it looks at 1440 and 390, and that the switch still fits: board/e2e/t820.mjs, on the PC.
+// How it looks at 1440 and 390, and that the switch still fits: in a browser, on the PC.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
@@ -333,7 +333,7 @@ describe("the switch", () => {
     expect(tab({}).replace(/<[^>]+>/g, "")).toBe("In-market3, 3 reports to look at");
     expect(tab({ fresh: 0 }).replace(/<[^>]+>/g, "")).toBe("In-market1, 1 report to look at");
     expect(tab({})).toMatch(/class="[^"]*\byou\b/);
-    // the class colours nothing by itself: this rule does, on a count inside the tab (t820.mjs reads the colour drawn)
+    // the class colours nothing by itself: this rule does, on a count inside the tab
     expect(tab({})).toMatch(/class="rm-market-tab [\s\S]*class="[^"]*\bcount you\b/);
     expect(fs.readFileSync(path.join(import.meta.dirname, "../board/src/styles.css"), "utf8")).toMatch(/^\.rm-market-tab \.count\.you \{ color:var\(--rm-amber\) \}$/m);
     expect(tab({ held: 0 })).not.toMatch(/class="[^"]*\byou\b/);

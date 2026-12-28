@@ -21,22 +21,12 @@ describe("questions, in memory (the preview)", () => {
     expect(apply(base(), { kind: "question", text: " " }).error).toBe("an empty question");
     expect(apply(base(), { kind: "question", text: "x".repeat(2001) }).error).toMatch(/too long/);
   });
-  it("a question keeps its images (T80); Make an idea copies them to the idea", () => {
+  it("a question keeps its images (T80)", () => {
     const im = ["attachments/a.png", "attachments/b.png"];
-    let s = apply(base(), { kind: "question", text: "this?", images: [...im, im[0]] }).state;
+    const s = apply(base(), { kind: "question", text: "this?", images: [...im, im[0]] }).state;
     expect(s.questions.at(-1).images).toEqual(im);
     expect(apply(base(), { kind: "question", text: "plain?" }).state.questions.at(-1)).not.toHaveProperty("images");
     expect(apply(base(), { kind: "question", text: "five?", images: ["1", "2", "3", "4", "5"] }).error).toMatch(/4 images/);
-    s.questions.at(-1).answer = { at: "t", text: "a rim" };
-    s = apply(s, { kind: "question-idea", id: "Q3", text: "fix it" }).state;
-    expect(s.todo.at(-1)).toMatchObject({ question: "Q3", images: im });
-  });
-  it("Done marks an answered question done; an unanswered or unknown one is refused", () => {
-    const s = apply(base(), { kind: "question-done", id: "Q1" }, "2026-11-23T12:00:00Z").state;
-    expect(s.questions[0].done).toBe("2026-11-23T12:00:00Z");
-    const asked = apply(base(), { kind: "question", text: "new?" }).state;
-    expect(apply(asked, { kind: "question-done", id: "Q3" }).error).toBe("no answer yet");
-    expect(apply(base(), { kind: "question-done", id: "Q9" }).error).toBe("no such question");
   });
 });
 
@@ -49,16 +39,9 @@ describe("answered questions, in memory (T69)", () => {
     expect(u.unarchived).toBe("2026-11-23T13:00:00Z"); // its answer stays out of Your work
     expect(apply(base(), { kind: "question-dismiss", id: "Q1" }, "2026-11-23T14:00:00Z").state.questions[0]).toMatchObject({ id: "Q1", read: "2026-11-23T14:00:00Z" });
   });
-  it("Make an idea: a new idea from the text, linked to the question; the question archived, linked to the idea", () => {
-    const s = apply(base(), { kind: "question-idea", id: "Q1", text: " Do it " }, "2026-11-23T12:00:00Z").state;
-    expect(s.todo).toEqual([{ at: "2026-11-23T12:00:00Z", text: "Do it", id: "T2", question: "Q1" }]);
-    expect(s.questions[0]).toMatchObject({ archived: "2026-11-23T12:00:00Z", idea: "T2" });
-    expect(apply(s, { kind: "question-idea", id: "Q1", text: "again" }).error).toBe("already an idea");
-    expect(apply(base(), { kind: "question-idea", id: "Q1", text: " " }).error).toBe("an empty idea");
-  });
   it("an unanswered question takes none of them", () => {
     const asked = apply(base(), { kind: "question", text: "new?" }).state;
-    for (const kind of ["question-archive", "question-dismiss", "question-idea"]) expect(apply(asked, { kind, id: "Q3", text: "x" }).error).toBe("no answer yet");
+    for (const kind of ["question-archive", "question-dismiss"]) expect(apply(asked, { kind, id: "Q3", text: "x" }).error).toBe("no answer yet");
   });
 });
 
@@ -172,7 +155,7 @@ describe("New task and Make a task, in memory (the preview, T251)", () => {
   });
 });
 
-describe("the stand-in's Make a study and a study's outcome (T406)", () => {
+describe("the stand-in's Make a study (T406)", () => {
   const at = "2026-12-01T12:00:00Z";
   it("Make a study: Writing… until the reply is queued as a research card that says it's a study", () => {
     let s = apply(base(), { kind: "question", makeStudy: "Q1" }, at).state;
@@ -182,22 +165,6 @@ describe("the stand-in's Make a study and a study's outcome (T406)", () => {
     expect(s.next.at(-1)).toEqual({ at, text: "Study: Compare three rims.", id: "T2", question: "Q1", category: "research" });
     expect(s.questions[0]).toMatchObject({ study: "T2", archived: at });
     expect(apply(s, { kind: "question", makeStudy: "Q1" }).error).toBe("Q1 is already study T2");
-  });
-  const st = () => ({ ...base(), studies: [{ name: "rim", title: "Rim", at, path: "/p", url: "/u" }, { name: "sky", title: "Sky", at, path: "/p", url: "/u" }], studiesDecided: [] });
-  it("Needs work counts the round and keeps it open; Go ahead moves it to the decided", () => {
-    expect(apply(st(), { kind: "study-needs-work", name: "rim", text: " " }).error).toBe("Say what needs work");
-    let s = apply(st(), { kind: "study-needs-work", name: "rim", text: "darker" }, at).state;
-    expect(s.studies[0]).toMatchObject({ name: "rim", round: 2 });
-    s = apply(s, { kind: "study-needs-work", name: "rim", text: "again" }, at).state;
-    expect(s.studies[0].round).toBe(3);
-    s = apply(s, { kind: "study-go", name: "rim" }, at).state;
-    expect(s.studies.map((x: { name: string }) => x.name)).toEqual(["sky"]);
-    expect(s.studiesDecided[0]).toMatchObject({ name: "rim", round: 3, decided: { how: "go", at } });
-    s = apply(s, { kind: "study-go", name: "sky" }, at).state;
-    expect(s.studies).toEqual([]);
-    expect(s.studiesDecided.map((x: { name: string }) => x.name)).toEqual(["sky", "rim"]);
-    expect(apply(s, { kind: "study-go", name: "sky" }).error).toBe("sky is decided already");
-    expect(apply(s, { kind: "study-go", name: "nope" }).error).toBe("no study nope on this board");
   });
 });
 

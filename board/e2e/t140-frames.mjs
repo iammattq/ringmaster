@@ -3,7 +3,7 @@
 // test/board-thinking-mark.test.ts keeps these copies the same) on a page with the board's own CSS (board.css), its
 // animations paused and stepped through one loop (--rm-think) in FRAMES even steps. One PNG per mode (dark, light): a row
 // at 16 px and a row at 48 px, each the still mark (the Logo, Reduce Motion's) then the frames, labelled with their time.
-// Run on the PC (t140-pc.sh): node e2e/t140-frames.mjs <out>
+// Run on the PC, from board/: node e2e/t140-frames.mjs <out>
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import path from 'node:path';

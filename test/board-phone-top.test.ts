@@ -1,6 +1,6 @@
 // T83: the phone's top: the bar's row, the pinned pills and the strip over the clock start at --rm-top, and nothing of
 // ours blurs the header (T232: --rm-top is the safe area alone, test/board-top-inset.test.ts). (T83's Ideas head of its own is now every column's desktop head, T109.) Both are checked in a browser on the PC
-// (board/e2e/t232-capture.mjs); this guards the rule and where it's used.
+// the PC; this guards the rule and where it's used.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 

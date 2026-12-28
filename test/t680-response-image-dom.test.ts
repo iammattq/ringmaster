@@ -70,7 +70,7 @@ const textChips = () => [...host.querySelectorAll("[data-text-chip]")];
 describe("an image in the Respond box (T680)", () => {
   it("has the new-chat box's Add image; a pasted image becomes a chip, sent with the typed words, and both leave", async () => {
     await act(async () => { view.render(createElement(Box)); });
-    expect(host.textContent).toContain("Add image");
+    expect(host.querySelector('button[aria-label="Add image"]')).toBeTruthy();
     await type("see this");
     box().focus();
     await act(async () => { expect(pasteImage(box())).toBe(true); });

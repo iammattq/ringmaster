@@ -2,7 +2,7 @@
 // T1045: a For you item opens where you are. The whole board, its real stack: from Build and Deploy (or Ideas), an item
 // that belongs to an idea opens over the section, and the section, the idea picked and the address stay as they were, open
 // and closed. A study's look opens in its dialog too, and only its "Go to its idea" goes to Ideas. The sizes and the
-// circle's place on a real page are board/e2e/t1045.mjs's.
+// circle's place on a real page are checked in a browser, on the PC.
 import { readFileSync } from "node:fs";
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";

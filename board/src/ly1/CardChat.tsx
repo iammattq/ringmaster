@@ -23,9 +23,6 @@ import { money } from '../statsText';
 import { useReadWhileShown } from './useReadWhileShown';
 import { boxScroller, Bubble, Jumps, useFollow, when, type Message } from './QuestionThread';
 
-/** The member's state on a card (T452's memberState): running and busy, idle at its prompt, its session ended, or none
- *  (not started, or merged). */
-export type MemberState = NonNullable<CardChatBrief['state']>;
 /** A card's chat in brief, with T452's builder: who, its state, whether it is on this card's branch, what a Wake costs,
  *  the held notes, and `reviewing` while the PM reviews its done. */
 export type ChatBrief = CardChatBrief;

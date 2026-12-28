@@ -1,7 +1,7 @@
 // T217 review: a look's thumbnail (ImageThumb with `compare`) picks its viewer at the tap and keeps it until it closes:
 // a pair tapped before its sizes load opens side by side and stays there when they land, never flipping to the slider
 // mid-view. Rendered with React into a tiny stand-in DOM (no DOM library here, as board-pile-empty-hooks), levain's
-// viewers stubbed to markers: this is ImageThumb's choice only. The viewers themselves run in board/e2e/t217-capture.mjs.
+// viewers stubbed to markers: this is ImageThumb's choice only. The viewers themselves run in a real browser, on the PC.
 import { createElement as h, act } from "../board/node_modules/react";
 import { createRoot } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";

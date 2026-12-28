@@ -14,8 +14,8 @@
 //   pm (MODEL=/EFFORT= on the command line), recorded (a resumed agy conversation's own model),
 //   default-opus (a Claude member with no model named opens on Opus, T562), default (none given: agy's own Gemini).
 // - why: PICK_WHY=, the PM's reason for an override; kept only when a source is pm (null, with a warning, when not given).
-// - experiment, side: an E1 card's experiment and the side it was assigned (core/experiments.mjs, T474), else EXPERIMENT=,
-//   SIDE= as given; each only when well formed (TAG). sideRan: the side an E1 card ran when the PM's SIDE= overrode it
+// - experiment, side: EXPERIMENT=, SIDE= as given; each only when well formed (TAG). Events from experiment E1 (T474,
+//   ended 12 Dec, its code removed) carry its side, and sideRan: the side a card ran when the PM's SIDE= overrode it
 //   (why: its PICK_WHY=, kept with it).
 //
 //   node core/stamps.mjs launch <json>   team.sh's stamp: {tasks, branch, …launchEvent's fields}; the codes are read from

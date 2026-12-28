@@ -1,0 +1,409 @@
+{
+ "card": "T1026",
+ "state": "ideas-chat",
+ "patch": {
+  "project": {
+   "name": "sample-app"
+  },
+  "projects": [
+   {
+    "name": "sample-app",
+    "root": "/fixture-ideas-chat",
+    "waiting": 0,
+    "blocked": 0,
+    "working": false
+   }
+  ],
+  "todo": [
+   {
+    "id": "T955",
+    "text": "A hint after two minutes without a move",
+    "at": "2026-12-03T11:00:00.000Z"
+   }
+  ],
+  "questions": [
+   {
+    "id": "Q940",
+    "at": "2026-12-03T21:00:00.000Z",
+    "read": "2026-12-07T14:00:00.000Z",
+    "brainstorm": true,
+    "text": "Should a mirror tile turn with a tap?",
+    "tasks": [
+     "T941"
+    ],
+    "answer": {
+     "at": "2026-12-03T22:00:00.000Z",
+     "text": "A tap turning it a quarter is the quickest to learn. A study can show it beside a drag."
+    },
+    "thread": []
+   },
+   {
+    "id": "Q960",
+    "at": "2026-12-06T09:00:00.000Z",
+    "read": "2026-12-07T14:00:00.000Z",
+    "brainstorm": true,
+    "text": "Could a level start with the light already on?",
+    "tasks": [
+     "T961"
+    ],
+    "answer": {
+     "at": "2026-12-06T10:00:00.000Z",
+     "text": "It could, for the first three levels: it shows the goal before the first move."
+    },
+    "thread": []
+   }
+  ],
+  "studies": [
+   {
+    "name": "t941-mirror-turns",
+    "title": "Turning a mirror: a tap beside a drag",
+    "card": "T941",
+    "note": "A tap is quicker to learn",
+    "at": "2026-12-04T07:00:00.000Z",
+    "path": "/p/t941-mirror-turns/index.html",
+    "url": "http://localhost:4790/t941-mirror-turns/"
+   },
+   {
+    "name": "t943-mirror-sounds",
+    "title": "The sound of a mirror turning",
+    "card": "T943",
+    "note": "Three short clicks to choose from",
+    "at": "2026-12-05T13:00:00.000Z",
+    "path": "/p/t943-mirror-sounds/index.html",
+    "url": "http://localhost:4790/t943-mirror-sounds/"
+   },
+   {
+    "name": "t950-tile-colours",
+    "title": "Tile colours in low light",
+    "card": "T950",
+    "note": "Two of the five are hard to tell apart",
+    "at": "2026-12-05T03:00:00.000Z",
+    "path": "/p/t950-tile-colours/index.html",
+    "url": "http://localhost:4790/t950-tile-colours/"
+   }
+  ],
+  "progress": {
+   "stages": {
+    "T942": {
+     "stage": "building",
+     "who": "eng2"
+    },
+    "T961": {
+     "stage": "building",
+     "who": "eng1"
+    }
+   }
+  },
+  "ideas": [
+   {
+    "id": "Q960",
+    "title": "Could a level start with the light already on?",
+    "state": "active",
+    "from": "brainstorm",
+    "at": "2026-12-06T10:00:00.000Z",
+    "badge": "Building 0 of 1",
+    "build": {
+     "landed": 0,
+     "total": 1,
+     "cards": [
+      "T961"
+     ]
+    },
+    "cards": [
+     "T961"
+    ],
+    "messages": 2,
+    "track": {
+     "Talk": [
+      {
+       "text": "This chat",
+       "line": "2 messages"
+      }
+     ],
+     "Build": [
+      {
+       "text": "T961 · The first three levels start lit",
+       "line": "eng1 · started",
+       "open": {
+        "kind": "card",
+        "id": "T961"
+       }
+      }
+     ]
+    },
+    "events": [
+     {
+      "at": "2026-12-06T11:00:00.000Z",
+      "text": "T961 queued",
+      "open": {
+       "kind": "card",
+       "id": "T961"
+      }
+     }
+    ],
+    "tasks": [
+     "T961"
+    ]
+   },
+   {
+    "id": "study:t950-tile-colours",
+    "title": "Tile colours in low light",
+    "state": "active",
+    "reason": "Two of the five are hard to tell apart",
+    "from": "study",
+    "at": "2026-12-05T03:00:00.000Z",
+    "badge": "Round 1 being made",
+    "doc": "http://localhost:4790/t950-tile-colours/",
+    "cards": [
+     "T950"
+    ],
+    "messages": 0,
+    "track": {
+     "Cards": [
+      {
+       "text": "T950 · Study: tile colours in low light",
+       "line": "queued",
+       "open": {
+        "kind": "card",
+        "id": "T950"
+       }
+      }
+     ]
+    },
+    "events": [
+     {
+      "at": "2026-12-04T22:00:00.000Z",
+      "text": "T950 queued",
+      "open": {
+       "kind": "card",
+       "id": "T950"
+      }
+     }
+    ],
+    "studies": [
+     {
+      "name": "t950-tile-colours",
+      "title": "Tile colours in low light",
+      "page": true,
+      "url": "http://localhost:4790/t950-tile-colours/",
+      "card": "T950",
+      "cards": [
+       "T950"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "Q940",
+    "title": "Should a mirror tile turn with a tap?",
+    "state": "active",
+    "from": "brainstorm",
+    "at": "2026-12-03T22:00:00.000Z",
+    "badge": "Round 1 being made",
+    "build": {
+     "landed": 0,
+     "total": 1,
+     "cards": [
+      "T942"
+     ]
+    },
+    "cards": [
+     "T941",
+     "T942",
+     "T943"
+    ],
+    "messages": 2,
+    "track": {
+     "Talk": [
+      {
+       "text": "This chat",
+       "line": "2 messages"
+      }
+     ],
+     "Cards": [
+      {
+       "text": "T941 · Study: turning a mirror",
+       "line": "queued",
+       "open": {
+        "kind": "card",
+        "id": "T941"
+       }
+      },
+      {
+       "text": "T943 · Study: the sound of a turn",
+       "line": "queued",
+       "open": {
+        "kind": "card",
+        "id": "T943"
+       }
+      }
+     ],
+     "Build": [
+      {
+       "text": "T942 · A tap turns a mirror a quarter",
+       "line": "eng2 · started",
+       "open": {
+        "kind": "card",
+        "id": "T942"
+       }
+      }
+     ]
+    },
+    "events": [
+     {
+      "at": "2026-12-03T23:00:00.000Z",
+      "text": "T941 queued",
+      "open": {
+       "kind": "card",
+       "id": "T941"
+      }
+     },
+     {
+      "at": "2026-12-04T17:00:00.000Z",
+      "text": "T942 queued",
+      "open": {
+       "kind": "card",
+       "id": "T942"
+      }
+     },
+     {
+      "at": "2026-12-05T03:00:00.000Z",
+      "text": "T943 queued",
+      "open": {
+       "kind": "card",
+       "id": "T943"
+      }
+     }
+    ],
+    "studies": [
+     {
+      "name": "t941-mirror-turns",
+      "title": "Turning a mirror: a tap beside a drag",
+      "page": true,
+      "url": "http://localhost:4790/t941-mirror-turns/",
+      "card": "T941",
+      "cards": [
+       "T941",
+       "T942"
+      ],
+      "tasks": [
+       "T942"
+      ]
+     },
+     {
+      "name": "t943-mirror-sounds",
+      "title": "The sound of a mirror turning",
+      "page": true,
+      "url": "http://localhost:4790/t943-mirror-sounds/",
+      "card": "T943",
+      "cards": [
+       "T943"
+      ],
+      "of": "t941-mirror-turns"
+     }
+    ],
+    "tasks": [
+     "T942"
+    ]
+   },
+   {
+    "id": "T955",
+    "title": "A hint after two minutes without a move",
+    "state": "parked",
+    "reason": "saved for later",
+    "from": "todo",
+    "at": "2026-12-03T11:00:00.000Z",
+    "cards": [],
+    "messages": 0,
+    "track": {},
+    "events": []
+   },
+   {
+    "id": "study:pool-shapes",
+    "title": "Pool shapes, round or square",
+    "state": "done",
+    "reason": "round pools",
+    "from": "study",
+    "at": "2026-11-26T15:00:00.000Z",
+    "aside": "study",
+    "doc": "/api/study?name=ideas-chat--pool-shapes",
+    "cards": [],
+    "messages": 0,
+    "track": {},
+    "events": [],
+    "studies": [
+     {
+      "name": "pool-shapes",
+      "title": "Pool shapes, round or square",
+      "page": true,
+      "url": "/api/study?name=ideas-chat--pool-shapes"
+     }
+    ]
+   }
+  ],
+  "cardIdea": {
+   "T941": "Q940",
+   "T961": "Q960",
+   "T950": "study:t950-tile-colours",
+   "T942": "Q940",
+   "T943": "Q940"
+  },
+  "taken": [
+   {
+    "id": "T941",
+    "text": "Study: turning a mirror",
+    "at": "2026-12-03T23:00:00.000Z",
+    "question": "Q940"
+   },
+   {
+    "id": "T942",
+    "text": "A tap turns a mirror a quarter",
+    "at": "2026-12-04T17:00:00.000Z",
+    "from": "T941"
+   },
+   {
+    "id": "T943",
+    "text": "Study: the sound of a turn",
+    "at": "2026-12-05T03:00:00.000Z",
+    "from": "T942"
+   },
+   {
+    "id": "T950",
+    "text": "Study: tile colours in low light",
+    "at": "2026-12-04T22:00:00.000Z"
+   },
+   {
+    "id": "T961",
+    "text": "The first three levels start lit",
+    "at": "2026-12-06T11:00:00.000Z",
+    "question": "Q960"
+   }
+  ]
+ },
+ "query": "?tab=idea&idea=Q940",
+ "modes": [
+  "light"
+ ],
+ "frames": [
+  {
+   "name": "ideas",
+   "steps": [
+    {
+     "click": {
+      "css": "[data-pills] button"
+     },
+     "on": "phone"
+    },
+    {
+     "wait": 800,
+     "on": "phone"
+    },
+    {
+     "waitFor": {
+      "css": "[data-ideas] [data-id=\"Q940\"]"
+     }
+    }
+   ]
+  }
+ ]
+}

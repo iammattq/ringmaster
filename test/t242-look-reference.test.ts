@@ -1,6 +1,6 @@
 // T242: a look shows one thumbnail, the After picture, and tapping it opens the before-and-after slider (Before | After,
 // or Reference | After when the look copies a design: `"reference": true` on looks add). `looks add` refuses a
-// `reference` that isn't a boolean. The dialog's markup here; the slider itself runs in board/e2e/t242-capture.mjs.
+// `reference` that isn't a boolean. The dialog's markup here; the slider itself runs in a real browser, on the PC.
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { spawnSync } from "node:child_process";

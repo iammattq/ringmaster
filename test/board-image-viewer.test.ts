@@ -1,7 +1,7 @@
 // T111: a dialog's image thumbnail (board/src/ImageViewer.tsx). In the Home Screen app and at phone widths it opens the
 // board's viewer (levain's ImageViewer since T175), not a link; on a desktop browser it stays a link to a new tab. The
-// viewer itself (open, zoom, close, focus back on the thumbnail with the dialog still open) runs in a real browser:
-// board/e2e/t175-capture.mjs, on the PC.
+// viewer itself (open, zoom, close, focus back on the thumbnail with the dialog still open) runs in a real browser,
+// on the PC.
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";

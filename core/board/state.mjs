@@ -13,7 +13,7 @@ import { localIso, notDismissed, openItems, readJson, withQueueLock, writeJson }
 import { completed, completedFor, gitFor } from "./completed.mjs";
 import { numberAll } from "./ids.mjs";
 import { askOf, latestLine } from "./asks.mjs";
-import { contextRuns } from "../context-warning.mjs";
+import { loginRuns } from "../pm-login-alarm.mjs";
 import { cardTitles } from "./card-titles.mjs";
 import { briefsIn, cardCode, namesCode, openedIn, progressFor, withNamed } from "./progress.mjs";
 import { originsFor } from "./origins.mjs";
@@ -153,13 +153,13 @@ function forYou(p, readOnly) {
 }
 
 /**
- * The alarms the board shows (T296): the watchdog's (watch.json) and the PM's own (context-warning.mjs), less those the
- * designer said Not now to (queue-lib.mjs notDismissed; core/board/actions.mjs "dismiss" writes them). For you's
+ * The alarms the board shows (T296): the watchdog's (watch.json) and the PM logged out (pm-login-alarm.mjs), less those
+ * the designer said Not now to (queue-lib.mjs notDismissed; core/board/actions.mjs "dismiss" writes them). For you's
  * warning cards (through readState's `watch`) and alerts()'s red mark read this one list, so a dismissal clears both at
  * the board's next poll, not at the watchdog's next pass.
  */
 function shownAlarms(p, watch = readJson(p.watch, null)) {
-  return notDismissed([...(watch?.runs ?? []), ...contextRuns(stateFor(p.name))], readJson(p.dismissed, []));
+  return notDismissed([...(watch?.runs ?? []), ...loginRuns(stateFor(p.name))], readJson(p.dismissed, []));
 }
 
 /**

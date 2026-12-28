@@ -1,20 +1,10 @@
 // The trusted commit for a Codex worker (T656). The worker runs in Codex's workspace-write sandbox, where its worktree's
 // git dir is read-only: it edits files and asks to finish (codex-finish: a commit message, the files, its report); the
 // launcher (core/codex-member.mjs, outside the sandbox) commits for it, only here, only after the worker has stopped.
-//
-//   start(tree, branch, project)   at the run's start: the worktree's real path, its git dir (found from the project's
-//                                  own repo, never through the worktree's .git file, which the worker can see), the
-//                                  branch it is on and its head
-//   finishRefusal(at, files)       why the worktree as it is now can't be committed as asked, or null: still on the
-//                                  branch and head recorded at start, the changed files exactly the ones asked for, each
-//                                  inside the worktree (no link out, no folder, nothing in .git or .codex, no
-//                                  .gitattributes or .gitmodules except clean copies merged from main)
-//   commitFiles({ at, … })         the commit itself: a temporary index from the head, each file's blob written with no
-//                                  filters, write-tree, commit-tree, then `git update-ref` with the expected old head (a
-//                                  ref someone else moved fails it); the real index then reset to the new head for those
-//                                  files.
-//   snapshotCommit(at)             the worktree as it is, every changed file, as a commit on no ref (T657: what
-//                                  `ringmaster heavy` runs for a worker; the same blobs, no filters, no ref moved).
+// The git dir is found from the project's own repo at the start, never through the worktree's .git file, which the worker
+// can see. finishRefusal wants the start's branch and head, the changed files exactly those asked for, each inside the
+// worktree, and no .codex, .gitattributes or .gitmodules but clean copies merged from main. commitFiles builds the commit
+// from a temporary index with no filters and moves the branch with update-ref and the expected old head.
 // Every git call names the git dir and work tree recorded at start, and runs with no system config, no hooks and no
 // fsmonitor; the reset and checkout that take the worker's paths read them literally (check-ignore refuses that).
 import { spawnSync } from "node:child_process";
@@ -75,8 +65,8 @@ export function changed(at) {
 const unmerged = e => e.xy.includes("U") || e.xy === "AA" || e.xy === "DD";
 const indexDigest = at => createHash("sha256").update(must(gitAt(at, ["diff-index", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z", at.head]), "read merge index")).digest("hex");
 
-/** Start outside the sandbox. Resume only a merge recorded for this exact checkout. */
-export function startMerge(at, previous) {
+/** Start outside the sandbox. Resume only a merge recorded for this exact checkout. A new one `check` throws on is undone. */
+export function startMerge(at, previous, check = () => {}) {
   const pending = gitAt(at, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).out;
   if (pending) {
     if (previous?.merge?.main === pending && previous.head === at.head && previous.branch === at.branch &&
@@ -98,6 +88,7 @@ export function startMerge(at, previous) {
       const why = FORBIDDEN(at, e.path, { main, conflicts });
       if (why) throw new Error(`${e.path} ${why}`);
     }
+    check();
     return { main, conflicts, files: paths.map(e => e.path), index: indexDigest(at) };
   } catch (error) {
     must(gitAt(at, ["merge", "--abort"]), "undo failed merge");
@@ -115,16 +106,15 @@ export function cleanPath(p) {
 const FORBIDDEN = (at, p, merge = at.merge) => {
   const parts = p.split("/");
   if (parts.includes(".git")) return "is inside a .git folder";
-  if (parts.includes(".codex")) return "is inside .codex/";
-  if ([".gitattributes", ".gitmodules"].includes(parts.at(-1))) {
-    // writeCommit keeps stage zero for clean merge paths. Compare that blob to the
-    // pinned main commit. finishRefusal separately checks for worktree edits.
+  const codex = parts.includes(".codex");
+  if (codex || [".gitattributes", ".gitmodules"].includes(parts.at(-1))) {
+    // writeCommit keeps stage zero for clean merge paths. Compare that blob to the pinned main commit (a .codex/ file
+    // main deleted is gone from both, T1094). finishRefusal separately checks for worktree edits.
     if (merge && !merge.conflicts.includes(p)) {
-      const main = gitAt(at, ["rev-parse", "--verify", `${merge.main}:${p}`]);
-      const staged = gitAt(at, ["rev-parse", "--verify", `:0:${p}`]);
-      if (main.ok && staged.ok && main.out === staged.out) return null;
+      const [main, staged] = [`${merge.main}:${p}`, `:0:${p}`].map(x => gitAt(at, ["rev-parse", "-q", "--verify", x]));
+      if (main.ok === staged.ok && main.out === staged.out && (main.ok || codex)) return null;
     }
-    return "sets git filters or submodules";
+    return codex ? "is inside .codex/" : "sets git filters or submodules";
   }
   return null;
 };
@@ -139,7 +129,7 @@ function entries(at, files) {
     if (dir && !inside(dir, at.tree)) return { error: `${p}: its folder leads outside the worktree (${dir})` };
     const st = fs.lstatSync(abs, { throwIfNoEntry: false });
     if (!st) {
-      if (!at.merge?.conflicts.includes(p) && !gitAt(at, ["cat-file", "-e", `${at.head}:${p}`]).ok) return { error: `${p} isn't there and isn't in ${at.branch}` };
+      if (!at.merge?.files.includes(p) && !gitAt(at, ["cat-file", "-e", `${at.head}:${p}`]).ok) return { error: `${p} isn't there and isn't in ${at.branch}` };
       out.push({ path: p, gone: true });
     } else if (st.isSymbolicLink()) {
       const target = fs.readlinkSync(abs);

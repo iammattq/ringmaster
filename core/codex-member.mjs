@@ -1,54 +1,19 @@
 #!/usr/bin/env node
-// A pool member on OpenAI's Codex CLI (`codex exec`) instead of Claude Code (T645), on core/agy-member.mjs's shape, run
-// in Codex's sandbox with the launcher doing the commit (T656, Option A of private/tasks/reports/T645-codex-options.md):
-//
+// A pool member on OpenAI's Codex CLI (`codex exec`) instead of Claude Code (T645), run in Codex's sandbox with the
+// launcher doing the commit (T656, Option A of private/tasks/reports/T645-codex-options.md):
 //   node core/codex-member.mjs run --name <n> --branch <b> --task <brief> [--conversation <id>] [--model <id>]
-//        [--effort <e>] -- <prompt>
-//        one turn, the command a slot runs (core/team.sh writes it into the assignment with AGENT=codex):
-//        1. the allowance (D-T645floor: no floor): `codex app-server`'s rate limits; a start is refused only when Codex
-//           itself reports a window used up (100%), with its reset; limits that can't be read don't stop a start;
-//        2. no <worktree>/.codex/ with anything in it: a project config there could load hooks or settings of the
-//           member's own (an empty one doesn't count: Codex's sandbox makes it, T667, dotCodexContents);
-//        3. the worktree on its branch: its real path, branch and head recorded (STATE/codex/<name>.start.json), the
-//           commit's baseline;
-//        4. the worker's own CODEX_HOME (STATE/codex/home/<name>, core/codex-worker-config.mjs), rewritten: the sandbox
-//           (workspace-write, network off, only the worktree and the member's scratch folder writable), approvals
-//           never, web search off, no MCP servers, features off, and the harness's hooks, trusted by their hash, with no
-//           --dangerously-bypass-hook-trust; nothing of ~/.codex loads but a copy of auth.json;
-//        5. `codex exec [resume <id>] --json --ignore-rules -` in the worktree with the safety settings again as -c, and
-//           no task on stdin (STDIN_PROMPT): the task waits in STATE/codex/<name>.prompt.json for this run's first
-//           SessionStart or UserPromptSubmit hook, which hands it over as context, so a run whose hooks didn't load has
-//           nothing to do; the prompt starts with where the branch is (its head and git status);
-//        6. the heartbeat: a hook of this run must answer within HEARTBEAT_S seconds, else the checks didn't load: the
-//           run is stopped and reported blocked;
-//        7. the conversation id (thread.started's thread_id, or the hooks' session_id), recorded in the sessions registry
-//           with agent "codex", its model and effort: `ringmaster reply` resumes it (`codex exec resume <id>`);
-//        8. while it runs, and when it ends, a <worktree>/.codex/ with anything in it stops it;
-//        9. a finish: the worker's codex-finish (a commit message, its files, its report), recorded by the PreToolUse hook
-//           for this run. Once codex has exited cleanly, the launcher checks the worktree against the start (same branch
-//           and head, the changed files exactly those asked for, all inside the worktree), commits them
-//           (core/codex-commit.mjs: git update-ref with the old head), writes and commits the report in the tasks
-//           folder's repo, then report.sh done, so the board gets the new hash. A question, blocked, a failed or stopped
-//           run, a crash and the re-prompt never commit;
-//       10. at the end: a run that ended with no done, question, blocked or finish since it started is prompted once
-//           more, in the same conversation; still nothing, it is reported blocked.
-//   node core/codex-member.mjs hook <Event>
-//        Codex's hook input is Claude Code's shape already (session_id, transcript_path, cwd, tool_name, tool_input), so
-//        Claude's hooks run nearly as they are. Codex runs hooks outside the sandbox, so they can write the inbox:
-//          PreToolUse    report.sh (progress, question, blocked: filed for the worker; done: refused, use codex-finish) and
-//                        codex-finish (checked against the worktree, then recorded) are the harness's; the shell and
-//                        apply_patch go to core/codex-guard.mjs, then core/tool-guard.mjs (pm-codex's codexGuard: a
-//                        patch's files are checked as Write/Edit); every other tool is denied
-//          PostToolUse   member-notes and member-cap (its context ask reads the rollout's token_count); after a compaction
-//                        (PostCompact, which can't add context itself), member-cap's after-compaction note
-//          SessionStart  the heartbeat; member-notes's stop relay; a compact start gives member-cap's note
-//          Stop          member-notes's send-back; then, twice at most per run, a turn ending with nothing reported is sent
-//                        back to finish or report
-//   node core/codex-member.mjs usage       the allowance, as the board reads it
-//
+//        [--effort <e>] -- <prompt>      one turn, the command a slot runs (core/team.sh writes it with AGENT=codex)
+//   node core/codex-member.mjs hook <Event>      Codex's hooks: its input is Claude Code's shape, and they run outside
+//        the sandbox, so they can write the inbox. PreToolUse takes report.sh and codex-finish itself, sends the shell and
+//        apply_patch to the guards and denies every other tool; Stop sends back a turn with nothing reported, twice at most
+//   node core/codex-member.mjs usage     the allowance, as the board reads it
+// A run, each step explained where it is done below: the allowance (D-T645floor: only a window Codex reports used up
+// refuses), a tested Codex, the worktree on its branch, the project's own .codex/ set aside (T667, T1094), `codex exec` with
+// the task handed over by the first hook, a heartbeat or a stop, .codex/ and the guard's proof watched, then codex-finish
+// committed after a clean exit. A question, blocked, a failed or stopped run never commits. A run that ended with nothing
+// reported is prompted once more, then reported blocked.
 // State: STATE/codex/<name>.json { run, conversation, transcript, event, at, compacted, stops } (the heartbeat),
-// STATE/codex/<name>.finish.json (the run's finish request), STATE/codex/usage.json { limits, at } (the last read),
-// STATE/codex/<name>.log (one line per run event).
+// <name>.finish.json (the finish request), <name>.log (one line per run event), usage.json { limits, at } (the last read).
 // CODEX_BIN names the codex program (tests use a stand-in); CODEX_HEARTBEAT_S overrides the heartbeat wait.
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -62,7 +27,7 @@ import { SLOTS } from "./slots.mjs";
 import { resetWords, runClaudeHook, runGuard } from "./agy-member.mjs";
 import { codexGuard, patchFiles } from "./pm-codex.mjs";
 import { lex, memberGuard } from "./codex-guard.mjs";
-import { DISABLED, HOOK_EVENTS, safety, toml, writeHome } from "./codex-worker-config.mjs";
+import { DISABLED, HOOK_EVENTS, VERSIONS, findProgram, safety, toml, writeHome } from "./codex-worker-config.mjs";
 import { cleanPath, commitFiles, finishRefusal, git, gitAt, snapshotCommit, startMerge, start as startOf } from "./codex-commit.mjs";
 import { staleWhy } from "./notices.mjs";
 import { impliedOut, parseArgs as heavyArgs } from "./heavy.mjs";
@@ -73,7 +38,6 @@ import { codexLimits, findCodex, machine } from "./board/usage-collect.mjs";
 
 const SCRIPT = fileURLToPath(import.meta.url);
 const CORE = path.dirname(SCRIPT);
-export const codexBin = () => process.env.CODEX_BIN || "codex";
 export const HEARTBEAT_S = () => Number(process.env.CODEX_HEARTBEAT_S ?? 60);
 export const DEFAULT_MODEL = "gpt-6.3-astra";
 export const DEFAULT_EFFORT = "medium";
@@ -86,8 +50,7 @@ export const stateOf = (name) => `${DIR()}/${name}.json`;
 export const usageFile = () => `${DIR()}/usage.json`;
 /** This run's instructions, kept for its hooks to hand over (the prompt on stdin carries none). */
 const promptFile = (name) => `${DIR()}/${name}.prompt.json`;
-/** What codex reads on stdin: no task. The task comes only as the hooks' context, so a run whose hooks didn't load has
- *  nothing to do (and the heartbeat stops it). */
+/** What codex reads on stdin: no task (it comes as the hooks' context), so a run whose hooks didn't load has nothing to do. */
 export const STDIN_PROMPT = "Ringmaster runs you. This turn's instructions come in the Ringmaster harness's context with this message, not here. If you see no instructions from the Ringmaster harness, its hooks didn't load: make no tool calls, change nothing, and answer only: no harness context.";
 /** The instructions for run `run`, once: the first of SessionStart and UserPromptSubmit takes them. */
 function takePrompt(name, run) {
@@ -106,9 +69,8 @@ export const startFile = (name) => `${DIR()}/${name}.start.json`;
 export const finishFile = (name) => `${DIR()}/${name}.finish.json`;
 /** The run's PC job request (T657): { run, args, env, cwd, at }. */
 export const heavyFile = (name) => `${DIR()}/${name}.heavy.json`;
-/** A worker's PC jobs' output and returned files (T657): STATE/codex/<name>.out/<n>/{output.log,files}. The launcher's
- *  own folder: the worker can read it but not write it (not a writable root), so nothing it does steers where heavy
- *  writes. */
+/** A worker's PC jobs' output and returned files (T657): STATE/codex/<name>.out/<n>/{output.log,files}, the launcher's
+ *  own folder: the worker can read it but not write it, so it can't steer where heavy writes. */
 export const heavyOutOf = (name) => `${DIR()}/${name}.out`;
 
 /** A member running on Codex: its recorded conversation, transcript and model, or null (as agy-member's agyOf). */
@@ -203,8 +165,7 @@ export function harnessCall(command) {
 
 /** Requests per launcher run (the PM's T657 answer). */
 export const HEAVY_MAX = 10;
-/** The variables a request may set before `ringmaster heavy`: heavy's own (HEAVY_COMMIT, CAPDIR) and the ones it
- *  forwards to the PC. */
+/** What a request may set before `ringmaster heavy`: heavy's own (HEAVY_COMMIT, CAPDIR) and what it forwards to the PC. */
 export const HEAVY_VARS = ["HEAVY_COMMIT", "CAPDIR", "TEST_ALL", "TEST_WORKERS"];
 /** How a worker asks for a PC job, in the words its note and refusals give. */
 export const HEAVY_HOW = "Ask for a PC job with ringmaster heavy <label> --kind suite|repeat|capture|build --on pc <command…>, run alone as the whole command, in plain words (no variables or command output; HEAVY_COMMIT=, CAPDIR=, TEST_ALL= or TEST_WORKERS= before it are taken). The harness runs it on the PC after your turn ends, your uncommitted changes included, and resumes you with its exit code and output.";
@@ -228,8 +189,7 @@ function heavyCall(segs) {
 }
 
 const inside = (p, root) => p === root || p.startsWith(root + "/");
-/** `p` as it resolves on disk: its deepest existing folder's real path plus the rest (a link anywhere on the way is
- *  followed, as rsync and mkdir would). */
+/** `p` as it resolves on disk: its deepest existing folder's real path plus the rest (links followed, as rsync would). */
 function landing(p) {
   let head = path.resolve(p), rest = "";
   for (;;) {
@@ -240,9 +200,8 @@ function landing(p) {
   }
 }
 
-/** Why a worker's PC job can't run as asked, or null. `tree` and `scratch` are real paths; `cwd` the worker's folder.
- *  Checked by the hook when asked and again by the launcher before it runs, after the worker has stopped: only the PC
- *  runs the worker's command, and only the worktree and the scratch folder take files back. */
+/** Why a worker's PC job can't run as asked, or null, checked by the hook and again by the launcher before it runs: only
+ *  the PC runs it, and only the worktree and the scratch folder take files back. `tree`, `scratch`: real paths. */
 export function heavyRefusal(req, { tree, scratch, cwd = tree }) {
   let o;
   try { o = heavyArgs(req.args); } catch (e) { return e.message.replace(/^ringmaster heavy: /, ""); }
@@ -261,8 +220,7 @@ export function heavyRefusal(req, { tree, scratch, cwd = tree }) {
   return null;
 }
 
-// Inbox order matters: a PM answer can arrive before report.sh even returns.
-// A note, a notice or an answer on another card cannot release this hold.
+// Inbox order: a PM answer can arrive before report.sh returns. A note, a notice or another card's answer can't release this hold.
 function latestReport(name, since, seen) {
   let lines;
   try { lines = fs.readFileSync(`${INBOX}/${name}.jsonl`, "utf8").split("\n").filter(Boolean); }
@@ -292,8 +250,7 @@ function currentFinish(name) {
   return latest?.answered && latest.kind === f.held ? null : f;
 }
 
-/** The harness's answer to a PC job request: checked (the role's guards, then heavyRefusal), recorded for this run, and
- *  always a deny: the shell never runs it. */
+/** The answer to a PC job request: checked, recorded for this run, and always a deny: the shell never runs it. */
 function heavyAnswer(call, input, name, run, env, guard) {
   if (Number(env.RINGMASTER_CODEX_HEAVY_LEFT ?? HEAVY_MAX) <= 0) return deny(`That's ${HEAVY_MAX} PC jobs in this run, the most one takes. Finish (codex-finish) or report.sh question with what you need.`);
   const held = currentFinish(name);
@@ -310,9 +267,8 @@ function heavyAnswer(call, input, name, run, env, guard) {
   return deny("PC job recorded (the shell didn't run it). End your turn now and change nothing more: the harness snapshots your worktree as it is then, runs the job on the PC and resumes this conversation with its exit code and output.");
 }
 
-/** The harness's answer to its own command: report.sh filed for the worker (Codex runs hooks outside the sandbox, so
- *  this one writes the inbox), codex-finish checked against the worktree and recorded for this run. Always a deny: the
- *  shell never runs it. */
+/** The harness's answer to its own command: report.sh filed for the worker (hooks run outside the sandbox), codex-finish
+ *  checked against the worktree and recorded for this run. Always a deny: the shell never runs it. */
 function harnessAnswer(call, name, run, env) {
   if (call.bad) return deny(call.bad);
   if (call.finish) {
@@ -430,9 +386,9 @@ export function hook(event, input, env = process.env, { guard = runGuard, claude
 
 /** The codex command for one turn (the prompt goes on stdin; CODEX_HOME is the worker's own, set by the launcher).
  *  The safety settings ride on the command line as well as in that home's config.toml, start and resume alike. */
-export function command({ model = DEFAULT_MODEL, effort = DEFAULT_EFFORT, conversation = "", compactAt = 200_000, scratch = "" }) {
+export function command({ model = DEFAULT_MODEL, effort = DEFAULT_EFFORT, conversation = "", compactAt = 200_000, scratch = "", bin = "codex" }) {
   return [
-    codexBin(), "exec", ...(conversation ? ["resume"] : []),
+    bin, "exec", ...(conversation ? ["resume"] : []),
     "--json", "--ignore-rules", // saved allow rules could run a matching command outside the sandbox
     "-m", model || DEFAULT_MODEL,
     ...safety({ scratch }).filter(([k]) => !k.startsWith("features.")).flatMap(([k, v]) => ["-c", `${k}=${toml(v)}`]),
@@ -444,8 +400,7 @@ export function command({ model = DEFAULT_MODEL, effort = DEFAULT_EFFORT, conver
   ];
 }
 
-/** Why no run may start: a sentence for the PM, or null. Only a window Codex itself reports used up refuses
- *  (D-T645floor); limits that can't be read don't. */
+/** Why no run may start, or null: only a window Codex reports used up refuses (D-T645floor), not unread limits. */
 export function limitRefusal(usage) {
   const full = (usage?.ok ? usage.limits ?? [] : []).find(l => Number(l.percent) >= 1);
   return full ? `Codex reports its ${full.label || "usage"} limit is used up (100%): no Codex run starts until it resets${full.resetsAt ? `, ${resetWords(full.resetsAt)}` : ""}. Give the task to a Claude member, or wait for the reset.` : null;
@@ -474,8 +429,7 @@ const GUARDED_ITEMS = { command_execution: "Bash", file_change: "apply_patch" };
 const PLAIN_ITEMS = ["agent_message", "reasoning", "todo_list", "error"];
 const ITEM_EVENTS = ["item.started", "item.updated", "item.completed"];
 const hash = s => crypto.createHash("sha256").update(String(s)).digest("hex").slice(0, 32);
-/** A shell line split into words as a POSIX shell would (quotes and backslashes; no expansion), or null when its quotes
- *  don't close. */
+/** A shell line split into words as a POSIX shell would (no expansion), or null when its quotes don't close. */
 export function shellWords(s) {
   const w = []; let cur = null;
   for (let i = 0; i < s.length;) {
@@ -492,18 +446,16 @@ export function shellWords(s) {
   if (cur !== null) w.push(cur);
   return w;
 }
-/** The keys a shell command's PreToolUse line may carry for a command_execution item: Codex 0.177.3 shows the command
- *  the hook saw wrapped in the user's shell and quoted (`/usr/bin/zsh -lc 'git status'`), so the unwrapped command's
- *  hash, and the whole text's for a command it didn't wrap. Unwrapped only for a shell (sh, bash, zsh, dash, by the
- *  first word's basename): `python3 -c 'X'` is not the shell command X. For redactions the launcher needs the execution record below. */
+/** The keys a shell command's PreToolUse line may carry for its item: Codex 0.177.3 shows it wrapped in the user's shell
+ *  and quoted (`/usr/bin/zsh -lc 'git status'`), so the unwrapped command's hash, and the whole text's. Unwrapped only
+ *  for a shell by name: `python3 -c 'X'` is not the command X. Redactions need the execution record below. */
 export function commandKeys(text) {
   const w = shellWords(String(text ?? "")) ?? [];
   const wrapped = w.length === 3 && SHELLS.includes(path.basename(w[0])) && /^-l?c$/.test(w[1]);
   return [...new Set([...(wrapped ? [hash(w[2])] : []), hash(text ?? "")])];
 }
 const SHELLS = ["sh", "bash", "zsh", "dash"];
-/** A patch's key: the files it changes, absolute (against the hook's cwd), sorted. A file_change item lists the same
- *  files, absolute. */
+/** A patch's key: the files it changes, absolute and sorted, as a file_change item lists them. */
 export function patchKey(files, cwd = "/") { return [...new Set(files.map(f => path.resolve(cwd, f)))].sort().join("\n"); }
 /** A patch's key from its text: every path its headers name (pm-codex's parser, the guard's), against the hook's cwd.
  *  A move is refused to a Codex member (MOVE_REFUSAL), so the key never needs its destination. */
@@ -586,12 +538,9 @@ async function heartbeat(name, run, child, seconds) {
   }
   return readJson(stateOf(name), {})?.run === run ? "beat" : "none";
 }
-/** This run's allowed PreToolUse lines of the shell and apply_patch, [{ tool, key }] (key: the shell command's hash, or
- *  the patch's files): every shell command and patch in the stream must be matched to one of its own, one line per
- *  item, or the guard didn't load (the heartbeat proves only that some hook did). Matched by content, not counted: real
- *  Codex 0.177.3 refuses a tty command or a patch that doesn't apply after the hook allowed it, leaving an allowed line
- *  with no item, which a count would let cover an unguarded call (T662). Allowed only: a denied call puts no item in
- *  the stream. */
+/** This run's allowed PreToolUse lines of the shell and apply_patch, [{ tool, key }] (key: the command's hash, or the
+ *  patch's files). Each shell command and patch in the stream must match its own by content, not count: Codex can refuse a
+ *  call after the hook allowed it, and that spare line would cover an unguarded one (T662). */
 function guardedCalls(name, run) { return allowedCalls(name, run).filter(e => Object.hasOwn(GUARDED_ITEMS_BY_TOOL, e.tool) && e.key); }
 /** This run's tool calls the guard let through, oldest first: their log entries. */
 function allowedCalls(name, run) {
@@ -600,13 +549,9 @@ function allowedCalls(name, run) {
   return out;
 }
 
-/** What's in <tree>/.codex/ (T667): null when it's absent or an empty folder, else up to `max` of its entries (paths
- *  inside it, any depth; a folder ends in /, a link shows its target) and whether there are more. Codex 0.177.3's
- *  Linux sandbox makes an empty .codex/ in each writable root as a mount point while each shell command runs (it keeps
- *  .codex/ read-only inside the sandbox) and removes it after: an empty folder loads no hooks or settings, so it
- *  doesn't count, nor does an empty file named .codex (the PM's ask: Codex may make its mount target a file). Anything
- *  else does: a link named .codex, a file with something in it, any entry in the folder, one that can't be read.
- *  Codex makes and removes its empty one at any moment: gone between two reads is absent. */
+/** What's in <tree>/.codex/ (T667): null when it's absent, an empty folder or an empty file (Codex's sandbox makes and
+ *  removes an empty one as a mount point at any moment), else up to `max` of its entries (any depth; a folder ends in /, a
+ *  link shows its target) and whether there are more. A link or an unreadable entry counts. */
 export function dotCodexContents(dir, max = 10) {
   let st;
   try { st = fs.lstatSync(dir); } catch (e) { return e.code === "ENOENT" ? null : { entries: [`(can't be read: ${e.code})`], more: false }; }
@@ -635,8 +580,7 @@ export function dotCodexContents(dir, max = 10) {
 export function dotCodexCheck(dir) {
   try { return dotCodexContents(dir); } catch (e) { return { entries: [`(the check failed: ${e.code ?? e.message})`], more: false }; }
 }
-/** What made .codex/, when the run's own commands say: the newest allowed call that names the worktree's .codex (bare or ./.codex; ~/.codex and the like
- *  don't count), or null. */
+/** The newest allowed call that names the worktree's .codex (bare or ./.codex, not ~/.codex and the like), or null. */
 export function madeBy(calls) {
   const c = [...calls].reverse().find(e => /(^|[\s"'=>(;&|]|\.\/)\.codex(\/|\b)/.test(e.command ?? ""));
   return c ? `likely the worker's command \`${String(c.command).split("\n")[0].replace(/\s+/g, " ").slice(0, 200)}\`, which names .codex` : null;
@@ -644,7 +588,7 @@ export function madeBy(calls) {
 // names and link targets are the worker's choosing: each cut to 100 characters, one line, in the PM's Blocked text
 const listed = (c) => c.entries.map(e => { const l = e.replace(/\s+/g, " "); return l.length > 100 ? l.slice(0, 99) + "…" : l; }).join(", ") + (c.more ? ", and more" : "");
 /** The Blocked text for a .codex/ with something in it (T667, T668): what's in it, what made it if known, how to resume. */
-export function dotCodexBlocked({ dotCodex, contents, name, when, made }) {
+export function dotCodexBlocked({ dotCodex, contents, name, when, made, again = `ringmaster reply ${name} "<what to do>"` }) {
   const cause = made
     ? `What made it: ${made}.`
     : "What made it isn't known: a member never makes .codex/, and Codex's own sandbox only makes an empty one, which doesn't count.";
@@ -653,11 +597,45 @@ export function dotCodexBlocked({ dotCodex, contents, name, when, made }) {
     : when === "resume"
       ? `${dotCodex} got something in it between Codex's turns (after a PC job), so the harness's checks can't be trusted: the run was stopped before resuming, and nothing committed.`
       : `${dotCodex} got something in it during the run, so the harness's checks can't be trusted: the run was stopped and nothing committed.`;
-  return `${what} In it: ${listed(contents)}. ${cause} To resume: look at those files (and, for a stopped run, git status and the run's last commands in ${DIR()}/${name}.log), remove .codex/, then ringmaster reply ${name} "<what to do>".`;
+  return `${what} In it: ${listed(contents)}. ${cause} To resume: look at those files (and, for a stopped run, git status and the run's last commands in ${DIR()}/${name}.log), remove from .codex/ what isn't in the branch's git, put back any of its own files that changed (git checkout HEAD -- .codex), then ${again}.`;
+}
+const listAt = (at, args) => gitAt(at, args).out.split("\0").filter(Boolean);
+/** The files in the worktree's .codex/ when every one is a regular file in git as the branch (or the main being merged
+ *  in) has it, by its bytes and mode, not git status's word; else null, one that can't be read too (T1094). */
+function ownDotCodex(at) {
+  const modes = {}, top = path.join(at.tree, ".codex");
+  const walk = dir => {
+    const es = fs.readdirSync(path.join(at.tree, dir), { withFileTypes: true });
+    return es.length > 0 && es.every(e => { const p = `${dir}/${e.name}`; return e.isDirectory() ? walk(p) : e.isFile() && (modes[p] = fs.statSync(path.join(at.tree, p)).mode) > 0; });
+  };
+  try { if (!fs.lstatSync(top).isDirectory() || !walk(".codex")) return null; } catch { return null; }
+  const index = new Set(listAt(at, ["ls-files", "-s", "-z", "--", ".codex"]));
+  const kept = new Set(["HEAD", "MERGE_HEAD"].flatMap(c => listAt(at, ["ls-tree", "-r", "-z", c, "--", ".codex"])));
+  return Object.keys(modes).every(p => {
+    const mode = modes[p] & 0o111 ? "100755" : "100644", blob = gitAt(at, ["hash-object", "--no-filters", "--", p]).out;
+    return index.has(`${mode} ${blob} 0\t${p}`) && kept.has(`${mode} blob ${blob}\t${p}`);
+  }) ? Object.keys(modes).sort() : null;
+}
+const paths = files => ({ input: files.join("\0") + "\0" });
+/** Sets those files aside in this worktree alone (skip-worktree: git status clean, every commit unchanged), or false. */
+function setAside(at, files) {
+  if (!gitAt(at, ["update-index", "--skip-worktree", "-z", "--stdin"], paths(files)).ok) return false;
+  for (const p of files) {
+    fs.rmSync(path.join(at.tree, p));
+    // its folders once empty; one with anything else in it stays, and the check after refuses the run
+    try { for (let d = path.dirname(p); d !== "."; d = path.dirname(d)) fs.rmdirSync(path.join(at.tree, d)); } catch {}
+  }
+  return true;
+}
+/** Puts them back as git has them. What came there meanwhile stays (git won't write over it or through a link), for git status to show. */
+function putBack(at, files) {
+  gitAt(at, ["update-index", "--no-skip-worktree", "-z", "--stdin"], paths(files));
+  const top = path.join(at.tree, ".codex");
+  if (!dotCodexCheck(top)) fs.rmSync(top, { recursive: true, force: true }); // the sandbox's empty mount point
+  gitAt(at, ["checkout-index", "-q", "-z", "--stdin"], paths(files));
 }
 const GUARDED_ITEMS_BY_TOOL = { Bash: "command_execution", apply_patch: "file_change" };
-/** Why this turn's stream fails the guard's proof, in words, or "" when it passes: each call in the stream, in order,
- *  takes the first unused allowed line of its tool with a matching key. */
+/** Why this turn's stream fails the guard's proof, or "": each call takes its tool's first unused allowed line whose key matches. */
 export function unguardedWhy(result, allowed) {
   if (result.unguarded) return `Codex ran a tool the harness's guard doesn't cover (${result.unguarded})`;
   const left = [...allowed];
@@ -668,10 +646,8 @@ export function unguardedWhy(result, allowed) {
   }
   return "";
 }
-// Codex 0.177.3 masks even JS expressions after "token:" in --json. The
-// protected rollout keeps argv and PreToolUse's execution ID. Use the same
-// position among this turn's shell calls, checking the preceding calls too.
-// Never match masked text as a wildcard or count an unused allow as proof.
+// Codex 0.177.3 masks even JS expressions after "token:" in --json. The protected rollout keeps argv and PreToolUse's execution ID. Use the
+// same position among this turn's shell calls, checking the preceding too. Never match masked text as a wildcard or count an unused allow as proof.
 export function verifyRedactions(result, allowed, transcript) {
   const calls = Object.values(result.calls ?? {}).filter(c => c.tool === "Bash");
   const last = calls.findLastIndex(c => c.redacted);
@@ -760,8 +736,7 @@ function reportPlace(at, id) {
   return { file: path.join(TASKS, "reports", `${id}.md`), repo, rel: path.relative(repo, path.join(fs.realpathSync(TASKS), "reports", `${id}.md`)), onBranch: false };
 }
 
-/** Commits one file on a repo's current branch through a temporary index (the repo's own index and other files left
- *  alone), retried when someone else commits there first. Returns the hash. */
+/** Commits one file on a repo's current branch through a temporary index, retried when someone else commits first. */
 function commitOne(repo, rel, message) {
   const branch = git(repo, ["symbolic-ref", "-q", "--short", "HEAD"]).out;
   if (!branch) throw new Error(`${repo} isn't on a branch`);
@@ -773,8 +748,7 @@ function commitOne(repo, rel, message) {
   }
 }
 
-/** A run that asked to finish, after codex exited cleanly: the checks, the commit, the report, then report.sh done.
- *  Returns the exit code. Nothing is committed unless every check passes. */
+/** A run that asked to finish, after a clean exit: every check, the commit, the report, report.sh done. The exit code. */
 export function finishRun({ name, branch, tree, at, fin }) {
   const stop = (code, text) => { log(name, { event: "finish refused", why: text }); report(tree, name, "blocked", text); return code; };
   const why = finishRefusal(at, fin.files);
@@ -836,9 +810,8 @@ export async function reaped(g) {
   return gone();
 }
 
-// Only the launcher writes this pointer. Never seed from the worker's --out
-// path. Copy before startCapture takes its baseline so unchanged files cost
-// nothing on retry, and rsync cannot change an earlier job's files or metadata.
+// Only the launcher writes this pointer. Never seed from the worker's --out path. Copy before startCapture takes its
+// baseline so unchanged files cost nothing on retry, and rsync cannot change an earlier job's files or metadata.
 function seedCapture(pointer, dir) {
   const job = readJson(pointer, null);
   if (typeof job !== "string" || !/^\d+-\d+-\d+$/.test(job)) return;
@@ -855,13 +828,10 @@ function seedCapture(pointer, dir) {
   fs.renameSync(stage, path.join(dir, "files"));
 }
 
-/** Runs a worker's PC job request (T657), after its turn has ended: checked again, the worktree snapshotted with the
- *  trusted git calls (core/codex-commit.mjs snapshotCommit) or HEAVY_COMMIT resolved there, then core/heavy.mjs from the
- *  worktree, given that commit, so heavy's own git never reads the worktree's .git file. The whole output goes to a new
- *  file in the launcher's own folder (heavyOutOf), and the files --out or CAPDIR names come back beside it (heavy's
- *  HEAVY_OUT_LOCAL), not where the worker could swap a folder for a link before the rsync. heavy runs from the
- *  worktree's root with --out made absolute. Returns { code, tail, file, text } (text: the prompt that hands it back),
- *  or { error } when its folder can't be made. */
+/** Runs a worker's PC job (T657) after its turn has ended: checked again, the worktree snapshotted with the trusted git
+ *  calls or HEAVY_COMMIT resolved there, and heavy.mjs given that commit, so its git never reads the worktree's .git file.
+ *  Output and returned files go to the launcher's own folder (heavyOutOf), where the worker can't swap in a link before
+ *  the rsync. Returns { code, tail, file, text } (text: the prompt that hands it back) or { error }. */
 export async function runHeavy({ name, at, scratch, req, n, conversation, activity = () => {}, core = CORE, outRoot = heavyOutOf(name) }) {
   // the worker's folder, only to read its relative --out and CAPDIR by; heavy itself runs from the worktree's root
   let cwd; try { cwd = fs.realpathSync(req.cwd || at.tree); } catch { cwd = at.tree; }
@@ -968,11 +938,8 @@ export async function runHeavy({ name, at, scratch, req, n, conversation, activi
   return done(code, tail.split("\n").slice(-HEAVY_TAIL.lines).join("\n").slice(-HEAVY_TAIL.chars));
 }
 
-/** The scratch folder made (mode 700) and checked before it becomes a writable root of the sandbox: why it can't be,
- *  or null. Each folder from `root` (/tmp/ringmaster) down to it is made one at a time (never through a link) and must
- *  be a real folder of the user's own (T663): a link, a non-folder or a folder someone else owns is refused anywhere in
- *  the chain, since its owner could swap in a link after the check (another user could have planted it). `uid` is the
- *  owner each must have (the tests' seam). */
+/** The scratch folder made (mode 700) and checked before the sandbox may write to it: why it can't be, or null. Each
+ *  folder from `root` (/tmp/ringmaster) down must be a real folder of `uid`'s own, or its owner could swap in a link later (T663). */
 export function scratchRefusal(scratch, { root = scratchRootOf(), uid = process.getuid?.() } = {}) {
   const rel = path.relative(root, scratch);
   if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return `${scratch} isn't inside ${root}`;
@@ -1024,20 +991,42 @@ export async function run({ name, branch, task, conversation = "", model = "", e
     reportSh(tree, name, "blocked", text, true);
     console.log(`${name}: ${text}`);
   };
+  // nothing ran, so a plain reply is only recorded (core/reply.mjs): this starts it again with what it carried, a reply's text or an S batch's briefs
+  const sent = prompt.includes("(ringmaster reply") ? 'PROMPT="<what you just sent it>" ' : "", more = !conversation && prompt.split(`${task}, then `)[1]?.match(/^\S+?\.md(, then \S+?\.md)*/)?.[0].replaceAll(", then", "");
+  const again = prompt.endsWith("Ringmaster Codex conflict send-back.") ? `send it back again: ringmaster reply ${name} --back --why conflict "<what to do>"` : `start the card again: ${conversation ? `CONTINUE=1 ${sent}ringmaster team ${name} ${branch} -` : `AGENT=codex ringmaster team ${name} ${branch} ${task}${more ? ` ${more}` : ""}`}`;
   const usage = await readUsage();
   const no = limitRefusal(usage);
   if (no) { log(name, { event: "refused", why: "limit", usage }); refused(no); return 5; }
   if (!usage?.ok) log(name, { event: "limits unread", help: usage?.help ?? usage?.note ?? "" });
-  const dotCodex = `${tree}/.codex`;
-  const atStart = dotCodexCheck(dotCodex);
-  if (atStart) {
-    log(name, { event: "refused", why: ".codex", entries: atStart.entries });
-    refused(dotCodexBlocked({ dotCodex, contents: atStart, name, when: "start" }));
-    return 6;
+  // the codex every turn of this run uses (T1094)
+  const codex = findProgram({ onPath: findCodex(machine()), home: machine().home });
+  if (!codex.bin) {
+    log(name, { event: "refused", why: "codex version", codex });
+    refused(`No Codex run: ${codex.version ? `this computer's codex is ${codex.version}` : "no codex that answers is on PATH"}, a Codex worker runs only on a version the harness's checks were tested on (${VERSIONS.join(", ")}), and none is installed beside it. To add one and leave the newer codex as it is: mise install codex@${VERSIONS[0]}. Then ${again}.`);
+    return 7;
   }
   // the commit's baseline: the worktree on its branch, its head (core/codex-commit.mjs)
   const at = startOf(tree, branch, PROJECT);
   if (at.error) { log(name, { event: "refused", why: "start", error: at.error }); refused(`No Codex run: ${at.error}.`); return 8; }
+  // the branch's own .codex/, still set aside by a run that was killed: back first (T1094)
+  const left = listAt(at, ["ls-files", "-v", "-z", "--", ".codex"]).filter(l => /^s /i.test(l)).map(l => l.slice(2));
+  if (left.length) putBack(at, left);
+  const dotCodex = `${tree}/.codex`;
+  const dotCodexRefused = contents => {
+    log(name, { event: "refused", why: ".codex", entries: contents.entries });
+    refused(dotCodexBlocked({ dotCodex, contents, name, when: "start", again }));
+    return 6;
+  };
+  const atStart = dotCodexCheck(dotCodex);
+  if (atStart && !ownDotCodex(at)) return dotCodexRefused(atStart);
+  // one of the branch's own gone from disk: the finish would refuse that change, after the whole run
+  const merging = gitAt(at, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok;
+  const gone = listAt(at, [...(merging ? ["ls-files", "-d", "-z"] : ["diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", "HEAD"]), "--", ".codex"]);
+  if (gone.length) {
+    log(name, { event: "refused", why: ".codex missing", files: gone });
+    refused(`No Codex run: ${listed({ entries: gone.slice(0, 10), more: gone.length > 10 })} is in the branch's git but missing from ${tree}, and a Codex run can't commit a change to .codex/. Put it back: git checkout ${merging ? "" : "HEAD "}-- .codex. Then ${again}.`);
+    return 6;
+  }
   fs.rmSync(finishFile(name), { force: true });
   fs.rmSync(heavyFile(name), { force: true });
   // the worker's own Codex home and scratch folder (core/codex-worker-config.mjs)
@@ -1045,13 +1034,24 @@ export async function run({ name, branch, task, conversation = "", model = "", e
   const bad = scratchRefusal(scratch);
   if (bad) { log(name, { event: "refused", why: "scratch", error: bad }); refused(`No Codex run: its scratch folder ${bad}. Look at it, remove it, and start again.`); return 8; }
   const previous = readJson(startFile(name), null);
-  if (conversation && (conflictBack(name, at, prompt) ||
-      (previous?.merge && gitAt(at, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok))) {
-    try { at.merge = startMerge(at, previous); }
+  if (conversation && (conflictBack(name, at, prompt) || (previous?.merge && merging))) {
+    // main's .codex/ with a link in it, say, can't be set aside: the new merge is undone, or it'd block every later start
+    const check = () => { const c = dotCodexCheck(dotCodex); if (c && !ownDotCodex(at)) throw new Error(`main's .codex/ can't be set aside, it isn't all plain files as git has them (${listed(c)})`); };
+    try { at.merge = startMerge(at, previous, check); }
     catch (e) { activity("blocked"); report(tree, name, "blocked", `Cannot merge main into ${branch}: ${e.message}`); return 8; }
     prompt += `\n\nRingmaster started the merge of main (${at.merge.main}) into your branch. Conflicted files: ${JSON.stringify(at.merge.conflicts)}. Resolve the markers only in those files and keep both sides' intent. Merge main in, never rebase. Ignore any request to run git merge or report.sh rebased. No Git writes. Rerun touched tests and use codex-finish with all merge files including clean changes: ${JSON.stringify(at.merge.files)}.`;
   }
   writeJson(startFile(name), { ...at, at: new Date().toISOString() });
+  // the branch's own .codex/ (or main's, just merged in) goes aside until this process ends, however it ends (T1094)
+  let running = 0;
+  const own = dotCodexCheck(dotCodex) && ownDotCodex(at);
+  if (own) {
+    process.once("exit", () => { if (running) try { process.kill(-running, "SIGKILL"); } catch {} putBack(at, own); if (!own.every(p => fs.existsSync(path.join(tree, p)))) log(name, { event: "not put back", files: own }); });
+    for (const [sig, n] of [["SIGHUP", 1], ["SIGINT", 2], ["SIGTERM", 15]]) process.once(sig, () => process.exit(128 + n));
+    log(name, !setAside(at, own) ? { event: "not set aside", files: own } : { event: "set aside", files: own, why: "in the branch's git, unchanged: Codex can't load it, and it's back when this run ends" });
+  }
+  const still = dotCodexCheck(dotCodex);
+  if (still) return dotCodexRefused(still);
   const home = writeHome({ home: homeOf(name), core, scratch: fs.realpathSync(scratch) });
   const blocked = message => {
     activity("blocked");
@@ -1076,13 +1076,14 @@ export async function run({ name, branch, task, conversation = "", model = "", e
     const runId = lastRun = lastRun ? `${process.pid}-${Date.now()}` : firstRun;
     // A PC result or re-prompt continues this launch. Carry its action to the new turn ID.
     if (runId !== firstRun) publish();
-    const cmd = command({ model, effort, conversation: conv, compactAt, scratch: fs.realpathSync(scratch) });
-    log(name, { event: "start", conversation: conv || null, model, effort, branch });
+    const cmd = command({ model, effort, conversation: conv, compactAt, scratch: fs.realpathSync(scratch), bin: codex.bin });
+    log(name, { event: "start", codex, conversation: conv || null, model, effort, branch });
     writeJson(promptFile(name), { run: runId, text: `${text}\n\n${CODEX_NOTE}` });
     const child = spawn(cmd[0], cmd.slice(1), {
       cwd: tree, stdio: ["pipe", "pipe", "inherit"], detached: true, // its own process group, so a stop reaches what codex started
       env: { ...process.env, CODEX_HOME: home, TMPDIR: fs.realpathSync(scratch), RINGMASTER_CODEX_NAME: name, RINGMASTER_CODEX_RUN: runId, RINGMASTER_CODEX_TREE: at.tree, RINGMASTER_CODEX_SINCE: since, RINGMASTER_CODEX_SEEN: String(seen), RINGMASTER_CODEX_SCRATCH: fs.realpathSync(scratch), RINGMASTER_CODEX_HEAVY_LEFT: String(heavyLeft) },
     });
+    running = child.pid;
     child.stdin.on("error", () => {});
     child.stdin.end(STDIN_PROMPT);
     const result = {};
@@ -1095,8 +1096,7 @@ export async function run({ name, branch, task, conversation = "", model = "", e
     // every shell command or patch in the stream needs this run's PreToolUse log line: a tool call the guard never saw
     // means the guard didn't load, whatever the heartbeat says, and the run is stopped
     let unguarded = false;
-    // The rollout records execution at completion. Allow one second from
-    // each item.completed for the write, never past exit.
+    // The rollout records execution at completion. Allow one second from each item.completed for the write, never past exit.
     let pending;
     const checkGuard = (final = false) => {
       clearTimeout(pending);
@@ -1139,9 +1139,8 @@ export async function run({ name, branch, task, conversation = "", model = "", e
     const group = sig => { try { process.kill(-child.pid, sig); } catch {} };
     const stop = () => { group("SIGTERM"); setTimeout(() => group("SIGKILL"), 5000).unref(); };
     child.on("exit", stop);
-    const exited = new Promise(r => child.on("close", (code, sig) => { if (buf) consume(buf); r(code ?? (sig ? 128 : 1)); }));
-    // the backstop behind the guard's .codex/ refusal (a regex can be got past)
-    // (an empty .codex/ is Codex's sandbox mount point, there while a shell command runs: it doesn't count, T667)
+    const exited = new Promise(r => child.on("close", (code, sig) => { running = 0; if (buf) consume(buf); r(code ?? (sig ? 128 : 1)); }));
+    // the backstop behind the guard's .codex/ refusal (a regex can be got past); the sandbox's empty one doesn't count
     let tampered = null;
     // a check that throws counts as something in it (fails closed): a throw here would end the launcher, codex unwatched
     const check = () => dotCodexCheck(dotCodex);

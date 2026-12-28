@@ -617,12 +617,33 @@ export function sendResponse(text: string, respond: (text: string, images?: stri
 }
 
 /**
- * A chat's response box (T669, T680): levain's ChatInput, with the new-chat box's ImageField under it (TodoDialog: a
- * long paste's chip, and an image pasted, dropped or picked with Add image). Send sends the typed words with the chips;
- * with chips and no words, Enter in the box sends them, and so does the Send beside them (levain's ChatInput turns its
- * own arrow off while its box is empty: a design-system gap). While a chip uploads, the arrow and that Send are greyed
- * and Enter sends nothing (T742); typing goes on, and no send is queued for when it lands. A pasted image is the box's
- * only while focus is in it (`data-paste-focused`), so another field on the page never takes it too.
+ * A chat's message box (T1095), a new idea's and every ResponseInput's: levain's ChatInput inside the one box ImageField
+ * draws (chat.css .chat-box). Its pictures and long pastes are over the words; under them, one row: a + (Add image),
+ * `tools` (an idea's model) and send. ChatInput has no place for controls in its row, so its parts are placed in the
+ * box's grid (a design-system gap). `off`: nothing can be typed, and the + goes. `busy`, or an `error`: the arrow is greyed
+ * and Enter sends nothing, though typing goes on (T742). `alone`: pictures can go with no words: ChatInput turns its own
+ * arrow off while its field is empty (another gap), so one of ours stands in its place, and Enter sends too.
+ */
+export function ChatBox({ id, boxRef, label, text, setText, placeholder, error, off, busy, onBusy, images, onImages, holds, alone = false, tools, send }: {
+  id: string; boxRef?: RefObject<HTMLTextAreaElement | null>; label: string; text: string; setText: (t: string) => void; placeholder: string; error?: string
+  off: boolean; busy: boolean; onBusy: (busy: boolean) => void; images: string[]; onImages: (images: string[]) => void; holds: string; alone?: boolean; tools?: ReactNode; send: () => void
+}) {
+  const chipsOnly = alone && !off && !text.trim() && images.length > 0;
+  return (
+    <ImageField images={images} onImages={onImages} onBusy={onBusy} holds={holds} off={off} box={<>
+      <ChatInput ref={boxRef} id={id} className="chat-box-input" aria-label={label} submitLabel="Send" data-reply-box placeholder={placeholder}
+        value={text} onChange={e => setText(e.target.value)} disabled={off} submitDisabled={busy || !!error} onSubmit={send} error={error}
+        onKeyDown={e => { if (chipsOnly && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
+      {tools && <div className="chat-box-tools">{tools}</div>}
+      {chipsOnly && <Button size="xs" variant="primary" iconOnly Icon={ArrowUp} aria-label="Send" className="chat-box-send" disabled={busy} onClick={send} data-send-chips />}
+    </>} />
+  );
+}
+
+/**
+ * A chat's response box (T669, T680): the message box, whose Send sends the typed words with the pictures and long
+ * pastes, or those alone. None is queued for when an upload lands (T742). A pasted image is the box's only while focus is
+ * in it (`data-paste-focused`), so another field on the page never takes it too.
  */
 export function ResponseInput({ id, boxRef, text, setText, placeholder, off, holdSend, respond, setSending, kept, tools }: {
   id: string; boxRef?: RefObject<HTMLTextAreaElement | null>; text: string; setText: (t: string) => void; placeholder: string; off: boolean
@@ -631,7 +652,7 @@ export function ResponseInput({ id, boxRef, text, setText, placeholder, off, hol
   /** the images kept with the words by the caller (T868: an idea's draft); without it they're the box's own. `stored`: the
    *  draft as it's kept now, for a send that fails after this box has gone: more may have been typed in another since */
   kept?: { images: string[]; setImages: (images: string[]) => void; stored: () => { text: string; images: string[] } }
-  /** beside Add image, and there while the box is off too (T900: an idea's model picker) */
+  /** left of Send, and there while the box is off too (T900: an idea's model picker) */
   tools?: ReactNode
 }) {
   const own = useState<string[]>([]);
@@ -643,18 +664,12 @@ export function ResponseInput({ id, boxRef, text, setText, placeholder, off, hol
   useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
   const latest = () => (gone.current && kept ? kept.stored() : { text: now.current, images: shown.current });
   const setImages = (f: (im: string[]) => string[]) => setImagesNow(f(latest().images));
-  const chipsOnly = !text.trim() && images.length > 0;
   const send = () => { if (!off && !busy) sendResponse(text, respond, f => setText(f(latest().text)), setSending, { images, setImages }); };
-  const addImage = !off && <ImageField images={images} onImages={setImagesNow} onBusy={setBusy} holds="A response" />;
   return (
-    <div className="flex flex-col gap-2xs" data-response-input data-paste-focused>
-      <ChatInput ref={boxRef} id={id} aria-label="Response" submitLabel="Send" data-reply-box placeholder={placeholder}
-        value={text} onChange={e => setText(e.target.value)} disabled={off} submitDisabled={busy} onSubmit={send}
-        onKeyDown={e => { if (chipsOnly && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
+    <div data-response-input data-paste-focused>
+      <ChatBox id={id} boxRef={boxRef} label="Response" text={text} setText={setText} placeholder={placeholder} off={off} busy={busy} onBusy={setBusy}
+        images={images} onImages={setImagesNow} holds="A response" alone tools={tools} send={send}
         error={fits(text) ? undefined : `This response is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
-      {/* off (sending, waiting, writing): no Add image, as the new-chat box once sent; the chips live here, not in it */}
-      {tools ? <div className="chat-under">{addImage}{tools}</div> : addImage}
-      {chipsOnly && !off && <Button size="sm" variant="primary" className="self-end" disabled={busy} onClick={send} data-send-chips>Send</Button>}
     </div>
   );
 }

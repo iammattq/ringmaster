@@ -64,7 +64,7 @@ describe("the site's sources", () => {
     const rules = fs.readFileSync(`${ROOT}/.vercelignore`, "utf8").split("\n").filter(l => l && !l.startsWith("#"));
     expect(rules[0]).toBe("/*");
     expect(rules.filter(r => r.startsWith("!"))).toEqual(["!/vercel.json", "!/install.sh", "!/site"]);
-    for (const r of ["/site/node_modules", "/site/out", "/site/.next", "/site/deploy.sh", "/site/capture.mjs", "/site/storyboard.mjs", "/site/**/.*"]) expect(rules, r).toContain(r);
+    for (const r of ["/site/node_modules", "/site/out", "/site/.next", "/site/deploy.sh", "/site/capture.mjs", "/site/**/.*"]) expect(rules, r).toContain(r);
   });
 });
 

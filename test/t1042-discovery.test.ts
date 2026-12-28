@@ -713,7 +713,6 @@ describe("the board's presses", () => {
     refused({ kind: "idea-park", how: "later", reason: "x".repeat(2000) }, /A reason is one line/);
     refused({ kind: "idea-option", on: "Q1", option: "Park: later on" }, /./);
     refused({ kind: "idea-verdict", verdict: "park", look: "L-none" }, /look again/);
-    refused({ kind: "brainstorm-close", text: "" }, /Say the conclusion/);
     expect(act({ kind: "discovery-stop", id: "W1" })).toBe("");
     study(OPTS[1]); const name = arrived("W2");
     expect(act({ kind: "idea-verdict", id: "Q1", study: name, verdict: "refine", text: "Wider" })).toBe("");
@@ -761,7 +760,7 @@ describe("the board's presses", () => {
 
   it("a Refine from another client isn't taken and lost", () => {
     board(); study(OPTS[1]); const name = arrived("W1");
-    expect(act({ kind: "study-needs-work", name, text: "Wider" }, false)).toMatch(/press Refine on the board/);
+    expect(act({ kind: "idea-verdict", id: "Q1", study: name, verdict: "refine", text: "Wider" }, false)).toMatch(/press Refine on the board/);
     expect(D.runsOf(p)).toHaveLength(1);
   });
 

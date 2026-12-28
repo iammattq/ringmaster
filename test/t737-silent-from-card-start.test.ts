@@ -17,7 +17,7 @@ it("counts a live member's silence from assignment until the current transcript 
       write(data("team-status.json"), { people: [{ who: "eng1", tree, now: "T737: work", since: ago(minutes).toISOString(), park }] });
       execFileSync("node", [CORE + "/watchdog.mjs"], { env: env() });
       const w = read(data("watch.json"));
-      return [w.people.eng1.state, w.runs.find((r: { id: string }) => r.id === "W-eng1")?.title];
+      return [w.people.eng1.state, w.pm?.find((r: { id: string }) => r.id === "W-eng1")?.title];
     };
     expect(tick(1)).toEqual(["active", undefined]);
     expect(tick(12)).toEqual(["quiet", undefined]);

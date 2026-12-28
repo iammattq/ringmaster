@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T1062: the plain sentence over the Flow map, and what the map's stations say of the same facts. Every project, title and
-// person here is made up. In a browser: board/e2e/t1062.mjs, on the PC.
+// person here is made up. In a browser: on the PC.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

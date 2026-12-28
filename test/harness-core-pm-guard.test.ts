@@ -132,78 +132,48 @@ describe("pm-guard", () => {
     expect(guard({})).not.toContain("P-eng7-42");
   });
 
-  it("caps the PM's context once per threshold per session, and posts a warning (not a run item), gone with the session", () => {
-    const warn = () => read(`${state}/context-warning.json`);
-    const t = transcript(260_000);
-    const first = guard({ session_id: "s1", transcript_path: t });
-    expect(first).toContain("Context over 250k");
-    expect(first).toContain("From 300k the board offers the designer Restart PM");
-    expect(first).not.toContain("/clear");
-    expect(read(data("decisions.json")).run).toEqual([]);
-    expect(warn().run).toMatchObject({ id: "W-pm-context", title: "PM context over 250k", commands: ["/compact"], context: 260_000 });
-    expect(warn().run.what).toContain(".ringmaster/PM-HANDOFF.md");
-    // T50: at the first cap Restart PM isn't on the board yet (it shows from red, 300k): the words say when it comes
-    expect(warn().run.what).toContain("At 300k the ring turns red and Restart PM appears in the PM's vitals at the top of the board");
-    expect(warn().run.what).not.toContain("Press Restart PM");
-    // D255: the card never suggests /clear, at either cap; /compact stays, with the difference in one line (T47)
-    expect(JSON.stringify(warn().run)).not.toContain("/clear");
-    expect(warn().run.note).toBe("/compact instead keeps this conversation, with a summary in place of its history.");
-    expect(guard({ session_id: "s1", transcript_path: t })).toBe("");
-    const atRed = guard({ session_id: "s1", transcript_path: transcript(310_000) });
-    expect(atRed).toContain("Context over 300k");
-    // D255: the PM is never told to suggest /clear; it updates the handoff, the board offers Restart PM
-    expect(atRed).toContain("bring .ringmaster/PM-HANDOFF.md up to date now. The board offers the designer Restart PM");
-    expect(atRed).not.toContain("/clear");
-    expect(warn().run.title).toBe("PM context over 300k");
-    // at red the warning says to press it; still no /clear
-    expect(warn().run.what).toContain("Press Restart PM in the PM's vitals at the top of the board");
-    expect(JSON.stringify(warn().run)).not.toContain("/clear");
-    expect(warn().run.context).toBe(310_000);
-    // T101: at red the card has no Not now, and every stop sends the PM back until its handoff is newer than red
-    expect(warn().run.dismiss).toBe(false);
-    expect(guard({ session_id: "s1", transcript_path: transcript(310_000) })).toContain("you're sent back at every stop until it's done");
-    write(data("PM-HANDOFF.md"), "# handoff\n");
-    // the same session still over the cap keeps the card, and with the handoff done the PM isn't sent back
-    expect(guard({ session_id: "s1", transcript_path: transcript(310_000) })).toBe("");
-    expect(fs.existsSync(`${state}/context-warning.json`)).toBe(true);
-    // a new session (cleared or restarted) removes it
-    expect(guard({ session_id: "s2", transcript_path: transcript(100_000) })).toBe("");
+  // T1092: the PM's words at each cap, whole, as they were when the designer still got an alarm beside them
+  const AT_250 = (k: number, handoff = ".ringmaster/PM-HANDOFF.md") => `Context over 250k (${k}k): bring ${handoff} up to date now. From 300k the board offers the designer Restart PM, which starts you fresh from it.`;
+  const AT_300 = (k: number) => `Context over 300k (${k}k): bring .ringmaster/PM-HANDOFF.md up to date now. The board offers the designer Restart PM, which starts you fresh from it. Do it in this turn: no merge or other work waits for it, and you're sent back at every stop until it's done.`;
+  const noAlarm = () => {
     expect(fs.existsSync(`${state}/context-warning.json`)).toBe(false);
+    expect(read(data("decisions.json")).run).toEqual([]);
+  };
+
+  it("caps the PM's context once per threshold per session, and raises nothing for the designer (T1092)", () => {
+    const t = transcript(260_000);
+    expect(guard({ session_id: "s1", transcript_path: t })).toContain(AT_250(260));
+    noAlarm();
+    expect(guard({ session_id: "s1", transcript_path: t })).toBe("");
+    noAlarm();
+    const red = transcript(310_000);
+    expect(guard({ session_id: "s1", transcript_path: red })).toContain(AT_300(310));
+    noAlarm();
+    // T101: at red every stop sends the PM back until its handoff is newer than red
+    expect(guard({ session_id: "s1", transcript_path: red })).toContain(AT_300(310));
+    write(data("PM-HANDOFF.md"), "# handoff\n");
+    expect(guard({ session_id: "s1", transcript_path: red })).toBe("");
+    noAlarm();
+    // a new session (cleared or restarted) starts clean, and is told at its own crossing
+    expect(guard({ session_id: "s2", transcript_path: transcript(100_000) })).toBe("");
+    expect(guard({ session_id: "s2", transcript_path: transcript(260_000) })).toContain(AT_250(260));
+    noAlarm();
   });
 
-  it("keeps the 300k card up whatever happens to it, and keeps sending the PM back until its handoff is updated (T101)", () => {
+  it("keeps sending the PM back at 300k until its handoff is updated, whatever it says (T101)", () => {
     const t = transcript(320_000);
-    expect(guard({ session_id: "s1", transcript_path: t })).toContain("Context over 300k");
-    // removed, or Not now on it: it is back (and shown) at the next stop
-    fs.rmSync(`${state}/context-warning.json`);
-    write(data("watch-dismissed.json"), [{ id: "W-pm-context", title: "PM context over 300k" }]);
+    expect(guard({ session_id: "s1", transcript_path: t })).toContain(AT_300(320));
     // putting it off ("a restart can wait until T50 merges") is no answer: sent back again
-    expect(guard({ session_id: "s1", transcript_path: t, last_assistant_message: "A restart can wait until T50 merges." })).toContain("no merge or other work waits for it");
-    const card = read(`${state}/context-warning.json`).run;
-    expect(card).toMatchObject({ id: "W-pm-context", dismiss: false });
-    expect(card.note).toContain("no Not now");
-    const { notDismissed } = require(CORE + "/queue-lib.mjs");
-    expect(notDismissed([card], read(data("watch-dismissed.json")))).toHaveLength(1);
-    expect(guard({ session_id: "s1", transcript_path: t })).toContain("Context over 300k");
+    expect(guard({ session_id: "s1", transcript_path: t, last_assistant_message: "A restart can wait until T50 merges." })).toContain(AT_300(320));
     write(data("PM-HANDOFF.md"), "# handoff\n");
     expect(guard({ session_id: "s1", transcript_path: t })).toBe("");
-    expect(fs.existsSync(`${state}/context-warning.json`)).toBe(true);
+    noAlarm();
   });
 
   it("names the handoff in the project's data folder, wherever the config puts it", () => {
     config({ dataDir: "private" });
     write(path.join(repo, "private/team-status.json"), { updated: new Date().toISOString(), people: [] });
-    expect(guard({ session_id: "s1", transcript_path: transcript(260_000) })).toContain("bring private/PM-HANDOFF.md up to date");
-    const w = read(`${state}/context-warning.json`).run.what;
-    expect(w).toContain("its handoff (private/PM-HANDOFF.md) up to date");
-    expect(w).not.toContain(".ringmaster/");
-  });
-
-  it("removes the warning when the context is back under the first cap in the same session", () => {
-    guard({ session_id: "s1", transcript_path: transcript(260_000) });
-    expect(fs.existsSync(`${state}/context-warning.json`)).toBe(true);
-    guard({ session_id: "s1", transcript_path: transcript(100_000) });
-    expect(fs.existsSync(`${state}/context-warning.json`)).toBe(false);
+    expect(guard({ session_id: "s1", transcript_path: transcript(260_000) })).toContain(AT_250(260, "private/PM-HANDOFF.md"));
   });
 
   it("sends the PM back once for a member's unanswered question or blocker, and not after a reply", () => {

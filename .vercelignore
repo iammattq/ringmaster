@@ -6,14 +6,13 @@
 !/vercel.json
 !/install.sh
 !/site
-# site/'s own build output, installs and dev tools (screen capture and storyboard scripts) stay behind too
+# site/'s own build output, installs and dev tools (the screen capture script) stay behind too
 /site/node_modules
 /site/out
 /site/.next
 /site/next-env.d.ts
 /site/tsconfig.tsbuildinfo
 /site/capture.mjs
-/site/storyboard.mjs
 /site/deploy.sh
 # no dotfile anywhere in site/ (.env, .env.local …): none is a build input
 /site/**/.*

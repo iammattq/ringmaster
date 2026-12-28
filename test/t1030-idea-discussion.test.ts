@@ -186,7 +186,7 @@ describe("Approve (step 1a)", () => {
     it("approved, and its idea Done, it takes another round: open again and the idea Active; Change puts both back", () => {
       bare();
       expect(verdict("approve", { study: "rail" }, "Q1", "")).toBe("");
-      expect(act({ kind: "study-archive", name: "rail" })).toBe("");
+      put(file("studies-archived.json"), { rail: new Date().toISOString() });
       const kept = have("studies-outcomes.json", {}).rail, away = have("studies-archived.json", {});
       put(file("next.json"), []);
       expect(act({ kind: "idea-done", id: "Q1" })).toBe("");

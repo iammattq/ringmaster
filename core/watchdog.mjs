@@ -1,95 +1,78 @@
 #!/usr/bin/env node
 // The watchdog, for one project: run every 5 minutes for every registered project by the ringmaster-watchdog user
-// timer (systemd/, `ringmaster watchdog`). For each person on the board with a worktree (`tree`), it looks at when their
-// session last did anything (its Claude transcript, last commit, newest uncommitted file), whether its Claude process is
-// alive, and whether it is sitting at a permission prompt. It writes what it sees to watch.json, its own file: the board
-// stays the PM's.
+// timer (systemd/, `ringmaster watchdog`). For each person on the board with a worktree (`tree`), it writes to watch.json,
+// its own file, when their session last did anything (its Claude transcript, last commit, newest uncommitted file),
+// whether its Claude process is alive, and whether it is at a permission prompt.
 //
-// A person with a task (`now`) who has done nothing for 15 minutes gets one run item in watch.json ("eng1 silent
-// 15 min: check its window"), which the board lists with the PM's run items and the PM's Stop guard raises. It goes
-// away by itself once the person moves again. Someone busy on purpose is never flagged: a project whose members hold
-// a lock while a long job runs names the lock files in its config, `busyFiles` (a glob on the file name, e.g.
-// "/tmp/locks/heavy*.who"); a person whose name starts one of those files' text is busy, not silent. So is a person
-// with a `ringmaster heavy` job started from its worktree, waiting for a slot or running (heavy.mjs's job cards, T96):
-// its watch.json entry says so ("waiting for the PC", "tests running on the PC"). A waiting job covers it up to 3 hours:
-// it's in the PC's line, not hung, and the slot's holder has its own alarm at 2 hours (below); the 3 hours catch a slot
-// held by something with no card (CI, a leftover ~/.heavy-slots lock), which raises no such alarm. A running job
-// covers it within its usual length (T365): twice the median of its label's last 5 runs on that machine in
-// heavy-times.jsonl (any exit but a lost link, 255 or 76), at least 10 minutes; a label with no runs, an hour. Past that
-// the silent alarm comes back naming the job. A job whose link to the PC dropped (T284, its card
-// marked lost) covers nothing: its entry says "lost the PC after 41 min" with `lost: true`, for the PM to restart it,
-// and the silent alarm names it. A job never hides a closed window or a permission
-// prompt. Whether a session sits at a permission prompt comes from the machine's `promptStates` folder (a desktop
-// hook's session files), if set, or from its permission item on the queue (core/permission.mjs, HF6); its alarm then says "eng1 waiting for permission:
-// <command>", the command from that item, else the call its transcript has no result for. A permission item whose hook
-// was killed outright is taken down here.
+// A person with a task (`now`) who has done nothing for 15 minutes gets one alarm ("eng1 silent 15 min: check its
+// window"), gone by itself once they move again. An alarm the PM can act on is the PM's alone (T1096, pr.mjs forPm: a
+// member's, a slot's, the laptop's, /tmp's, a blind watchdog's): watch.json's `pm`, told by the check-in and the PM's Stop
+// guard, never on the board, a phone or the desktop, with no Not now or Silence. The rest is the designer's: `runs`.
 //
-// A member compacting its conversation (T446) is "compacting", not at a prompt, and raises no alarm: its PreCompact hook
-// (core/member-cap.mjs) stamps when it began on its latch, and it lasts until its transcript has a line stamped after
-// that (15 minutes at most). One read as at a prompt before (another project's eng3, 2026-12-04); a call with no result still reads as
-// a prompt.
+// Someone busy on purpose is never silent: a person whose name starts the text of one of the config's `busyFiles` (lock
+// files, e.g. "/tmp/locks/heavy*.who"), or one with a `ringmaster heavy` job started from its worktree (heavy.mjs's job
+// cards, T96), which its entry names ("waiting for the PC", "tests running on the PC"). A waiting job covers it for 3
+// hours: it's in line, and the slot's holder has its own alarm at 2; the 3 catch a slot held by something with no card
+// (CI, a leftover ~/.heavy-slots lock). A running one covers it for twice the median of its label's last 5 runs on that
+// machine in heavy-times.jsonl (any exit but a lost link, 255 or 76; T365), at least 10 minutes; a label with no runs, an
+// hour. Past that the silent alarm names the job. A job whose link to the PC dropped (T284) covers nothing: its entry
+// says "lost the PC after 41 min" with `lost: true`, for the PM to restart it. A job never hides a closed window or a
+// permission prompt. That prompt is read from the machine's `promptStates` folder (a desktop hook's session files), if
+// set, or its permission item on the queue (core/permission.mjs, HF6), and the alarm says "eng1 waiting for permission:
+// <command>", from that item or the call its transcript has no result for: the PM's while the item is up, the designer's
+// with none. An item whose hook was killed outright is taken down here.
 //
-// A person the PM parked (`ringmaster status --park <name> "<why>"`, the board's `park`, T101) is held or waiting on
-// purpose: "parked", never silent; a permission prompt still raises its own alarm. Its job on the PC isn't covered (T769):
-// one that heavy stopped for its silence or at its limit, or that is past either and still up, rings the PM once per
-// job, J-<name>-<pid>-<start> in watch.json's `pm`: the PM's own alarm, off the designer's board.
+// A member compacting its conversation (T446) is "compacting", not at a prompt, and raises no alarm: from when its
+// PreCompact hook (core/member-cap.mjs) stamps its latch until its transcript has a line stamped later (15 minutes at most).
 //
-// A person whose code is out to the designer (T119): an unanswered decide, look or run item on the queue names one of
-// its codes (its brief's, from the session registry, and the run its `now` starts with), as the board's progression
-// matches them (core/board/progress.mjs), or its id carries the code with the PM's suffix ("D-T112drawer", "D-T88m").
-// It waits on purpose, as a parked one does: "parked", reading "waiting on the designer: D-T112drawer", never silent.
+// A person the PM parked (`ringmaster status --park <name> "<why>"`, the board's `park`, T101) is "parked", never silent; a
+// permission prompt still raises its own alarm, and so does its job on the PC (T769): one heavy stopped for its silence or
+// at its limit, or past either and still up, rings the PM once, J-<name>-<pid>-<start> in watch.json's `pm`.
 //
-// A person whose latest inbox line is `done` has finished and is waiting on review (D315): its card stays in In progress
-// until a merge names its code, so it's "done", never silent, however long it's quiet.
+// A person whose code is out to the designer (T119) is parked too, "waiting on the designer: D-T112drawer": an unanswered
+// decide, look or run item names one of its codes (its brief's, and the run its `now` starts with), matched as the board's
+// progression does (core/board/progress.mjs), or its id carries the code with the PM's suffix ("D-T112drawer", "D-T88m").
 //
-// The PM sitting at a prompt in its window (T171): a permission prompt or a dialog (an AskUserQuestion) for 5 minutes
-// raises one alarm, W-pm-prompt, titled with what it waits on first ('pm-<project> stuck 6 min at a question: "<q>"', or
-// 'at a prompt: <command>'; the full sentence in its what), gone the
-// tick after the prompt goes. At a prompt the PM sees nothing: not the doorbell, not the board's answers, not members'
-// reports (a project's PM sat 75 minutes at a dialog on 2026-11-25). Its session is Claude Code's live session named the
-// project's pmName (as the board's PM vitals find it); the machine's promptStates file for that session says "waiting"
-// and since when (the desktop hook records a dialog as it does a permission prompt), and its transcript's call with no
-// result says what. While the prompt is on the board as an Allow / Deny item (T457, permission.mjs --pm), that item is
-// the alarm and W-pm-prompt holds off; once the item's wait passes unanswered, the alarm fires and says it lapsed. With no promptStates, an unanswered AskUserQuestion in its transcript counts, from that call's own
-// time (the doorbell's queued lines keep the file's mtime moving). The PM is never flagged silent: it waits on purpose.
+// A person whose latest inbox line is `done` is "done", never silent: waiting on review until a merge names its code (D315).
 //
-// A heavy job that has held a slot (running) for 2 hours raises its own alarm, W-slot-<pid>, naming the job
-// and its member (T117).
+// The PM at a prompt in its window (T171), a permission prompt or a dialog (an AskUserQuestion), for 5 minutes raises
+// W-pm-prompt, titled with what it waits on first ('pm-<project> stuck 6 min at a question: "<q>"', or 'at a prompt:
+// <command>'), gone the tick after the prompt goes. At a prompt the PM sees nothing: no doorbell, no answers, no reports (a
+// project's PM sat 75 minutes at a dialog on 2026-11-25). Its session is the live one named the project's pmName; the
+// machine's promptStates file for it says "waiting" and since when, and its transcript's call with no result says what.
+// With no promptStates, an unanswered AskUserQuestion counts from that call's own time (the doorbell's queued lines keep
+// the file's mtime moving). While the prompt is on the board as an Allow / Deny item (T457, permission.mjs --pm), that
+// item is the alarm; once its wait passes unanswered, W-pm-prompt fires and says it lapsed. The PM is never flagged silent.
 //
-// The laptop pinned (T298, core/load.mjs): while its 5-minute load average is over its core count at two ticks in a row
-// (T365: one reading was often a spike already over), one alarm, W-laptop-load, naming the top 5 processes by CPU and
-// whose they are; gone the first tick the average is back under. The last reading is in STATE/laptop-load.json.
+// A heavy job that has held a slot for 2 hours raises W-slot-<pid>, naming the job and its member (T117).
+//
+// The laptop pinned (T298, core/load.mjs): W-laptop-load, naming the top 5 processes by CPU and whose they are, while its
+// 5-minute load average is over its core count at two ticks in a row (T365). The last reading: STATE/laptop-load.json.
 //
 // The designer's answers left unrung 5 minutes (T124): one alarm, W-unrung, until each rings or is answered.
-//
 // A merge PR whose checks passed 30 minutes ago with no decide or look on the queue naming its branch (T387): one alarm
-// per branch, W-pr-<branch>, "<card>: checks passed over 30 min ago, nothing on the designer's board". The PM's alone
-// (T571, D-idlewait3): kept in watch.json's `pm`, not `runs`, so the designer's board never shows one and it has no Not
-// now; the check-in rings it and the PM's Stop guard refuses every stop while it stands. Not for a branch in the landing
-// queue (held-merges.json): its go is given. While one stands and the PM has ended no turn for PM_IDLE_MIN minutes
-// (STATE/pm-turn.json's end, the Stop guard's stamp), the designer gets one item, W-pm-idle, "The PM isn't responding",
-// naming the cards it sits on: one per spell (its Not now key is the last turn's end), gone once the PM's next turn ends.
+// per branch, W-pr-<branch>, in the PM's list (T571, D-idlewait3); the PM's Stop guard refuses every stop while it stands.
+// Not for a branch in the landing queue (held-merges.json): its go is given.
 //
-// A member's Bash-tool shell waiting over an hour (until-loops, tail -f) is named once under its card (T117,
-// sessions.mjs flagShells).
-// Incidents (T180, M3 of the metrics plan, core/metrics-events.mjs): W-pm-prompt and each member's alarm (W-<name>)
-// append one `incident` to the metrics log when raised, once per raise (not each tick it stays up; again once it has
-// cleared and comes back), a Not now included. In the machine's Ringmaster project (`source` in the machine config)
-// alone, since the board is the machine's, each tick also reads ringmaster-board.service's NRestarts and logs its rise
-// since the last tick (area board). What the last tick saw is in STATE/incidents.json.
+// The PM not responding: the designer gets one item, W-pm-idle, while such a branch stands and the PM has ended no turn
+// for PM_IDLE_MIN minutes (STATE/pm-turn.json's end, the Stop guard's stamp), or a member's or a slot's alarm has stood
+// that long with the PM in no turn since it was raised (T1096). It names what waits: one per spell (its Not now key is the
+// last turn's end), gone once the PM's next turn ends.
 //
-// Each tick also runs the session clean-up and the /tmp clean-up (core/sessions.mjs), and when main has moved, the rebase
-// notices to members whose branches now conflict (core/notices.mjs, T65).
+// A member's Bash-tool shell waiting over an hour is named once under its card (T117, sessions.mjs flagShells).
+// Incidents (T180, core/metrics-events.mjs): W-pm-prompt and each member's alarm log one `incident` each time they are
+// raised, not each tick they stay up. In the machine's Ringmaster project (`source` in the machine config) alone, a rise in
+// ringmaster-board.service's NRestarts is logged too (area board). What the last tick saw is in STATE/incidents.json.
+// Each tick also runs the session and /tmp clean-ups (core/sessions.mjs) and, when main has moved, the rebase notices to
+// members whose branches now conflict (core/notices.mjs, T65).
 //
-// A run that can't see the machine's processes (T432, sessions.mjs seesProcesses: a sandbox; agy's PM ran one on
-// 2026-12-03) skips every check that reads them, since each would read every member as gone: the members' and the PM's
-// (alive, at a prompt, silent, shells), the permission items' clean-up, the heavy jobs (whose cards it would delete),
-// the session sweep, the /tmp clean-up and the laptop alarm's top processes. Its watch.json keeps the last tick's
-// people, slots and those checks' alarms as they were; it logs no incident or alarm end and forgets no Not now, so the
-// next tick that sees picks up where the last one left off. It says so once on stderr. The rest runs as always.
-// Every tick blind leaves that view stale, so (T440) watch.json keeps when the blindness began, `blindSince`, across
-// blind ticks; once it is 10 minutes old, one alarm, W-blind, says the members' status may be out of date since then.
-// A Not now holds while it stays blind (keyed by the start, `snooze`); the first tick that sees drops both.
+// A run that can't see the machine's processes (T432, sessions.mjs seesProcesses: a sandbox) skips every check that reads
+// them, since each would read every member as gone: the members' and the PM's (alive, at a prompt, silent, shells), the
+// permission items' clean-up, the heavy jobs (whose cards it would delete), the session sweep, the /tmp clean-up and the
+// laptop alarm's top processes. Its watch.json keeps the last tick's people, slots and those checks' alarms; it logs no
+// incident or alarm end and forgets no Not now, and says so once on stderr. The rest runs as always. Blind ticks in a row
+// (T440) keep when they began, `blindSince`; once that is 10 minutes old, W-blind says the members' status may be out of
+// date since then, gone at the first tick that sees.
 //
 //   node core/watchdog.mjs          look and write watch.json
 //   node core/watchdog.mjs --dry    print what it would write, and close or delete nothing
@@ -97,13 +80,13 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ANSWERS, BOARD, CLAUDE_PROJECTS, CONFIG, DISMISSED, HANDOFF, HARNESS, INBOX, MACHINE, PM_NAME, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths, treeAt } from "./paths.mjs";
+import { ANSWERS, BOARD, CLAUDE_PROJECTS, CONFIG, DISMISSED, HANDOFF, HARNESS, INBOX, MACHINE, NAME, PM_NAME, PROJECT, QUEUE, STATE, WATCH, needProject, projectPaths, treeAt } from "./paths.mjs";
 import { notDismissed, readJson, sameDismissal, writeJson, localIso } from "./queue-lib.mjs";
 import { endedCard, freeMerged, heldSlots, jobs, line as pcLine, longSlots, notePc, pastRuns, pcDownItem, probePc } from "./heavy.mjs";
 import { estimateSecs } from "./board/waiting.mjs";
 import { busyLabels } from "./busy.mjs";
 import { proc } from "./proc.mjs";
-import { contextRuns } from "./context-warning.mjs";
+import { loginRuns } from "./pm-login-alarm.mjs";
 import { isFinished, poolNames, poolSize, poolSource } from "./pool.mjs";
 import { entries as registry, flagShells, inTree, lastAll, liveSessions, longShells, recordedFor, resumable, seesProcesses, sweep, tmpClean } from "./sessions.mjs";
 import { running } from "./tool-guard.mjs";
@@ -112,12 +95,14 @@ import { watchMain } from "./notices.mjs";
 import { watchBases } from "./stack.mjs";
 import { switchOn } from "./overnight.mjs";
 import { bell } from "./board/actions.mjs";
+import { readRepeat, silence } from "./board/notify.mjs";
+import { pmVitals } from "./board/pm.mjs";
 import { briefCodes, leadingCodes } from "./board/progress.mjs";
 import { parkGone, parkedSilence } from "./status.mjs";
 import { healFile, healItem, healPlan, pmRings, queueIds, readHeal, unrungAnswers, unrungItem } from "./doorbell-check.mjs";
 import { augmentedPath } from "./pm-config.mjs";
 import { forceStopped, healStarted, pmFile, pmProcess, readRestart, startWindow, windowRecord } from "./pm-restart.mjs";
-import { backTimes, commitTime, pmIdleItem, readPrs, sentBackBranches, stuckPrItems } from "./pr.mjs";
+import { backTimes, commitTime, forPm, pmIdleItem, readPrs, sentBackBranches, stuckPrItems } from "./pr.mjs";
 import { alarmEnds, alarmType, append, boardHandovers, incident, readEvents, watchIncidents } from "./metrics-events.mjs";
 import { laptopLoad, pinnedItem, topProcs, twoInARow } from "./load.mjs";
 import { DATA } from "./paths.mjs";
@@ -155,13 +140,17 @@ const sessionsDir = MACHINE.promptStates ?? "";
 const real = (f) => { try { return fs.realpathSync(f); } catch { return path.resolve(f); } };
 // Blind (T432, above): the last tick's watch.json stands in for what this run can't see
 const SEES = seesProcesses();
-const last = SEES ? null : readJson(WATCH, {}) ?? {};
+const before = readJson(WATCH, {}) ?? {}, last = SEES ? null : before, pmBefore = [].concat(before.pm ?? []).filter(r => r?.id);
 if (!SEES) console.error("watchdog: can't see the machine's processes (a sandbox?): skipped the members', the PM's, heavy jobs', permission items', session and /tmp checks; kept the last tick's view of them");
 /** An alarm from a check a blind run skips: a member's, the PM's prompt, a slot held long, /tmp full. */
 // T440: blind this long raises W-blind
 const BLIND_MIN = 10;
 const blindSince = SEES ? null : Number.isFinite(Date.parse(last.blindSince)) ? last.blindSince : localIso(new Date(now));
-const blindId = (id) => /^W-(pm-prompt$|slot-|tmp$)/.test(id) || (board.people ?? []).some(p => id === `W-${p.who.split(" ")[0]}`);
+const memberIds = new Set((board.people ?? []).map(p => `W-${p.who.split(" ")[0]}`));
+const blindId = (id) => /^W-(pm-prompt$|slot-|tmp$)/.test(id) || memberIds.has(id);
+/** Whether an alarm is the PM's alone (T1096, pr.mjs forPm); what the project's own watch printed (`own`) never is. By the
+ *  permission items the alarms were raised from (`pending`): one answered during the tick doesn't move its alarm. */
+const own = new Set(), isPms = (r) => !own.has(r) && forPm(r, memberIds, new Set(pending.map(a => `W-${a.member}`)));
 /** W-blind (T440): the watchdog blind since `since` (its local ISO time), named by its local time, with its day when not today's. */
 function blindItem(since) {
   const at = localIso(new Date(Date.parse(since))), today = localIso(new Date(now)).slice(0, 10);
@@ -171,7 +160,7 @@ function blindItem(since) {
     title: `Watchdog blind since ${when}: members' status may be out of date`,
     what: `Every watchdog run since ${when} has run where it can't see the machine's processes (a sandbox?), so it kept its last view of the members, the PM, the heavy jobs' slots and /tmp. A member whose Claude stopped since then still reads active, with no alarm. It clears itself the first time the watchdog runs where it can see them (the ringmaster-watchdog timer).`,
     commands: [],
-    // the Not now key (queue-lib runKey): the start, not the title, which gains the day at midnight
+    // its key (queue-lib runKey): the start, not the title, which gains the day at midnight
     snooze: `blind ${since}`,
     auto: "watchdog",
   };
@@ -250,11 +239,9 @@ function hookStates(tree) {
     return fs.readdirSync(sessionsDir).filter(f => f.endsWith(".json")).map(f => readJson(`${sessionsDir}/${f}`, {})).filter(s => s.cwd === tree);
   } catch { return []; }
 }
-/** Since when (ms) a member's Claude has been compacting its conversation, or 0 (T446). Its PreCompact hook
- *  (core/member-cap.mjs) stamps `compacting` on its latch; the compaction is over once its transcript holds a line
- *  stamped after that (the compact boundary, or anything after a failed one), and never counts past COMPACT_MAX_MIN.
- *  A call with no result yet is a real prompt, not a compaction; a stamp from a session that isn't the tree's live one
- *  (a killed compaction, the member reopened) counts for nothing. */
+/** Since when (ms) a member's Claude has been compacting its conversation, or 0 (T446, above). A call with no result yet is a
+ *  real prompt, not a compaction; a stamp from a session that isn't the tree's live one (a killed compaction, the member
+ *  reopened) counts for nothing. */
 function compactingSince(name, tree) {
   const latch = readJson(`${STATE}/member-cap/${name}.json`, null) ?? {};
   const at = Number(latch.compacting) || 0, session = latch.session;
@@ -334,7 +321,7 @@ function boardRestarts() {
 const procs = SEES ? claudes() : [];
 const people = {};
 /** The PM's alarms for parked members' stalled PC jobs (T769): this tick's, the last tick's, and the last one's ids. */
-const jobRuns = [], jobsBefore = [].concat(readJson(WATCH, {})?.pm ?? []).filter(r => /^J-/.test(r?.id ?? "")), pmBefore = new Set(jobsBefore.map(r => r.id));
+const jobRuns = [], jobsBefore = pmBefore.filter(r => /^J-/.test(r.id)), jobIds = new Set(jobsBefore.map(r => r.id));
 const runs = [];
 // the members' alarm ids raised this tick: each raise is an incident (T180)
 const memberAlarms = new Set();
@@ -418,7 +405,7 @@ for (const p of board.people ?? []) {
   const heldFrom = park ? p.parkSince : theirs?.asked, held = !!park || (!!theirs && alive);
   if (SEES && p.now && !done) for (const j of heavyJobs.filter(x => inTree(real(x.tree), real(p.tree)))) {
     const words = stalledWords(j), id = `J-${name}-${j.pid}-${Date.parse(j.startedAt ?? j.since)}`;
-    if (!words || !(pmBefore.has(id) || (held && !(endedCard(j) && Date.parse(j.since) < Date.parse(heldFrom))))) continue;
+    if (!words || !(jobIds.has(id) || (held && !(endedCard(j) && Date.parse(j.since) < Date.parse(heldFrom))))) continue;
     jobRuns.push({ id, title: `${name} is parked and its PC job ${j.label} stalled`, member: name, auto: "watchdog",
       what: `${name} ${held ? `is parked (${parkWhy})` : "was parked"}, and its ${j.kind || "heavy"} job ${j.label} on the PC ${words}. ${endedCard(j) ? "Nothing runs it again on its own: its output names the test file it was on" : `Its laptop side is pid ${j.pid}`}. Have ${name} look at why.`, commands: [] });
   }
@@ -452,26 +439,22 @@ for (const p of board.people ?? []) {
       what: `${name} has a task (${p.now}) but hasn't done anything for ${mins === null ? "a long time" : mins + " minutes"}: ${why}. ${tmux ? `It runs hidden: Watch on its card, or tmux -L ${tmux.server} attach -t ${tmux.session}` : `Its window is "${name} · ${g.branch}"`}.`,
       // resume only this task's own conversation (its recorded id, MP1): none recorded for this branch, no command
       commands: alive || !resumable(name, g.branch, "-").session ? [] : [`${agy ? `AGENT=${agy.agent === "codex" ? "codex" : "agy"} ` : ""}CONTINUE=1 ringmaster team ${name} ${g.branch} ${recordedFor(name, g.branch).task}`],
-      // the Not now key (queue-lib runKey, T101): one per member and kind, whatever the minutes say, so a Not now on a
-      // silence holds until the alarm clears; a permission prompt keeps its own title (each command is a new ask)
+      // its key (queue-lib runKey, T101): one per member and kind, whatever the minutes say; a permission prompt keeps its
+      // own title (each command is a new ask)
       ...(prompt ? {} : { snooze: `${name} ${alive ? "silent" : "stopped"}` }),
       auto: "watchdog",
     });
   }
 }
 
-// The PM at a prompt 5 minutes (T171, above).
 if (SEES) { const item = pmPrompt(); if (item) runs.push(item); }
-// blind: the alarms of the checks skipped, as the last tick left them
-else runs.push(...(Array.isArray(last.runs) ? last.runs : []).filter(r => r?.id && blindId(r.id) && !parkedSilence(board, r)));
-// blind 10 minutes or more (T440, above)
+// blind: the alarms of the checks skipped, as the last tick left them, off both lists (sorted again below)
+else runs.push(...[...(Array.isArray(last.runs) ? last.runs : []), ...pmBefore].filter(r => r?.id && blindId(r.id) && !parkedSilence(board, r)));
 if (blindSince && now - Date.parse(blindSince) >= BLIND_MIN * 60000) runs.push(blindItem(blindSince));
 
-// A heavy job holding a slot over 2 hours (T117, heavy.mjs longSlots): one alarm per job, naming it and its member.
 runs.push(...longSlots(heavyJobs, memberOf, now));
 
-// The laptop pinned (T298, core/load.mjs): the 5-minute load average over the core count at this tick and the last
-// (T365), naming the top processes by CPU; in the machine's Ringmaster project alone, the laptop being the machine's.
+// The laptop pinned (T298, above); in the machine's Ringmaster project alone, the laptop being the machine's.
 if (MACHINE.source && real(MACHINE.source) === real(PROJECT)) {
   try {
     const load = laptopLoad(), file = `${STATE}/laptop-load.json`;
@@ -490,12 +473,10 @@ if (pcDownItem()) {
   if (item) runs.push(item);
 }
 
-// Answers the doorbell hasn't rung for 5 minutes (T124, core/doorbell-check.mjs): one alarm, gone once each rings or is
-// answered. It catches a doorbell gone deaf (a sync removed its folder at 11:05 on 2026-11-24) or a PM that isn't running.
-// T614 heals it (core/doorbell-check.mjs, healPlan): an answer whose item left the queue clears; a PM that can't ring (gone,
-// or its doorbell not loaded or silent) is restarted, a slow one never; W-unrung-heal when healing fails. Blind (T432) it
-// can't tell a gone PM from one it can't see, so it only raises W-unrung. A PM window still coming up (pm-start.json) is
-// waited for, never doubled (T978).
+// Answers unrung 5 minutes (T124, core/doorbell-check.mjs): a doorbell gone deaf, or a PM that isn't running. T614 heals it
+// (healPlan): an answer whose item left the queue clears; a PM that can't ring (gone, or its doorbell not loaded or silent)
+// is restarted, a slow one never; W-unrung-heal when healing fails. Blind (T432) it can't tell a gone PM from one it can't
+// see, so it only raises W-unrung. A PM window still coming up (pm-start.json) is waited for, never doubled (T978).
 {
   const left = unrungAnswers({ answers: ANSWERS, queue: QUEUE, bell: projectPaths(PROJECT).bell, state: STATE, now });
   let marked = left;
@@ -554,9 +535,8 @@ function detached(args) {
   return r.status === 0 ? "" : (String(r.stderr ?? "").trim().split("\n")[0] || r.error?.message || `exit ${r.status}`);
 }
 
-// Finished work nobody was shown (T387, pr.mjs stuckPrItems): a merge PR passed 30 minutes ago and no decide or look on
-// the queue names its branch. One alarm per branch, rung by the check-in like the others. Not for work back with its
-// member (T428): a card in Building, or a head sent back after it was made. The PM's own (T571, above): in watch.json's `pm`.
+// Finished work nobody was shown (T387, pr.mjs stuckPrItems, above). Not for work back with its member (T428): a card in
+// Building, or a head sent back after it was made.
 const pmRuns = [];
 try {
   const inboxes = {};
@@ -568,15 +548,23 @@ try {
   const events = readEvents(DATA);
   pmRuns.push(...stuckPrItems(readPrs(), readJson(QUEUE, {}), now, { building: sentBackBranches(inboxes), backAt: backTimes(events), headAt: commitTime, landing, answered: events }));
 } catch (e) { console.error("watchdog: passed PRs not read:", e); }
-// The PM sitting on them with no turn (T571, above)
-{ const item = pmIdleItem(pmRuns, readJson(`${STATE}/pm-turn.json`, {}), now); if (item) runs.push(item); }
+// The PM not responding (above): each member's or slot's alarm keeps when it was first the PM's (`since`), and watch.json
+// when the PM was last seen in a turn (`pmSeen`). Blind, it can't tell gone from busy: an item up for this turn stays.
+const waiting = runs.filter(r => isPms(r) && (memberIds.has(r.id) || r.id.startsWith("W-slot-")));
+for (const r of waiting) r.since = pmBefore.find(b => b.id === r.id)?.since ?? localIso(new Date(now));
+const vitals = SEES ? pmVitals(projectPaths(PROJECT), { usage: false }) : null, busyPm = ["working", "waiting"].includes(vitals?.state);
+const pmSeen = vitals ? localIso(new Date(busyPm ? now : vitals.since)) : before.pmSeen;
+{
+  const turn = readJson(`${STATE}/pm-turn.json`, {}), alarms = waiting.map(r => ({ since: r.since, who: memberIds.has(r.id) ? r.id.slice(2) : r.title.split(" has held ")[0] }));
+  const item = pmIdleItem(pmRuns, turn, now, SEES ? { alarms, busy: busyPm, seen: pmSeen } : {})
+    ?? (!SEES && waiting.length ? [].concat(last.runs ?? []).find(r => r?.id === "W-pm-idle" && r.snooze === `pm idle ${turn?.end ?? "never"}`) : null);
+  if (item) runs.push(item);
+}
 // the stalled jobs of parked members (T769, above); a tick that can't see the jobs keeps the last one's
 pmRuns.push(...(SEES ? jobRuns : jobsBefore));
 
-// The project's own watches (config `extraWatch`): scripts run each tick from the project's root, each printing run items
-// for the board, one JSON object a line ({ id, title, what, commands }), nothing when all is well. A script that fails
-// is reported on stderr (the timer's log) and adds nothing.
-// --dry writes nothing, so the project's own watches (which may write) aren't run: they're named instead.
+// The project's own watches (config `extraWatch`, playbook/CONFIG.md), run from its root each tick; their items are the
+// designer's. One that fails is reported on stderr. They may write, so --dry only names them.
 if (process.argv.includes("--dry") && (CONFIG.extraWatch ?? []).length) console.error(`watchdog --dry: not running the project's own watches (${CONFIG.extraWatch.join(", ")})`);
 for (const w of process.argv.includes("--dry") ? [] : CONFIG.extraWatch ?? []) {
   const r = spawnSync("node", [path.resolve(PROJECT, w)], { cwd: PROJECT, encoding: "utf8", timeout: 30_000, env: { ...process.env, RINGMASTER_PROJECT: PROJECT, RINGMASTER_STATE: STATE } });
@@ -584,19 +572,18 @@ for (const w of process.argv.includes("--dry") ? [] : CONFIG.extraWatch ?? []) {
   for (const line of (r.stdout ?? "").split("\n").map(l => l.trim()).filter(Boolean)) {
     try {
       const item = JSON.parse(line);
-      if (item && typeof item.id === "string" && typeof item.title === "string") runs.push({ what: "", commands: [], ...item, auto: "watchdog" });
+      if (item && typeof item.id === "string" && typeof item.title === "string") { const r = { what: "", commands: [], ...item, auto: "watchdog" }; runs.push(r); own.add(r); }
     } catch { console.error(`watchdog: ${w} printed a line that isn't a run item: ${line.slice(0, 80)}`); }
   }
 }
 
-// In-process sub-agents the PM started, logged by tool-guard.mjs: the running ones, shown on the board
-// with their age.
+// In-process sub-agents the PM started, logged by tool-guard.mjs: the running ones, shown on the board with their age.
 const agents = running(now).map(a => ({ type: a.type, description: a.description, at: a.at }));
 // Builds running at once: team sessions with a task whose Claude is alive (team.sh warns at a fourth; the board shows it).
 const builds = Object.values(people).filter(p => p.alive && p.state !== "idle" && p.state !== "done").length;
 
 // Close the members the registry started whose work is finished and who have sat idle (each close is a board `done`
-// line), and keep /tmp under its quota; only a /tmp that stays full reaches the board.
+// line), and keep /tmp under its quota; only a /tmp that stays full raises an alarm, the PM's.
 const dry = process.argv.includes("--dry");
 if (SEES) {
   try { sweep({ now, dry }); } catch (e) { console.error("watchdog: session sweep failed:", e); }
@@ -607,10 +594,13 @@ if (SEES) {
 // dismiss): a dismissed item stays hidden while it is the same; one that cleared is forgotten, so it shows when it comes back.
 const ids = new Set();
 const all = runs.filter(r => !ids.has(r.id) && ids.add(r.id));
+// The PM's own (T1096) take none, nor a Silence: one left from before is dropped.
+const pms = all.filter(isPms), shown = all.filter(r => !isPms(r));
 const dismissed = readJson(DISMISSED, []);
 // blind: a Not now on an alarm it carried without showing (dismissed) stays, so none is forgotten
-const still = !SEES ? dismissed : dismissed.filter(d => [...all, ...contextRuns(STATE)].some(r => sameDismissal(d, r)));
+const still = dismissed.filter(d => SEES ? [...shown, ...loginRuns(STATE)].some(r => sameDismissal(d, r)) : !isPms(d));
 if (still.length !== dismissed.length && !dry) writeJson(DISMISSED, still);
+if (!dry) try { const kept = readRepeat(NAME)?.silences ?? {}; for (const r of pms) if (`Alarm:${r.id}` in kept) silence(NAME, `Alarm:${r.id}`, 0); } catch (e) { console.error("watchdog: silences not read:", e); }
 
 // Incidents (T180, above): the stuck PM's and the members' alarms, each once per raise, and the board's restarts
 // (less its handovers to a new version, T202). Not blind (T432): its member alarms aren't this run's to raise or end.
@@ -623,14 +613,13 @@ if (!dry && SEES) {
   try { fs.mkdirSync(STATE, { recursive: true }); writeJson(file, keep); } catch (e) { console.error("watchdog: incidents.json not written:", e); }
 }
 
-// What happened to each alarm (T376, D-T375b): the alarms up now (this tick's items and the context warnings; the
-// release warning is no alarm since T635: it's the map's Release count); each one gone since the last tick
-// logs one alarm-end event with its outcome, from the bell's dismisses and actions on it. Kept in alarms.json; never in the way of the tick. Not blind
-// (T432): an alarm it carried without showing would read as ended.
+// What happened to each alarm (T376, D-T375b): each one up at the last tick (the PM logged out too) and gone now logs
+// one alarm-end event with its outcome, from the bell's dismisses and actions on it. Kept in alarms.json. Not blind (T432):
+// an alarm it carried without showing would read as ended.
 if (!dry && SEES) {
   try {
     const file = `${STATE}/alarms.json`, p = projectPaths(PROJECT);
-    const active = [...all, ...pmRuns, ...contextRuns(STATE)].map(r => ({ id: r.id, type: /^J-/.test(r.id) ? "job-stalled" : alarmType(r.id, memberAlarms.has(r.id)) }));
+    const active = [...all, ...pmRuns, ...loginRuns(STATE)].map(r => ({ id: r.id, type: /^J-/.test(r.id) ? "job-stalled" : alarmType(r.id, memberAlarms.has(r.id)) }));
     const bellLines = () => [p.bell, `${STATE}/bell.jsonl`].flatMap(f => { try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } });
     const { ends, keep } = alarmEnds(readJson(file, {}), active, bellLines, new Date(now).toISOString());
     for (const e of ends) append(DATA, { kind: "alarm-end", id: e.id, type: e.type, outcome: e.outcome, since: e.since });
@@ -663,7 +652,7 @@ if (!dry) try {
   }) : previous.pcJobs ?? [];
   writeJson(file, { idleSince, pcJobs, at: now, blind: !SEES });
 } catch (e) { console.error("watchdog: queue observations not saved:", e); }
-const watch = { at: localIso(new Date(now)), people, runs: notDismissed(all, still), ...(pmRuns.length ? { pm: pmRuns } : {}), agents, builds, slots: SEES ? heldSlots(heavyJobs, memberOf) : Array.isArray(last.slots) ? last.slots : [], ...(codex && (Object.keys(codex.cards).length || codex.limit) ? { codex } : {}), ...(blindSince ? { blindSince } : {}) };
+const watch = { at: localIso(new Date(now)), people, runs: notDismissed(shown, still), ...(pms.length + pmRuns.length ? { pm: [...pms, ...pmRuns] } : {}), ...(pmSeen ? { pmSeen } : {}), agents, builds, slots: SEES ? heldSlots(heavyJobs, memberOf) : Array.isArray(last.slots) ? last.slots : [], ...(codex && (Object.keys(codex.cards).length || codex.limit) ? { codex } : {}), ...(blindSince ? { blindSince } : {}) };
 if (dry) console.log(JSON.stringify(watch, null, 2));
 else writeJson(WATCH, watch);
 

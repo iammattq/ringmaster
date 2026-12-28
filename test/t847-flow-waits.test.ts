@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T847: a card held on another is red on the Flow map with a dashed line to it; a hold on anything else is as it was.
 // T879: no line while the card it waits on is in Queued too.
-// The same in a browser, as painted, zoomed and moving: board/e2e/t847.mjs, on the PC.
+// The same in a browser, as painted, zoomed and moving: on the PC.
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot } from '../board/node_modules/react-dom/client';
 import { expect, it, vi } from 'vitest';

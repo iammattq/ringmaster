@@ -6,7 +6,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { lastTurn, ringsSince, turnBegan } from "../core/checkin.mjs";
+import { lastTurn, newSince, turnBegan } from "../core/checkin.mjs";
+const ringsSince = (...a: Parameters<typeof newSince>) => newSince(...a).length > 0;
 import { CORE, data, dir, env, guard, read, repo, state, write } from "./helpers/harness";
 
 const ago = (m: number) => new Date(Date.now() - m * 60000).toISOString();

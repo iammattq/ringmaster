@@ -1,7 +1,7 @@
 // T227: the side-by-side pair (T217) had no zoom: in the Home Screen app (page zoom locked) a pinch did nothing, in a
 // Safari tab it zoomed the whole page. It zooms by itself now (board/src/PairZoom.tsx). Here: its surface takes every
 // touch (touch-action: none), and the zoom math (pinch about a midpoint, pan, double tap, the edges). The gestures
-// themselves (real two-finger CDP touch at 402, app and tab) run on the PC: board/e2e/t227-capture.mjs.
+// themselves (real two-finger CDP touch at 402, app and tab) run on the PC.
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

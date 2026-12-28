@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T814: at rest For you is a compact yellow button (its glyph, "For you", the count); a hover, keyboard focus, the open
-// stack or a note unfolds the first unread card's title. The widths themselves are checked in the browser (board/e2e/t814.mjs).
+// stack or a note unfolds the first unread card's title. The widths themselves are checked in the browser, on the PC.
 import { readFileSync } from "node:fs";
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";

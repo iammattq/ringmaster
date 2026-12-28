@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T834: cards move along their lanes on the Flow map by how long each stage usually takes. In a browser:
-// board/e2e/t834.mjs, on the PC.
+// on the PC.
 import fs from 'node:fs';
 import os from 'node:os';
 import { act, createElement } from '../board/node_modules/react';

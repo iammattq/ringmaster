@@ -1,22 +1,33 @@
-// A Codex worker's own Codex config (T656): a CODEX_HOME per member under STATE/codex/home/<name>, written by the
-// launcher (core/codex-member.mjs) before every start and resume. Nothing from the designer's ~/.codex loads into a
-// worker run but a copy of its auth.json: no hooks.json, plugins, rules, skills, MCP servers or trusted projects.
-//
-// config.toml holds the sandbox (workspace-write, network off, /tmp and $TMPDIR left out, the member's scratch folder
-// the one extra writable root), approvals never, web search off, no MCP servers, the features a worker never uses
-// turned off, and the harness's hooks inline, PreToolUse with onFailure = "block" (a guard that crashes or times out
-// denies the call, not allows it). The hooks run without --dangerously-bypass-hook-trust: the file also records each of
-// them as trusted, by Codex's own hash of the hook (codex-rs config/src/fingerprint.rs version_for_toml over the
-// normalized hook, hooks/src/engine/discovery.rs hook_hash, at rust-v0.177.3), so these hooks and no others run. A hash
-// Codex reads differently leaves the hooks untrusted: they don't run, the heartbeat never comes and the run is stopped
-// (fails closed).
-//
-// The safety settings also go on the command line (`-c`), start and resume alike, so a test can read them there.
+// A Codex worker's own Codex config (T656): a CODEX_HOME per member under STATE/codex/home/<name>, written before every
+// start and resume, and which Codex it runs on (T1094). Nothing of the designer's ~/.codex loads but a copy of auth.json.
+// The harness's hooks are in config.toml, each recorded as trusted by Codex's own hash of it (codex-rs version_for_toml and
+// hook_hash, at rust-v0.177.3), with no --dangerously-bypass-hook-trust: a hash Codex reads differently leaves them
+// untrusted, no heartbeat comes and the run is stopped. The safety settings also go on the command line (`-c`).
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+/** The Codex versions a worker may run on, newest first. One is added only once test/codex-real.test.ts passes on it. */
+export const VERSIONS = ["0.177.3"];
+/** The codex one launcher run uses, { bin, version } (T1094): CODEX_BIN as it is, else `onPath` when its version is
+ *  listed, else the newest listed one mise or Codex's own installer keeps. { version } alone, PATH's, when none is. */
+export function findProgram({ onPath, home, bin = process.env.CODEX_BIN }) {
+  const versionOf = f => /^codex-cli (\S+)/m.exec(spawnSync(f, ["--version"], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }).stdout ?? "")?.[1] ?? "";
+  if (bin) return { bin, version: versionOf(bin) };
+  const releases = path.join(home, ".codex/packages/standalone/releases");
+  let names = []; try { names = fs.readdirSync(releases); } catch {}
+  const kept = v => [path.join(home, ".local/share/mise/installs/codex", v, "bin/codex"), ...names.filter(n => n.startsWith(`${v}-`)).map(n => path.join(releases, n, "bin/codex"))].find(f => versionOf(f) === v);
+  const version = onPath ? versionOf(onPath) : "";
+  if (VERSIONS.includes(version)) {
+    // its real file, so an update that moves the link mid-run changes nothing (a mise shim's real file is mise itself)
+    const real = fs.realpathSync(onPath);
+    return { bin: path.basename(real) === "codex" ? real : kept(version) ?? onPath, version };
+  }
+  for (const v of VERSIONS) { const f = kept(v); if (f) return { bin: f, version: v }; }
+  return { version };
+}
 /** Codex's hook events the harness answers, and each one's key label in Codex's trust records. */
 export const HOOK_EVENTS = { SessionStart: "session_start", UserPromptSubmit: "user_prompt_submit", PreToolUse: "pre_tool_use", PostToolUse: "post_tool_use", PostCompact: "post_compact", Stop: "stop" };
 /** Every hook event the harness gives any Codex session, for the trust records: the PM's PermissionRequest too, which no

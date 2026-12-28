@@ -48,8 +48,6 @@ import { statusLine, span } from "./status-line.mjs";
 import { chatUnread, turnsOf } from "./unread.mjs";
 import { joinedInto, topOf } from "./idea-joins.mjs";
 
-/** The track's stages, in order. */
-export const IDEA_STAGES = ["Talk", "Review", "Concept", "Cards", "Build", "In review", "Done"];
 /** A card's words on the track and in an event are cut to this. */
 export const CARD_TITLE = 60;
 /** A Done group shows at most this many cards (`count` says how many it holds). */

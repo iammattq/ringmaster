@@ -34,6 +34,7 @@
 #                                 a heavy job (a whole suite, a capture, a benchmark) on the designer's PC (core/heavy.mjs)
 #   ringmaster laptop <command…>  a typecheck or lint (while the PC is down, any test run or heavy job) in the laptop's
 #                                 one slot, shared by every session and project, one at a time (core/laptop.mjs, T298)
+#   ringmaster shots <recipe.json> [--side before|after] [--root <checkout>] [--out <dir>] [--dry]   the board's pictures from a recipe (board/e2e/shots.mjs, its README)
 #   ringmaster frames <recording> [--from <s>] [--to <s>] [--fps <n>]
 #                                 a screen recording (a to-do's, T229) cut into frames and contact sheets labelled in ms,
 #                                 under /tmp/ringmaster/<project>/frames/<name>/: a whole-clip overview at 4 a second, or
@@ -114,9 +115,6 @@
 #   ringmaster stats rounds [--dry]                      the rounds (stats/<ID>.rounds.jsonl, T472) merged and in-progress
 #                                 cards lack, from the inbox's done lines and the finish; a rounds file gets its earlier dones
 #   ringmaster stats fast [--days n] [--cards ID…] [--json]  per card: build time, done-to-merged, rounds (T515)
-#   ringmaster experiment [E1] [--json]                 experiment E1 over every registered project (core/experiments.mjs, T474):
-#                                 counts per side and tier, the override rate and the stop rule until the minimum sample;
-#                                 then send-backs per card, first pass, cost per card and the verdict
 #   ringmaster metrics bank | show <v> | backfill [--dry] [--force] the release snapshots, <data>/metrics/<v>.json (core/metrics.mjs)
 #   ringmaster eval --version <v> [--cards T154,…] [--runs 2] [--cap <$>]  the frozen cards run by a scratch team, scored
 #                                 against the last eval (core/eval/run.mjs; T183)
@@ -130,7 +128,6 @@
 #                                                        (--with-next: the next version's too); deploy runs
 #                                                        the config's deploy in a worktree at the tag; publish puts the tag on
 #                                                        the config's publicRepo with its GitHub release (core/release.mjs, core/publish.mjs)
-#   ringmaster decisions backfill [--dry] [--from <repo>] [--transcripts <dir>…]   the PM's recs for ledger lines from before T42 (core/decisions.mjs)
 set -euo pipefail
 self="$(readlink -f "${BASH_SOURCE[0]}")"
 root="$(cd "$(dirname "$self")/.." && pwd)"
@@ -676,6 +673,7 @@ case "$cmd" in
   commit) exec "$core/pm-commit.sh" "$@" ;;
   heavy) exec node "$core/heavy.mjs" "$@" ;;
   laptop) exec node "$core/laptop.mjs" "$@" ;;
+  shots) exec node "$root/board/e2e/shots.mjs" "$@" ;;
   codex) exec node "$core/codex.mjs" "$@" ;;
   security-review) exec node "$core/security-review.mjs" "$@" ;;
   review-ask) exec node "$core/review-gate.mjs" "$@" ;;
@@ -697,7 +695,6 @@ case "$cmd" in
   feedback) exec node "$core/feedback.mjs" "$@" ;;
   concept) exec node "$core/knowledge.mjs" "$@" ;;
   stats) exec node "$core/stats.mjs" "$@" ;;
-  experiment) exec node "$core/experiments.mjs" readout "$@" ;;
   metrics) exec node "$core/metrics.mjs" "$@" ;;
   eval) exec node "$core/eval/run.mjs" "$@" ;;
   release) exec node "$core/release.mjs" "$@" ;;
@@ -707,7 +704,7 @@ case "$cmd" in
   # the designer's escape hatch (T517): a queued card merges now, under the same lock
   land) vars="$(node "$core/env.mjs")" || die "no project here (set RINGMASTER_PROJECT)"; eval "$vars"; mkdir -p "$state"
     exec flock -w "${RINGMASTER_LOCK_WAIT:-120}" -E 75 "$state/merge.lock" node "$core/merge.mjs" _direct "$@" ;;
-  ask|card-review|start-next|overnight|reply|next|status|looks|new-task|decisions|checkin|done|reviewed|suite|withdraw|show|pr) exec node "$core/$cmd.mjs" "$@" ;;
+  ask|card-review|start-next|overnight|reply|next|status|looks|new-task|checkin|done|reviewed|suite|withdraw|show|pr) exec node "$core/$cmd.mjs" "$@" ;;
   board)
     # --config <file>: the project's config from elsewhere (a dry run before the project has one; with --project)
     # --plus-registered: that --project beside every registered project; its --config then applies to it alone

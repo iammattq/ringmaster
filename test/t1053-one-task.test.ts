@@ -1,6 +1,6 @@
 // T1053: an Ideas chat makes one card of a kind for each thing the designer says. The server's rule (core/board/questions.mjs
 // addMake, through the board's action), over a scratch project of made-up ideas; the buttons' markup is in
-// board-question-actions.test.ts, two real tabs in board/e2e/t1053.mjs.
+// board-question-actions.test.ts, two real tabs in a browser, on the PC.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

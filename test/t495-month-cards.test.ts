@@ -285,7 +285,7 @@ describe("the month picker", () => {
 });
 
 describe("the not-yet lines", () => {
-  it("all three show under the charts, on the trailing view and an earlier month", () => {
+  it("all show under the charts, on the trailing view and an earlier month", () => {
     for (const data of [fixture, sampleMonth(fixture, "2026-11", "2026-12-05")]) {
       const h = html(data);
       const list = /<ul data-not-yet[^>]*>([\s\S]*?)<\/ul>/.exec(h)![1]!;
@@ -294,6 +294,5 @@ describe("the not-yet lines", () => {
     }
     expect(NOT_YET[0]).toMatch(/^First pass by week: not yet\./);
     expect(NOT_YET[1]).toMatch(/^Share of the weekly limit: not yet\./);
-    expect(NOT_YET[2]).toMatch(/^Experiment readouts: not yet\./);
   });
 });

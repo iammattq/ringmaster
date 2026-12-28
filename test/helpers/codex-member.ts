@@ -60,6 +60,7 @@ beforeEach(() => {
 const fs = require("fs"), path = require("path"), { spawnSync } = require("child_process");
 const a = process.argv.slice(2), D = process.env.FAKE_DIR;
 const out = v => process.stdout.write(JSON.stringify(v) + "\\n");
+if (a[0] === "--version") { console.log("codex-cli 0.0.1"); return; }
 if (a.includes("app-server")) {
   fs.appendFileSync(D + "/codex-limits.jsonl", "{}\\n");
   const lim = fs.existsSync(D + "/limits.json") ? JSON.parse(fs.readFileSync(D + "/limits.json", "utf8")) : { primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1900000000 } };
@@ -107,6 +108,7 @@ seen += ctx(call("SessionStart", { source: resumed ? "resume" : "startup" }));
 seen += ctx(call("UserPromptSubmit", { prompt }));
 work();
 shell("git status");
+if (process.env.FAKE_LOOK) fs.writeFileSync(D + "/look.txt", "codex: " + (fs.existsSync(".codex") ? "there" : "absent") + "\\nstatus: " + spawnSync("git", ["status", "--porcelain", "--", ".codex"], { encoding: "utf8" }).stdout + "\\n");
 // T678 holds the first turn open until all the mixed project's notes are queued.
 if (!resumed && process.env.FAKE_MIXED === "1") require(${JSON.stringify(__dirname + "/mixed-worker.cjs")});
 if (mode === "nohooks") { out({ type: "item.completed", item: { id: "i1", type: "agent_message", text: "no harness context" } }); out({ type: "turn.completed", usage: { input_tokens: 10 } }); return; }

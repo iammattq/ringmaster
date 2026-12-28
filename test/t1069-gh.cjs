@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // T1069's stand-in for gh, as far as putting a project on GitHub goes. Copied into a folder of the test's: what it's told to be is
 // in gh.json beside it, what it was asked goes in calls.txt, and its repos are bare ones in github/. For
-// test/t1069-github.test.ts and board/e2e/t1069.mjs.
+// test/t1069-github.test.ts.
 const fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
 const dir = __dirname, args = process.argv.slice(2), is = JSON.parse(fs.readFileSync(dir + "/gh.json", "utf8")), repos = is.repos ?? [];
 fs.appendFileSync(dir + "/calls.txt", JSON.stringify({ args, cwd: process.cwd(), debug: process.env.GH_DEBUG ?? "" }) + "\n");

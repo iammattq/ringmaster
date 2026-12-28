@@ -4,13 +4,13 @@
 // team` opening a Codex card. codex is a stand-in (CODEX_BIN) that answers `app-server`'s rate-limit read and, for
 // `exec`, runs the trusted hooks in its $CODEX_HOME/config.toml as Codex does and prints Codex's JSON events. The
 // scratch project is test/helpers/agy-member.ts's. The commit end to end: test/codex-commit.test.ts.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { appendSteps, stepLabels, CODEX_NOTE, CODEX_UNREPORTED, DISABLED, EVENTS, STDIN_PROMPT, allowanceWords, command, dotCodexCheck, dotCodexContents, finishRequest, harnessCall, limitRefusal, readEvent, scratchRefusal, unguardedWhy, commandKeys, patchKey, patchTextKey, shellWords } from "../core/codex-member.mjs";
 import { start } from "../core/codex-commit.mjs";
-import { HOOK_EVENTS, hookHandler, trustHash, trustKey } from "../core/codex-worker-config.mjs";
+import { HOOK_EVENTS, VERSIONS, hookHandler, trustHash, trustKey } from "../core/codex-worker-config.mjs";
 import { CORE, dir, data, write, read, lines, inbox, say, repo, state, tree } from "./helpers/agy-member";
 import { cenv, git, hook, hooksRun, rollout, run, runs, tokens } from "./helpers/codex-member";
 
@@ -343,7 +343,7 @@ describe("the launcher", () => {
       expect(text, what).toMatch(/\.codex has something in it, so no Codex run starts: a Codex project config there could load hooks or settings the harness didn't write/);
       expect(text, what).toMatch(listedRe);
       expect(text, what).toMatch(/What made it isn't known/);
-      expect(text, what).toMatch(/remove \.codex\/, then ringmaster reply eng2 "<what to do>"/);
+      expect(text, what).toMatch(/remove from \.codex\/ what isn't in the branch's git, put back any of its own files that changed \(git checkout HEAD -- \.codex\), then start the card again: AGENT=codex ringmaster team eng2 /);
     }
     fs.rmSync(tree + "/.codex", { recursive: true, force: true });
   });
@@ -413,7 +413,7 @@ describe("the launcher", () => {
       const text = inbox().at(-1).text;
       expect(text, kind).toMatch(/\.codex got something in it during the run, so the harness's checks can't be trusted: the run was stopped and nothing committed/);
       expect(text, kind).toMatch({ file: /In it: hooks\.json\./, sub: /In it: rules\/, rules\/x\.rules\./, link: /In it: config\.toml -> \/etc\/hosts\./ }[kind]!);
-      expect(text, kind).toMatch(/What made it isn't known[\s\S]*remove \.codex\/, then ringmaster reply eng2 "<what to do>"/);
+      expect(text, kind).toMatch(/What made it isn't known[\s\S]*remove from \.codex\/ what isn't in the branch's git, put back any of its own files that changed \(git checkout HEAD -- \.codex\), then ringmaster reply eng2 "<what to do>"/);
       expect(read(state + "/sessions.json").last.eng2, kind).toMatchObject({ session: "thread-new", agent: "codex" });
     }
   });
@@ -435,6 +435,211 @@ describe("the launcher", () => {
     expect(r.status).toBe(4);
     expect(inbox().at(-1)).toMatchObject({ kind: "blocked" });
     expect(inbox().at(-1).text).toMatch(/Codex's hooks didn't answer \(no heartbeat within 1 s\)/);
+  });
+});
+
+// T1094: which Codex a run uses, and a project's own .codex/
+describe("the Codex a worker runs on (T1094)", () => {
+  const V = VERSIONS[0], MISE = `home/.local/share/mise/installs/codex/${V}/bin/codex`, OWN = `home/.codex/packages/standalone/releases/${V}-x86_64-unknown-linux-musl/bin/codex`;
+  /** A codex of `version` at dir/<rel>: the stand-in, noting each exec it runs in ran.txt. */
+  const install = (rel: string, version: string) => {
+    write(`${dir}/${rel}`, `#!/bin/sh\n[ "$1" = --version ] && { echo "codex-cli ${version}"; exit; }\n[ "$1" = exec ] && echo '"${rel}"' >> '${dir}/ran.txt'\nexec '${dir}/bin/codex' "$@"\n`);
+    fs.chmodSync(`${dir}/${rel}`, 0o755);
+  };
+  const ran = () => lines(dir + "/ran.txt");
+  const onPath = () => ({ CODEX_BIN: "", PATH: `${dir}/new:${cenv().PATH}` });
+  const started = () => lines(state + "/codex/eng2.log").filter(l => l.event === "start").map(l => l.codex);
+
+  it.each([MISE, OWN])("a newer codex first on PATH: runs the listed one in %s, and says which in the log", where => {
+    install("new/codex", "9.9.9"); install(where, V);
+    const r = run(["--", "Go. DO: touch a.txt"], { ...onPath(), FAKE_MODE: "done" });
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    expect(ran()).toEqual([where]);
+    expect(started()).toEqual([{ version: V, bin: `${dir}/${where}` }]);
+  });
+  it("PATH's own codex when it is a listed version, by its real file: a link moved later doesn't change the run", () => {
+    install("real/codex", V); install(MISE, V);
+    fs.mkdirSync(dir + "/new"); fs.symlinkSync(dir + "/real/codex", dir + "/new/codex");
+    expect(run(["--", "Go. DO: touch a.txt"], { ...onPath(), FAKE_MODE: "done" }).status).toBe(0);
+    expect(ran()).toEqual(["real/codex"]);
+    expect(started()[0].bin).toBe(fs.realpathSync(dir + "/real/codex"));
+  });
+  it("a folder named for a listed version that holds another one isn't used; none listed: refused in plain words, nothing run or installed", () => {
+    install("new/codex", "9.9.9"); install(MISE, "9.9.8"); install("home/.local/share/mise/installs/codex/latest/bin/codex", V);
+    const r = run(["--", "Go."], onPath());
+    expect(r.status).toBe(7);
+    expect(ran()).toEqual([]);
+    expect(inbox().at(-1)).toMatchObject({ kind: "blocked" });
+    const text = inbox().at(-1).text;
+    expect(text).toContain("9.9.9");
+    expect(text).toContain(`mise install codex@${V}`);
+    // nothing ran: a reply would only be recorded, so it says how to start the card again, resumed or not
+    expect(text).toMatch(/Then start the card again: AGENT=codex ringmaster team eng2 feature\/t235-x tasks\/T235-x\.md\.$/);
+    expect(run(["--conversation", "conv-1", "--", "Go."], onPath()).status).toBe(7);
+    expect(inbox().at(-1).text).toMatch(/Then start the card again: CONTINUE=1 ringmaster team eng2 feature\/t235-x -\.$/);
+    // what this start carried isn't lost: a reply's text, a conflict send-back (main is merged only on that), a batch's other briefs
+    for (const [args, end] of [
+      [["--conversation", "conv-1", "--", "The PM answers (ringmaster reply):\n\nUse B."], 'CONTINUE=1 PROMPT="<what you just sent it>" ringmaster team eng2 feature/t235-x -.'],
+      [["--conversation", "conv-1", "--", "The PM sends your work back (ringmaster reply --back):\n\nx\n\nRingmaster Codex conflict send-back."], 'Then send it back again: ringmaster reply eng2 --back --why conflict "<what to do>".'],
+      [["--", "Read tasks/T235-x.md, then tasks/T236-y.md, then tasks/T237-z.md. Do them."], "ringmaster team eng2 feature/t235-x tasks/T235-x.md tasks/T236-y.md tasks/T237-z.md."],
+    ] as [string[], string][]) { run(args, onPath()); expect(inbox().at(-1).text.endsWith(end), inbox().at(-1).text).toBe(true); }
+  });
+  it("CODEX_BIN is taken as it is, whatever its version, which the log names", () => {
+    install("new/codex", V); install("mine/codex", "9.9.9");
+    expect(run(["--", "Go. DO: touch a.txt"], { ...onPath(), CODEX_BIN: dir + "/mine/codex", FAKE_MODE: "done" }).status).toBe(0);
+    expect(ran()).toEqual(["mine/codex"]);
+    expect(started()).toEqual([{ version: "9.9.9", bin: dir + "/mine/codex" }]);
+  });
+  it("a resume keeps the run's program, though PATH's codex became a listed version meanwhile", () => {
+    install("new/codex", "9.9.9"); install(MISE, V);
+    // the first turn ends unreported and swaps PATH's codex: the re-prompt's resume is a second turn of the same run
+    write(dir + "/swap.sh", `sed -i 's/9.9.9/${V}/' '${dir}/new/codex'\n`);
+    const text = fs.readFileSync(`${dir}/${MISE}`, "utf8").replace("\nexec ", `\nsh '${dir}/swap.sh'\nexec `);
+    fs.writeFileSync(`${dir}/${MISE}`, text);
+    expect(run(["--", "Go. DO: touch a.txt"], { ...onPath(), FAKE_MODE: "late" }).status).toBe(0);
+    expect(fs.readFileSync(dir + "/new/codex", "utf8")).toContain(`codex-cli ${V}`);
+    expect(ran()).toEqual([MISE, MISE]);
+  });
+});
+
+describe("a project's own .codex/ (T1094)", () => {
+  const HOOKS = "/.codex/hooks.json", own = '{"hooks":{"SessionStart":[]}}\n';
+  const commitBoth = () => { write(repo + HOOKS, own); write(repo + "/.codex/rules/a b.rules", "x\n"); git(repo, "add", "."); git(repo, "commit", "-qm", "own .codex"); git(tree, "merge", "-q", "--ff-only", "main"); };
+  const flags = () => git(tree, "ls-files", "-v", "--", ".codex");
+  const back = () => { expect(fs.readFileSync(tree + HOOKS, "utf8")).toBe(own); expect(flags()).toBe("H .codex/hooks.json\nH .codex/rules/a b.rules"); expect(git(tree, "status", "--porcelain")).toBe(""); };
+  // the stand-in's shell line, run for real by its FAKE_LOOK: what the worker's codex finds in the worktree
+  const seen = () => fs.readFileSync(dir + "/look.txt", "utf8");
+  const look = { FAKE_LOOK: "1" };
+
+  it("tracked and unchanged: set aside while Codex runs (git status clean, no commit records it), logged, and back after", () => {
+    commitBoth();
+    const r = run(["--", "Go. DO: touch a.txt"], { FAKE_MODE: "done", ...look });
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    expect(seen()).toBe("codex: absent\nstatus: \n");
+    expect(lines(state + "/codex/eng2.log").find(l => l.event === "set aside")).toMatchObject({ files: [".codex/hooks.json", ".codex/rules/a b.rules"] });
+    expect(git(tree, "show", "--name-only", "--format=", "HEAD")).toBe("a.txt");
+    back();
+  });
+  it.each(["question", "failed", "nohooks"])("back after a run that ends otherwise (%s)", mode => {
+    commitBoth();
+    run(["--", "Go."], { FAKE_MODE: mode, CODEX_HEARTBEAT_S: "2" });
+    expect(runs()).toHaveLength(1);
+    back();
+  });
+  it("back when the launcher is told to stop, and codex is stopped with it; after a kill it can't answer, the next run puts it back", async () => {
+    commitBoth();
+    for (const sig of ["SIGTERM", "SIGHUP", "SIGKILL"] as const) {
+      fs.rmSync(dir + "/silent.pid", { force: true });
+      const p = spawn("node", [CORE + "/codex-member.mjs", "run", "--name", "eng2", "--branch", "feature/t235-x", "--task", "tasks/T235-x.md", "--", "Go."], { env: cenv({ FAKE_MODE: "silent" }), cwd: tree, stdio: "ignore" });
+      const ended = new Promise(r => p.on("close", r));
+      await vi.waitFor(() => expect(fs.readFileSync(dir + "/silent.pid", "utf8")).toMatch(/^\d+$/), 10_000);
+      expect(fs.existsSync(tree + "/.codex"), sig).toBe(false);
+      p.kill(sig); await ended;
+      const pid = Number(fs.readFileSync(dir + "/silent.pid", "utf8"));
+      if (sig === "SIGKILL") { process.kill(pid, "SIGKILL"); expect(fs.existsSync(tree + "/.codex")).toBe(false); continue; }
+      back();
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), 3000);
+    }
+    run(["--", "Go."], { FAKE_MODE: "question" });
+    back();
+  }, 40_000);
+  it("changed, untracked, staged, a link, an empty folder: still refused, nothing set aside or removed", () => {
+    commitBoth();
+    const cases: [string, () => void][] = [
+      ["changed", () => fs.appendFileSync(tree + HOOKS, " ")],
+      ["changed and staged", () => { fs.appendFileSync(tree + HOOKS, " "); git(tree, "add", "."); }],
+      ["mode", () => fs.chmodSync(tree + HOOKS, 0o755)],
+      ["hidden from git status", () => { git(tree, "update-index", "--assume-unchanged", ".codex/hooks.json"); fs.appendFileSync(tree + HOOKS, " "); }],
+      ["untracked", () => write(tree + "/.codex/config.toml", "")],
+      ["ignored", () => { write(tree + "/.gitignore", ".ringmaster/\n*.toml\n"); write(tree + "/.codex/config.toml", ""); }],
+      ["a link", () => { fs.rmSync(tree + HOOKS); fs.symlinkSync("/etc/hosts", tree + HOOKS); }],
+      ["a folder that is a link", () => { fs.cpSync(tree + "/.codex", dir + "/moved", { recursive: true }); fs.rmSync(tree + "/.codex", { recursive: true }); fs.symlinkSync(dir + "/moved", tree + "/.codex"); }],
+      ["an empty folder", () => fs.mkdirSync(tree + "/.codex/empty")],
+      ["a folder that can't be read", () => fs.mkdirSync(tree + "/.codex/shut", { mode: 0 })],
+      // a killed run's flag still on a file someone wrote since: shown to git status again
+      ["left hidden by a killed run, then changed", () => { git(tree, "update-index", "--skip-worktree", ".codex/hooks.json"); fs.appendFileSync(tree + HOOKS, " "); }],
+    ];
+    for (const [what, make] of cases) {
+      git(tree, "update-index", "--no-assume-unchanged", ".codex/hooks.json");
+      fs.rmSync(tree + "/.codex", { recursive: true, force: true });
+      git(tree, "reset", "-q", "--hard"); git(tree, "clean", "-fdxq");
+      make();
+      const r = run(["--", "Go."]);
+      if (fs.existsSync(tree + "/.codex/shut")) fs.chmodSync(tree + "/.codex/shut", 0o700); // so it can be removed
+      expect(r.status, what).toBe(6);
+      expect(runs(), what).toEqual([]);
+      expect(fs.existsSync(tree + "/.codex/rules/a b.rules"), what).toBe(true);
+      expect(git(tree, "ls-files", "-v", "--", ".codex"), what).not.toMatch(/^S/m);
+      expect(inbox().at(-1).text, what).toMatch(/\.codex has something in it, so no Codex run starts/);
+      expect(inbox().at(-1).text, what).toMatch(/\(git checkout HEAD -- \.codex\), then start the card again: AGENT=codex ringmaster team eng2 /);
+    }
+  }, 60_000);
+  it.each([
+    ["one of two", () => fs.rmSync(tree + HOOKS), ".codex/hooks.json"],
+    ["one of two, staged", () => git(tree, "rm", "-q", ".codex/hooks.json"), ".codex/hooks.json"],
+    ["the whole folder", () => fs.rmSync(tree + "/.codex", { recursive: true }), ".codex/hooks.json, .codex/rules/a b.rules"],
+  ])("missing from disk (%s): refused before the run, not at its finish; the command it names puts it back", (_, make, files) => {
+    commitBoth(); make();
+    expect(run(["--", "Go. DO: touch a.txt"], { FAKE_MODE: "done" }).status).toBe(6);
+    expect(runs()).toEqual([]);
+    expect(inbox().at(-1).text).toContain(`No Codex run: ${files} is in the branch's git but missing from`);
+    expect(inbox().at(-1).text).toMatch(/Put it back: git checkout HEAD -- \.codex\. Then start the card again: AGENT=codex ringmaster team eng2 /);
+    git(tree, "checkout", "HEAD", "--", ".codex");
+    const r = run(["--", "Go. DO: touch a.txt"], { FAKE_MODE: "done" });
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    back();
+  });
+  it("a merge that brings a link into it: refused and undone, so the next start runs", () => {
+    commitBoth();
+    write(tree + "/both", "worker\n"); git(tree, "add", "."); git(tree, "commit", "-qm", "work");
+    write(repo + "/both", "main\n"); fs.symlinkSync("hooks.json", repo + "/.codex/link"); git(repo, "add", "."); git(repo, "commit", "-qm", "main's link");
+    const r = run(["--conversation", "conv-1", "--", "Ringmaster Codex conflict send-back."]);
+    expect(r.status, r.stderr + r.stdout).toBe(8);
+    expect(runs()).toEqual([]);
+    expect(inbox().at(-1).text).toMatch(/^Cannot merge main into feature\/t235-x: main's \.codex\/ can't be set aside.*link -> hooks\.json/);
+    expect(spawnSync("git", ["-C", tree, "rev-parse", "-q", "--verify", "MERGE_HEAD"]).status).not.toBe(0);
+    back();
+    expect(run(["--conversation", "conv-1", "--", "Go on. DO: touch a.txt"], { FAKE_MODE: "done" }).status).toBe(0);
+    back();
+  });
+  it("anything appearing there during the run still stops it; the branch's file is back beside it for git status to tell apart", () => {
+    commitBoth();
+    const r = run(["--", "Go."], { FAKE_MODE: "dotcodex", FAKE_DOTCODEX: "link", CODEX_CHECK_MS: "100" });
+    expect(r.status).toBe(6);
+    expect(git(tree, "status", "--porcelain")).toBe("?? .codex/config.toml");
+    // the worker's own version of the branch's file stays, and shows as changed
+    fs.rmSync(tree + "/.codex/config.toml");
+    expect(run(["--", "Go."], { FAKE_MODE: "dotcodex", CODEX_CHECK_MS: "100" }).status).toBe(6);
+    expect(git(tree, "status", "--porcelain")).toBe("M .codex/hooks.json");
+    expect(fs.readFileSync(tree + HOOKS, "utf8")).toBe("{}");
+  });
+  it.each(["changes", "adds", "deletes"])("a merge of main that %s it: committed as main has it, set aside meanwhile, and as main has it after", how => {
+    if (how !== "adds") commitBoth();
+    write(tree + "/both", "worker\n"); git(tree, "add", "."); git(tree, "commit", "-qm", "work");
+    write(repo + "/both", "main\n");
+    if (how === "deletes") git(repo, "rm", "-q", ".codex/hooks.json"); else write(repo + HOOKS, "main's\n");
+    git(repo, "add", "."); git(repo, "commit", "-qm", "main's .codex");
+    const files = [".codex/hooks.json", "both"];
+    const first = run(["--conversation", "conv-1", "--", "Ringmaster Codex conflict send-back."], { FAKE_MODE: "question", ...look });
+    expect(first.status, first.stderr + first.stdout).toBe(0);
+    expect(read(state + "/codex/eng2.start.json").merge).toMatchObject({ conflicts: ["both"], files });
+    expect(seen()).toMatch(/^codex: absent\n/);
+    const r = run(["--conversation", "conv-1", "--", "DO: touch both"], { FAKE_MODE: "done", FAKE_FILES: files.join(","), ...look });
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    expect(seen()).toMatch(/^codex: absent\n/);
+    expect(inbox().at(-1).kind).toBe("done");
+    expect(git(tree, "ls-tree", "-r", "HEAD", ".codex")).toBe(git(repo, "ls-tree", "-r", "main", ".codex"));
+    expect(git(tree, "status", "--porcelain")).toBe("");
+    expect(fs.existsSync(tree + HOOKS)).toBe(how !== "deletes");
+    if (how !== "deletes") expect(fs.readFileSync(tree + HOOKS, "utf8")).toBe("main's\n");
+  });
+  it("a branch and main that both changed it: the merge is refused, as before", () => {
+    commitBoth();
+    write(tree + HOOKS, "branch\n"); git(tree, "commit", "-qam", "b"); write(repo + HOOKS, "main\n"); git(repo, "commit", "-qam", "m");
+    const r = run(["--conversation", "conv-1", "--", "Ringmaster Codex conflict send-back."]);
+    expect(r.status).toBe(8);
+    expect(inbox().at(-1).text).toContain(".codex/hooks.json is inside .codex/");
+    expect(fs.readFileSync(tree + HOOKS, "utf8")).toBe("branch\n");
   });
 });
 

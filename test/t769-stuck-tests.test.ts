@@ -200,7 +200,7 @@ describe("a parked member's stalled PC job", () => {
   };
   const e = (extra: Record<string, string> = {}) => env({ HEAVY_LOCK_DIR: proj + "/locks", ...extra });
   const tick = (extra: Record<string, string> = {}) => { execFileSync("node", [CORE + "/watchdog.mjs"], { env: e(extra), stdio: "pipe" }); return read(data("watch.json")); };
-  const pm = (w: { pm?: { id: string; title: string; what: string }[] }) => w.pm ?? [];
+  const pm = (w: { pm?: { id: string; title: string; what: string }[] }) => (w.pm ?? []).filter(r => r.id.startsWith("J-"));
 
   it("rings the PM once, naming the member and the job, off the designer's board; a healthy one stays quiet", () => {
     const t = tree();
