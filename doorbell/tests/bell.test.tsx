@@ -133,8 +133,6 @@ describe('doorbell', () => {
       { at: 't', kind: 'deploy-go', version: 'v0.11.0', text: 'Deploy v0.11.0', command: 'ringmaster release deploy v0.11.0' },
       { at: 't', kind: 'held-merge', id: 'L9', text: 'The designer answered L9 Good; main was red, so the harness held the merge, and on green it stopped: x. Nothing was merged.' },
       { at: 't', kind: 'run-verify-failed', id: 'R-pub', text: 'R-pub answered Done, but its check failed: game.js is older than the bundle', verify: 'test study/game.js -nt bundle.js' },
-      { at: 't', kind: 'concept', id: 'Q9', question: 'Q7', project: 'game', slug: 'the-lantern', where: 'public', text: '# The lantern' },
-      { at: 't', kind: 'concept', id: 'Q12', question: 'Q10', project: 'ringmaster', slug: 'decks', where: 'private', text: '# Decks' },
     ]
     for (const k of kinds) { w.append(k); await w.tick() }
     expect(w.out.prompts).toEqual([
@@ -154,8 +152,6 @@ describe('doorbell', () => {
       'The designer said deploy v0.11.0 from the board (confirmed). See ringmaster guide release. Run its command (below): it deploys the tag from a worktree and marks v0.11.0 deployed or deploy-failed itself. If it fails, tell the designer why.\nringmaster release deploy v0.11.0',
       'The designer answered L9 Good; main was red, so the harness held the merge, and on green it stopped: x. Nothing was merged.',
       "The designer's Done on a run item didn't check out: R-pub answered Done, but its check failed: game.js is older than the bundle. The step most likely didn't happen: look, then ask again or do it another way.",
-      'The designer saved a concept from Q7 on the board, as knowledge/the-lantern.md (public). Run ringmaster concept save game the-lantern: it writes the text they saved (concepts.json, draft Q9) on the branch knowledge/the-lantern, opens its PR and merges it once the checks pass (one concept file: no suite, D-T508save). Save is their go to merge that one file: no merge ask. If it refuses, or leaves the merge for later, say so to the designer.',
-      'The designer saved a concept from Q10 on the board, as knowledge/decks.md (private). Run ringmaster concept save ringmaster decks: it writes the text they saved (concepts.json, draft Q12) and commits it. If it refuses, say so to the designer.',
     ])
     for (const p of w.out.prompts) expect(/^[A-Za-z][\w-]*:/.test(p) && !/^(Queued by the designer|Start todo):/.test(p)).toBe(false)
   })

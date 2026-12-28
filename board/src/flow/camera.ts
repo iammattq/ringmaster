@@ -19,8 +19,8 @@ export type Size = { width: number; height: number };
 
 const MOST = 4;
 /** The least scale: 0.6 of the fitted map, or less where the phone's whole map needs it to fit its screen. */
-export function least(phone: boolean, room: Room) {
-  return phone ? Math.min(.6, Math.max(.3, (room.bottom - room.top) / layout(phone).height)) : .6;
+export function least(phone: boolean, room: Room, height = layout(phone).height) {
+  return phone ? Math.min(.6, Math.max(.3, (room.bottom - room.top) / height)) : .6;
 }
 
 /** To `scale`, with the point of the map under `at` staying under it. */
@@ -161,7 +161,8 @@ export function useCamera(phone: boolean, instant: boolean, size: Size = layout(
 
   function refit() {
     const map = svg.current!, { width, height } = map.getBoundingClientRect(), cover = parseFloat(getComputedStyle(map).paddingBottom) || 0;
-    by.current = fitted(sized.current, layout(phone), { width, height: height - cover });
+    // T1105: the phone's map fits its width, however long it is
+    by.current = fitted(sized.current, phone ? sized.current : layout(false), { width, height: height - cover });
   }
 
   /** The phone's For you bar; none of it is over the map once it has slid away. */
@@ -251,14 +252,14 @@ export function useCamera(phone: boolean, instant: boolean, size: Size = layout(
   }
   function scaled(v: View, at: readonly [number, number], scale: number, seen = room()) {
     // a scale already past an end (the room changed) stays there until it's changed
-    return zoomAt(v, at, Math.min(Math.max(MOST * by.current, v.scale), Math.max(Math.min(least(phone, seen), v.scale), scale)));
+    return zoomAt(v, at, Math.min(Math.max(MOST * by.current, v.scale), Math.max(Math.min(least(phone, seen, sized.current.height), v.scale), scale)));
   }
   /** A gesture's next view, in bounds. */
   const reach = (next: View) => bound(next, phone, room(), view.current, field.current);
   /** The + and - keys: a step in or out about the middle of what you see. A step out past the full map shows all of it. */
   function zoom(way: number) {
     const seen = room(), now = goal.current ?? view.current;
-    const to = bound(scaled(view.current, [(seen.left + seen.right) / 2, (seen.top + seen.bottom) / 2], step(now.scale, way, least(phone, seen), by.current), seen), phone, seen, view.current, canvas);
+    const to = bound(scaled(view.current, [(seen.left + seen.right) / 2, (seen.top + seen.bottom) / 2], step(now.scale, way, least(phone, seen, height), by.current), seen), phone, seen, view.current, canvas);
     if (to.scale < 1) {
       to.x = Math.max(seen.left, Math.min(seen.right - width * to.scale, to.x));
       to.y = Math.max(seen.top, Math.min(seen.bottom - height * to.scale, to.y));
@@ -337,10 +338,9 @@ export function useCamera(phone: boolean, instant: boolean, size: Size = layout(
     if (full) home();
     else if (!moving.current) settle();
   }, [width, height]);
-  // T901: Arrange is over with the view past the map: it eases back over it
+  // T901: Arrange is over with the view past the map: it eases back over it; T1105: so too when the phone's gets shorter
   useLayoutEffect(() => {
     field.current = canvas;
-    if (phone) return;
     if (moving.current && !goal.current) astray.current = true;
     else back();
   }, [canvas.width, canvas.height]);
@@ -358,7 +358,7 @@ export function useCamera(phone: boolean, instant: boolean, size: Size = layout(
           // the scale and the ends are of the fit, so a new fit can put it past them; one a pinch out had left past an
           // end already (bound) goes no further, but isn't pulled back
           const { x, y, scale } = view.current, m = now.middle, from = kept(old.middle);
-          const next = zoomAt(view.current, [m.x, m.y], Math.min(MOST * by.current, Math.max(least(phone, room()), scale)));
+          const next = zoomAt(view.current, [m.x, m.y], Math.min(MOST * by.current, Math.max(least(phone, room(), sized.current.height), scale)));
           view.current = bound(next, phone, room(), { x: x + m.x - from.x, y: y + m.y - from.y, scale }, field.current);
         }
         draw();

@@ -161,8 +161,7 @@ const PARTS = {
   documents: "* [Documents](documents/) - The rules on each subject, with the decisions they rest on.",
   releases: "* [Releases](releases/) - What each release changed, in plain words.",
 };
-/** The index at a bundle's top, for one that holds `parts` ("documents", "releases"). It names folders only, so saving a
- *  concept never has to change it (a public concept's branch may change that one file and no other, D-T508save). */
+/** The index at a bundle's top, for one that holds `parts` ("documents", "releases"). It names folders only. */
 export const rootIndex = (parts) => `${headerText([["okf_version", OKF_VERSION]])}\n# Knowledge\n\n${Object.keys(PARTS).filter(k => parts.includes(k)).map(k => PARTS[k]).join("\n")}\n`;
 
 /** What keeps the file at `rel` (its path in the bundle, with /) from conforming to OKF (§11), as plain lines; [] when it does. */

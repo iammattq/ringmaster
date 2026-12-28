@@ -134,11 +134,11 @@ describe("the main chat", () => {
     opened();
     const seen: string[] = [given(main("grey it is"))];
     reply(last().id, "Good.\n\nOptions:\na. Task: Grey dots");
-    for (const a of [{ kind: "question", text: "", makeTask: "Q1" }, { kind: "question", text: "", makeConcept: "Q1" }, { kind: "brainstorm-review", id: "Q1" }]) { expect(act(a)).toBe(""); seen.push(given(last())); }
+    for (const a of [{ kind: "question", text: "", makeTask: "Q1" }, { kind: "brainstorm-review", id: "Q1" }]) { expect(act(a)).toBe(""); seen.push(given(last())); }
     expect(act({ kind: "idea-park", id: "Q1", how: "later", reason: "not yet" })).toBe("");
     expect(act({ kind: "idea-pickup", id: "Q1" })).toBe("");
     seen.push(JSON.stringify(have("ideas.json", {}).Q1.seed));
-    expect(seen).toHaveLength(5);
+    expect(seen).toHaveLength(4);
     for (const s of seen) for (const words of ["teal", "Teal", "side thread"]) expect(s).not.toContain(words);
     // and it is no question of its own, nor a turn of the chat
     expect(qmod.questionsFor(p(), now).map((q: Any) => q.id)).toEqual(["Q1"]);
@@ -193,14 +193,11 @@ describe("Bring back", () => {
     // in its place among the turns
     expect(later.full.indexOf("Grey stays")).toBeLessThan(later.full.indexOf("so grey"));
   });
-  it("given once to its session, a card or a concept made from the chat counted; again only when that turn's answer was lost", () => {
+  it("given once to its session, a card made from the chat counted; again only when that turn's answer was lost", () => {
     broughtBack();
     expect(act({ kind: "question", text: "", makeTask: "Q1" })).toBe("");
     expect(last().text).toContain("Grey stays");
     reply(last().id, "Grey dots everywhere.");
-    expect(act({ kind: "question", text: "", makeConcept: "Q1" })).toBe("");
-    expect(last().text).not.toContain("Grey stays");
-    reply(last().id, "# Dots");
     expect(main("so grey").text).not.toContain("Grey stays");
     reply(last().id, "Yes.");
     const side = sides()[0].id;
@@ -210,9 +207,9 @@ describe("Bring back", () => {
     reply(last().id, "The answer was lost: ask again", { failed: true });
     expect(main("ok?").text).toContain("Links go blue.");
   });
-  it("a card, a concept and a review made next are given it too", () => {
+  it("a card and a review made next are given it too", () => {
     broughtBack();
-    for (const a of [{ kind: "question", text: "", makeTask: "Q1" }, { kind: "question", text: "", makeConcept: "Q1" }, { kind: "brainstorm-review", id: "Q1" }]) {
+    for (const a of [{ kind: "question", text: "", makeTask: "Q1" }, { kind: "brainstorm-review", id: "Q1" }]) {
       expect(act(a)).toBe("");
       expect(last().text, a.kind).toContain("Grey stays: teal is taken by links.");
     }

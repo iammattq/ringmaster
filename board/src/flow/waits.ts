@@ -1,6 +1,6 @@
 // T847: the dashed line from a held card to the one it waits on, in viewBox units. T846 (L-T846): it runs along the subway
 // line, a little to its right as the line goes, in the line's own straight runs and rounded bends.
-import { bend, branch, chipSpots, lane, layout, rounded, type Point, type Which } from './layout';
+import { bend, branch, chipSpots, isPhone, lane, layout, rounded, type Point, type Which } from './layout';
 
 /** A line's corners, `tight` where it forks or turns off as the lanes do; `last` where the lane of the card waited on starts. */
 export type Route = { at: Point; tight?: boolean; last?: boolean }[];
@@ -14,7 +14,7 @@ const TURN = Math.tan(Math.PI / 8);
 /** How far from the subway line each of `n` dashed lines runs, one for each card waited on: clear of the cards on the
  *  line, and apart as far as there's room. The phone's whole map is drawn at half the size. */
 export function asides(which: Which, n: number) {
-  const [most, room] = which === true ? [8, 16] : [5, 14], step = Math.min(most, room / Math.max(1, n - 1));
+  const [most, room] = isPhone(which) ? [8, 16] : [5, 14], step = Math.min(most, room / Math.max(1, n - 1));
   return Array.from({ length: n }, (_, k) => 12 + k * step);
 }
 
@@ -49,6 +49,7 @@ export function waitRoute(which: Which, to: number, index: number | undefined, c
   const { tracks, fans, width, height } = layout(which), line: Point[] = [...tracks[0]!], bumps = new Map<number, Route>();
   let last = 0;
   for (let s = 1; s <= to; s++) {
+    if (!fans[s]) continue; // T1105: left out, the line before goes on past it
     const { before, a, b, across, after, upright } = fans[s]!, way = Math.sign(b - a), right = upright ? -way : way, count = counts[s] || 1;
     let over: number;
     if (s === to && index !== undefined && index < count) {
@@ -108,7 +109,7 @@ const wayOf = (which: Which, spot: Point) => spot[1] > chipSpots(which, 0, 1)[0]
  *  right. On a computer's to the left they keep between the others' heights. */
 export function rowOf(which: Which, spot: Point, spots: Point[], side: number) {
   const passed = spots.filter(([x,y]) => y === spot[1] && (x - spot[0]) * side > 0).length;
-  return { way: wayOf(which, spot), high: which === true ? 1 + passed : (side < 0 ? 2.15 : 1.5) + passed * 1.3, end: side * Math.max(...spots.map(([x]) => x * side)) + side * 21 };
+  return { way: wayOf(which, spot), high: isPhone(which) ? 1 + passed : (side < 0 ? 2.15 : 1.5) + passed * 1.3, end: side * Math.max(...spots.map(([x]) => x * side)) + side * 21 };
 }
 /** From one of Queued's chips to its route, zoomed in: beside its row, then straight on to the route or up or down to it,
  *  the shorter; by the station's ring if neither meets it. `run`: where along the route it comes in. */
@@ -147,7 +148,7 @@ function wayOut(which: Which, spot: Point, spots: Point[], route: Route, aside: 
  * so the two lines of a card that waits on two are also dash on dash beside its row.
  */
 export function waitPath(which: Which, route: Route, aside: number, from: Point, end: Point, near = 0, spot?: Point, spots: Point[] = []) {
-  const node = layout(which).stops[0], close = nearest(route, end, aside), stop = close.run - close.gap - LAST, phone = which === true;
+  const node = layout(which).stops[0], close = nearest(route, end, aside), stop = close.run - close.gap - LAST, phone = isPhone(which);
   const mix = ([x,y]: Point): Point => [node[0] + (x - node[0]) * near, node[1] + (y - node[1]) * near];
   let start = aside, lead: Route = [{ at: from }], own: Route = [];
   if (near && spot) {

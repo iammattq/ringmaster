@@ -18,13 +18,12 @@ struct ReleaseView: Equatable, Sendable {
     var moved: [String]
     var to: String?
     var command: String
-    var eval: String?
 
     init?(_ r: Releases?) {
         guard let r, let c = r.cut else { return nil }
         let lines = c.lines ?? []
         version = c.version; planned = c.planned ?? c.version; raw = lines.map(\.text); since = r.latest
-        kind = Self.kind(c.version, after: r.latest); moved = c.moved ?? []; to = c.to; command = c.command ?? ""; eval = c.eval
+        kind = Self.kind(c.version, after: r.latest); moved = c.moved ?? []; to = c.to; command = c.command ?? ""
         // the plan lists them newest first; a release reads oldest first
         groups = [true, false].flatMap { mine in
             [("breaking", "Breaking"), ("feature", "Features"), ("fix", "Fixes")].compactMap { kind, label in

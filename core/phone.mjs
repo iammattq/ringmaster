@@ -189,8 +189,6 @@ export async function phone({ machine = MACHINE, port, mac = false, color = fals
   // a config that doesn't parse reads as empty: writing remoteHost would lose the rest of it
   try { JSON.parse(fs.readFileSync(MACHINE_FILE, "utf8")); }
   catch (e) { if (e.code !== "ENOENT") throw new Stop(`can't read ${MACHINE_FILE}: ${e.message}`, "correct that file"); }
-  // an eval's config keeps this machine's Tailscale and board port, so this would change the person's own
-  if (machine.scratch) throw new Stop("this is an eval's scratch team, and phone sets up the whole machine", "run it in your own terminal, outside the eval");
   const cfg = machine.tailscale;
   const warnings = [], host = tailnetName(cfg, mac, (l) => warnings.push(l));
   say(`tailscale   on; this machine is ${host}`);

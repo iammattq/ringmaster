@@ -154,7 +154,6 @@ private struct ReleasesPage: View {
         Part(title: "Supporting figures", aside: latest.version) {
             Pairs { ForEach(figures.filter { !Figure.key.contains($0.id) }) { FigureView(figure: $0) } }
             Note("Trends across \(plural(list.count, "release")), \(list[0].version) to \(latest.version). A dashed line crosses releases the data couldn’t fill; a hollow point is a release under \(Figure.small) cards.", faint: true)
-            if let evals = state.evals { Note(ReleaseWords.replay(evals)) }
         }
         Part(title: "Breakages", aside: latest.version) {
             ForEach(ReleaseWords.areas(latest), id: \.name) { area in

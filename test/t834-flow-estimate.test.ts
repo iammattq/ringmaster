@@ -127,7 +127,7 @@ describe('a card\'s clock', () => {
     }), { T2: { doneAt: iso(3) }, T3: { item: { kind: 'look', at: iso(4) } }, T4: { at: iso(8), since: iso(5) } });
     const rides = Object.fromEntries(stations(state, undefined, start).flatMap(s => s.cards.map(c => [c.id, c.ride])));
     expect(rides).toEqual({
-      T1: { since: start, usual: 20 }, T5: { since: start, usual: 2 },
+      T1: { since: start, usual: 20, steps: { done: 1, of: 4, at: start } }, T5: { since: start, usual: 2 }, // T1100: its steps' own clock
       T2: { since: start + 180000, usual: 10 }, T3: { since: start + 240000, usual: 10 }, T4: { since: start + 300000, usual: 5 },
     });
   });

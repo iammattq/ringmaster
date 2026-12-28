@@ -40,8 +40,7 @@ struct Composer: View {
                     TextField("", text: $draft.text, prompt: Text(prompt).foregroundStyle(Color.faint.resolve(in: around)), axis: .vertical).font(.inter(16)).foregroundStyle(Color.ink.resolve(in: around)).tint(Color.ink.resolve(in: around))
                         .lineLimit(1...6).focused($typing).padding(.vertical, 12).padding(.leading, files ? 0 : 11).accessibilityLabel(prompt)
                         .environment(\.colorScheme, keys ?? around.colorScheme) // the keyboard takes it from the field
-                    Button(action: send) { Icon("arrow-up", 20).foregroundStyle(Color.onMain).frame(width: 36, height: 36).background(Color.main, in: .rect(cornerRadius: 8)).frame(width: 44, height: 44).contentShape(.rect) }
-                        .buttonStyle(.plain).disabled(!can).opacity(can ? 1 : 0.35).accessibilityLabel(say)
+                    Button(action: send) { Icon("arrow-up", 20) }.buttonStyle(SendSquare()).disabled(!can).accessibilityLabel(say)
                 }
             }
             .padding(3)
@@ -112,6 +111,16 @@ struct Composer: View {
         // the size first: a film picked by mistake isn't read whole
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 60 * 1024 * 1024 else { return nil }
         return try? Data(contentsOf: url)
+    }
+}
+
+/// The send arrow on its square. It has colours of its own for when it can't send: `.plain` fades a disabled button, and
+/// the arrow was lost in its square.
+private struct SendSquare: ButtonStyle {
+    @Environment(\.isEnabled) private var on
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.foregroundStyle(on ? Color.onMain : .onMainOff).frame(width: 36, height: 36).background(on ? Color.main : .mainOff, in: .rect(cornerRadius: 8))
+            .opacity(configuration.isPressed ? 0.75 : 1).frame(width: 44, height: 44).contentShape(.rect)
     }
 }
 

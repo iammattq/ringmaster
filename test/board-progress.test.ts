@@ -29,7 +29,7 @@ describe("leading codes and step counts", () => {
     expect(leadingCodes("CO1a: carve-out")).toEqual(["CO1a"]);
     expect(leadingCodes("Reviewing T32")).toEqual([]);
   });
-  it("counts the numbered lines under ## Steps", () => {
+  it("counts the numbered lines under ## Steps (every kind of Steps line: t1100-building-steps.test.ts)", () => {
     expect(stepCount(BRIEF)).toBe(3);
     expect(stepCount("# no steps")).toBeNull();
   });
@@ -314,10 +314,10 @@ describe("sent back, bundled and finished cards (T72)", () => {
     f.inbox.eng2.push({ at: sent, kind: "answer", text: "T5 review: one fix before the look", back: true });
     expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng2", steps: 3, since: sent });
   });
-  it("the step count restarts from progress lines after the send-back", () => {
+  it("a step already reported before the send-back counts no more after it (T1100)", () => {
     const f = building();
     f.inbox.eng2.push({ at: sent, kind: "answer", text: "T5 review: two fixes", back: true }, { at: "2026-11-23T22:00:00.000Z", kind: "progress", text: "T5 step 1: fix one" });
-    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng2", step: 1, steps: 3, since: sent });
+    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng2", steps: 3, since: sent });
   });
   it("done → answer → done: Review again", () => {
     const f = building();
@@ -472,7 +472,7 @@ describe("the inbox index, read once per call (T421)", () => {
   it("a line leading with the same code twice counts once, and still gives its step", () => {
     const f = { ...base(), taken: [take("T5")], briefs: { T5: BRIEF }, people: [{ who: "eng2", now: "T5: the page" }],
       inbox: { eng2: [{ at: t(10), kind: "progress", text: "T5 · T5 step 2: page" }] as Line[] } };
-    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng2", step: 2, steps: 3 });
+    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng2", step: 2, steps: 3, stepAt: t(10) });
     f.inbox.eng2.push({ at: t(11), kind: "done", text: "T5, T5: landed" });
     expect(progression(f).stages.T5).toEqual({ stage: "review", who: "eng2" });
   });
@@ -506,14 +506,16 @@ describe("the inbox index, read once per call (T421)", () => {
       inbox: {
         eng1: [{ at: t(15), kind: "progress", text: "T5 step 3: from elsewhere" }],
         eng2: [
-          { at: t(10), kind: "progress", text: "T5 step 3: captures" },
+          { at: t(10), kind: "progress", text: "T5 step 1: server" },
           { at: t(11), kind: "done", text: "T5: landed" },
           { at: t(12), kind: "answer", text: "T5 review: two fixes", back: true },
-          { at: t(13), kind: "progress", text: "T5 · T5 step 1: fix one" },
-          { at: t(14), kind: "answer", text: "T5 review: and another", back: true },
+          { at: t(13), kind: "progress", text: "T5 · T5 step 2: fix one" },
         ],
       } as Record<string, Line[]> };
-    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng2", step: 1, steps: 3, since: t(12) });
+    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng2", step: 2, steps: 3, stepAt: t(13), since: t(12) });
+    // a second send-back starts it over again (T1100)
+    f.inbox.eng2.push({ at: t(14), kind: "answer", text: "T5 review: and another", back: true });
+    expect(progression(f).stages.T5).toEqual({ stage: "building", who: "eng2", steps: 3, stepAt: t(14), since: t(12) });
   });
   it("a rebased card: the rebase notice sends its bundle back, the rebased line led by either code returns both to Review", () => {
     const f = { ...base(), taken: [take("T50"), take("T63")], people: [{ who: "eng1", now: "" }],

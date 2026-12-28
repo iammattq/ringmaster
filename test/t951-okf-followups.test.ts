@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { saveConcept, saveNotes } from "../core/knowledge.mjs";
+import { saveNotes } from "../core/knowledge.mjs";
 import { rootIndex } from "../core/okf.mjs";
 import { projectPaths } from "../core/paths.mjs";
 
@@ -56,34 +56,32 @@ describe("the converter on releases/index.md (11)", () => {
 
 describe("a save beside a top index that is staged and not committed (12)", () => {
   const MINE = "# My own contents\n";
-  const CONCEPT = "---\ntype: mechanic\n---\n\n# The lantern\n\n## What it is\n\nA light you carry.\n\n## Why\n\nThe dark.\n\n## Still open\n\n- Its range\n\n## Changes\n\n- 2026-12-06 · Q1 · created from the Brainstorm\n";
   /** git in the data folder, its own repo in the first tests, the project's in the last. */
   const git = (...a: string[]) => execFileSync("git", ["-C", path.join(repo, ".ringmaster"), ...a], { stdio: "pipe", encoding: "utf8" });
   const start = (at: string) => { execFileSync("git", ["init", "-q", "-b", "main", at]); for (const [k, v] of [["user.name", "t"], ["user.email", "t@t"], ["commit.gpgsign", "false"]]) git("config", k, v); git("commit", "-q", "--allow-empty", "-m", "start"); };
   const stage = (words: string) => { write(own("index.md"), words); git("add", "knowledge/index.md"); write(own("index.md"), GENERATED); };
-  const concept = (deps?: Any) => { write(path.join(repo, ".ringmaster/concepts.json"), { one: { slug: "one", text: CONCEPT, question: "Q1", at: "2026-12-24T10:00:00Z" } }); return saveConcept(p(), "one", deps); };
   const notes = (deps?: Any) => saveNotes(p(), [{ name: "v0.1.0.md", text: "# v0.1.0\n" }], { versions: ["v0.1.0"], msg: "notes" }, deps);
   const committed = () => git("ls-tree", "-r", "--name-only", "HEAD").trim().split("\n");
 
-  it("leaves another one staged as it is and commits nothing over it: a concept, then a release's notes", () => {
+  it("leaves another one staged as it is and commits nothing over it", () => {
     start(path.join(repo, ".ringmaster")); stage(MINE);
-    concept(); notes();
-    expect(committed()).toEqual(["knowledge/one.md", "knowledge/releases/v0.1.0.md"]);
+    notes();
+    expect(committed()).toEqual(["knowledge/releases/v0.1.0.md"]);
     expect(git("show", ":knowledge/index.md")).toBe(MINE);
     expect(git("diff", "--cached", "--name-only").trim()).toBe("knowledge/index.md");
   });
   it.each([["nothing staged", false], ["the generated one staged", true]])("still commits the generated one an earlier save left, with %s", (_, staged) => {
     start(path.join(repo, ".ringmaster"));
     if (staged) stage(GENERATED); else write(own("index.md"), GENERATED);
-    concept();
-    expect(committed()).toEqual(["knowledge/index.md", "knowledge/one.md"]);
+    notes();
+    expect(committed()).toEqual(["knowledge/index.md", "knowledge/releases/v0.1.0.md"]);
     expect(git("show", "HEAD:knowledge/index.md")).toBe(GENERATED);
   });
   it("names only its own file to ringmaster commit when the data folder is in the project's repo", () => {
     start(repo); stage(MINE);
     const calls: string[][] = [], deps = { spawn: (_: string, a: string[]) => { calls.push(a.slice(1)); return { status: 0, stdout: "abc1234 x\n", stderr: "" }; } };
-    concept(deps); notes(deps);
-    expect(calls).toEqual([[".ringmaster/knowledge/one.md"], [".ringmaster/knowledge/releases/v0.1.0.md"]]);
+    notes(deps);
+    expect(calls).toEqual([[".ringmaster/knowledge/releases/v0.1.0.md"]]);
     expect(git("show", ":./knowledge/index.md")).toBe(MINE);
   });
 });

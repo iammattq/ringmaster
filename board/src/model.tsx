@@ -198,10 +198,6 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   // Start a job → Fable review on a brainstorm (T507), and Raise its job limit from the refusal: the server's state shows them
   const startReview = (id: string) => act({ kind: 'brainstorm-review', id });
   const raiseJobs = (id: string) => act({ kind: 'brainstorm-raise', id });
-  // Summarize to doc (T508): the Brainstorm's session writes a concept draft, "Writing the concept…" meanwhile; Save
-  // sends the (edited) draft to the PM as knowledge/<slug>.md, "Saving…" until it's done
-  const summarize = (id: string) => outcome({ kind: 'question', makeConcept: id });
-  const saveConcept = (draft: string, slug: string, text: string) => outcome({ kind: 'concept-save', id: draft, slug, text });
   /** Pick up (T535): shown at once; with `cards`, those offered cards go back in Queued. */
   const pickUpIdea = (id: string, cards?: string[]) => outcome({ kind: 'idea-pickup', id, ...(cards?.length ? { cards } : {}) });
   /** A To do note's first message (T858): the note is picked up with it, a Brainstorm from its words and the message. */
@@ -321,5 +317,5 @@ export function useBoardModel(board: Board, state: BoardState, live: Live | null
   /** What the designer does with a feedback report (T820): how it went, with the board's own words when it is refused. */
   const feedback = (id: string, how: FeedbackAct, text?: string, shown?: string) => tell({ kind: 'feedback', id, act: how, ...(text ? { text } : {}), ...(shown ? { shown } : {}) });
 
-  return { feedback, failed, setFailed, pickUpIdea, talkOnNote, settleIdea, keepLine, unkeepLine, renameIdea, joinIdea, unjoinIdea, setIdeaModel, picking, sendFromRule, items, slots, todo, queued, working, allQuestions, studies, studiesArchived, studiesDecided, giveVerdict, changeVerdict, stopMaking, queueGuide, discardGuide, doneIdea, parkIdea, askDrop, dropIdea, keepIdea, openSide, saySide, bringBack, removeSide, startReview, raiseJobs, summarize, saveConcept, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, queue, unqueue, nudge, start, drop, dismiss, answer, answerAll, dialog };
+  return { feedback, failed, setFailed, pickUpIdea, talkOnNote, settleIdea, keepLine, unkeepLine, renameIdea, joinIdea, unjoinIdea, setIdeaModel, picking, sendFromRule, items, slots, todo, queued, working, allQuestions, studies, studiesArchived, studiesDecided, giveVerdict, changeVerdict, stopMaking, queueGuide, discardGuide, doneIdea, parkIdea, askDrop, dropIdea, keepIdea, openSide, saySide, bringBack, removeSide, startReview, raiseJobs, answered, markRead, ask, brainstorm, assess, assessmentOf, archive, unarchive, dismissQuestion, makeIdea, makeTask, makeStudy, addTask, respond, open: release?.startsWith('R-cut-') ? release : open, setOpen, cut, openRelease, deployGo, releaseDialog, queue, unqueue, nudge, start, drop, dismiss, answer, answerAll, dialog };
 }

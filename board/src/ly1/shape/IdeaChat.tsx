@@ -1,6 +1,6 @@
 // The idea's chat (T538, T506 step two): the picked idea's whole conversation, Idea view's second panel (T866). Its head
-// is the idea's line, its title, Done on an Active one (T1027), "This idea" (IdeaSide.tsx's panel) and a "…" menu: the Fable review and
-// Summarize to doc, a study's makes, and Park and Drop (Done, on a Parked one).
+// is the idea's line, its title, Done on an Active one (T1027), "This idea" (IdeaSide.tsx's panel) and a "…" menu: the Fable review,
+// a study's makes, and Park and Drop (Done, on a Parked one).
 // The thread is plain text (T868, levain's Transcript), with the idea's events between the messages as boxed lines that
 // open what they name; an idea with a summary opens on it, the messages it covers folded (T870); under it one reply box, its words and images kept for each idea. A task or a study is made from the options
 // the agent offers. A Parked or a Done idea has its line and Pick up over its box: writing in it brings it back (T1027). A
@@ -35,7 +35,7 @@ import { modelLabel } from '../modelLabel';
 import { studyText } from '../AddMenu';
 import { kindWord } from '../pageTitle';
 import { jobRows, type JobRow } from '../QuestionActions';
-import { actsOf, ANSWERER, answererOf, atNewest, boxScroller, Bubble, ChatBox, Jumps, messagesOf, ResponseInput, settleActs, Time, useFollow, WaitingLine, type Message, type SaveConcept, type Scroller } from '../QuestionThread';
+import { actsOf, ANSWERER, answererOf, atNewest, boxScroller, Bubble, ChatBox, isTurn, Jumps, messagesOf, ResponseInput, settleActs, Time, useFollow, WaitingLine, type Message, type Scroller } from '../QuestionThread';
 import { StatusIcon } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
 import { fits, Thumbs } from '../TodoDialog';
@@ -95,8 +95,8 @@ const reviewEnd = (r: BoardReview) => (r.answer?.stopped === 'cap' ? ` · stoppe
 /**
  * The pane's thread, oldest first: the Brainstorm's messages as QuestionThread has them (both sides named: "You"
  * and the thread's model), with the idea's events placed among them by time (an event after the turn of the same moment; a turn still
- * waiting stays last). Nothing is said twice: a review that is back and a concept that is saved are their event (Open
- * shows them); a review still running, one that never came back, and a concept draft not saved yet stay as
+ * waiting stays last). Nothing is said twice: a review that is back is its event (Open
+ * shows it); a review still running and one that never came back stay as
  * QuestionThread draws them, and their "started" events are left out. An idea with no Brainstorm (a note, a study) is
  * its title and its events.
  */
@@ -104,7 +104,7 @@ export function paneMessages(i: Idea, q?: BoardQuestion): Message[] {
   const opens = (kind: IdeaOpen['kind'], id: string) => i.events.some(e => e.open?.kind === kind && e.open.id === id);
   const turns: Message[] = q
     ? messagesOf(q)
-      .filter(m => (m.review ? !(m.review.answer && opens('review', m.review.id)) : m.concept ? !((m.concept.save?.saved || m.concept.save?.branch) && opens('concept', m.concept.id)) : true))
+      .filter(m => (m.review ? !(m.review.answer && opens('review', m.review.id)) : true))
       .map(m => (m.from === 'you' ? { ...m, label: 'You' } : m.from === 'pm' ? { ...m, label: m.label ?? m.turn?.model ?? answererOf(q, m.of) } : m))
     : [{ key: i.id, from: 'you', at: i.at, text: i.title, label: 'You' }];
   const reviews = new Map((q?.reviews ?? []).map(r => [r.id, r]));
@@ -281,26 +281,26 @@ function Reply({ m, respond, acts, hold, guide }: { m: Message; respond?: (text:
 
 /**
  * The conversation as plain text (T868): levain's Transcript, each turn under a line saying who and when, no bubbles; a
- * review, a concept draft and the idea's events between them. A turn still waiting is a message once it has words, and
+ * review and the idea's events between them. A turn still waiting is a message once it has words, and
  * one line until then. Each row's wrapper carries what the scroll rules find it by (useFollow) and its arrival.
  */
-function Conversation({ listRef, id, label, messages, itemClass, respond, hold, acts, kept, saveConcept, line, guide }: {
+function Conversation({ listRef, id, label, messages, itemClass, respond, hold, acts, kept, line, guide }: {
   guide?: (on: string) => ReactNode
   listRef: RefObject<HTMLDivElement | null>; id: string; label: string; messages: Message[]; itemClass?: (m: Message) => string | undefined
-  respond?: (text: string) => unknown; /** its options can't be pressed just now */ hold?: boolean; acts?: OptionActs; /** a message's kept lines (T870) */ kept?: (m: Message) => ReactNode; saveConcept?: SaveConcept; line?: (m: Message) => ReactNode
+  respond?: (text: string) => unknown; /** its options can't be pressed just now */ hold?: boolean; acts?: OptionActs; /** a message's kept lines (T870) */ kept?: (m: Message) => ReactNode; line?: (m: Message) => ReactNode
 }) {
   // the answer that takes a response: the thread's last turn
-  const live = messages.filter(m => m.from === 'you' || m.from === 'pm').at(-1);
+  const live = messages.filter(isTurn).at(-1);
   return (
     <div ref={listRef} className="chat-transcript">
       <Transcript label={label}>
         {messages.map(m => {
           const fresh = itemClass?.(m);
           if (m.from === 'event') return <div key={m.key} className={fresh}><TranscriptItem>{line?.(m)}</TranscriptItem></div>;
-          if (m.from === 'review' || m.from === 'concept') return <div key={m.key} className={fresh}><TranscriptItem><Bubble m={m} saveConcept={saveConcept} /></TranscriptItem></div>;
+          if (m.from === 'review') return <div key={m.key} className={fresh}><TranscriptItem><Bubble m={m} /></TranscriptItem></div>;
           const own = m.from === 'you';
           return (
-            <div key={m.key} className={fresh} data-message={m.from} data-message-id={m.key} data-thread-waiting={m.waiting || undefined}>
+            <div key={m.key} className={fresh} data-message={m.from} data-message-id={m.key} data-thread-waiting={m.waiting || undefined} data-told={m.told}>
               {m.waiting && !m.text
                 ? <WaitingLine m={m} />
                 : <TranscriptMessage id={`chat-${id}-${m.key}`} own={own} speaker={m.label ?? 'PM'} time={m.waiting ? undefined : <Time at={m.at} />}>
@@ -309,7 +309,7 @@ function Conversation({ listRef, id, label, messages, itemClass, respond, hold, 
                       {m.text && <p className="whitespace-pre-wrap">{m.text}</p>}
                       {!!m.images?.length && <div className="not-prose"><Thumbs images={m.images} /></div>}
                       <FromRule of={m} />
-                    </> : <><Reply m={m} respond={m === live && !m.waiting ? respond : undefined} acts={acts} hold={hold} guide={guide} />{m.of?.answer?.found && <FoundLink id={m.of.answer.found} />}</>}
+                    </> : <><Reply m={m} {...(m === live && !m.waiting ? { respond, acts } : {})} hold={hold} guide={guide} />{m.of?.answer?.found && <FoundLink id={m.of.answer.found} />}</>}
                   </TranscriptMessage>}
               {!m.waiting && kept?.(m)}
             </div>
@@ -588,7 +588,7 @@ const NONE: Message[] = [];
 const HANDS = ['touchstart', 'wheel', 'keydown', 'pointerdown'] as const;
 
 /** The chat's "…" menu (T868, T872, T1027). `q`: a Brainstorm's jobs, a Fable review with its spending limit (Raise asks
- *  first, in the panel) and Summarize to doc. `study`: New task opens the + window's Task tab, New brainstorm the chat's New,
+ *  first, in the panel). `study`: New task opens the + window's Task tab, New brainstorm the chat's New,
  *  each with the study named and linked in its draft. Then the idea's own moves: Park and Drop on an Active one, Done on a
  *  Parked one (an Active one's Done is in the head). Rename (T1031) is on every chat but a dropped one, and Join to another
  *  idea on a To do note too; each asks in the menu's place. */
@@ -603,7 +603,7 @@ export function More({ idea, q, study, drop }: { idea: Idea; q?: BoardQuestion; 
     change(false);
   };
   const make = (start: (text: string) => void) => { change(false); start(studyText(study!.title, study!.url)); };
-  const summarizing = !!q?.concepts?.some(c => c.writing), moves = idea.state === 'active' || (idea.state === 'parked' && idea.from !== 'todo');
+  const moves = idea.state === 'active' || (idea.state === 'parked' && idea.from !== 'todo');
   const names = idea.from !== 'todo' && !(idea.dropped && idea.state === 'done'); // a note has no chat to name, and a dropped one is read only
   const joins = canJoin(idea, state.drops);
   if (!q && !study && !moves && !names && !joins) return null;
@@ -621,8 +621,6 @@ export function More({ idea, q, study, drop }: { idea: Idea; q?: BoardQuestion; 
         </div>
       ) : <>
         {q && jobRows(q).map(r => <button key={r.value} type="button" role="menuitem" className="chat-job" disabled={r.disabled} data-job={r.value} onClick={() => pick(r)}>{r.label}</button>)}
-        {q && <button type="button" role="menuitem" className="chat-job" disabled={!lastOf(q).answer || summarizing} data-summarize={summarizing ? 'writing' : 'ready'}
-          onClick={() => { void m.summarize(q.id); change(false); }}>{summarizing ? <><ThinkingMark />Summarizing…</> : 'Summarize to doc'}</button>}
         {study && <button type="button" role="menuitem" className="chat-job" onClick={() => make(newTask)}>New task</button>}
         {study && <button type="button" role="menuitem" className="chat-job" onClick={() => make(newIdea)}>New brainstorm</button>}
         {names && <button type="button" role="menuitem" className="chat-job" onClick={() => setNaming(true)} data-rename>Rename</button>}
@@ -758,14 +756,14 @@ function IdeaThread({ idea }: { idea: Idea }) {
   useOpenAt(idea.id, to); // the list's search opens the chat at what it matched (T1031)
   // T870: words picked in the chat, kept on the idea; whatever state it's in, as long as it has a chat
   const keeping = useKeeping(idea, !!q);
-  // an answer's Park: and Drop: options, and an old one's Decided: (T858; no Park on a Parked one, and none on a Done one: a plain reply there), and its
+  // an answer's Tell the PM: options in every chat (T1107), its Park: and Drop: ones, and an old one's Decided: (T858; no Park on a Parked one, and none on a Done one: a plain reply there), and its
   // Study: and Idea: ones while the idea makes cards. A Task: one is a plain question's alone (T1030): an idea's work is queued from its build guide
   // a Drop asks over the reply box (T1028), from the menu or an answer's option; one of its studies' asks on that study
   const [asking, setAsking] = useState<DropTarget | null>(null);
   const drop = () => setAsking({ id: idea.id });
   useEffect(() => dropAskThere(idea.id, drop), [idea.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const settle = (from: string, o: string) => { if (actionOf(o).kind === 'drop') drop(); else void m.settleIdea(idea.id, from, o); };
-  const acts = live && actsOf(live, { ...(away && idea.state === 'done' ? {} : settleActs(settle, away)),
+  const acts = live && actsOf(live, { ...(away && idea.state === 'done' ? {} : settleActs(settle, away)), tell: (from, o) => { if (o) settle(from, o); },
     ...(away || isShut(live) ? {} : { ...(live.brainstorm ? {} : { task: (from: string, o?: string) => void m.makeTask(live.id, from, o) }), study: (from, o) => void m.makeStudy(live.id, from, o), idea: (from, o) => void m.makeIdea(live.id, from, o) }) });
   return (
     <>
@@ -784,7 +782,7 @@ function IdeaThread({ idea }: { idea: Idea }) {
           {from > 0 && idea.summary && <Fold summary={idea.summary} older={messages.slice(0, from)} more={from < messages.length} open={() => unfold({ key: messages.slice(0, from).findLast(x => x.from === 'you' || x.from === 'pm')?.key ?? folded! })} />}
           <Conversation listRef={list} id={idea.id} label={`Chat about ${idea.name ?? idea.title}`} messages={from ? messages.slice(from) : messages} itemClass={arrival} respond={respond} hold={!!live && m.picking[live.id]}
             acts={acts} kept={x => <>{keeping.line(x)}<SideButtons idea={idea} q={q} message={x.key} /></>}
-            saveConcept={q ? m.saveConcept : undefined} guide={q ? on => <BuildGuide idea={idea} q={q} on={on} /> : undefined}
+            guide={q ? on => <BuildGuide idea={idea} q={q} on={on} /> : undefined}
             line={e => {
               if (e.said) return <Said rows={e.said} open={open} />;
               const run = q?.work?.find(x => MADE + x.id === e.key);

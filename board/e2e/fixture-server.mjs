@@ -57,8 +57,6 @@ const states = { 'sample-app': moved(raw), 'sample-site': moved(load('state-site
 const FIXTURES = ['ideas', 'ideas-empty', 'ideas-many', 'ideas-chat', 'ideas-track'];
 const loadFixture = name => { const r = load(name + '.json'); return movedBy(r, (process.env.FIXTURE_NOW ? Date.parse(process.env.FIXTURE_NOW) : Date.now()) - Date.parse(r.recordedAt)); };
 for (const name of FIXTURES) states[name] = loadFixture(name);
-// T539: the ideas fixtures' saved concepts, by slug (fixture/ideas.mjs writes them)
-const CONCEPTS = load('concepts.json');
 const nameOf = url => (url.searchParams.get('project') in states ? url.searchParams.get('project') : 'sample-app');
 let failNext = false, assetsBroken = false;
 const clientErrors = [];
@@ -130,13 +128,11 @@ const server = http.createServer((req, res) => {
   // T570: a card's story (core/board/server.mjs /api/story), from the state's `stories` (fixture/ideas.mjs writes them)
   if (url.pathname === '/api/story') { res.writeHead(200, { 'content-type': 'application/json' }); const id = url.searchParams.get('id') ?? ''; return res.end(JSON.stringify({ ok: true, id, lines: states[name].stories?.[id] ?? [] })); }
   if (url.pathname === '/api/card-chat') { res.writeHead(200, { 'content-type': 'application/json' }); const id = url.searchParams.get('id') ?? ''; return res.end(JSON.stringify({ ok: true, id, lines: chatLines[id] ?? [], history: chatHistory[id] ?? [] })); }
-  // T539: a saved concept's file (core/board/server.mjs /api/knowledge): the ideas fixtures' three; `broken` can't be
-  // read; any other isn't there
+  // a knowledge file (core/board/server.mjs /api/knowledge): the fixtures have none; `broken` can't be read
   if (url.pathname === '/api/knowledge') {
-    const slug = url.searchParams.get('slug') ?? '', text = CONCEPTS[slug];
+    const slug = url.searchParams.get('slug') ?? '';
     if (slug === 'broken') { res.writeHead(500, { 'content-type': 'text/plain' }); return res.end('unreadable'); }
-    if (!text) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('no such concept'); }
-    res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' }); return res.end(text);
+    res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('no such file');
   }
   if (url.pathname === '/api/state') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(states[name])); }
   if (url.pathname === '/api/file') {

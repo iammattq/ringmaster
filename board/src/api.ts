@@ -865,7 +865,7 @@ export function imageSrc(pathOrUrl: string) {
   const p = pathOrUrl.replace(/^file:\/\//, '');
   return `/api/file?${project() ? `project=${encodeURIComponent(project())}&` : ''}path=${encodeURIComponent(p)}`;
 }
-/** A saved concept (T508): knowledge/<slug>.md as the board serves it (core/board/server.mjs /api/knowledge). */
+/** A knowledge file (a page at the folder's top, or a release's notes) as the board serves it (core/board/server.mjs /api/knowledge). */
 export const knowledgeUrl = (slug: string) => `/api/knowledge?${project() ? `project=${encodeURIComponent(project())}&` : ''}slug=${encodeURIComponent(slug)}`;
 export const isImage = (s?: string) => !!s && /\.(png|jpe?g|webp|gif|avif)$/i.test(s);
 

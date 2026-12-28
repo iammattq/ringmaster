@@ -46,6 +46,8 @@ html:has(.rm-flow) { overscroll-behavior:none }
 .flow-map[data-arranging][data-level] :is(.ticket,.member) { cursor:inherit }
 /* the lines go with the station in hand, not after it */
 .flow-map[data-arranging] :is(.lane,.lane-chip) { transition:none }
+/* T1105: nor after it while a station comes or goes */
+.flow-map[data-coming] :is(.lane,.lane-chip) { transition:none }
 /* T823: a drag pans the map at any zoom */
 .flow-map > svg { cursor:grab }
 .flow-map > svg:active { cursor:grabbing }

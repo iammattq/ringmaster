@@ -219,14 +219,6 @@ describe("what it won't do for you", () => {
     expect(r.err).toContain(`remoteHost is desk.example-tail.ts.net, but this machine is ${HOST}`);
     untouched(m);
   });
-  it("set up the machine from an eval's scratch team", async () => {
-    const m = await machine({ config: '{ "scratch": true }', cli: "on PATH" });
-    const r = await m.run();
-    expect(r.code).toBe(1);
-    expect(r.err).toContain("scratch team");
-    untouched(m);
-    expect(fs.existsSync(path.join(m.d, "calls"))).toBe(false); // Tailscale isn't even asked
-  });
   it("write over a config it can't read", async () => {
     const m = await machine({ config: '{ "designer": "Sam", }', cli: "on PATH" });
     const r = await m.run();

@@ -1,5 +1,5 @@
 // T535: Park, Drop and Pick up on an idea (core/board/actions.mjs idea-park, idea-pickup): kept in <data>/ideas.json,
-// each rung to the PM; a picked-up idea's next turn starts a fresh model session from its concept and conclusion.
+// each rung to the PM; a picked-up idea's next turn starts a fresh model session from its summary and conclusion.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -109,16 +109,6 @@ describe("idea-park", () => {
     expect(idea("T7")).toMatchObject({ state: "done", dropped: true, reason: "not this year" });
     expect(read(file("todo.json"))).toHaveLength(1);
   });
-  it("summarize: the Summarize to doc turn runs first, on the idea's own thread", () => {
-    start();
-    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "later", summarize: true })).toBe("");
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0]).toMatchObject({ thread: "Q1", brainstorm: true });
-    // when it was asked (T549): the asker keeps a session it starts as of then, however long it waited its turn
-    expect(Date.parse((jobs[0] as unknown as { queued: string }).queued)).toBeLessThanOrEqual(Date.now());
-    expect(jobs[0]!.text).toMatch(/^Summarize Q1 to doc/);
-    expect(idea("Q1").state).toBe("parked");
-  });
   it("an archived or closed Brainstorm is Done already: not parked, no mark, no bell; Pick up brings it back (T1027)", () => {
     for (const [field, word] of [["archived", "archived"], ["closed", "closed"]] as const) {
       fresh();
@@ -159,11 +149,6 @@ describe("idea-park", () => {
     expect(jobs).toEqual([]);
     // the note beside it, which no Brainstorm made, is an idea
     expect(mod.apply(root, { kind: "idea-park", id: "T8", how: "later" })).toBe("T8 is parked already");
-  });
-  it("summarize refused (the thread still waits on its answer): nothing is parked", () => {
-    mod.apply(root, { kind: "question", text: "A rail", brainstorm: true });
-    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "later", summarize: true })).toMatch(/waiting on its answer/);
-    expect(marks()).toEqual({});
   });
 });
 
@@ -229,7 +214,7 @@ describe("idea-pickup", () => {
     expect(idea("Q1").shelved).toBeUndefined();
     expect(bells().at(-1)).toMatchObject({ kind: "next", id: "T1", text: "Build the rail" });
   });
-  it("its next turn starts a fresh session from its concept and conclusion, never the old chat", () => {
+  it("its next turn starts a fresh session from its summary and conclusion, never the old chat", () => {
     start();
     put(file("asker-sessions.json"), { Q1: { session: "old-session", model: "opus", at: "2026-12-06T09:00:00.000Z" }, Q5: { session: "other", model: "sonnet", at: "x" } });
     put(file("questions.json"), read(file("questions.json")).map((q: { id: string }) => (q.id === "Q1" ? { ...q, conclusion: { text: "Go with the rail", at: "2026-12-06T09:30:00.000Z" } } : q)));
@@ -241,7 +226,6 @@ describe("idea-pickup", () => {
     expect(j.thread).toBe("Q1");
     expect(j.full).toContain("The designer picked the idea Q1 up again (it was parked: after the release). This is a fresh session");
     expect(j.full).toContain("Its conclusion: Go with the rail");
-    expect(j.full).toContain("No concept was written for it.");
     expect(j.full).toContain("The designer now responds: so where were we?");
     expect(j.full).not.toContain("Here is how.");
   });
@@ -260,7 +244,7 @@ describe("idea-pickup", () => {
     expect(jobs.at(-1)).toMatchObject({ thread: other });
     expect(jobs.at(-1)).not.toHaveProperty("since");
   });
-  it("a Summarize or a Make after the pick-up is seeded too: the concept, the conclusion and the turns since, never the old chat", ({ onTestFinished }) => {
+  it("a Make after the pick-up is seeded too: the conclusion and the turns since, never the old chat", ({ onTestFinished }) => {
     // Only turns strictly later than the pick-up belong in the seed.
     vi.useFakeTimers({ toFake: ["Date"] });
     onTestFinished(() => { vi.useRealTimers(); });
@@ -270,16 +254,6 @@ describe("idea-pickup", () => {
     vi.advanceTimersByTime(1);
     mod.apply(root, { kind: "idea-pickup", id: "Q1" });
     const at = (marks().Q1!.seed as { at: string }).at;
-    vi.advanceTimersByTime(1);
-    expect(mod.apply(root, { kind: "question", makeConcept: "Q1" })).toBe("");
-    const sum = jobs.at(-1)!;
-    expect(sum.text).toMatch(/^Summarize Q1 to doc/);
-    expect(sum).toMatchObject({ thread: "Q1", since: at });
-    expect(sum.full).toContain("The designer picked the idea Q1 up again (it was parked: after the release). This is a fresh session");
-    expect(sum.full!.endsWith(sum.text)).toBe(true);
-    expect(sum.full).not.toContain("Here is how.");
-    vi.advanceTimersByTime(1);
-    answer(sum.id, "# The rail");
     // a turn since the pick-up is in a later turn's seed; the chat before it still isn't
     vi.advanceTimersByTime(1);
     mod.apply(root, { kind: "question", text: "what about the phone?", followUp: "Q1" });
@@ -293,11 +267,6 @@ describe("idea-pickup", () => {
     expect(make.full).toContain("The designer: what about the phone?\n\nYou answered: The phone gets a strip.");
     expect(make.full!.endsWith(make.text)).toBe(true);
     expect(make.full).not.toContain("Here is how.");
-    // parked again with Summarize: that turn is seeded as well
-    vi.advanceTimersByTime(1);
-    expect(mod.apply(root, { kind: "idea-park", id: "Q1", how: "later", reason: "later still", summarize: true })).toBe("");
-    expect(jobs.at(-1)).toMatchObject({ thread: "Q1", since: at });
-    expect(jobs.at(-1)!.full).not.toContain("Here is how.");
   });
   it("a To do idea starts a Brainstorm from its words: the new Q is the idea, the note leaves To do", () => {
     put(file("todo.json"), [{ id: "T7", at: "2026-12-06T09:00:00.000Z", text: "A thought\nin two lines" }]);

@@ -1,9 +1,9 @@
 // T536: a release's notes in the knowledge base. `notesOf` and the index are pure (core/release-notes.mjs);
 // `ringmaster release tagged <v>` writes knowledge/releases/<v>.md and the index where the project keeps its knowledge:
 // private in the data folder, committed there; public on a branch of its own that merges with no suite on the
-// designer's Release (D-T536pub, the concept-save route of D-T508save). `release notes --backfill` fills in the old
+// designer's Release (D-T536pub). `release notes --backfill` fills in the old
 // versions; the board serves `releases/<version>` and `releases/index` only. A local bare repo stands in for GitHub and
-// test/helpers/gh-stub.mjs for its CLI (as t508-concept-gate.test.ts).
+// test/helpers/gh-stub.mjs for its CLI.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-ignore
 import { indexOf, notesLine, notesOf, releaseLine } from "../core/release-notes.mjs";
 // @ts-ignore
-import { CONCEPT_FILE, SLUG, conceptFile, conceptOnly, knowledgeFile, notedVersions, notesFile, notesOnly, releaseNotes } from "../core/knowledge.mjs";
+import { SLUG, conceptFile, knowledgeFile, notedVersions, notesFile, notesOnly, releaseNotes } from "../core/knowledge.mjs";
 // @ts-ignore
 import { versionLines } from "../core/release.mjs";
 // @ts-ignore
@@ -178,12 +178,8 @@ describe("the notes gate's file rule (D-T536pub)", () => {
     expect(notesOnly(raw("A", "knowledge/releases/v0.1.0.md", "100755"))).toEqual([]);
     expect(notesOnly("")).toEqual([]);
   });
-  it("a concept save can't write into releases/: no slug holds a path, and a file under the folder is no concept's", () => {
+  it("no slug holds a path, so a page at the folder's top is never one under releases/", () => {
     for (const s of ["releases/v0.1.0", "releases/index", "releases/x", "releases%2Fx"]) expect(SLUG.test(s)).toBe(false);
-    expect(CONCEPT_FILE.test("knowledge/releases/v0.1.0.md")).toBe(false);
-    expect(CONCEPT_FILE.test("knowledge/releases/x.md")).toBe(false);
-    expect(conceptOnly(raw("A", "knowledge/releases/x.md"))).toBe("");
-    expect(conceptOnly(raw("A", "knowledge/releases/v0.1.0.md"))).toBe("");
   });
 });
 
@@ -410,7 +406,7 @@ describe("the board serves a release's notes", () => {
     put(data("knowledge/the-lantern.md"), "---\ntype: mechanic\n---\n\n# The lantern\n");
     put(data("secret.txt"), "not knowledge\n");
   });
-  it("releases/<version> and releases/index, and a concept by its slug as before", () => {
+  it("releases/<version> and releases/index, and a page at the folder's top by its slug as before", () => {
     expect(knowledgeFile(paths(), "releases/v0.1.0")).toBe(data("knowledge/releases/v0.1.0.md"));
     expect(knowledgeFile(paths(), "releases/index")).toBe(data("knowledge/releases/index.md"));
     expect(knowledgeFile(paths(), "the-lantern")).toBe(data("knowledge/the-lantern.md"));
@@ -419,7 +415,7 @@ describe("the board serves a release's notes", () => {
   it("refuses every other path: `..`, another folder, a folder under releases/, any other name, an encoded slash", () => {
     for (const s of ["releases/../secret", "releases/../../secret.txt", "../secret", "releases/..", "other/v0.1.0", "releases/sub/v0.1.0", "releases/draft", "releases/v0.1.0.md", "releases/v0.1.0/", "/releases/v0.1.0", "releases//v0.1.0", "releases%2Fv0.1.0", "releases/v0.1.0\n", "releases/V0.1.0", "releases", ""])
       expect(knowledgeFile(paths(), s), JSON.stringify(s)).toBe("");
-    // the concept route never serves from the folder either
+    // the top-page route never serves from the folder either
     expect(conceptFile(paths(), "releases/v0.1.0")).toBe("");
   });
   it("never serves through a link: a linked notes file, or a linked releases folder", () => {

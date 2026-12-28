@@ -197,7 +197,7 @@ describe("a Touches line with spaces (finding 2)", () => {
     const template = fs.readFileSync(path.join(CORE, "../playbook/brief-template.md"), "utf8");
     // a field at a line's start, a heading ("## Steps (…"), or one the comment quotes (`Judged: by ear`)
     const labels = [...new Set([...template.matchAll(/(?:^ *|[`"])([A-Z][a-z]+(?: [a-z]+)*)(?::| =)|^## ([A-Z][a-z]+) \(/gm)].map(m => m[1] ?? m[2]))].filter(l => l !== "Touches");
-    for (const l of ["Target", "Captures", "Not this", "Watch", "Done", "Steps", "Report", "Stop if", "Settled", "Codex", "Judged", "Designer", "Concepts", "Image reference", "Image dropped", "Typecheck", "Dry run"]) expect(labels).toContain(l);
+    for (const l of ["Target", "Captures", "Not this", "Watch", "Done", "Steps", "Report", "Stop if", "Settled", "Codex", "Judged", "Designer", "Image reference", "Image dropped", "Typecheck", "Dry run"]) expect(labels).toContain(l);
     for (const l of labels) expect([l, parseTouches(`Touches: core/a.mjs ${l}: src/sim/`)]).toEqual([l, ["core/a.mjs"]]);
   });
 

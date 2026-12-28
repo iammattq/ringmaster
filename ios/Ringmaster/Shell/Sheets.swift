@@ -13,7 +13,7 @@ struct BoardSheet: View {
     var body: some View {
         Group {
             switch kind {
-            case .projects: Sheet(title: "Projects") { VStack(spacing: 2) { ForEach(board.projects) { ProjectRow(project: $0) } }.padding(.horizontal, -8) }
+            case .projects: Sheet(title: "Projects") { ProjectRows().padding(.horizontal, -8) }
             case .usage: Sheet(title: "Usage") { VStack(spacing: 0) { ForEach(board.usage?.tops(now: board.now) ?? []) { usage($0) } } }
             case .foryou: ForYouStack()
             case .notices: NoticesSheet()

@@ -30,7 +30,7 @@ describe("a worker with its own name is in Building while its session is open", 
   it("with its later progress, and out of it at its done; a send-back brings it back", () => {
     const step = line("progress", "T7 step 2: the valve", 5), done = line("done", "T7: landed", 9);
     const p = progression(facts({ inbox: { "tide-pump": [step] } }) as never);
-    expect(p.stages.T7).toEqual({ stage: "building", who: "tide-pump", step: 2, steps: 3 });
+    expect(p.stages.T7).toEqual({ stage: "building", who: "tide-pump", step: 2, steps: 3, stepAt: iso(5) });
     expect(p.facts.T7.last).toEqual({ text: "T7 step 2: the valve", at: iso(5) });
     expect(at7({ inbox: { "tide-pump": [step, done] } })).toEqual({ stage: "review", who: "tide-pump" });
     expect(at7({ inbox: { "tide-pump": [step, done, line("answer", "T7: the seal leaks", 12, { back: true })] } }).stage).toBe("building");

@@ -1,18 +1,14 @@
 // T939: every project's knowledge folder is an OKF bundle (core/okf.mjs). The header is written and read in one place; a
-// saved concept and a release's notes get theirs; index.md and log.md are never a concept or a document; the check names a
+// release's notes get theirs; index.md and log.md are never a page's slug or a document; the check names a
 // file that doesn't fit and tells the PM once; the converter adds headers and changes nothing under them.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createElement } from "../board/node_modules/react";
-import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
-import { conceptBody } from "../board/src/ly1/QuestionThread";
-import { LookConcepts, wasNow } from "../board/src/concepts";
-import { appendChange, lookConcepts, underHeader } from "../core/concepts.mjs";
+import { notesBody } from "../board/src/flow/Notes";
 import { fileProblems, okf, run } from "../core/knowledge-check.mjs";
-import { docsBetween, parseDoc, readDocs, rulesChanged, treeRules } from "../core/knowledge-docs.mjs";
-import { CONCEPT_BRANCH, CONCEPT_FILE, SLUG, bundlesOf, conceptProblems, draftOf, saveConcept, savedConcept, saveNotes, slugOf, withChanges } from "../core/knowledge.mjs";
+import { appendChange, docsBetween, parseDoc, readDocs, rulesChanged, treeRules } from "../core/knowledge-docs.mjs";
+import { SLUG, bundlesOf, saveNotes } from "../core/knowledge.mjs";
 import { MAX_HEADER, headerText, isReserved, okfProblems, readHeader, rootIndex, splitHeader, withFields } from "../core/okf.mjs";
 import { projectPaths, stateFor } from "../core/paths.mjs";
 import { plan, withHeader, withoutHeader } from "../scripts/okf-convert.mjs";
@@ -30,6 +26,8 @@ type Any = any;
 const write = (f: string, v: unknown) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === "string" ? v : JSON.stringify(v)); };
 const text = (f: string) => fs.readFileSync(f, "utf8");
 const CONCEPT = "---\ntype: mechanic\n---\n\n# The lantern\n\n## What it is\n\nA light you carry.\n\n## Why\n\nThe dark.\n\n## Still open\n\n- Its range\n\n## Changes\n\n- 2026-12-06 · Q1 · created from the Brainstorm\n";
+/** CONCEPT as a page with its title in its header. */
+const SAVED = CONCEPT.replace("type: mechanic", 'type: mechanic\ntitle: "The lantern"');
 const DOC = "# Lamps: \"first\" things\n\nWritten 2026-12-01.\n\n## Rules\n\n- **lamp-first** · A lamp lights first. From: D12. In: core/lamp.mjs\n- **oil** · Oil lasts a night. From: D14.\n\n## Open\n\nNone\n\n## Sources\n\n- docs/lamps.md: current.\n";
 const DRAFT = DOC.replace("Written 2026-12-01.", "Draft, not in force.");
 const HEAD = headerText([["type", "rules"], ["title", "Lamps"]]);
@@ -75,13 +73,6 @@ describe("the header", () => {
     expect(readHeader(h).problems).toEqual([]);
     expect(values(h)).toEqual({ título: "é", type: "rules", title: "My title", by: "it's\nme", fold: "one two\nthree", keep: "a\n\n  b\n# c", tags: null, x: "aA", list: null });
   });
-  it("a second save keeps a key over more lines, its empty lines and the comment above it", () => {
-    const more = "tags: [a,\n  b]\n# whose it is\nowner: \"me\n  too\"\ndescription: |\n  One.\n\n  Two.\n";
-    const next = savedConcept(CONCEPT.replace("type: mechanic\n", `type: mechanic\n${more}`), CONCEPT);
-    expect(splitHeader(next).header).toBe(`type: mechanic\ntitle: "The lantern"\n${more}`);
-    expect(savedConcept(next, next)).toBe(next);
-    expect(splitHeader(savedConcept("", CONCEPT.replace("type: mechanic", "type: mechanic\ntitle:\n  Mine"))).header).toContain('title: "Mine"\n');
-  });
   it("setting fields keeps every other key as written, and the older text's too, but not a line of it that can't be read", () => {
     const t = withFields("---\ntags: [a]\ntype: x\n---\nbody", [["type", "study"], ["title", "T"]], "---\ntype: y\nowner:\n  - me\ntags: [old]\nbad: a: b\n---\nold");
     expect(t).toBe("---\ntype: study\ntitle: \"T\"\ntags: [a]\nowner:\n  - me\n---\nbody");
@@ -113,176 +104,45 @@ describe("what fits OKF", () => {
   });
 });
 
-describe("a saved concept", () => {
-  it("takes its title from its heading; a title in its header stands; other keys are kept from it and from the file it replaces", () => {
-    expect(savedConcept("", CONCEPT)).toBe(CONCEPT.replace("type: mechanic", 'type: mechanic\ntitle: "The lantern"'));
-    expect(savedConcept("", CONCEPT.replace("type: mechanic", "title: Mine\ntype: mechanic\ntags: [a]"))).toBe(CONCEPT.replace("type: mechanic", 'type: mechanic\ntitle: "Mine"\ntags: [a]'));
-    const old = CONCEPT.replace("type: mechanic", "type: study\ntitle: \"Old name\"\nowner: me");
-    const next = savedConcept(old, CONCEPT.replace("# The lantern", "# Light: a study"));
-    expect(splitHeader(next).header).toBe('type: mechanic\ntitle: "Light: a study"\nowner: me\n');
-    expect(okfProblems("the-lantern.md", next)).toEqual([]);
-    expect(conceptProblems(next)).toEqual([]);
-  });
-  /** The thread's reply `t` drafted, then saved as light.md in the project's own (private, git-ignored) folder. */
-  const saveDraft = (t: string) => {
-    git("init", "-q", "-b", "main"); write(path.join(repo, ".gitignore"), ".ringmaster/\n");
-    write(path.join(repo, ".ringmaster/concepts.json"), { Q2: { slug: "light", text: draftOf(t), question: "Q1", at: "2026-12-24T10:00:00Z" } });
-    saveConcept(p(), "light");
-    return splitHeader(text(own("light.md"))).header;
-  };
-  it("a thread's draft with an extra key saves without it", () => {
-    expect(saveDraft(CONCEPT.replace("type: mechanic", "type: mechanic\nowner: someone\ntags: [a]"))).toBe('type: mechanic\ntitle: "The lantern"\n');
-  });
-  it("a key already in the saved file is kept as it was, whatever the thread's draft says for it", () => {
-    write(own("light.md"), CONCEPT.replace("type: mechanic", "type: mechanic\nowner: me"));
-    expect(saveDraft(CONCEPT.replace("type: mechanic", "type: study\nowner: someone\ntags: [a]"))).toBe('type: study\ntitle: "The lantern"\nowner: me\n');
-  });
-  it("isn't saved over a file whose header is too long to read, as its keys would be lost; the thread is told why", () => {
-    const old = CONCEPT.replace("type: mechanic", `type: mechanic\n${"k: v\n".repeat(4000)}owner: me`);
-    write(own("light.md"), old);
-    expect(() => saveDraft(CONCEPT)).toThrow("its keys can't be kept: shorten it first");
-    expect(text(own("light.md"))).toBe(old);
-    expect(JSON.parse(text(path.join(repo, ".ringmaster/concepts.json"))).Q2.error).toMatch(/^the header of the file that is there is over 12000 characters long/);
-  });
+describe("a page in the knowledge folder, and a save into it", () => {
   it("is never named index or log", () => {
     for (const s of ["index", "log"]) {
       expect(isReserved(s) && isReserved(`${s}.md`)).toBe(true);
-      expect(SLUG.test(s) || CONCEPT_FILE.test(`knowledge/${s}.md`) || CONCEPT_BRANCH.test(`knowledge/${s}`)).toBe(false);
-      expect(slugOf(s)).toBe(`the-${s}`);
+      expect(SLUG.test(s)).toBe(false);
     }
-    for (const s of ["indexes", "log-book", "the-index"]) expect(SLUG.test(s) && CONCEPT_FILE.test(`knowledge/${s}.md`) && CONCEPT_BRANCH.test(`knowledge/${s}`)).toBe(true);
+    for (const s of ["indexes", "log-book", "the-index"]) expect(SLUG.test(s)).toBe(true);
   });
   it("opens on the board as its type and its words, however its header is written", () => {
-    expect(conceptBody(savedConcept("", CONCEPT))).toEqual({ type: "mechanic", body: CONCEPT.slice(CONCEPT.indexOf("# The")) });
-    expect(conceptBody('---\ntitle: x\ntype: "study"\n---\n\n# X\n')).toEqual({ type: "study", body: "# X\n" });
-    expect(conceptBody("# Releases\n\n- a\n")).toEqual({ type: "", body: "# Releases\n\n- a\n" });
-  });
-  it("on a look, a changed header is never shown as the concept's words", () => {
-    project({ knowledge: "public" });
-    write(path.join(repo, ".gitignore"), ".ringmaster/\n");
-    const long = CONCEPT.replace("type: mechanic", "type: mechanic\na: 1\nb: 2\nc: 3\nd: 4\ne: 5\ntitle: \"The lantern\"");
-    write(path.join(repo, "knowledge/light.md"), long);
-    git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "start"); git("checkout", "-qb", "t9-lamp");
-    write(path.join(repo, "knowledge/light.md"), long.replace('title: "The lantern"', 'title: "The lamp"').replace("The dark.", "The cold."));
-    git("commit", "-qam", "T9"); git("checkout", "-q", "main");
-    write(path.join(repo, ".ringmaster/tasks/T9-lamp.md"), "# T9: the lamp\n\nTarget: x\n\nConcepts: knowledge/light.md\n\nSettled: none\n");
-    write(path.join(repo, ".ringmaster/tasks/reports/T9.md"), "- knowledge/light.md: updated: colder\n");
-    const [light] = lookConcepts(p(), ["T9"], "t9-lamp") as Any[];
-    expect(light.diff).not.toContain("title:");
-    expect(wasNow(light.diff)).toEqual([{ was: "The dark.", now: "The cold." }]);
-  });
-  it("a header's lines are left out of a diff by their numbers, however long it is; a header-only change leaves no hunk (security review 7)", () => {
-    const file = (h: string[], words: string) => `---\n${h.join("\n")}\n---\n\n# T\n\n${words}\n`, keys = (n: number) => Array.from({ length: n }, (_, i) => `k${i}: "v"`);
-    const diff = (a: string, b: string) => { write(path.join(repo, "a"), a); write(path.join(repo, "b"), b); return underHeader(spawnSync("git", ["diff", "--no-index", "a", "b"], { cwd: repo, encoding: "utf8", maxBuffer: 1 << 26 }).stdout, a, b); };
-    const both = diff(file(["type: a"], "One."), file(["type: a", ...keys(900)], "Two."));
-    expect(both.length).toBeLessThan(400);
-    expect(both).toMatch(/^@@ -1,3 \+1,3 @@$/m);
-    expect(wasNow(both)).toEqual([{ was: "One.", now: "Two." }]);
-    // one too long to read is shown, after the words
-    expect(diff(file(["type: a"], "One."), file(["type: a", ...keys(3000)], "Two.")).slice(0, 400)).toMatch(/-One\.\n\+Two\.\n@@[\s\S]*\+k0: /);
-    const only = diff(file(["type: a"], "One."), file(["type: b"], "One."));
-    expect(only).toMatch(/^diff --git/);
-    expect(only).not.toContain("@@");
-    expect(wasNow(diff("# T\n\nOne.\n", file(["type: a"], "One.")))).toEqual([]);
-    expect(wasNow(diff(file(["type: a"], "One."), "# T\n\nTwo.\n"))).toEqual([{ was: "One.", now: "Two." }]);
-    // the header's end moved down past a paragraph that stays as it was: that paragraph is gone, and says so (round 2, 2)
-    const words = "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.\n\nSix.\n\nSeven.";
-    const moved = diff(`---\ntype: a\n---\n\n${words}\n`, `---\ntype: a\n\n${words.replace("Six.", "---\n\nSix.")}\n`);
-    for (const w of ["One.", "Three.", "Five."]) expect(moved).toMatch(new RegExp(`^-${w}$`, "m"));
-    expect(moved).not.toMatch(/^-Six/m);
-  });
-  describe("a look shows every changed word of a concept", () => {
-    /** The look's concept when a branch turns `was` into `now`, and the words the board shows for it. */
-    const look = (was: string, now: string) => {
-      project({ knowledge: "public" });
-      write(path.join(repo, ".gitignore"), ".ringmaster/\n"); write(path.join(repo, "knowledge/light.md"), was);
-      git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "start"); git("checkout", "-qb", "t9-lamp");
-      write(path.join(repo, "knowledge/light.md"), now); git("commit", "-qam", "T9"); git("checkout", "-q", "main");
-      write(path.join(repo, ".ringmaster/tasks/T9-lamp.md"), "# T9: the lamp\n\nTarget: x\n\nConcepts: knowledge/light.md\n\nSettled: none\n");
-      const concepts = lookConcepts(p(), ["T9"], "t9-lamp") as Any[];
-      return { concept: concepts[0], shown: renderToStaticMarkup(createElement(LookConcepts, { concepts })) };
-    };
-    const top = "---\ntype: mechanic\n---\n\n";
-    it("between two --- lines of its own, which aren't a second header (round 3, 6)", () => {
-      const { concept, shown } = look(`${top}# T\n\nThe lamp is warm.\n\nMore.\n`, `${top}---\n\n# T\n\nThe lamp is cold.\n\n---\n\nMore.\n`);
-      expect(shown).toContain("The lamp is warm."); expect(shown).toContain("The lamp is cold.");
-      expect(shown).not.toContain("Only its header lines changed");
-      // a look from before says nothing of its header, so the board still takes it off
-      expect(concept.whole).toBe(true);
-      expect(wasNow("@@ -1,4 +1,4 @@\n ---\n-a: 1\n+a: 2\n ---\n-Old.\n+New.\n")).toEqual([{ was: "Old.", now: "New." }]);
-    });
-    it("put in a header, where there was none or in place of its keys (self-review)", () => {
-      const { shown } = look(`${top}# T\n\nMore.\n`, "---\nThe lamp is cold.\n---\n\n# T\n\nMore.\n");
-      expect(shown).toContain("The lamp is cold."); expect(shown).not.toContain("Only its header lines changed");
-      repo = path.join(dir, `proj${++n}`);
-      expect(look("# T\n\nMore.\n", "---\nThe lamp is cold.\n---\n\n# T\n\nMore.\n").shown).toContain("The lamp is cold.");
-    });
-    it("in a section taken out after Changes, but never the Changes lines (self-review)", () => {
-      const end = "## Changes\n\n- 2026-12-01: first\n";
-      const { shown } = look(`${top}# T\n\n${end}\n## Range\n\nThe lamp reaches far.\n`, `${top}# T\n\n${end}`);
-      expect(shown).toContain("The lamp reaches far."); expect(shown).not.toContain("first");
-    });
-    it("in a project below its repo's top, and with git's colours always on (self-review)", () => {
-      look(`${top}# T\n\nWarm.\n`, `${top}# T\n\nCold.\n`);
-      const up = path.join(dir, `up${n}`), sub = path.join(up, "game");
-      fs.mkdirSync(up); fs.renameSync(repo, sub); fs.rmSync(path.join(sub, ".git"), { recursive: true });
-      repo = up; git("init", "-q", "-b", "main"); git("config", "color.ui", "always"); git("add", "-A"); git("commit", "-qm", "start"); git("checkout", "-qb", "t9-lamp");
-      write(path.join(sub, "knowledge/light.md"), `${top}# T\n\nCold.\n`); git("commit", "-qam", "T9"); git("checkout", "-q", "main");
-      const [light] = lookConcepts(projectPaths(sub) as Any, ["T9"], "t9-lamp") as Any[];
-      expect(wasNow(light.diff, light.whole)).toEqual([{ was: "Warm.", now: "Cold." }]);
-    });
-    it("or says that it doesn't: a change too long for a look (self-review)", () => {
-      const lines = (w: string) => Array.from({ length: 300 }, (_, i) => `${w} lamp number ${i}.\n`).join("\n");
-      expect(look(`${top}# T\n\n${lines("Warm")}`, `${top}# T\n\n${lines("Cold")}`).shown).toContain("This change is too long to show in full: the rest is on the branch.");
-    });
-    it("that start with dashes or plus signs, which aren't a file's name", () => {
-      const { shown } = look(`${top}# T\n\n-- the old way\n`, `${top}# T\n\n++ the new way\n`);
-      expect(shown).toContain("-- the old way"); expect(shown).toContain("++ the new way");
-    });
-    it("in a file too long for git's usual answer, or one git takes for no text (round 3, 7)", () => {
-      const long = `\n${"A long line of the same words.\n".repeat(50_000)}`;
-      const { shown } = look(`${top}# T\n\nThe lamp is warm.\n${long}`, `${top}# T\n\nThe lamp is cold.\n${long}`);
-      expect(shown).toContain("The lamp is warm."); expect(shown).toContain("The lamp is cold.");
-      repo = path.join(dir, `proj${++n}`);
-      expect(look(`${top}# T\n\nWarm.\n`, `${top}# T\n\nCold.\n\0\n`).shown).toContain("Cold.");
-    });
-    it("when a version can't be read: the whole diff, never none; and says so when git can't show the diff (round 3, 7)", () => {
-      const diff = "diff --git a/a b/a\n@@ -3,1 +3,1 @@\n-Warm.\n+Cold.\n";
-      for (const [was, now] of [[null, null], [null, "Cold.\n"], ["Warm.\n", null]] as Any[]) expect(underHeader(diff, was, now)).toBe(diff);
-      look(`${top}# T\n\nWarm.\n`, `${top}# T\n\nCold.\n`);
-      expect(lookConcepts(p(), ["T9"], "t9-gone")).toEqual([{ file: "knowledge/light.md", card: "T9", status: "not updated", intent: false, words: "git can't show what t9-gone changes in it" }]);
-    });
+    expect(notesBody(SAVED)).toEqual({ type: "mechanic", body: CONCEPT.slice(CONCEPT.indexOf("# The")) });
+    expect(notesBody('---\ntitle: x\ntype: "study"\n---\n\n# X\n')).toEqual({ type: "study", body: "# X\n" });
+    expect(notesBody("# Releases\n\n- a\n")).toEqual({ type: "", body: "# Releases\n\n- a\n" });
   });
   it("a Changes line goes under the words, whatever the header says (round 2, 8)", () => {
     const top = "---\ntype: mechanic\n## Changes\n## x\n---\n";
     const doc = CONCEPT.replace("---\ntype: mechanic\n---\n", top), out = appendChange(doc, "- new");
     expect(out).toBe(`${doc}- new\n`);
     expect(appendChange(`${top}\n# T\n`, "- new")).toBe(`${top}\n# T\n\n## Changes\n\n- new\n`);
-    expect(splitHeader(withChanges(CONCEPT, doc.replace("2026-12-06 · Q1 · created", "2026-12-07 · Q2 · updated"))).header).toBe("type: mechanic\n## Changes\n## x\n");
   });
   it("a top index a save wrote and couldn't commit goes with the next one", () => {
     git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "start");
-    const save = (slug: string, status: number) => {
+    const save = (version: string, status: number) => {
       const calls: string[][] = [];
-      write(path.join(repo, ".ringmaster/concepts.json"), { [slug]: { slug, text: CONCEPT, question: "Q1", at: "2026-12-24T10:00:00Z" } });
-      const go = () => saveConcept(p(), slug, { spawn: (_: string, a: string[]) => { calls.push(a.slice(1)); return { status, stdout: "abc1234 x\n", stderr: "no" }; } });
+      const go = () => saveNotes(p(), [{ name: `${version}.md`, text: `# ${version}\n` }], { versions: [version], msg: "notes" }, { spawn: (_: string, a: string[]) => { calls.push(a.slice(1)); return { status, stdout: "abc1234 x\n", stderr: "no" }; } });
       if (status) expect(go).toThrow("ringmaster commit failed"); else go();
       return calls[0];
     };
-    const both = (slug: string) => [`.ringmaster/knowledge/${slug}.md`, ".ringmaster/knowledge/index.md"];
-    expect(save("one", 1)).toEqual(both("one"));
-    expect(save("two", 0)).toEqual(both("two"));
+    const both = (version: string) => [`.ringmaster/knowledge/releases/${version}.md`, ".ringmaster/knowledge/index.md"];
+    expect(save("v0.1.0", 1)).toEqual(both("v0.1.0"));
+    expect(save("v0.2.0", 0)).toEqual(both("v0.2.0"));
     git("add", own("index.md")); git("commit", "-qm", "index");
-    expect(save("three", 0)).toEqual([".ringmaster/knowledge/three.md"]);
+    expect(save("v0.3.0", 0)).toEqual([".ringmaster/knowledge/releases/v0.3.0.md"]);
   });
   it("a top index git has is never written again when it is only gone from disk: not by a save, a release's notes, init or the converter (round 4, 8)", () => {
     const mine = "# My own contents\n", node = (file: string, ...a: string[]) => spawnSync("node", [path.resolve(__dirname, "..", file), ...a], { encoding: "utf8", cwd: repo, env: { ...process.env, RINGMASTER_PROJECT: repo } });
-    const entry = (slug: string) => write(path.join(repo, ".ringmaster/concepts.json"), { [slug]: { slug, text: CONCEPT, question: "Q1", at: "2026-12-24T10:00:00Z" } });
     const left = (how: string) => {
       const calls: string[][] = [], deps = { spawn: (_: string, a: string[]) => { calls.push(a.slice(1)); return { status: 0, stdout: "abc1234 x\n", stderr: "" }; } };
-      entry("one"); saveConcept(p(), "one", deps);
       saveNotes(p(), [{ name: "v0.1.0.md", text: "# v0.1.0\n" }], { versions: ["v0.1.0"], msg: "notes" }, deps);
-      expect(calls, how).toEqual([[".ringmaster/knowledge/one.md"], [".ringmaster/knowledge/releases/v0.1.0.md"]]);
+      expect(calls, how).toEqual([[".ringmaster/knowledge/releases/v0.1.0.md"]]);
       expect(node("core/init.mjs").status, how).toBe(0); expect(node("scripts/okf-convert.mjs", "--write", repo).status, how).toBe(0);
       // with its folder gone as well
       fs.rmSync(own(""), { recursive: true }); expect(node("core/init.mjs").status, how).toBe(0);
@@ -299,12 +159,12 @@ describe("a saved concept", () => {
   });
   it("in a data folder with its own repo, a save leaves the committed top index as it was", () => {
     const data = path.join(repo, ".ringmaster"), at = (...a: string[]) => execFileSync("git", ["-C", data, ...a], { stdio: "pipe", encoding: "utf8" });
-    write(own("index.md"), "# My own contents\n"); write(path.join(data, "concepts.json"), { one: { slug: "one", text: CONCEPT, question: "Q1", at: "2026-12-24T10:00:00Z" } });
+    write(own("index.md"), "# My own contents\n");
     at("init", "-q", "-b", "main"); for (const [k, v] of [["user.name", "t"], ["user.email", "t@t"], ["commit.gpgsign", "false"]]) at("config", k, v);
     at("add", "knowledge/index.md"); at("commit", "-qm", "index"); fs.rmSync(own("index.md"));
-    saveConcept(p(), "one");
+    saveNotes(p(), [{ name: "v0.1.0.md", text: "# v0.1.0\n" }], { versions: ["v0.1.0"], msg: "notes" });
     expect(at("show", "HEAD:knowledge/index.md")).toBe("# My own contents\n");
-    expect(at("show", "HEAD:knowledge/one.md")).toContain("# The lantern");
+    expect(at("show", "HEAD:knowledge/releases/v0.1.0.md")).toContain("# v0.1.0");
   });
 });
 
@@ -372,7 +232,7 @@ describe("the check", () => {
   });
   it("tells the PM once, and again only when what doesn't fit changes; nothing for a folder that fits", () => {
     const day = 25 * 3600 * 1000, T0 = Date.parse("2026-12-24T10:00:00Z");
-    write(own("light.md"), savedConcept("", CONCEPT));
+    write(own("light.md"), SAVED);
     run(repo, { now: T0 }); expect(inbox()).toEqual([]);
     write(own("dark.md"), "# Dark\n");
     run(repo, { now: T0 + 1000 }); expect(inbox()).toEqual([]);
@@ -452,7 +312,7 @@ it("ringmaster init adds no knowledge folder to the project's own tree, only an 
   expect(init().status).toBe(0);
   expect(fs.existsSync(path.join(repo, "knowledge"))).toBe(false);
   expect(text(own("index.md"))).toBe(rootIndex(["documents"]));
-  write(path.join(repo, "knowledge/light.md"), savedConcept("", CONCEPT));
+  write(path.join(repo, "knowledge/light.md"), SAVED);
   expect(init().status).toBe(0);
   expect(text(path.join(repo, "knowledge/index.md"))).toBe(rootIndex(["concepts", "releases"]));
 });

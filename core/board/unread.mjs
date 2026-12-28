@@ -1,7 +1,6 @@
 // What counts as unread (T1031): one rule for every chat, asked by the notifications (notify.mjs), the ideas (ideas.mjs) and
-// the page (board/src), so the count, the dots and a phone's notification never disagree. A chat is unread while the newest
-// thing said to the designer in it is newer than their last look at it. Pure: no files.
-//
+// the page (board/src), so they never disagree. A chat is unread while the newest thing said to the designer in it is newer
+// than their last look at it. Pure: no files.
 // A question's or an idea's chat has two marks on its first question (questions.json), since T1048. `opened` is when they
 // last opened it: nothing older is new, and its answer stays in For you. `read` is when they did something with the answer,
 // or dismissed it: it has left For you (before T1048 opening it wrote `read`, so what was read then stays gone). Their next
@@ -37,12 +36,16 @@ export function turnsOf(q) {
 /** Thread `q`'s last message: a Make turn's reply is a card, not an answer. */
 const lastTurn = (q) => turnsOf(q).findLast(t => !t.makeIdea && !t.makeTask && !t.makeStudy && !t.makeConcept) ?? q;
 
-/** Whether chat `q` (questionsFor's: its answers on it) has something new to read. `aside`: a Parked or
- *  Done idea's, where nothing older than UNREAD_FROM counts. */
+/** The PM's newest answer to words sent it from chat `q` (T1107), while it is newer than the last message there. */
+export const toldNews = (q) => (q.picks ?? []).flatMap(x => x.answers ?? []).filter(a => ms(a.at) > ms(lastTurn(q).at)).reduce((a, b) => (ms(b.at) > ms(a?.at) ? b : a), undefined);
+
+/** The same while it is new to them: in a chat put away since they pressed too, as a worker's page is, but for a dismissed one. */
+export const toldNew = (q) => { const a = q.dismissed ? undefined : toldNews(q); return ms(a?.at) > looked(q) ? a : undefined; };
+/** Whether chat `q` (questionsFor's) has something new to read. `aside`: a Parked or Done idea's, nothing before UNREAD_FROM. */
 export function chatUnread(q, aside = false) {
   if (!q) return false;
-  const answer = lastTurn(q).answer;
-  return (answerNew(q, answer) && (!aside || ms(answer.at) > ms(UNREAD_FROM))) || !!workNews(q);
+  const a = lastTurn(q).answer;
+  return (answerNew(q, a) && (!aside || ms(a.at) > ms(UNREAD_FROM))) || !!toldNew(q) || !!workNews(q);
 }
 
 /** The newest answer on card thread `lines` the designer hasn't seen, `read` the time they last opened it. */
@@ -60,7 +63,7 @@ export function unreadChats(s) {
   for (const q of s.questions ?? []) {
     const i = ideas.get(q.id), idea = !!i && i.aside !== "question";
     if (!chatUnread(q, idea && i.state !== "active")) continue;
-    out.push({ kind: idea ? "idea" : "question", id: q.id, at: [lastTurn(q).answer?.at, workNews(q)?.endedAt].filter(Boolean).sort().at(-1) ?? q.at });
+    out.push({ kind: idea ? "idea" : "question", id: q.id, at: [lastTurn(q).answer?.at, toldNews(q)?.at, workNews(q)?.endedAt].filter(Boolean).sort().at(-1) ?? q.at });
   }
   for (const [id, c] of Object.entries(s.cardChats ?? {})) if (c.unread) out.push({ kind: "card", id, at: c.lastAt });
   return out.sort((a, b) => ms(b.at) - ms(a.at));

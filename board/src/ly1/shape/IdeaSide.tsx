@@ -1,6 +1,6 @@
 // "This idea" (T868; the seven stages in it until then, T539): what the idea in view started from, its chat's topics and
 // the lines kept from it, each leading to its place there (T870), its conclusion, and
-// what came of it: its concept, reviews, studies, cards and releases, each a row that opens what it names. Shut until
+// what came of it: its reviews, studies, cards and releases, each a row that opens what it names. Shut until
 // its button in the chat's head is pressed; levain's SidePanel, beside the chat from 1024 px up and over the page below
 // it (T866). A side thread open on the idea takes its place there (T872). Only the parts the idea has are shown; core/board/ideas.mjs words every row (`track`).
 import { useContext, useEffect, type ReactNode } from 'react';
@@ -44,7 +44,7 @@ export function partsOf(idea: Idea, q?: BoardQuestion) {
     .sort((a, b) => rank(a) - rank(b));
   const studies = studyCards(q);
   return {
-    concept: at('Concept'), reviews: at('Review'),
+    reviews: at('Review'),
     studies: cards.filter(x => studies.has(code(x))), cards: cards.filter(x => !studies.has(code(x))),
     releases: at('Done').filter(x => x.open?.kind === 'release'),
   };
@@ -97,7 +97,6 @@ function Parts({ idea }: { idea: Idea }) {
       </Part>
       {places && <Part id={places.id} name={places.name}>{places.body}</Part>}
       {conclusion && <Part id="conclusion" name="Conclusion"><Prose size="sm"><MarkdownBlocks text={conclusion} prose /></Prose></Part>}
-      {!!parts.concept.length && <Part id="concept" name="Concept">{rows(parts.concept)}</Part>}
       {!!parts.reviews.length && <Part id="reviews" name="Reviews">{rows(parts.reviews)}</Part>}
       {!!(parts.studies.length + pages.length) && (
         <Part id="studies" name="Studies">

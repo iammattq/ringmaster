@@ -12,8 +12,10 @@
 // label and icon, then "Writing the task…" and "Made into task T12", never pressable twice.
 // One that says what becomes of its idea (T858: "Park: …", "Drop: …") does that, with its words as the reason, and then
 // reads "Parked" or "Dropped". A saved "Decided: …" does what Done does (T1027), its words the conclusion; none is offered now.
+// "Tell the PM: …" (T1107) sends the PM its words, exactly as its row shows them, once: then it reads as sent, and whether the
+// PM has answered. It is never a lettered chip, which would send words it doesn't show.
 import { Button, Tag } from '@levain/ui-react';
-import { CircleCheck, CirclePause, CircleX, FlaskConical, Lightbulb, ListPlus, Reply } from 'lucide-react';
+import { CircleCheck, CirclePause, CircleX, FlaskConical, Lightbulb, ListPlus, Reply, Send } from 'lucide-react';
 import { recOption } from '../../core/board/rec.mjs';
 import { actionOf, letterOf, parseOptions, settles } from '../../core/board/options.mjs';
 import type { OptionPick } from '../../core/types';
@@ -32,24 +34,28 @@ export const asksToMakeTask = (text: string) =>
 export type MakeKind = 'task' | 'study' | 'idea';
 /** What an option can do to its idea when picked (T858). */
 export type SettleKind = 'park' | 'drop' | 'decided';
-export type ActKind = MakeKind | SettleKind;
+export type ActKind = MakeKind | SettleKind | 'tell';
 /** The thread's Makes, for a live answer's action options (T429, T646): each kind's handler is the thread's own Make of
  *  that kind (its button's), given the option picked (none for an old "Make the task" option: the card is written from the
  *  answer); `busy` the kinds being written now (a brainstorm writes one thing at a time, so all of them while any is). */
 export type OptionActs = { make: Partial<Record<ActKind, (option?: string) => void>>; writing?: MakeKind
   /** one thing at a time (a brainstorm): while anything is written, every kind waits */ one?: boolean };
 /** What a picked option says it does, by kind: the verb on its row, the noun once made. */
-export const ACT_VERB: Record<ActKind, string> = { task: 'Make a task', study: 'Make a study', idea: 'Save for later', park: 'Park it', drop: 'Drop it', decided: 'Mark it done' };
-const ACT_NOUN: Record<ActKind, string> = { task: 'Task', study: 'Study', idea: 'Idea', park: 'Park', drop: 'Drop', decided: 'Done' };
+export const ACT_VERB: Record<ActKind, string> = { task: 'Make a task', study: 'Make a study', idea: 'Save for later', park: 'Park it', drop: 'Drop it', decided: 'Mark it done', tell: 'Tell the PM' };
+const ACT_NOUN: Record<ActKind, string> = { task: 'Task', study: 'Study', idea: 'Idea', park: 'Park', drop: 'Drop', decided: 'Done', tell: 'Tell the PM' };
 /** What a used one says (T858). */
 const SETTLED: Record<SettleKind, string> = { park: 'Parked', drop: 'Dropped', decided: 'Done' };
-const ACT_ICON = { task: ListPlus, study: FlaskConical, idea: Lightbulb, park: CirclePause, drop: CircleX, decided: CircleCheck } as const;
+/** What a pressed option that makes no card says: an idea's, or what was sent the PM (T1107) with whether it answered. */
+const DID = (kind: ActKind | null, pick: OptionPick) => (kind === 'tell' ? (pick.answers?.length ? 'Sent to the PM' : 'Sent to the PM, not answered yet') : isSettle(kind) ? SETTLED[kind] : undefined);
+const ACT_ICON = { task: ListPlus, study: FlaskConical, idea: Lightbulb, park: CirclePause, drop: CircleX, decided: CircleCheck, tell: Send } as const;
 const isSettle = (k: ActKind | null): k is SettleKind => settles(k);
+/** One that writes no card: it waits on none being written. */
+const noCard = (k: ActKind | null) => isSettle(k) || k === 'tell';
 /** An option's action and the words it shows (T646): a "Task:", "Study:" or "Idea:" option is that kind, shown without its
  *  prefix (the label says it); an old "Make the task" option (T429) is a task with no picked words; else a reply. */
 /** Whether an option of kind `k` waits on what's being written: its own kind, or anything in a brainstorm. What becomes
- *  of the idea never waits (T858, T1027). */
-const waits = (acts: OptionActs | undefined, k: ActKind) => !!acts?.writing && !settles(k) && (!!acts.one || acts.writing === k);
+ *  of the idea never waits (T858, T1027), nor what is sent the PM (T1107). */
+const waits = (acts: OptionActs | undefined, k: ActKind) => !!acts?.writing && !noCard(k) && (!!acts.one || acts.writing === k);
 /** The option's pick that made (or is making) its card (T646), if any. */
 const pickOf_ = (picks: OptionPick[] | undefined, o: string) => picks?.find(p => p.option === o);
 export function optionAct(o: string): { kind: ActKind | null; words: string; option?: string } {
@@ -88,7 +94,7 @@ export function OptionList({ options, rec, picked, onPick, label = 'Options', re
         // the action's cue: shown for a pressable one, a picked one, and a prefixed one read only
         const cue = kind && (handler || pick || act.option) ? kind : null;
         const off = !!handler && waits(acts, kind!);
-        const did = pick && isSettle(kind) ? SETTLED[kind] : undefined;
+        const did = pick && DID(kind, pick);
         const on = o === picked || !!pick?.card || !!did || (!!pick?.run && !pick.writing), isRec = o === named, makes = !!handler, lit = on || makes || !!pick;
         const Icon = cue ? ACT_ICON[cue] : null;
         const inner = (
@@ -99,9 +105,9 @@ export function OptionList({ options, rec, picked, onPick, label = 'Options', re
               {/* the cue (T429, T646): what pressing does, said before the words; muted on a list that's read only */}
               {cue && Icon && <span className={'type-label-compact inline-flex items-center gap-3xs font-medium ' + (handler || pick ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-muted)]')} data-option-makes={cue} data-option-makes-task={cue === 'task' || undefined}>
                 <Icon aria-hidden size={14} strokeWidth={2} className="shrink-0" />
-                {did ?? (pick?.run ? `Study ${pick.writing ? 'being made' : 'made'}` : isSettle(cue) ? (off ? `Writing the ${kindWord(acts!.writing!)}…` : handler ? ACT_VERB[cue] : ACT_NOUN[cue]) : pick?.card ? `Made into ${kindWord(cue)} ${pick.card}` : pick?.writing ? `Writing the ${kindWord(cue)}…` : off ? `Writing the ${kindWord(acts!.writing!)}…` : handler ? ACT_VERB[cue] : ACT_NOUN[cue])}
+                {did ?? (pick?.run ? `Study ${pick.writing ? 'being made' : 'made'}` : noCard(cue) ? (off ? `Writing the ${kindWord(acts!.writing!)}…` : handler ? ACT_VERB[cue] : ACT_NOUN[cue]) : pick?.card ? `Made into ${kindWord(cue)} ${pick.card}` : pick?.writing ? `Writing the ${kindWord(cue)}…` : off ? `Writing the ${kindWord(acts!.writing!)}…` : handler ? ACT_VERB[cue] : ACT_NOUN[cue])}
               </span>}
-              <span className="type-body-sm text-[var(--color-text-default)] [overflow-wrap:anywhere]">{act.option ? act.words : o}</span>
+              <span className={'type-body-sm text-[var(--color-text-default)] [overflow-wrap:anywhere]' + (kind === 'tell' ? ' whitespace-pre-wrap' : '')}>{act.option ? act.words : o}</span>
               {isRec && <Tag size="sm" variant="muted">Recommended</Tag>}
             </span>
           </>
@@ -152,8 +158,10 @@ const ReplyLabel = ({ children }: { children: string }) => (
 export function AnswerOptions({ options, respond, acts, picks }: { options: string[]; respond?: (text: string) => unknown
   /** the thread's Makes (T429, T646): an option of a kind held presses it instead of replying */ acts?: OptionActs
   /** this answer's options picked to make a card (T646) */ picks?: OptionPick[] }) {
-  // an older answer's list (no respond) is plain lines: a box means one you can still press (T933)
-  if (!respond) return <OptionList options={options} picks={picks ?? []} />;
+  // no respond, an older answer's list or a shut chat's, is plain lines: a box means one you can still press (T933). The last
+  // answer (the only one given `acts`) still tells the PM (T1107): the server takes that from a chat put away too
+  const tell = acts?.make.tell;
+  if (!respond) return <OptionList options={options} acts={tell && { make: { tell } }} picks={picks ?? []} />;
   const pick = (o: string) => void respond(optionReply(options, options.indexOf(o)));
   // an action row: one its kind's Make takes, or one already picked
   const makes = (o: string) => { const k = optionAct(o).kind; return !!k && (!!acts?.make[k] || !!pickOf_(picks, o)); };
@@ -170,16 +178,19 @@ export function AnswerOptions({ options, respond, acts, picks }: { options: stri
 /** The last answer's letters, in the thread's foot by its actions: "Reply with" and a round chip per letter (T429: not a
  *  Button, so they don't read as the actions beside them), each sending "b. <text>" (Respond). A letter whose option makes
  *  a card (D-T429opt, T646) presses the thread's Make of its kind instead: drawn solid in the primary colour, with its
- *  kind's icon, named for its action ("Make a task (option a): …"); off once it made its card (T1053: `picks`). */
+ *  kind's icon, named for its action ("Make a task (option a): …"); off once it made its card (T1053: `picks`). One that
+ *  tells the PM (T1107) has none: it is pressed where its words are. */
 export function AnswerLetters({ options, respond, acts, picks }: { options: string[]; respond: (text: string) => unknown; acts?: OptionActs
   /** this answer's options picked to make a card */ picks?: OptionPick[] }) {
   const chip = 'type-label-compact inline-flex h-10 min-w-10 cursor-pointer items-center justify-center gap-3xs rounded-full border font-medium hover:bg-[var(--color-state-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ';
+  if (options.every(o => optionAct(o).kind === 'tell')) return null;
   return (
     <div className="flex flex-wrap items-center gap-xs" data-reply-letters>
       <ReplyLabel>Reply with</ReplyLabel>
       <div role="group" aria-label="Reply with an option" className="flex flex-wrap gap-2xs" data-letter-buttons>
         {options.map((o, i) => {
           const act = optionAct(o), handler = act.kind ? acts?.make[act.kind] : undefined;
+          if (act.kind === 'tell') return null;
           if (!handler) return <button key={o} type="button" title={o} aria-label={`Reply with option ${letterOf(i)}: ${o}`} data-letter={letterOf(i)}
             className={chip + 'w-10 border-dashed border-[var(--color-border-emphasis)] bg-transparent text-[var(--color-text-default)]'}
             onClick={() => void respond(optionReply(options, i))}>{letterOf(i)}</button>;

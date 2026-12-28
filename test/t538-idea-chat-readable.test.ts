@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T868: an idea's chat you can read (board/src/ly1/shape/IdeaChat.tsx): a plain transcript with one reply box, no tool
-// buttons and no Park or Drop (they are asked for, T864), a "…" menu with the Fable review and Summarize to doc, a
+// buttons and no Park or Drop (they are asked for, T864), a "…" menu with the Fable review, a
 // half-written reply and its images kept for each idea, and a screen reader told when a reply ends.
 import { act, createElement, useState } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
@@ -67,18 +67,14 @@ describe("T868: a plain transcript with one reply box", () => {
 
 describe("T868: the … menu", () => {
   const items = () => $$("[role=menuitem]");
-  it("closed until pressed; the Fable review with its limit, then Summarize to doc, then the idea's own Park and Drop (T1027)", async () => {
+  it("closed until pressed; the Fable review with its limit, then the idea's own Park and Drop (T1027)", async () => {
     await draw(value(chat, "Q925"));
     expect(items()).toEqual([]);
     const more = $("[data-chat-more]")!;
     expect(more.getAttribute("aria-label") ?? more.textContent).toBe("More");
     await click(more);
-    expect(items().slice(2).map(b => b.textContent)).toEqual(["Rename", "Join to another idea", "Park", "Drop"]);
+    expect(items().slice(1).map(b => b.textContent)).toEqual(["Rename", "Join to another idea", "Park", "Drop"]);
     expect(items()[0].textContent).toMatch(/Fable review.*\$/);
-    expect(items()[1].textContent).toContain("Summarize to doc");
-    await click(items()[1]);
-    expect(calls.at(-1)).toEqual(["summarize", "Q925"]);
-    expect(more.getAttribute("aria-expanded")).toBe("false"); // (its exit fades: the items go after it)
   });
   it("the review starts from its item", async () => {
     await draw(value(chat, "Q925"));

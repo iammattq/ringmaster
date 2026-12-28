@@ -33,8 +33,8 @@ export const HOOK_EVENTS = { SessionStart: "session_start", UserPromptSubmit: "u
 /** Every hook event the harness gives any Codex session, for the trust records: the PM's PermissionRequest too, which no
  *  worker has (T1016). */
 const EVENT_LABELS = { ...HOOK_EVENTS, PermissionRequest: "permission_request" };
-/** Codex features a worker never uses: subagents (the role's self-review is done by hand), the tools past the shell and
- *  apply_patch, plugins and their hooks, memories, and unified exec (its write_stdin feeds a running command input no
+/** Codex features a worker never uses: subagents (the role's self-review is done by hand), the tools past the shell,
+ *  apply_patch and view_image, plugins and their hooks, memories, and unified exec (its write_stdin feeds a running command input no
  *  PreToolUse sees). Each a feature name in Codex 0.177.3's config schema. */
 export const DISABLED = ["multi_agent", "browser_use", "computer_use", "image_generation", "apps", "plugins", "plugin_hooks", "memories", "unified_exec", "unified_exec_tty"];
 export const HOOK_TIMEOUT_S = 30;

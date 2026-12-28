@@ -25,8 +25,8 @@ actor SlowSource: AnswerSource {
     func flow(project: String, ids: [String]) async -> FlowFeed { await board.flow(project: project, ids: ids) }
     func notes(_ slug: String, project: String) async -> String? { await board.notes(slug, project: project) }
     nonisolated func live(project: String) -> AsyncStream<LiveEvent> { AsyncStream { $0.yield(.up) } }
-    func send(_ action: BoardAction, project: String) async throws -> BoardState { await board.send(action, project: project) }
-    func press(_ press: Press, project: String) async throws -> BoardState { if case .drop = press { drops += 1 }; return try await board.press(press, project: project) }
+    func send(_ action: BoardAction, id _: UUID, project: String) async throws -> BoardState? { try await board.send(action, project: project) }
+    func press(_ press: Press, id _: UUID, project: String) async throws -> BoardState? { if case .drop = press { drops += 1 }; return try await board.press(press, project: project) }
     func upload(_ data: Data, type: String, project: String) async throws -> String { try await board.upload(data, type: type, project: project) }
     func file(_ file: BoardFile, project: String) async throws -> Data { await board.file(file, project: project) }
     func reports(project: String) async throws -> [FeedbackReport] { await board.reports(project: project) }

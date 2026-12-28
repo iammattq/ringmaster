@@ -1762,7 +1762,7 @@ const CHANGING = {
   release: (a) => a.length > 0 && !/^(status|help)$/.test(a[0]) && !(a[0] === "publish" && a.includes("--dry")) && a[0],
   "review-ask": (a) => a.length > 0 && !a.includes("--dry-run"),
   "security-review": (a) => a.length > 0 && a[0] !== "--tally",
-  sync: (a) => !a.includes("--dry"), feedback: (a) => a.find(w => /^(bug|request)$/.test(w)), concept: (a) => a[0] === "save" && "save",
+  sync: (a) => !a.includes("--dry"), feedback: (a) => a.find(w => /^(bug|request)$/.test(w)),
   idea: (a) => a.find(w => /^(join|unjoin)$/.test(w)),
   sessions: (a) => /^(close|sweep)$/.test(a[0]) && !a.includes("--dry") && a[0],
   phone: (a) => a.length === 0, // with an argument it's a usage (T956)

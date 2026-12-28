@@ -12,7 +12,7 @@ const times = <T,>(n: number, f: (i: number) => T) => Array.from({ length: n }, 
 
 const run = (over = {}) => ({ at: ago(600), machine: "pc", kind: "suite", label: "t1-tests", secs: 300, code: 0, branch: "feature/t1-x", ...over });
 const suites = times(10, i => run({ label: `t${i}-tests` }));
-const job = (min: number, over = {}) => ({ pid: 7, own: true, label: "t9-tests", kind: "suite", branch: "feature/t9-x", state: "running", since: ago(min), ...over });
+const job = (min: number, over = {}) => ({ pid: 7, own: true, label: "t9-tests", kind: "suite", branch: "feature/t9-x", state: "running", since: ago(min), startedAt: ago(min), ...over });
 
 describe("a PC job past twice its class's p90", () => {
   const at = (min: number, over = {}, seen = {}, runs: object[] = suites) => flowWatch({ now, jobs: [job(min, over)], runs }, seen);
@@ -34,6 +34,17 @@ describe("a PC job past twice its class's p90", () => {
     expect(at(99, {}, {}, suites.slice(0, 4)).lines).toEqual([]);
     expect(at(99, { state: "waiting" }).lines).toEqual([]);
     expect(at(99, { own: false }).lines).toEqual([]);
+  });
+
+  it("leaves its wait for a slot out, in its own age and in the past runs' (T1103)", () => {
+    // waited 90 minutes, running 10; then one whose command hasn't started
+    expect(at(10, { since: ago(100) }).lines).toEqual([]);
+    expect(at(11, { since: ago(100) }).lines[0]).toContain("running 11 min");
+    expect(at(99, { startedAt: undefined }).lines).toEqual([]);
+    // past runs that waited: what they ran counts, and an old line without it counts whole
+    const waited = suites.map(r => ({ ...r, secs: 6000, runSecs: 300 }));
+    expect(at(11, {}, {}, waited).lines[0]).toContain("ended within 5 min");
+    expect(at(11, {}, {}, waited.map(({ runSecs: _, ...r }) => r)).lines).toEqual([]);
   });
 
   it("counts only PC runs of its own kind that ended by themselves", () => {

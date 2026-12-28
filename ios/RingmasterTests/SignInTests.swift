@@ -124,7 +124,7 @@ struct SignInTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(Door.sent.count == 1, "it waits: the dead key isn't tried again")
         await source.brings("k2", to: "Trailhead")
-        #expect(try await pressed.project.name == "Trailhead")
+        #expect(try await pressed?.project.name == "Trailhead")
         #expect(sent("x-board-key") == ["k1", "k2"])
         #expect(sent("x-board-key-wait") == ["1", nil])
         #expect(Set(sent("x-board-press")).count == 1, "one press, however often it is sent")

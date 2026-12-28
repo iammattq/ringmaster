@@ -76,7 +76,6 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { SLUG, commitPrivate } from "./knowledge.mjs";
-import { appendChange, changeLine } from "./concepts.mjs";
 import { itemCodes } from "./board/origins.mjs";
 import { readLedger } from "./ledger.mjs";
 import { isReserved, readHeader, splitHeader } from "./okf.mjs";
@@ -84,6 +83,22 @@ import { MACHINE, MACHINE_FILE, stateFor } from "./paths.mjs";
 import { bellLines, boardBell } from "./pm-config.mjs";
 import { machineNames, namesRegex } from "./private-check.mjs";
 import { localIso, readJson, updateJson } from "./queue-lib.mjs";
+
+/** `text` with `line` added as the last item of its Changes section (one made at the end when it has none); a header is
+ *  never read as part of it. */
+export function appendChange(text, line) {
+  const all = String(text ?? "").replace(/\n*$/, "\n"), t = splitHeader(all).body, top = all.slice(0, all.length - t.length);
+  const at = t.search(/^##[ \t]+changes[ \t]*$/im);
+  if (at < 0) return `${all}\n## Changes\n\n${line}\n`;
+  const start = t.indexOf("\n", at) + 1;
+  const next = t.slice(start).search(/^##[ \t]/m);
+  const end = next < 0 ? t.length : start + next;
+  const section = t.slice(start, end).replace(/\s*$/, "");
+  return `${top}${t.slice(0, start)}${section ? `${section}\n` : "\n"}${line}\n${next < 0 ? "" : "\n" + t.slice(end)}`;
+}
+
+/** One Changes line: `- <date> · <card> · <what changed and why>`. */
+export const changeLine = (date, card, words) => `- ${date} · ${card} · ${String(words).replace(/\s+/g, " ").trim()}`;
 
 /**
  * @typedef {{ id: string, note: string }} Decision
@@ -774,7 +789,7 @@ const inProject = (p) => {
   return git(p.project, "check-ignore", "-q", "--", dir) === null || git(p.project, "ls-files", "--", dir) !== "";
 };
 /** Whether `words` would put another project's private name in a public repo: the check a branch's own files pass before
- *  their merge never sees these (core/concepts.mjs mergeChanges has the same one). */
+ *  their merge never sees these. */
 const leaks = (p, words) => !!p.config?.publicRepo && inProject(p)
   && !!namesRegex(machineNames(MACHINE).filter(n => n !== String(p.name ?? p.config?.name ?? "").toLowerCase()))?.test(words);
 
@@ -806,7 +821,7 @@ function carriedBy(p, { id, only, codes }) {
 }
 
 /**
- * The merge's step for the documents, beside the concepts' (core/concepts.mjs mergeChanges): each decided change this
+ * The merge's step for the documents: each decided change this
  * landing carries is written into its document and its kept change dropped. A change whose decide names a branch is
  * carried by that decide's merge (`id`), or by any other once main has its head (a branch stacked on it that merged first,
  * an earlier question on the same branch, a write that failed);

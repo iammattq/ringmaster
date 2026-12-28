@@ -148,7 +148,7 @@ private actor Slippery: AnswerSource {
     func meanwhile(_ line: CardThread.Line) { other = line }
     func add(_ line: CardThread.Line) { thread.lines.append(line) }
     func cardChat(_: String, project _: String) async throws -> CardThread { thread }
-    func press(_ press: Press, project _: String) async throws -> BoardState {
+    func press(_ press: Press, id _: UUID, project _: String) async throws -> BoardState? {
         if let refuse { throw BoardError.refused(refuse) }
         sent.append(press)
         if let other { add(other); self.other = nil }
@@ -167,7 +167,7 @@ private actor Slippery: AnswerSource {
     func file(_: BoardFile, project _: String) async throws -> Data { Data() }
     func state(project _: String?) async throws -> BoardState { SampleSource.state }
     nonisolated func live(project _: String) -> AsyncStream<LiveEvent> { AsyncStream { $0.finish() } }
-    func send(_: BoardAction, project _: String) async throws -> BoardState { SampleSource.state }
+    func send(_: BoardAction, id _: UUID, project _: String) async throws -> BoardState? { SampleSource.state }
 }
 
 @MainActor struct CardSendTests {
@@ -243,7 +243,7 @@ private actor Slippery: AnswerSource {
         let s = SampleSource.state, source = SampleSource()
         for (id, goes) in [("T42", "sent"), ("T39", "held"), ("T47", "card")] {
             let now = try await source.press(.cardNote(id, text: "do x", scope: false), project: s.project.name)
-            #expect(try await source.cardChat(id, project: s.project.name).lines.last?.status == goes, "\(id)"); #expect(now.cardChats?[id]?.held == (id == "T39" ? 2 : 0))
+            #expect(try await source.cardChat(id, project: s.project.name).lines.last?.status == goes, "\(id)"); #expect(now?.cardChats?[id]?.held == (id == "T39" ? 2 : 0))
         }
     }
 }

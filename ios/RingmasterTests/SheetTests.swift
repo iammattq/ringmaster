@@ -192,6 +192,18 @@ struct StationCardsTests {
     @Test func everyStationHasItsSheet() {
         #expect(stops.map(\.name) == WaySign.stations && stops.count == StationCards(s, feed: nil, now: now).rows.count)
         for stop in stops { nav.openStation(stop.name); #expect(nav.sheet == .station(stop.name)) }
+        // PR checks leaves the map: its list closes, but not a card's page open over it, or another station's
+        nav.openStation("PR checks"); nav.inStation = true; nav.gone(station: "PR checks")
+        #expect(nav.sheet == .station("PR checks"))
+        // back from the page is the list while the station is there, and the map once it isn't
+        #expect(!nav.closesStation() && nav.sheet == .station("PR checks"))
+        nav.offMap = ["PR checks"]
+        #expect(nav.closesStation() && nav.sheet == nil)
+        nav.offMap = []; nav.openStation("PR checks")
+        nav.inStation = false; nav.gone(station: "Landing CI")
+        #expect(nav.sheet == .station("PR checks"))
+        nav.gone(station: "PR checks")
+        #expect(nav.sheet == nil)
     }
     @Test func everyCardHasItsSheet() {
         let cards = stops.flatMap { ($0.cards + $0.rows).filter { !$0.plain } }
@@ -203,14 +215,20 @@ struct StationCardsTests {
 struct CardWayTests {
     @Test func aWholeWay() throws {
         let h: CardHistory = try json(#"{"backs":[{"at":"2026-12-22T12:40:00.000Z","why":"checks"},{"at":"2026-12-22T12:50:00.000Z","notice":"rebase"}],"queue":[{"at":"2026-12-22T10:00:00.000Z","state":"blocked"},{"at":"2026-12-22T10:20:00.000Z","state":"taken"}],"rounds":[{"at":"2026-12-22T16:39:00.000Z","outcome":"landed","queuedAt":"2026-12-22T16:30:00.000Z","started":null,"roundAt":"2026-12-22T16:31:00.000Z","runs":[{"step":"whole suite","secs":402,"verdict":"green"}],"culprit":false}]}"#)
-        #expect(h.way.map { "\($0.kind.mark) \($0.place) · \($0.label)" } == [
+        #expect(h.way().map { "\($0.kind.mark) \($0.place) · \($0.label)" } == [
             "Ⅱ Queued · Queue · blocked", "→ Queued · Blocked → taken", "↶ PR checks · Back · checks", "! Building · Conflict · automatic notice",
             "Ⅱ Landing CI · Queued", "→ Landing CI · Round started", "→ Landing CI · Suite · green · whole suite · 402s", "→ Landing CI · Round · landed"])
         #expect(h.returns == "2 returns")
     }
+    /// T1105: in a project whose map has no PR checks, failed checks send a card back from Review; a round was at Landing CI.
+    @Test func withoutThoseItsMapLeavesOut() throws {
+        let h: CardHistory = try json(#"{"backs":[{"at":"2026-12-22T12:40:00.000Z","why":"checks"}],"queue":[],"rounds":[{"at":"2026-12-22T16:39:00.000Z","outcome":"landed","runs":[],"culprit":false}]}"#)
+        #expect(h.way(without: [3, 4]).map { "\($0.place) · \($0.label)" } == ["Review · Back · checks", "Landing CI · Round · landed"])
+        #expect(h.way(without: [4]).first?.place == "PR checks")
+    }
     @Test func sentBackByALanding() throws {
         let h: CardHistory = try json(#"{"backs":[],"queue":[{"at":"2026-12-22T10:00:00.000Z","state":"taken"}],"rounds":[{"at":"2026-12-22T16:39:00.000Z","outcome":"culprit found","runs":[],"culprit":true}]}"#)
-        #expect(h.way.map { "\($0.place) · \($0.label)" } == ["Queued · Taken", "Landing CI · Round · sent back"] && h.way.last?.kind == .back)
+        #expect(h.way().map { "\($0.place) · \($0.label)" } == ["Queued · Taken", "Landing CI · Round · sent back"] && h.way().last?.kind == .back)
     }
 }
 
@@ -307,5 +325,5 @@ private struct NoSource: BoardSource {
     func flow(project: String, ids: [String]) throws -> FlowFeed { throw error }
     func notes(_ slug: String, project: String) throws -> String? { throw error }
     func live(project: String) -> AsyncStream<LiveEvent> { AsyncStream { $0.finish() } }
-    func send(_ action: BoardAction, project: String) throws -> BoardState { throw error }
+    func send(_ action: BoardAction, id _: UUID, project: String) throws -> BoardState? { throw error }
 }

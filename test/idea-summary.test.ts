@@ -291,7 +291,7 @@ describe("a fresh session on the idea starts from the summary", () => {
     expect(full).toContain(path.join(data, "images/spec.md"));
     expect(full).not.toContain("Answer 2");
   });
-  it.each(["makeTask", "makeIdea", "makeConcept"])("a job that writes from the thread (%s) is still sent it whole", async (make) => {
+  it.each(["makeTask", "makeIdea"])("a job that writes from the thread (%s) is still sent it whole", async (make) => {
     await saved();
     expect(mod.apply(root, { kind: "question", [make]: "Q1" } as Any)).toBe("");
     expect(jobs.at(-1).full).toContain("Answer 2");

@@ -62,9 +62,9 @@ describe("the check-in's PC jobs (T119, D-checkinNoise)", () => {
     job("h", "2026-11-24T08:00:00Z");
     expect(run("checkin", ["--ring"])).toBe("");
     write(data("watch.json"), { runs: [{ id: "W-eng3", title: "eng3 silent 20 min: check its window" }] });
-    expect(run("checkin", ["--ring"]).split("\n")).toEqual(["new: alarm: eng3 silent 20 min: check its window", "alarm: eng3 silent 20 min: check its window", "pc job h (suite) on the pc: exit 0, 10 s", "ringmaster guide recovery"]);
+    expect(run("checkin", ["--ring"]).split("\n")).toEqual(["new: alarm: eng3 silent 20 min: check its window", "alarm: eng3 silent 20 min: check its window", "also: 1 job ended, none failed", "ringmaster guide recovery"]);
     write(data("watch.json"), { runs: [{ id: "W-eng3", title: "eng3 silent 30 min: check its window" }] });
-    expect(jobLines(run("checkin", ["--ring"]))).toEqual([]);
+    expect(run("checkin", ["--ring"])).not.toContain("job");
   });
 
   it("reads a snapshot saved before T119 (a job count, no keys) without repeating its jobs", () => {

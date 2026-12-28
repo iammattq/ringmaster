@@ -36,6 +36,22 @@ export function parseOptions(text) {
   return { body: lines.slice(0, at).join("\n").trimEnd(), options, after: lines.slice(i).join("\n").trim() };
 }
 
+/** Options that only mean "leave it" (T1107): the whole option is one of these, never a guess at what it means. */
+const IDLE = new Set(["leave it", "leave it alone", "leave it there", "leave it as is", "leave it as it is", "leave as is", "leave them as they are", "leave both as they are", "leave things as they are",
+  "keep it as is", "keep it as it is", "keep as is", "keep them as they are", "keep both as they are", "keep things as they are", "do nothing", "change nothing", "no change", "not now"]);
+const idle = (option) => IDLE.has(norm(String(option).replace(/[*_]/g, "")).replace(/,?\s+for now$/, ""));
+/** Answer `text` as it is saved (T1107): such options off, the rest lettered again, and the block gone with none left. */
+export function withoutIdle(text) {
+  const { body, options, after } = parseOptions(text), left = options.filter(o => !idle(o));
+  if (left.length === options.length || (!left.length && !body.trim() && !after)) return text;
+  return [body, left.length ? `Options:\n${left.map((o, i) => `${letterOf(i)}. ${o}`).join("\n")}` : "", after].filter(Boolean).join("\n\n");
+}
+
+/** Answer `text` without any `Options:` block (T1108: they weren't checked): with the last one off, one above it would be read. */
+export const withoutOptions = (text) => { const { body, options, after } = parseOptions(text); return options.length ? withoutOptions([body, after].filter(s => s.trim()).join("\n\n")) : text; };
+/** What a chat's waiting line says while an answer is checked (T1108): the whole line, whichever model answers. */
+export const CHECKING = "Opus is checking this answer";
+
 /** One line: whitespace folded. */
 const fold = (t) => String(t ?? "").replace(/\s+/g, " ").trim();
 const norm = (t) => fold(t).toLowerCase().replace(/[.!]+$/, "");
@@ -83,18 +99,18 @@ export function pickedIn(options, text) {
 
 /** What an option does when picked (T646): its prefix, "Task:", "Study:" or "Idea:" (any case, bold or not), names the
  *  card the board makes from its words in one press; "Park:" or "Drop:" (T858) settles the idea the chat is about, its
- *  words the reason; "Decided:", on an answer from before T1027, does what Done does, its words the conclusion; an option with none is a reply. */
-const ACTION = /^\s*(?:\*\*|__)?(task|study|idea|park|drop|decided)(?:\*\*|__)?\s*:(?:\*\*|__)?\s*(\S[\s\S]*?)\s*$/i;
+ *  words the reason; "Decided:", on an answer from before T1027, does what Done does, its words the conclusion; "Tell the PM:" (T1107) sends the PM its words; an option with none is a reply. */
+const ACTION = /^\s*(?:\*\*|__)?(task|study|idea|park|drop|decided|tell\s+the\s+pm)(?:\*\*|__)?\s*:(?:\*\*|__)?\s*(\S[\s\S]*?)\s*$/i;
 
 /**
  * An option's action (T646, T858): { kind, words } for a prefixed one ("Task: rewrite T370" is a task whose words are
  * "rewrite T370"), { kind: null, words: <the whole option> } for a reply.
  * @param {string} option
- * @returns {{ kind: "task" | "study" | "idea" | "park" | "drop" | "decided" | null, words: string }}
+ * @returns {{ kind: "task" | "study" | "idea" | "park" | "drop" | "decided" | "tell" | null, words: string }}
  */
 export function actionOf(option) {
   const m = ACTION.exec(String(option ?? ""));
-  return m ? { kind: /** @type {"task" | "study" | "idea" | "park" | "drop" | "decided"} */ (m[1].toLowerCase()), words: m[2] } : { kind: null, words: String(option ?? "").trim() };
+  return m ? { kind: /** @type {"task" | "study" | "idea" | "park" | "drop" | "decided" | "tell"} */ (m[1].toLowerCase().split(/\s/)[0]), words: m[2] } : { kind: null, words: String(option ?? "").trim() };
 }
 /** Whether an option's kind settles its idea (T858: Park, Drop, Decided) rather than making a card.
  * @param {string | null | undefined} kind

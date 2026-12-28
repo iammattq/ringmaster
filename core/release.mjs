@@ -76,7 +76,6 @@ import { logPm, pmLogFile } from "./pm-log.mjs";
 import { projectPaths } from "./paths.mjs";
 import { taskIds } from "./stats.mjs";
 import { tidy } from "./status.mjs";
-import { evalOffer } from "./eval/score.mjs";
 import { indexOf as notesIndex, notesOf as notesText } from "./release-notes.mjs";
 import { notedVersions, saveNotes } from "./knowledge.mjs";
 
@@ -678,12 +677,6 @@ export function cutRun(v, lines, root, log = [], home = os.homedir(), sha = test
   };
 }
 
-/** The Cut (its tag command, for the PM) with the eval offered on it when it's due (T183, evalOffer). */
-function withEval(run, p) {
-  const o = evalOffer(p.project, `${p.data}/metrics`);
-  return o ? { ...run, what: `${run.what} ${o}` } : run;
-}
-
 /** What "Prep next release" (T61) asks the PM for: the first planned version and its lines, else the next version by
  *  all the unreleased lines; null when a version is ready (its box reads ready, with Release…). A version held open
  *  (T307) is offered too: Prep is the designer asking for a release, so the PM readies it (`release ready`). */
@@ -736,17 +729,14 @@ export const readPlan = (file) => {
 };
 /** A project's plan file (paths from projectPaths). */
 export const planFile = (p) => p.data + "/releases.json";
-/** A project's release state, from its Completed lines (computed when not given). The cut carries the eval offer, ready
- *  or still open (T1070: Release starts from an open one), when it's due (`cut.eval`, T183): the Cut item's words
- *  until T636, the Release dialog's now. */
+/** A project's release state, from its Completed lines (computed when not given). */
 export function releasesFor(p, git = gitFor(p.project), lines = completedFor(p, git, readJson(p.ids, {}).done ?? {}).lines) {
   const log = git.mainLog?.() ?? [];
   const tags = git.tags(), plan = readPlan(planFile(p));
   // A run left in the plan must not keep the board waiting after the gate is disabled.
   if (p.config?.macCheck === false) for (const v of plan) delete v.mac;
   const s = releaseState(placedLines(lines, git, log), tags, plan, p.project, log);
-  const o = s.cut ? evalOffer(p.project, `${p.data}/metrics`) : null;
-  return { ...s, ...(o ? { cut: { ...s.cut, eval: o } } : {}), deploy: deployOf(p.config?.deploy, tags, plan) };
+  return { ...s, deploy: deployOf(p.config?.deploy, tags, plan) };
 }
 /** `lines` placed by their merges too (placeByMerge), from `git` (gitFor's). A commit no tag contains is asked again
  *  only when the tags change. */
@@ -798,7 +788,7 @@ export function macCheck({ p, v, lines, log = [], state, replace = false, join =
     }
   }
   const rec = start({ root: p.project, dev: devOf(p.config, p.project), v: v.version, sha, gh });
-  runs[v.version] = { ...rec, cut: withEval(cutRun(v, lines, p.project, log, undefined, sha), p) };
+  runs[v.version] = { ...rec, cut: cutRun(v, lines, p.project, log, undefined, sha) };
   save();
   v.mac = { state: "running", sha, url: rec.url || "", at: rec.at };
   return { mac: runs[v.version] };
@@ -811,7 +801,7 @@ export function postCut(o) {
   const m = macCheck(o);
   if (m.mac) return m;
   if (!o.v.go) return { ready: true };
-  return { tag: withEval(cutRun(o.v, o.lines, o.p.project, o.log ?? [], undefined, m.sha ?? undefined), o.p).commands[0] };
+  return { tag: cutRun(o.v, o.lines, o.p.project, o.log ?? [], undefined, m.sha ?? undefined).commands[0] };
 }
 /** What postCut did, in a line. */
 const postedWords = (v, r) => r.ready ? `the board's Release details read ${v.version} ready, and its Release… is the designer's go`
@@ -825,7 +815,7 @@ const headWords = (v) => `no commit on main names ${v.version}'s items: ${v.mac?
 
 async function main() {
   const { needProject, PROJECT, STATE, MACHINE_FILE } = await import("./paths.mjs");
-  // `release notes … [<project>]` (T536) names a registered project, as `concept save` does; else the one here
+  // `release notes … [<project>]` (T536) names a registered project; else the one here
   const named = process.argv[2] === "notes" ? process.argv.slice(3).find(a => !a.startsWith("--") && !vname(a)) : undefined;
   const other = named ? (readJson(MACHINE_FILE, {}).projects ?? []).map(r => projectPaths(r)).find(x => x.name === named) : null;
   if (named && !other) throw new Error(`no registered project ${named}`);

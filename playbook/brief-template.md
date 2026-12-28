@@ -15,9 +15,6 @@
      not an instrument bar: the designer is the instrument, so a tolerance they never gave ("within 50 ms") buys review
      rounds that never reach their ears. A number in that Done = comes from the designer's own words, quoted in Target:
      or on a `Designer:` line; `ringmaster team` warns about any other.
-     Work that touches a concept (T509) names it on a line `Concepts: knowledge/<slug>.md, …` (at most three; `ringmaster
-     team` refuses a fourth or one not saved yet): the member gets its text, keeps it true on the branch, the look shows
-     its diff and the merge writes its Changes line.
      A project with no typecheck gets "Typecheck: none in this repo" above Settled: from new-task (T371). -->
 
 Target: <the image path or URL the result is compared against; for non-visual work, the command or test that shows it working>

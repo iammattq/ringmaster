@@ -6,8 +6,8 @@
 //                     Your work's four items. A game about light, wires, mixers and pools: invented, no real names.
 //   ideas-empty.json  the states the prototype has none of: no ideas, empty columns, nothing in Your work
 //   ideas-chat.json   the chat pane's states (T538): waiting on the first answer, 300 messages and events, a 2,000-character
-//                     message with no spaces, a table and code, an image, a review running, back and capped, a concept
-//                     draft, saving, saved, not saved and being written, a Parked idea, a shipped one, a dropped one
+//                     message with no spaces, a table and code, an image, a review running, back and capped,
+//                     a Parked idea, a shipped one, a dropped one
 //   ideas-many.json   40 Active, 30 Parked, 200 Done, 25 cards a column, a 140-character title, a title with no spaces
 // The ideas, cardIdea, inReview and doneGroups are written as the prototype words them (its status lines are invented;
 // the live board's are core/board/ideas.mjs's); the rest of each state (questions, next, progress, queue, releases)
@@ -88,8 +88,7 @@ const line = (n, text, release) => ({ text, id: "F" + n, release: release ?? nul
 const write = (f, s) => fs.writeFileSync(here("./" + f), JSON.stringify(s, null, 1) + "\n");
 
 // ---- ideas.json: the prototype's sample ----
-// T539: the sample's review and concepts, as their Brainstorms carry them (BoardReview, BoardConcept), a saved concept's
-// file (concepts.json: fixture-server.mjs serves each at /api/knowledge), and the look's concept change as its diff
+// T539: the sample's review, as its Brainstorm carries it (BoardReview)
 const REVIEW = `**Verdict: build the fade, per tile.**
 
 Three ways to make distance cost something were on the table:
@@ -103,35 +102,6 @@ The first is the only one that changes what the player does. The risk is tuning:
 - Show strength on the wire itself, not in a tooltip.
 - Pools refill at full strength, or they are still pointless.
 - Leave bridges out of it for now.`;
-const concept = (title, what, why, open, changes) => `---\ntype: mechanic\n---\n# ${title}\n\n## What it is\n${what}\n\n## Why\n${why}\n\n## Still open\n${open}\n\n## Changes\n${changes}\n`;
-const CONCEPT_FILES = {
-  "light-fading": concept("Light fading", "Light loses 10% of its strength for each tile it travels along a wire. A pool takes light in at whatever strength arrives and gives it out at full strength.",
-    "Nothing made distance cost anything, so a pool beside a far mixer was never worth building. Fading makes the long route a choice.", "- Whether bridges fade too (Q718).\n- How a wire shows its strength at a glance.", "- 2026-12-06: first written, from Q712."),
-  mixers: concept("Mixers", "A mixer takes two inputs and gives their blend. When an input runs dry it stalls gently: it slows over two seconds and shows which input is dry.",
-    "A mixer that stopped dead read as a bug. The player could not tell which input had failed.", "- Whether a stalled mixer keeps its colour.", "- 2026-12-07: stalls gently and names the dry input (Q715).\n- 2026-12-01: mixers take one input each side (Q650)."),
-  pools: concept("Pools", "A pool stores light and gives it out at full strength. Its glow grows with how full it is, and is brighter on dark tiles.",
-    "A pool has to be found at a glance from across the level.", "- None.", "- 2026-12-04: the glow scales with how full it is (Q705).\n- 2026-11-28: first written (Q640)."),
-};
-const LOOK_DIFF = `diff --git a/knowledge/light-fading.md b/knowledge/light-fading.md
-index 3f1c2aa..9be01d4 100644
---- a/knowledge/light-fading.md
-+++ b/knowledge/light-fading.md
-@@ -4,7 +4,7 @@ type: mechanic
- # Light fading
- 
- ## What it is
--Light loses 10% of its strength for each tile it travels along a wire. A pool takes light in at whatever strength arrives and gives it out at full strength.
-+Light loses 10% of its strength for each tile it travels along a wire, down to a floor of 20%: it never goes out. A pool takes light in at whatever strength arrives and gives it out at full strength.
- 
- ## Why
- Nothing made distance cost anything, so a pool beside a far mixer was never worth building. Fading makes the long route a choice.
-@@ -12,3 +12,4 @@ Nothing made distance cost anything, so a pool beside a far mixer was never worth
- ## Still open
- - Whether bridges fade too (Q718).
- - How a wire shows its strength at a glance.
-+- Whether the 20% floor should be lower on the hard levels.
-`;
-const saved = (id, slug, min) => ({ id, at: ago(min), slug, draft: { at: ago(min - 1), text: CONCEPT_FILES[slug] }, save: { slug, at: ago(min - 2), saved: { at: ago(min - 2), rel: `knowledge/${slug}.md` } } });
 const open = (kind, id) => ({ kind, id });
 const idea = (o) => ({ from: "brainstorm", state: "active", cards: [], messages: 0, track: {}, events: [], ...o });
 /** The Brainstorm and the mark behind a Parked or Done idea (T549): archived when Done, marked when parked or dropped. */
@@ -147,14 +117,12 @@ const proto = {
       track: {
         Talk: [{ text: "This chat", line: "7 messages" }],
         Review: [{ text: "Fable review", line: "done · $0.84", open: open("review", "Q712-R1") }],
-        Concept: [{ text: "light-fading.md", line: "saved", open: open("concept", "Q712-C1") }],
         Cards: [{ text: "T520 · Light fades 10% per tile", open: open("card", "T520") }],
         Build: [{ text: "T520", line: "built by eng2 · 22 min", open: open("card", "T520") }],
         "In review": [{ text: "T520 · your look", line: "waiting on you", open: open("look", "L-T520"), you: true }],
       },
       events: [
         { at: ago(1380), text: "Fable review · $0.84", open: open("review", "Q712-R1") },
-        { at: ago(1370), text: "Concept saved: light-fading.md", open: open("concept", "Q712-C1") },
         { at: ago(1360), text: "T520 queued · @light-fading", open: open("card", "T520") },
         { at: ago(1350), text: "Went with the rec on T520: fade per tile, not per wire. Reply to change it." },
         { at: ago(5), text: "T520 is ready for a look", open: open("look", "L-T520"), you: true },
@@ -162,19 +130,16 @@ const proto = {
     idea({ id: "Q715", title: "Mixer stalls feel unfair", badge: "Building", at: ago(4), cards: ["T522", "T523"], messages: 5,
       track: {
         Talk: [{ text: "This chat", line: "5 messages" }],
-        Concept: [{ text: "mixers.md", line: "updated", open: open("concept", "Q715-C1") }],
         Cards: [{ text: "T522 · Show the dry input", open: open("card", "T522") }, { text: "T523 · Gentle stall", line: "queued", open: open("card", "T523") }],
         Build: [{ text: "T522", line: "eng1 · writing tests · 4 min ago", open: open("card", "T522") }],
       },
       events: [
-        { at: ago(300), text: "Concept saved: mixers.md (updated)", open: open("concept", "Q715-C1") },
         { at: ago(290), text: "T522, T523 queued · @mixers", open: open("card", "T522") },
         { at: ago(60), text: "eng1 took T522", open: open("card", "T522") },
       ] }),
     idea({ id: "Q705", title: "Pool glow reads at a glance", badge: "Shipped v0.36.0 · playing it", at: ago(120), cards: ["T510"], messages: 5, release: "v0.36.0",
       track: {
         Talk: [{ text: "This chat", line: "5 messages" }],
-        Concept: [{ text: "pools.md", line: "updated", open: open("concept", "Q705-C1") }],
         Cards: [{ text: "T510 · Pool glow", open: open("card", "T510") }],
         Build: [{ text: "T519 · fainter on dark tiles", line: "quick fix · in review", open: open("card", "T519") }],
         Done: [{ text: "v0.36.0", line: "shipped Dec 4", open: open("release", "v0.36.0") }],
@@ -199,14 +164,12 @@ const proto = {
   questions: [
     { id: "Q712", at: ago(1400), brainstorm: true, tasks: ["T520"], text: "Pools feel pointless. On short routes I just wire the mixer straight to the source.",
       answer: { at: ago(1399), text: "Nothing makes distance cost anything. Fading light over long wires is the only option that adds a rule rather than a number." },
-      reviews: [{ id: "Q712-R1", at: ago(1384), cap: 4, answer: { at: ago(1380), text: REVIEW, model: "claude-fable-5-2", cost: 0.84, ms: 214000 } }],
-      // saved, as its event says (T573): a saved concept is its event, so the chat offers no Save above it
-      concepts: [saved("Q712-C1", "light-fading", 1372)] },
+      reviews: [{ id: "Q712-R1", at: ago(1384), cap: 4, answer: { at: ago(1380), text: REVIEW, model: "claude-fable-5-2", cost: 0.84, ms: 214000 } }] },
     { id: "Q715", at: ago(320), brainstorm: true, tasks: ["T522", "T523"], text: "When a mixer stalls I can't tell why.",
-      answer: { at: ago(319), text: "Two parts: show which input ran dry, and stall gently instead of stopping dead." }, concepts: [saved("Q715-C1", "mixers", 302)] },
+      answer: { at: ago(319), text: "Two parts: show which input ran dry, and stall gently instead of stopping dead." } },
     { id: "Q705", at: ago(7200), brainstorm: true, tasks: ["T510"], text: "Pools are hard to spot from far away.",
       answer: { at: ago(7199), text: "A soft glow scaled by how full the pool is." },
-      thread: [{ id: "Q717", at: ago(125), text: "Glow is too faint on dark tiles." }], concepts: [saved("Q705-C1", "pools", 7100)] },
+      thread: [{ id: "Q717", at: ago(125), text: "Glow is too faint on dark tiles." }] },
     { id: "Q718", at: ago(6), brainstorm: true, text: "Should bridges fade too, now that wires do?",
       answer: { at: ago(5), text: "It doubles the tuning. Worth a review before deciding." }, reviews: [{ id: "Q718-R1", at: ago(Q718_RAN), cap: 2, running: true }] },
   ],
@@ -238,8 +201,7 @@ const proto = {
         { id: "T508", text: "Source tiles pulse" }, { id: "T507", text: "Level select remembers the last level" }].map(c => ({ ...c, at: ago(4 * 1440) })) },
   ],
   queue: {
-    look: [{ id: "L-T520", title: "T520 · Light fades 10% per tile", what: "Light loses 10% for each tile it travels along a wire; pools refill at full strength. Play the short route and the long one.", branch: "t520-light-fades",
-      concepts: [{ file: "knowledge/light-fading.md", card: "T520", status: "updated", words: "", diff: LOOK_DIFF }, { file: "knowledge/pools.md", card: "T520", status: "unchanged", words: "pools refill at full strength, as written" }] }],
+    look: [{ id: "L-T520", title: "T520 · Light fades 10% per tile", what: "Light loses 10% for each tile it travels along a wire; pools refill at full strength. Play the short route and the long one.", branch: "t520-light-fades" }],
     decide: [{ id: "D-Q715colour", title: "Should a stalled mixer keep its colour?", q: "When a mixer stalls, should it keep showing its last colour, or go grey?", rec: "Keep its colour", options: ["Keep its colour", "Go grey"] }],
     run: [{ id: "R-T519cap", title: "T519 tests hit their spending limit", what: "T519's tests on the PC stopped at their spending limit. Rerun with a higher limit?", commands: [] }],
   },
@@ -297,7 +259,6 @@ const quiet = proto.ideas.filter(i => i.state !== "active");
 proto.questions.push(...quiet.map(i => behind(i).question));
 proto.marks = marksOf(quiet);
 write("ideas.json", board("ideas", proto));
-write("concepts.json", CONCEPT_FILES);
 
 // ---- ideas-empty.json ----
 write("ideas-empty.json", board("ideas-empty", {}));
@@ -368,8 +329,6 @@ write("ideas-many.json", board("ideas-many", {
   const review = (id, n, startMin, a) => ({ id: `${id}-R${n}`, at: ago(startMin), cap: 4, ...(a ? { answer: { at: ago(startMin - 6), model: "fable", ms: 360000, ...a } } : { running: true }) });
   const reviewEvents = (rs) => rs.flatMap(r => [{ at: r.at, text: "Fable review started", open: open("review", r.id) },
     ...(r.answer ? [{ at: r.answer.at, text: `Fable review back · $${r.answer.cost.toFixed(2)}`, open: open("review", r.id) }] : [])]);
-  const DRAFT = "# Wire hum\n\nA wire hums while it carries light; the pitch rises with its strength.\n\n## Rules\n\n- Silent under 10%.\n- One voice a wire, mixed by distance from the camera.\n\n## Open\n\nWhether pools hum too.";
-  const concept = (id, min, o = {}) => ({ id: `${id}-C1`, at: ago(min), draft: { at: ago(min - 1), text: DRAFT }, slug: "wire-hum", ...o });
   const TABLE = "Two ways to cost distance:\n\n| Way | Adds | Tuning |\n|---|---|---|\n| Fade per tile | a rule | one number |\n| Fade per wire | a number | one a wire |\n\nThe first is one line in the step:\n\n```js\nfor (const tile of wire.tiles) light *= 1 - FADE; // 10% a tile\nif (light < 0.1) light = 0;\n```\n\nGo with fade per tile.";
   // 300 messages and events: 120 turns (240 messages) and 60 events
   const longQ = say("Q929", 9000, "Everything about light, from the top", "Start with what light is for: it is the thing the player routes.", {
@@ -379,7 +338,6 @@ write("ideas-many.json", board("ideas-many", {
   const longEvents = Array.from({ length: 60 }, (_, k) => ({ at: ago(8955 - k * 140), text: `T${600 + k} queued`, open: open("card", "T" + (600 + k)) }));
   const back = review("Q925", 1, 60, { text: "The fade rule holds. One risk: bridges double the tuning.", cost: 0.84 });
   const capped = [review("Q924", 1, 300, { text: "Fine as it stands.", cost: 3.9 }), review("Q924", 2, 200, { text: "Half read: the mixer rule is unclear on ties, and", cost: 4.12, stopped: "cap" })];
-  const saved = concept("Q921", 50, { save: { slug: "wire-hum", at: ago(45), saved: { at: ago(44), rel: "knowledge/wire-hum.md" } } });
   const rows = [
     [say("Q930", 2, "Wires should hum when they carry light"), {}],
     [longQ, { messages: 240, events: longEvents }],
@@ -389,11 +347,11 @@ write("ideas-many.json", board("ideas-many", {
     [say("Q925", 70, "Is the fade rule sound?", "I think so. A review would say for sure.", { reviews: [back], jobs: { spent: 0.84, limit: 10, left: 9.16 },
       thread: [{ id: "Q1200", at: ago(40), followUp: "Q925", brainstorm: true, text: "Bridges, then?", answer: { at: ago(39), text: "Count a bridge as one tile and the tuning stays one number." } }] }), { events: reviewEvents([back]) }],
     [say("Q924", 310, "Two reviews in, is the mixer rule ready?", "The first read says yes.", { reviews: capped, jobs: { spent: 9.52, limit: 10, left: 0.48 } }), { events: reviewEvents(capped) }],
-    [say("Q923", 60, "Write the hum down", "Here is the shape of it: wires hum, pitch by strength.", { concepts: [concept("Q923", 20)] }), {}],
-    [say("Q922", 61, "Write the hum down, and save it", "Wires hum, pitch by strength.", { concepts: [concept("Q922", 20, { save: { slug: "wire-hum", at: ago(1) } })] }), {}],
-    [say("Q921", 62, "The hum, saved", "Wires hum, pitch by strength.", { concepts: [saved] }), { doc: "knowledge/wire-hum.md", events: [{ at: saved.save.saved.at, text: "Concept saved: wire-hum.md", open: open("concept", saved.id) }] }],
-    [say("Q920", 63, "The hum, not saved", "Wires hum, pitch by strength.", { concepts: [concept("Q920", 20, { save: { slug: "wire-hum", at: ago(10), error: "knowledge/wire-hum.md changed on main since this draft. Open it and save again." } })] }), {}],
-    [say("Q919", 64, "The hum, being written", "Wires hum, pitch by strength.", { concepts: [{ id: "Q919-C1", at: ago(1), writing: true }] }), {}],
+    [say("Q923", 60, "Write the hum down", "Here is the shape of it: wires hum, pitch by strength."), {}],
+    [say("Q922", 61, "Write the hum down, and save it", "Wires hum, pitch by strength."), {}],
+    [say("Q921", 62, "The hum, saved", "Wires hum, pitch by strength."), { doc: "knowledge/wire-hum.md" }],
+    [say("Q920", 63, "The hum, not saved", "Wires hum, pitch by strength."), {}],
+    [say("Q919", 64, "The hum, being written", "Wires hum, pitch by strength."), {}],
     [say("Q910", 8 * 1440, "Co-op mode", "Two players on one grid needs netcode first: shared wires, one clock.",
       { thread: [{ id: "Q911", at: ago(8 * 1440 - 20), followUp: "Q910", brainstorm: true, text: "Park it until then.", answer: { at: ago(8 * 1440 - 21), text: "Parked. The summary is in co-op.md." } }] }),
       // its Park as the live board has it (core/board/ideas.mjs): the event, after the turn that asked for it (T558)
@@ -433,7 +391,6 @@ write("ideas-track.json", board("ideas-track", {
     idea({ id: "Q804", title: "Wires need a cost for distance", badge: "Building", at: ago(9), cards: many.map(c => c.id), messages: 12,
       track: {
         Talk: [{ text: "This chat", line: "12 messages" }],
-        Concept: [{ text: "mixers.md", line: "saved", open: open("concept", "knowledge/mixers.md") }],
         Cards: many.map((c, k) => ({ text: `${c.id} · ${c.text}`, ...(k >= 7 ? { line: "queued" } : {}), open: open("card", c.id) })),
         Build: many.slice(0, 7).map((c, k) => ({ text: c.id, line: `${who(k)} · ${["writing tests", "reading the brief", "fixing the review", "capturing"][k % 4]} · ${3 + k * 4} min ago`, open: open("card", c.id) })),
       } }),
@@ -446,15 +403,11 @@ write("ideas-track.json", board("ideas-track", {
       track: {
         Talk: [{ text: "This chat", line: "6 messages" }],
         Review: [{ text: "Fable review", line: "done · $1.20", open: open("review", "Q802-R1") }],
-        // T560: each row opens its concept by id, as core/board/ideas.mjs builds them: a draft opens its draft, a saved
-        // one its file (netcode.md's isn't there: the concept-missing frame)
-        Concept: [{ text: "pools.md", line: "saved", open: open("concept", "knowledge/pools.md") }, { text: "netcode.md", line: "saved", open: open("concept", "Q802-C1") }, { text: "co-op.md", line: "draft", open: open("concept", "Q802-C2") }],
         Cards: [{ text: "T630 · Two cursors on one board", line: "shelved", open: open("card", "T630") }],
       } }),
     idea({ id: "Q803", title: "Mixers take one input", state: "done", release: "v0.36.0", doc: "knowledge/mixers.md", at: ago(3 * 1440), cards: ["T512"], messages: 8,
       track: {
         Talk: [{ text: "This chat", line: "8 messages" }],
-        Concept: [{ text: "mixers.md", line: "saved", open: open("concept", "knowledge/mixers.md") }],
         Cards: [{ text: "T512 · Mixers take one input", open: open("card", "T512") }],
         Build: [{ text: "T512", line: "built by eng1 · 40 min", open: open("card", "T512") }],
         Done: [{ text: "v0.36.0", line: "shipped Dec 4", open: open("release", "v0.36.0") }],
@@ -464,9 +417,7 @@ write("ideas-track.json", board("ideas-track", {
   questions: [
     { id: "Q801", at: ago(2), brainstorm: true, text: "What if a prism split white light into its colours?" },
     { id: "Q802", at: ago(8 * 1440), brainstorm: true, text: "Two players on one board.", answer: { at: ago(8 * 1440 - 1), text: "It needs netcode first." },
-      reviews: [{ id: "Q802-R1", at: ago(8 * 1440 - 5), cap: 2, answer: { at: ago(8 * 1440 - 9), text: "Stopped before it finished: the netcode question comes first.", cost: 1.2, ms: 400000, stopped: "time" } }],
-      concepts: [{ id: "Q802-C1", at: ago(8 * 1440 - 12), slug: "netcode", draft: { at: ago(8 * 1440 - 13), text: "# Netcode\n\nTwo boards kept in step." }, save: { slug: "netcode", at: ago(8 * 1440 - 14), saved: { at: ago(8 * 1440 - 14), rel: "knowledge/netcode.md" } } },
-        { id: "Q802-C2", at: ago(8 * 1440 - 20), slug: "co-op", draft: { at: ago(8 * 1440 - 21), text: "# Co-op mode\n\nTwo players share one board, each with a cursor of their own.\n\n## Why\n\nWaits for netcode." } }] },
+      reviews: [{ id: "Q802-R1", at: ago(8 * 1440 - 5), cap: 2, answer: { at: ago(8 * 1440 - 9), text: "Stopped before it finished: the netcode question comes first.", cost: 1.2, ms: 400000, stopped: "time" } }] },
     { id: "Q804", at: ago(600), brainstorm: true, text: "Wires are free, so nothing is ever far.", answer: { at: ago(599), text: "Fourteen small cards, in two rounds." } },
     { id: "Q805", at: ago(300), brainstorm: true, text: LONG, answer: { at: ago(299), text: "One card, and a second that waits for it." } },
   ],

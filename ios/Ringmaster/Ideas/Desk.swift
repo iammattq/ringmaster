@@ -17,12 +17,16 @@ final class Desk {
         var item: String; var text: String; var project = ""
         /// It didn't go, and its item still waits: For you opens there.
         var failed = false
+        /// Answering again is what mends it. A study that was made already needs a new message in its chat instead (T1111).
+        var again = true
+        /// Nothing went wrong and nothing is to be done: no red edge.
+        var calm = false
         /// It is about an item that waits: once that is answered, there is nothing left to say.
         var waits = true
         /// Nobody has seen it yet: the press was on its way by itself, and For you may be closed or another project open.
         var loose = false
         /// The line, read in a project: from another one it names its own.
-        func said(in here: String) -> String { (here == project ? "" : "In \(project): ") + text + (failed ? here == project ? " Answer again here." : " Answer again there." : "") }
+        func said(in here: String) -> String { (here == project ? "" : "In \(project): ") + text + (failed && again ? here == project ? " Answer again here." : " Answer again there." : "") }
     }
 
     private(set) var held: Held?
@@ -137,6 +141,29 @@ final class Desk {
         Word(item: item, text: "“\(label)” on \(Self.name(item)) didn’t go: \(Self.why(error))", project: project, failed: true, loose: true)
     }
 
+    /// What is said of a press that didn't go. A Make a study the board refused is read of again first: its chat says why (T1111).
+    private func said(_ press: Press, _ line: Word, after error: Error, _ board: Board) async -> Word {
+        guard case .make(.study, from: _, option: nil) = press, case BoardError.refused = error else { return line }
+        let before = word, fresh = try? await board.answers?.state(project: line.project)
+        if let fresh { board.take(fresh, line.project) }
+        if let newer = word, newer != before { return newer } // another press had something to say meanwhile
+        return fresh.map { Self.studied(press, line, in: $0) } ?? line
+    }
+    /// The line of a Make a study that didn't go, as its chat stands: one is being made, or was made, since the designer last
+    /// wrote. Any other press keeps its own.
+    private static func studied(_ press: Press, _ line: Word, in state: BoardState) -> Word {
+        guard case let .make(.study, from: id, option: nil) = press else { return line }
+        var word = line
+        // a study asked for elsewhere takes its item out of For you: the line isn't about one that waits, and isn't answered again
+        if !state.forYou.contains(where: { $0.id == line.item }) { word.waits = false; word.failed = false }
+        guard let chat = state.questions?.first(where: { $0.id == id }), !chat.offersStudy, !chat.isShut else { return word }
+        if let making = chat.studyBeingMade {
+            word.text = "A \(making.kind == "prototype" ? "prototype" : "study") is already being made from \(name(line.item)). It will arrive in that chat."
+            word.failed = false; word.calm = true
+        } else { word.again = false }
+        return word
+    }
+
     /// A press on an item: it goes in five seconds unless undone. One at a time can be undone, so the one before it goes now.
     /// `taken` is called as its seconds start, before the wait for the one before; never when it isn't taken.
     func press(_ press: Press, item: String, label: String, on board: Board, taken: () -> Void = {}) async {
@@ -162,7 +189,7 @@ final class Desk {
         let waits = board.state?.forYou.contains { $0.id == item } == true
         defer { asking = nil }
         do { try await board.press(press, project: project); return true } catch {
-            word = Word(item: item, text: "“\(label)” didn’t go: \(Self.why(error))", project: project, waits: waits)
+            word = await said(press, Word(item: item, text: "“\(label)” didn’t go: \(Self.why(error))", project: project, waits: waits), after: error, board)
             return false
         }
     }
@@ -204,7 +231,7 @@ final class Desk {
             guard let now = fresh.forYou.first(where: { $0.id == mine.item }) else {
                 let paired = fresh.queue.look.contains { $0.for == mine.item && fresh.answers[$0.id] == nil } && fresh.answers[mine.item] == nil
                 board.take(fresh, mine.project)
-                word = Word(item: mine.item, text: "“\(mine.label)” not sent: \(Self.name(mine.item)) \(mine.item.hasPrefix("alarm-") ? "has cleared" : paired ? "now has a look with it" : "was answered elsewhere").", project: mine.project, waits: false, loose: true)
+                word = Self.studied(mine.press, Word(item: mine.item, text: "“\(mine.label)” not sent: \(Self.name(mine.item)) \(mine.item.hasPrefix("alarm-") ? "has cleared" : paired ? "now has a look with it" : "was answered elsewhere").", project: mine.project, waits: false, loose: true), in: fresh)
                 return
             }
             // the look still waits, but the decide answered with it may not: that answer isn't replaced
@@ -218,7 +245,7 @@ final class Desk {
             for id in Set(mine.press.answered + [mine.item]) { drafts[mine.project + "\n" + id] = nil }
         } catch {
             reread(mine.press, mine.item, mine.project, after: error)
-            word = didNotGo(mine.label, mine.item, error, mine.project)
+            word = await said(mine.press, didNotGo(mine.label, mine.item, error, mine.project), after: error, board)
         }
     }
 

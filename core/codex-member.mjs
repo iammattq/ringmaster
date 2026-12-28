@@ -1,17 +1,13 @@
 #!/usr/bin/env node
-// A pool member on OpenAI's Codex CLI (`codex exec`) instead of Claude Code (T645), run in Codex's sandbox with the
-// launcher doing the commit (T656, Option A of private/tasks/reports/T645-codex-options.md):
+// A pool member on OpenAI's Codex CLI (`codex exec`) instead of Claude Code (T645), in Codex's sandbox, the launcher
+// doing the commit (T656, Option A of private/tasks/reports/T645-codex-options.md):
 //   node core/codex-member.mjs run --name <n> --branch <b> --task <brief> [--conversation <id>] [--model <id>]
 //        [--effort <e>] -- <prompt>      one turn, the command a slot runs (core/team.sh writes it with AGENT=codex)
-//   node core/codex-member.mjs hook <Event>      Codex's hooks: its input is Claude Code's shape, and they run outside
-//        the sandbox, so they can write the inbox. PreToolUse takes report.sh and codex-finish itself, sends the shell and
-//        apply_patch to the guards and denies every other tool; Stop sends back a turn with nothing reported, twice at most
+//   node core/codex-member.mjs hook <Event>      Codex's hooks (input in Claude Code's shape), run outside the sandbox. PreToolUse takes report.sh and
+//        codex-finish itself, sends the shell and apply_patch to the guards, opens view_image for pictures in the worker's
+//        folders (T1101) and denies every other tool; Stop sends back a turn with nothing reported, twice at most
 //   node core/codex-member.mjs usage     the allowance, as the board reads it
-// A run, each step explained where it is done below: the allowance (D-T645floor: only a window Codex reports used up
-// refuses), a tested Codex, the worktree on its branch, the project's own .codex/ set aside (T667, T1094), `codex exec` with
-// the task handed over by the first hook, a heartbeat or a stop, .codex/ and the guard's proof watched, then codex-finish
-// committed after a clean exit. A question, blocked, a failed or stopped run never commits. A run that ended with nothing
-// reported is prompted once more, then reported blocked.
+// A run's steps are each explained where they are done below. A question, blocked, a failed or stopped run never commits.
 // State: STATE/codex/<name>.json { run, conversation, transcript, event, at, compacted, stops } (the heartbeat),
 // <name>.finish.json (the finish request), <name>.log (one line per run event), usage.json { limits, at } (the last read).
 // CODEX_BIN names the codex program (tests use a stand-in); CODEX_HEARTBEAT_S overrides the heartbeat wait.
@@ -20,12 +16,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BOARD, INBOX, PROJECT, STATE, TASKS } from "./paths.mjs";
+import { BOARD, DATA, INBOX, PROJECT, STATE, TASKS } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
 import { entries, recordedFor, remember } from "./sessions.mjs";
 import { SLOTS } from "./slots.mjs";
 import { resetWords, runClaudeHook, runGuard } from "./agy-member.mjs";
 import { codexGuard, patchFiles } from "./pm-codex.mjs";
+import { FEEDBACK_READ, readsFeedback } from "./tool-guard.mjs";
 import { lex, memberGuard } from "./codex-guard.mjs";
 import { DISABLED, HOOK_EVENTS, VERSIONS, findProgram, safety, toml, writeHome } from "./codex-worker-config.mjs";
 import { cleanPath, commitFiles, finishRefusal, git, gitAt, snapshotCommit, startMerge, start as startOf } from "./codex-commit.mjs";
@@ -69,8 +66,7 @@ export const startFile = (name) => `${DIR()}/${name}.start.json`;
 export const finishFile = (name) => `${DIR()}/${name}.finish.json`;
 /** The run's PC job request (T657): { run, args, env, cwd, at }. */
 export const heavyFile = (name) => `${DIR()}/${name}.heavy.json`;
-/** A worker's PC jobs' output and returned files (T657): STATE/codex/<name>.out/<n>/{output.log,files}, the launcher's
- *  own folder: the worker can read it but not write it, so it can't steer where heavy writes. */
+/** A worker's PC jobs' output and returned files (T657), <n>/{output.log,files}: the worker can read it but not write it. */
 export const heavyOutOf = (name) => `${DIR()}/${name}.out`;
 
 /** A member running on Codex: its recorded conversation, transcript and model, or null (as agy-member's agyOf). */
@@ -200,8 +196,7 @@ function landing(p) {
   }
 }
 
-/** Why a worker's PC job can't run as asked, or null, checked by the hook and again by the launcher before it runs: only
- *  the PC runs it, and only the worktree and the scratch folder take files back. `tree`, `scratch`: real paths. */
+/** Why a PC job can't run, or null (the hook asks, then the launcher): only on the PC, files back only to `tree` or `scratch` (real paths). */
 export function heavyRefusal(req, { tree, scratch, cwd = tree }) {
   let o;
   try { o = heavyArgs(req.args); } catch (e) { return e.message.replace(/^ringmaster heavy: /, ""); }
@@ -267,8 +262,7 @@ function heavyAnswer(call, input, name, run, env, guard) {
   return deny("PC job recorded (the shell didn't run it). End your turn now and change nothing more: the harness snapshots your worktree as it is then, runs the job on the PC and resumes this conversation with its exit code and output.");
 }
 
-/** The harness's answer to its own command: report.sh filed for the worker (hooks run outside the sandbox), codex-finish
- *  checked against the worktree and recorded for this run. Always a deny: the shell never runs it. */
+/** The answer to report.sh (filed for the worker) or codex-finish (checked, recorded for this run): always a deny, the shell never runs it. */
 function harnessAnswer(call, name, run, env) {
   if (call.bad) return deny(call.bad);
   if (call.finish) {
@@ -318,6 +312,21 @@ function endReason(name, at, since, seen) {
   return status.ok && !status.out && { cleared: true };
 }
 
+/** view_image's answer (T1101): one existing picture file whose real path is in a folder open to the worker. A `..` after
+ *  a link reads two ways (the words', the disk's): both must land on the same file, and a leading `~` (Codex may expand it) is refused, as is anything that throws. */
+function pictureAnswer(t, cwd, name, env) {
+  const p = t?.path, real = (f) => { try { return fs.realpathSync(f); } catch { return null; } };
+  if (typeof p === "string" && readsFeedback("Read", { file_path: p }, cwd)) return deny(FEEDBACK_READ);
+  const open = [env.RINGMASTER_CODEX_TREE, env.RINGMASTER_CODEX_SCRATCH, heavyOutOf(name), `${DATA}/attachments`, `${TASKS}/reports`];
+  try {
+    const at = fs.realpathSync(path.resolve(cwd, p));
+    fs.accessSync(at, fs.constants.R_OK);
+    if (!p.startsWith("~") && Object.keys(t).every(k => k === "path" || k === "detail") && at === fs.realpathSync.native(path.isAbsolute(p) ? p : `${cwd}/${p}`)
+      && /\.(png|jpe?g|webp|gif)$/i.test(at) && fs.statSync(at).isFile() && open.some(d => d && real(d) && inside(at, real(d)))) return {};
+  } catch {}
+  return deny(`view_image opens only an existing png, jpg, webp or gif file in your worktree, ${env.RINGMASTER_CODEX_SCRATCH || "$TMPDIR"}, your PC jobs' returned files (${heavyOutOf(name)}), ${DATA}/attachments or ${TASKS}/reports.`);
+}
+
 /** One Codex hook: the heartbeat, then the event's work. Returns Codex's answer. */
 export function hook(event, input, env = process.env, { guard = runGuard, claudeHook = runClaudeHook } = {}) {
   const name = env.RINGMASTER_CODEX_NAME || path.basename(input.cwd || process.cwd());
@@ -331,8 +340,9 @@ export function hook(event, input, env = process.env, { guard = runGuard, claude
     const call = input.tool_name === "Bash" ? harnessCall(input.tool_input?.command) : null;
     const out = call?.heavy ? heavyAnswer(call, input, name, run, genv, guard)
       : call ? harnessAnswer(call, name, run, genv)
+      : input.tool_name === "view_image" ? pictureAnswer(input.tool_input, input.cwd || process.cwd(), name, env)
       : !["Bash", "apply_patch"].includes(input.tool_name)
-      ? deny(`${input.tool_name || "That tool"} isn't open to a team member: use the shell and apply_patch. You can't start a subagent or browse; for the role's self-review, answer its four questions yourself.`)
+      ? deny(`${input.tool_name || "That tool"} isn't open to a team member: use the shell, apply_patch and view_image. You can't start a subagent or browse; for the role's self-review, answer its four questions yourself.`)
       : input.tool_name === "apply_patch" && movesFile(input.tool_input?.command) ? deny(MOVE_REFUSAL)
       : memberGuard(input, genv) ?? codexGuard(input, genv, guard);
     // the guard's every call in the member's log (T645): what it saw and what it said
@@ -340,7 +350,7 @@ export function hook(event, input, env = process.env, { guard = runGuard, claude
     const cmd = String(input.tool_input?.command ?? "");
     // its key, for the launcher's one-by-one proof: the shell command's hash, or the files the patch changes
     const key = input.tool_name === "Bash" ? hash(cmd) : input.tool_name === "apply_patch" ? patchTextKey(cmd, input.cwd || "/") : undefined;
-    log(name, { event: "tool", run, turn: input.turn_id, use: input.tool_use_id, tool: input.tool_name ?? null, command: cmd.slice(0, 160), ...(key !== undefined ? { key } : {}), decision: d?.permissionDecision ?? "allow", ...(d?.permissionDecisionReason ? { reason: d.permissionDecisionReason.slice(0, 200) } : {}) });
+    log(name, { event: "tool", run, turn: input.turn_id, use: input.tool_use_id, tool: input.tool_name ?? null, command: cmd.slice(0, 160), ...(input.tool_name === "view_image" ? { path: String(input.tool_input?.path ?? "").slice(0, 300) } : {}), ...(key !== undefined ? { key } : {}), decision: d?.permissionDecision ?? "allow", ...(d?.permissionDecisionReason ? { reason: d.permissionDecisionReason.slice(0, 200) } : {}) });
     return out;
   }
   if (event === "UserPromptSubmit") return context(event, [takePrompt(name, run)]);
@@ -384,8 +394,7 @@ export function hook(event, input, env = process.env, { guard = runGuard, claude
 
 // ---- the launcher ----
 
-/** The codex command for one turn (the prompt goes on stdin; CODEX_HOME is the worker's own, set by the launcher).
- *  The safety settings ride on the command line as well as in that home's config.toml, start and resume alike. */
+/** The codex command for one turn (the prompt goes on stdin). The safety settings are here as well as in config.toml. */
 export function command({ model = DEFAULT_MODEL, effort = DEFAULT_EFFORT, conversation = "", compactAt = 200_000, scratch = "", bin = "codex" }) {
   return [
     bin, "exec", ...(conversation ? ["resume"] : []),
@@ -421,11 +430,9 @@ export function allowanceWords(u = readJson(usageFile(), null)) {
   return w && Number.isFinite(Number(w.percent)) ? `Codex ${Math.max(0, Math.round(100 - Number(w.percent) * 100))}% left` : "";
 }
 
-/** The stream's items that are tool calls the guard sees, each with the PreToolUse tool name that must have allowed it:
- *  shell commands (code mode's exec_command too) as Bash, patches as apply_patch. */
+/** The stream's items the guard sees, each with the PreToolUse tool name that must have allowed it (code mode's too). */
 const GUARDED_ITEMS = { command_execution: "Bash", file_change: "apply_patch" };
-/** The stream's items that aren't tool calls. Any other item (collab_tool_call, mcp_tool_call, web_search, a kind a
- *  later Codex adds, or one with no kind) is a tool the guard doesn't cover, and it stops the run (T662). */
+/** The stream's items that aren't tool calls. Any other kind is a tool the guard doesn't cover: it stops the run (T662). */
 const PLAIN_ITEMS = ["agent_message", "reasoning", "todo_list", "error"];
 const ITEM_EVENTS = ["item.started", "item.updated", "item.completed"];
 const hash = s => crypto.createHash("sha256").update(String(s)).digest("hex").slice(0, 32);
@@ -457,8 +464,7 @@ export function commandKeys(text) {
 const SHELLS = ["sh", "bash", "zsh", "dash"];
 /** A patch's key: the files it changes, absolute and sorted, as a file_change item lists them. */
 export function patchKey(files, cwd = "/") { return [...new Set(files.map(f => path.resolve(cwd, f)))].sort().join("\n"); }
-/** A patch's key from its text: every path its headers name (pm-codex's parser, the guard's), against the hook's cwd.
- *  A move is refused to a Codex member (MOVE_REFUSAL), so the key never needs its destination. */
+/** A patch's key from its text: every path its headers name, against the hook's cwd (a move is refused: MOVE_REFUSAL). */
 export const patchTextKey = (text, cwd) => patchKey((patchFiles(String(text ?? "")) ?? []).map(f => f.path), cwd);
 /** A patch with a Move to is refused to a Codex member: Codex's --json stream shows a moved file under its source path
  *  only (codex exec drops move_path), so the launcher's proof couldn't match the destination the guard checked (T662). */
@@ -500,8 +506,7 @@ export function appendSteps(file, labels) {
 }
 
 /** One line of `codex exec --json`'s output folded into a turn's result { id, text, error, usage, calls, unguarded }
- *  (calls: per item id, the shell command or patch that ran, as { tool, keys, what }; unguarded: the first item of a
- *  tool the guard doesn't cover, in words). */
+ *  (calls: per item id, { tool, keys, what }; unguarded: the first item of a tool the guard doesn't cover, in words). */
 export function readEvent(line, r = {}, activity = () => {}, completed = () => {}) {
   let e; try { e = JSON.parse(line); } catch { return r; }
   const t = e.item?.type, item = ITEM_EVENTS.includes(e.type);
@@ -538,9 +543,8 @@ async function heartbeat(name, run, child, seconds) {
   }
   return readJson(stateOf(name), {})?.run === run ? "beat" : "none";
 }
-/** This run's allowed PreToolUse lines of the shell and apply_patch, [{ tool, key }] (key: the command's hash, or the
- *  patch's files). Each shell command and patch in the stream must match its own by content, not count: Codex can refuse a
- *  call after the hook allowed it, and that spare line would cover an unguarded one (T662). */
+/** This run's allowed PreToolUse lines of the shell and apply_patch, [{ tool, key }]. The stream's calls match them by
+ *  content, not count: Codex can refuse a call after the hook allowed it, and that spare line would cover an unguarded one (T662). */
 function guardedCalls(name, run) { return allowedCalls(name, run).filter(e => Object.hasOwn(GUARDED_ITEMS_BY_TOOL, e.tool) && e.key); }
 /** This run's tool calls the guard let through, oldest first: their log entries. */
 function allowedCalls(name, run) {
@@ -549,9 +553,8 @@ function allowedCalls(name, run) {
   return out;
 }
 
-/** What's in <tree>/.codex/ (T667): null when it's absent, an empty folder or an empty file (Codex's sandbox makes and
- *  removes an empty one as a mount point at any moment), else up to `max` of its entries (any depth; a folder ends in /, a
- *  link shows its target) and whether there are more. A link or an unreadable entry counts. */
+/** What's in <tree>/.codex/ (T667): null when absent or empty (Codex's sandbox makes and removes an empty one as a mount
+ *  point), else up to `max` of its entries (any depth; a folder ends in /, a link shows its target; a link or an unreadable entry counts) and whether there are more. */
 export function dotCodexContents(dir, max = 10) {
   let st;
   try { st = fs.lstatSync(dir); } catch (e) { return e.code === "ENOENT" ? null : { entries: [`(can't be read: ${e.code})`], more: false }; }
@@ -683,8 +686,9 @@ export const CODEX_CHECK_MS = () => Number(process.env.CODEX_CHECK_MS ?? 2000);
 
 /** The same worker protocol on every turn, including PC results and retries. */
 export const CODEX_NOTE = `You run on Codex. Use the role's shared task guidance and these Codex worker procedures on every turn.
-Work only in your worktree and $TMPDIR using the shell and apply_patch. No network, subagents or Git writes. Leave .codex/ alone. The harness owns commits, the report file and the final inbox entry.
-Run report.sh progress "<step>", report.sh question "<question>" or report.sh blocked "<reason>" alone in plain words. End your turn after a question or blocker. A PM reply resumes this thread.
+Work only in your worktree and $TMPDIR using the shell and apply_patch, and view_image for pictures. No network, subagents or Git writes. Leave .codex/ alone. The harness owns commits, the report file and the final inbox entry.
+Open a png, jpg, webp or gif with view_image from your worktree, $TMPDIR, your PC jobs' returned files or the project data folder's attachments/ and tasks/reports/ (outside your worktree give the full path, no variables), and look at your own captures before you finish.
+Run report.sh progress "<step>" (for a finished step of the brief's list, start its line "<ID> step <n>:"), report.sh question "<question>" or report.sh blocked "<reason>" alone in plain words. End your turn after a question or blocker. A PM reply resumes this thread.
 Request only touched tests with ringmaster heavy <label> --kind suite --on pc <command>. Use --kind capture for browsers and --kind repeat for repeats. Never run the whole suite or local tests, builds or browsers. Ask the PM for benchmarks. Laptop typecheck and lint are unavailable. Record that in the report.
 Run each PC request alone from the worktree root in plain words. End your turn when recorded. The harness stops remaining processes and returns the exit code and output here. One job per turn, at most ${HEAVY_MAX} per run. Set --out or CAPDIR inside the worktree or scratch. Read returned files in the harness folder named in the result. On exit 75 report.sh blocked "PC down" with the job needed.
 After a cut-off capture, retry in this conversation with ringmaster heavy <label> --kind capture --on pc --out <same-dir> --resume <command>. Use the same card, branch, resolved output folder and HEAVY_COMMIT setting. The script can skip completed shots in HEAVY_OUT. A fresh capture at that destination starts over.
@@ -720,8 +724,7 @@ export function whereYouAre(at) {
   return `Ringmaster: your branch ${at.branch} is at ${head}. git status --short:\n${st || "(clean)"}`;
 }
 
-/** Where a card's report goes: { file, repo, rel, onBranch } (onBranch: the tasks folder is in the project's repo, so the
- *  report goes in the branch's commit, in the worktree's copy). */
+/** Where a card's report goes: { file, repo, rel, onBranch } (onBranch: the tasks folder is in the project's repo, so the report goes in the branch's commit, in the worktree's copy). */
 function reportPlace(at, id) {
   const top = git(TASKS, ["rev-parse", "--show-toplevel"]).out, common = d => git(d, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).out;
   const plain = { file: path.join(TASKS, "reports", `${id}.md`), repo: "", rel: "", onBranch: false };
@@ -787,8 +790,7 @@ export function finishRun({ name, branch, tree, at, fin }) {
   return 0;
 }
 
-/** The launcher's own environment for heavy, less what a request sets or a caller could have left for it, and every
- *  GIT_ setting but who the author is: git then finds the worktree only through the git dir recorded at start. */
+/** heavy's environment, less what a request sets and every GIT_ setting but the author: git uses only the recorded git dir. */
 const HEAVY_DROP = ["HEAVY_COMMIT", "HEAVY_ENV", "HEAVY_RESULT", "HEAVY_BRANCH", "HEAVY_LATER", "HEAVY_OUT_LOCAL", ...HEAVY_VARS];
 const HEAVY_TAIL = { lines: 120, chars: 12_000 };
 /** What heavy's exit code means for the worker. */
@@ -1065,8 +1067,7 @@ export async function run({ name, branch, task, conversation = "", model = "", e
   /** One codex process: `text` into the conversation `conv` (a new one when empty). { end } when the run was stopped
    *  (its exit code, already reported), else { code, result, id }. */
   const turn = async (text, conv) => {
-    // every resume after the first turn (a PC job's result, the re-prompt): .codex checked again first (T667 round 2);
-    // the first turn's is the start check above
+    // every resume after the first turn (a PC job's result, the re-prompt): .codex checked again first (T667 round 2)
     const before = lastRun ? dotCodexCheck(dotCodex) : null;
     if (before) {
       log(name, { event: "stopped", why: ".codex before resume", entries: before.entries });
@@ -1093,8 +1094,7 @@ export async function run({ name, branch, task, conversation = "", model = "", e
       recorded = id;
       remember(name, id, branch, task, { agent: "codex", model, effort, run: runId });
     };
-    // every shell command or patch in the stream needs this run's PreToolUse log line: a tool call the guard never saw
-    // means the guard didn't load, whatever the heartbeat says, and the run is stopped
+    // a shell command or patch without this run's PreToolUse log line: the guard didn't load, and the run is stopped
     let unguarded = false;
     // The rollout records execution at completion. Allow one second from each item.completed for the write, never past exit.
     let pending;

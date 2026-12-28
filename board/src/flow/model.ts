@@ -48,8 +48,8 @@ export type Card = {
   steps?: string;
 };
 /** T834: what places a card on its lane: when it came there (ms), the stage's usual minutes, and the least it has already
- *  shown (`carry`). */
-export type Ride = { since: number; usual: number; floor?: number };
+ *  shown (`carry`). T1100: in Building, the steps its brief lists: how many are reported, of how many, and since when (ms). */
+export type Ride = { since: number; usual: number; floor?: number; steps?: { done: number; of: number; at: number } };
 /** T1089: a caption on the map, its parts on as few lines as hold them: Queued's can have five, and a line of the phone's ends
  *  at the PM's stop. */
 export const captionLines = (caption: string, most = 33) => caption.split(' · ').reduce<string[]>((lines, part) => {
@@ -119,15 +119,19 @@ export function elapsed(n: number) {
   return Math.floor(n / 1440) + 'd ' + Math.floor(n / 60 % 24) + 'h';
 }
 
+/** T834: the share of its way a card has gone at `x` of the usual time: 85% at the usual time, slowing on the way there, then
+ *  creeping to 95%, so time alone never brings it to the next station. */
+const byTime = (x: number) => x <= 1 ? 1.2 * x - .35 * x * x : .85 + .1 * (1 - Math.exp(-5 * (x - 1)));
 /**
- * T834: how far along its lane a card is, 0 to .95. By time: 85% at the stage's usual time, slowing on the way there, then
- * creeping to 95%, so time alone never brings it to the next station. T942: by nothing else: a reported step moves no card,
- * its chip says it (`steps`).
+ * T834: how far along its lane a card is, 0 to .95: by time. T1100: a card in Building whose brief lists its steps goes by the
+ * work done: each step has a mark, evenly apart, the last one at .95. It is at the mark of the last step reported and on
+ * towards the next, at the usual time's pace; it stays short of that one until it's reported.
  */
-export function placeAt({ since, usual, floor = 0 }: Ride, now: number) {
-  const x = Math.max(0, (now - since) / 60000 / usual) || 0;
-  const byTime = x <= 1 ? 1.2 * x - .35 * x * x : .85 + .1 * (1 - Math.exp(-5 * (x - 1)));
-  return Math.max(byTime, floor);
+export function placeAt({ since, usual, floor = 0, steps }: Ride, now: number) {
+  const gone = (from: number, minutes: number) => byTime(Math.max(0, (now - from) / 60000 / minutes) || 0);
+  if (!steps) return Math.max(gone(since, usual), floor);
+  const { done, of, at } = steps, mark = .95 * done / of, gap = done < of ? .95 / of : 0;
+  return Math.max(mark + gap * gone(at, usual / of), Math.min(floor, mark + gap * .95));
 }
 /** Longer than its stage usually takes (T942), or than `times` that. */
 export const overdue = ({ since, usual }: Ride, now: number, times = 1) => now - since > times * usual * 60000;
@@ -159,13 +163,16 @@ export function atWork(state: BoardState, { id, member, failed }: Pick<Card, 'id
 
 /**
  * T834: a push never moves a card back on its lane: at the same station since the last push, it keeps at least the place it
- * had then, whatever the push changed (its clock from done to asked, the estimate). A send-back or another station starts
- * over, and so does a landing round: its cards go by its own clock.
+ * had then, whatever the push changed (its clock from done to asked, the estimate), but short of a step's mark nobody has
+ * reported (T1100). A send-back or another station starts over, and so does a landing round: its cards go by its own clock.
  */
 export function carry(before: Stops | undefined, stops: Stops, now: number): Stops {
   return stops.map((stop, i) => i < 1 || i > 3 ? stop : { ...stop, cards: stop.cards.map(card => {
     const was = before?.[i].cards.find(c => c.id === card.id)?.ride;
     if (!was || !card.ride || (i === 1 && was.since !== card.ride.since)) return card;
+    // a second send-back keeps the first one's `since`: fewer steps reported, or as many since a later time
+    const old = was.steps, steps = card.ride.steps;
+    if (i === 1 && old && (old.done > (steps?.done ?? 0) || (steps && old.done === steps.done && steps.at > old.at))) return card;
     return { ...card, ride: { ...card.ride, floor: placeAt(was, now) } };
   }) });
 }
@@ -213,7 +220,8 @@ export function stations(state: BoardState, feed?: Feed, now = Date.now()) {
   /** Its clock at station `i`; Landing CI's is its round's (T834), which hasn't started while it waits for the PC (T1062). */
   function rideOf(id: string, i: number, t: Partial<Todo> & { tier?: string }): Ride | undefined {
     const s = stages[id], f = facts?.[id];
-    if (i === 1) return { since: Date.parse(s?.since ?? t.at ?? ''), usual: usual.tiers[t.tier ?? ''] ?? usual.building };
+    if (i === 1) return { since: Date.parse(s?.since ?? t.at ?? ''), usual: usual.tiers[t.tier ?? ''] ?? usual.building,
+      steps: s?.steps ? { done: s.step ?? 0, of: s.steps, at: Date.parse(s.stepAt ?? s.since ?? t.at ?? '') } : undefined };
     if (i === 4) return round?.cards.includes(id) && line?.waits[id] !== 'pc' ? { since: Date.parse(round.at), usual: round.about ? round.about / 60 : usual.landing } : undefined;
     // with none on record (its holder's time may be the day it was taken) it waits at the lane's start, never overdue
     const since = Date.parse(f?.since ?? f?.doneAt ?? f?.at ?? f?.item?.at ?? '');

@@ -20,7 +20,11 @@ import SwiftUI
 
     /// A card between two stations.
     struct Trip {
-        var from: MapScene.Place, to: Int, start: Double, hops: Int
+        var from: MapScene.Place
+        /// The stations it goes by, from the one it leaves to the one it goes to: they stay on the map until it is there.
+        var way: [Int]
+        var start: Double, hops: Int
+        var to: Int { way.last! }
         /// Zoomed in, where the chips beside a station show.
         var near: Bool
         /// It goes on from where an earlier trip had it: no chip leaves.
@@ -69,14 +73,14 @@ import SwiftUI
             let id = p.card.id
             if !fades, var trip = going[id], !trip.legs.isEmpty {
                 if let last = trip.last { // on from where it is, to its new station
-                    let leg = trip.legs[trip.on], station = trip.from.station + trip.on
-                    trip = Trip(from: MapScene.Place(card: p.card, station: station, index: leg.index), to: p.station, start: time, hops: p.station - station, near: near, rolling: true, origin: last, turn: heading(trip, time))
-                } else { trip.to = p.station; trip.hops = p.station - trip.from.station } // not set off yet: straight there
+                    let leg = trip.legs[trip.on], station = trip.way[trip.on], way = new.map.way(station, p.station)
+                    trip = Trip(from: MapScene.Place(card: p.card, station: station, index: leg.index), way: way, start: time, hops: way.count - 1, near: near, rolling: true, origin: last, turn: heading(trip, time))
+                } else { trip.way = new.map.way(trip.from.station, p.station); trip.hops = trip.way.count - 1 } // not set off yet: straight there
                 trips[id] = trip; continue
             }
-            let before = old.places[id]!, seat = before.chip(now), node = MapLayout.node(before.station)
+            let before = old.places[id]!, seat = before.chip(now), node = new.map.node(before.station), way = new.map.way(before.station, p.station)
             let origin = before.run != nil || near ? seat ?? node : node
-            trips[id] = Trip(from: before, to: p.station, start: time + Double(k) * Self.beat(moved.count), hops: fades ? 0 : p.station - before.station, near: near, origin: origin, turn: before.run == nil ? 0 : 90)
+            trips[id] = Trip(from: before, way: way, start: time + Double(k) * Self.beat(moved.count), hops: fades ? 0 : way.count - 1, near: near, origin: origin, turn: before.run == nil ? 0 : 90)
             // brought to its lane: it has set out already
             if p.station == 1 { trains[id] = Train(backs: p.card.history?.backs.count ?? 0) }
         }
@@ -92,13 +96,16 @@ import SwiftUI
     /// Its lines: out of each station on its way, then the one it stops on. It leaves on its own and passes a station on the middle one.
     private func plan(_ id: String, _ scene: MapScene, _ now: Date, _ time: Double, fresh: Bool) {
         guard var trip = trips[id], let place = scene.places[id] else { return }
-        trip.end = place.run != nil || trip.near ? place.chip(now) ?? MapLayout.node(place.station) : MapLayout.node(place.station)
-        var ways = (trip.from.station..<max(trip.from.station, trip.to)).map { s in
-            let last = scene.lines[s].count - 1; return (s, s == trip.from.station ? min(trip.from.index, last) : last / 2)
+        trip.end = place.run != nil || trip.near ? place.chip(now) ?? scene.map.node(place.station) : scene.map.node(place.station)
+        var ways = zip(trip.way, trip.way.dropFirst()).map { s, next in
+            let last = scene.lines[s].count - 1; return (s, s == trip.from.station ? min(trip.from.index, last) : last / 2, next)
         }
-        if place.run != nil { ways.append((trip.to, min(place.index, scene.lines[trip.to].count - 1))) }
+        if place.run != nil { ways.append((trip.to, min(place.index, scene.lines[trip.to].count - 1), scene.map.next(trip.to))) }
         trip.legs = ways.enumerated().map { k, way in
-            let line = scene.lines[way.0][way.1], a = k == 0 ? line.nearest(to: trip.origin) : 0
+            // a station that came after it set off: it goes on past it
+            let own = scene.map.next(way.0) == way.2, lanes = max(1, scene.seated[way.0].cards.count)
+            let line = own ? scene.lines[way.0][way.1] : MapPath(lane: MapLayout.fans.contains(way.0) ? scene.map.lane(way.0, way.1, of: lanes, to: way.2).points : [scene.map.node(way.0), scene.map.node(way.2)])
+            let a = k == 0 ? line.nearest(to: trip.origin) : 0
             return (line, way.1, a, (k == trip.hops ? line.nearest(to: trip.end) : line.length) - a)
         }
         if !fresh, let last = trip.last { trip.slip = (last, time) }
@@ -122,6 +129,74 @@ import SwiftUI
         return trip.turn + (to - trip.turn) * (CGFloat(m.hop) + m.along) / CGFloat(max(1, trip.hops))
     }
 
+    // MARK: Stations that come and go
+
+    /// How long the line takes to open or close (board/src/flow/coming.ts).
+    nonisolated static let opening = 0.46
+    /// The stations the map is without, once it has one; while one comes or goes, those it was without and since when.
+    private(set) var gone: [Int]?
+    private var change: (from: [Int], start: Double)?
+    private var unused: [Int] = []
+    var changing: Bool { change != nil }
+
+    /// Those its project doesn't use that have no card: at them, or on its way in, out or past.
+    private func free(_ stops: [Station], _ time: Double) -> [Int] {
+        unused.filter { i in stops[i].cards.isEmpty && !trips.values.contains { $0.way.contains(i) && Self.moment(time - $0.start, $0.hops).here < 1 } }
+    }
+    private func go(to next: [Int], atOnce: Bool, _ now: Date, _ time: Double) {
+        for (id, trip) in trips where Self.moment(time - trip.start, trip.hops).here >= 1 { landed(id) } // before its line goes
+        if !atOnce, let gone { change = (gone, time); wake(time + Self.opening + 0.05) } else { change = nil }
+        gone = next
+        if change == nil { lay(MapLayout(gone: next), now, time) }
+    }
+    /// Whether a state with these stops can be taken now. A station that a card needs comes first, and nothing else changes
+    /// while the line opens or closes; another look is then `due`.
+    func open(for stops: [Station], unused: [Int], atOnce: Bool, now: Date, time: Double) -> Bool {
+        self.unused = unused
+        if let change {
+            guard atOnce || time - change.start >= Self.opening else { return false }
+            self.change = nil; lay(MapLayout(gone: gone ?? []), now, time)
+        }
+        let free = free(stops, time)
+        guard let gone else { self.gone = free; return true }
+        let still = gone.filter(free.contains)
+        if still != gone { go(to: still, atOnce: atOnce, now, time) }
+        return change == nil
+    }
+    /// After a state was taken: the ones that nothing needs any more go. Whether any does.
+    func close(atOnce: Bool, now: Date, time: Double) -> Bool {
+        guard let scene, let gone, change == nil else { return false }
+        let free = free(scene.stops, time)
+        guard free != gone else { return false }
+        go(to: free, atOnce: atOnce, now, time)
+        return true
+    }
+    /// The map should be looked at again: the line has opened or closed, or the last card is out of a station that then goes.
+    func due(_ time: Double) -> Bool {
+        if let change { return time - change.start >= Self.opening }
+        guard let scene, let gone else { return false }
+        return free(scene.stops, time) != gone
+    }
+    /// The scene at `time`, with the line as far open as it is then.
+    func scene(at time: Double, _ now: Date) -> MapScene? {
+        if let change, let gone { lay(MapLayout(gone: gone, from: change.from, MapCamera.smooth(CGFloat((time - change.start) / Self.opening))), now, time) }
+        return scene
+    }
+    /// Everything on another map: what is on its way moves with the station it is by.
+    private func lay(_ map: MapLayout, _ now: Date, _ time: Double) {
+        guard var new = scene, new.map != map else { return }
+        let old = new.map, by = { (i: Int) in map.ys[i] - old.ys[i] }
+        new.lay(map); scene = new
+        for (id, var trip) in trips {
+            let from = by(trip.from.station), at = trip.on < trip.way.count ? by(trip.way[trip.on]) : 0
+            trip.from.run?.middle.y += from; trip.from.spot?.y += from; trip.origin.y += from
+            trip.last?.y += at; trip.slip?.at.y += at
+            trips[id] = trip
+            plan(id, new, now, time, fresh: true)
+        }
+        for id in slid.keys { if let p = new.places[id] { slid[id]!.at.y += by(p.station) } }
+    }
+
     struct Moving { var card: MapCard, tone: Tone, at: CGPoint, turn: CGFloat, opacity: CGFloat, leaving: (place: MapScene.Place, opacity: CGFloat)? }
     /// The cards between stations at `time`; one that has arrived is gone from here.
     func moving(_ time: Double, _ now: Date) -> [Moving] {
@@ -130,7 +205,7 @@ import SwiftUI
         for (id, trip) in trips.sorted(by: { $0.key < $1.key }) {
             guard let place = scene.places[id], !trip.legs.isEmpty else { trips[id] = nil; continue }
             let m = Self.moment(time - trip.start, trip.hops)
-            if m.here >= 1 { trips[id] = nil; trains[id]?.start = -.infinity; continue }
+            if m.here >= 1 { landed(id); continue }
             let left: (place: MapScene.Place, opacity: CGFloat)? = m.leaving > 0 && !trip.rolling ? (place: trip.from, opacity: m.leaving) : nil
             guard trip.hops > 0 else { out.append(Moving(card: place.card, tone: scene.tone(place, now), at: trip.end, turn: 0, opacity: 0, leaving: left)); continue }
             let since = trip.slip?.since ?? trip.start, over = trip.slip == nil ? Self.hop(trip.hops) / 2 : Self.fade
@@ -142,6 +217,7 @@ import SwiftUI
         }
         return out
     }
+    private func landed(_ id: String) { trips[id] = nil; trains[id]?.start = -.infinity }
     /// How much a card's own chip shows while it is still on its way there.
     func arrived(_ id: String, _ time: Double) -> CGFloat { trips[id].map { Self.moment(time - $0.start, $0.hops).here } ?? 1 }
 

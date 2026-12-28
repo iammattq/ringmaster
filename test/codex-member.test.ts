@@ -979,8 +979,86 @@ describe("the hooks", () => {
     for (const tool of ["spawn_agent", "browser_use", "web_search"]) {
       const o = hook("PreToolUse", { tool_name: tool, tool_input: {} });
       expect(o.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
-      expect(o.hookSpecificOutput.permissionDecisionReason).toMatch(/isn't open to a team member[\s\S]*can't start a subagent/);
+      expect(o.hookSpecificOutput.permissionDecisionReason).toMatch(/isn't open to a team member: use the shell, apply_patch and view_image[\s\S]*can't start a subagent/);
     }
+  });
+
+  describe("view_image (T1101)", () => {
+    const scratch = () => dir + "/tmp/proj/eng2";
+    const view = (tool_input: unknown) => hook("PreToolUse", { tool_name: "view_image", tool_input }, { RINGMASTER_CODEX_TREE: tree, RINGMASTER_CODEX_SCRATCH: scratch(), RINGMASTER_CODEX_RUN: "r-8" });
+    const PLACES = /^view_image opens only an existing png, jpg, webp or gif file in your worktree, \/[^\n]*\/tmp\/proj\/eng2, [^\n]*\/codex\/eng2\.out\), [^\n]*\/attachments [^\n]*\/tasks\/reports\.$/;
+    const refused = (tool_input: unknown, why = PLACES) => {
+      const o = view(tool_input)?.hookSpecificOutput;
+      expect(o, JSON.stringify(tool_input)).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
+      expect(o.permissionDecisionReason).toMatch(why);
+    };
+
+    it("opens a picture in the worktree, the scratch folder, the PC jobs' returned files, attachments/ and tasks/reports/", () => {
+      const at = [tree + "/shots/a.png", scratch() + "/b.JPG", state + "/codex/eng2.out/1/files/c.webp", data("attachments/d.gif"), data("tasks/reports/T235/e.jpeg")];
+      for (const f of at) { write(f, "x"); expect(view({ path: f }), f).toEqual({}); }
+      expect(view({ path: "shots/a.png", detail: "original" })).toEqual({});
+      expect(view({ path: "shots/../shots/a.png" })).toEqual({});
+      fs.symlinkSync(at[3], tree + "/linked"); // a link between two open folders: the file it lands on counts
+      expect(view({ path: "linked" })).toEqual({});
+    });
+
+    it("refuses a file outside, by its path, a link out or `..`, and another member's returned files", () => {
+      write(dir + "/out/s.png", "x");
+      write(tree + "-old/s.png", "x"); // a folder whose name only starts like the worktree's
+      write(state + "/codex/eng3.out/1/files/s.png", "x");
+      write(data("tasks/s.png"), "x");
+      fs.symlinkSync(dir + "/out/s.png", tree + "/link.png");
+      fs.symlinkSync(dir + "/out", tree + "/linkdir");
+      for (const p of [dir + "/out/s.png", tree + "-old/s.png", state + "/codex/eng3.out/1/files/s.png", data("tasks/s.png"), "link.png", "linkdir/s.png", path.relative(tree, dir + "/out/s.png"), `${tree}/../${path.basename(tree)}-old/s.png`]) refused({ path: p });
+    });
+
+    it("refuses a `..` after a link, whose two readings land on different files", () => {
+      fs.mkdirSync(dir + "/out/deep", { recursive: true });
+      write(dir + "/out/s.png", "x");
+      write(tree + "/s.png", "x");
+      fs.symlinkSync(dir + "/out/deep", tree + "/hop");
+      refused({ path: "hop/../s.png" });
+      refused({ path: tree + "/hop/../s.png" });
+    });
+
+    it("refuses a leading ~, which Codex may read as the home folder and the check as a folder of that name", () => {
+      write(dir + "/home/pics/s.png", "x");
+      write(tree + "/~/pics/s.png", "x");
+      refused({ path: "~/pics/s.png" });
+      expect(view({ path: "./~/pics/s.png" })).toEqual({});
+    });
+
+    it("refuses the feedback intake by its path and by a link, in the intake's own words", () => {
+      const intake = dir + "/home/.local/state/ringmaster/feedback";
+      write(intake + "/R-1.png", "x");
+      fs.symlinkSync(intake, tree + "/notes");
+      fs.symlinkSync(intake + "/R-1.png", tree + "/r.png");
+      for (const p of [intake + "/R-1.png", "notes/R-1.png", "r.png"]) refused({ path: p }, /^The feedback intake/);
+    });
+
+    it("refuses a folder, a missing or unreadable file, a non-picture, no path and an odd input", () => {
+      fs.mkdirSync(tree + "/dir.png");
+      write(tree + "/a.png", "x");
+      write(tree + "/notes.md", "x");
+      write(tree + "/shut.png", "x");
+      fs.chmodSync(tree + "/shut.png", 0);
+      fs.symlinkSync(tree + "/notes.md", tree + "/notes.png"); // a picture's name on another file
+      for (const p of ["dir.png", "gone.png", "shut.png", "notes.md", "notes.png", "", " ", "a.png\0", 7, null, ["a.png"], { path: "a.png" }]) refused({ path: p });
+      for (const t of [{}, null, "a.png", ["a.png"], { file_path: "a.png" }, { path: "a.png", url: "http://x/a.png" }]) refused(t);
+    });
+
+    it("each call is in the member's log with its path and the answer", () => {
+      write(tree + "/a.png", "x");
+      view({ path: "a.png" });
+      view({ path: "gone.png" });
+      const [ok, no] = lines(state + "/codex/eng2.log").filter(l => l.event === "tool").slice(-2);
+      expect(ok).toMatchObject({ run: "r-8", tool: "view_image", path: "a.png", decision: "allow" });
+      expect(no).toMatchObject({ run: "r-8", tool: "view_image", path: "gone.png", decision: "deny" });
+    });
+
+    it("the worker's note says how to open a picture, where they are, and to look at its own captures", () => {
+      expect(CODEX_NOTE).toMatch(/view_image[^\n]*worktree[^\n]*attachments\/ and tasks\/reports\/ \(outside your worktree give the full path[^\n]*your own captures before you finish/);
+    });
   });
 
   it("the guard refuses writes to .codex/ from the shell and from a patch; reading is fine", () => {

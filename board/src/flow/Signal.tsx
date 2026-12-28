@@ -9,7 +9,8 @@ export function SignalLine({ station, kind, label, at }: Signal) {
   </div>;
 }
 
-export function historySignals(h: History) {
+/** `without`: the stations the project doesn't use (T1105): what is told of PR checks is told of Review then, as on the map. */
+export function historySignals(h: History, without: number[] = []) {
   const lines: Signal[] = [];
   function add(label: string, at: string, station: number, kind: Signal['kind'], detail?: string) {
     const signal = signalFor(label,at) ?? { station, kind, label, at };
@@ -32,5 +33,5 @@ export function historySignals(h: History) {
     for (const run of r.runs) add('Suite · ' + run.verdict,r.at,4,'Stop',[run.step,run.secs+'s'].join(' · '));
     add('Round · ' + (r.culprit ? 'sent back' : r.outcome),r.at,4,'Stop');
   }
-  return lines.sort((a,b) => Date.parse(a.at!) - Date.parse(b.at!));
+  return lines.map(l => l.station === 3 && without.includes(3) ? { ...l, station:2 } : l).sort((a,b) => Date.parse(a.at!) - Date.parse(b.at!));
 }

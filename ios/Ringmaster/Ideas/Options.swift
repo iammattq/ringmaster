@@ -25,17 +25,18 @@ enum Options {
                     after: lines[i...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    enum Does: Equatable { case reply, make(Press.Made), settle(String) }
+    enum Does: Equatable { case reply, make(Press.Made), settle(String), tell }
     static func isDrop(_ press: Press) -> Bool { if case let .settle(_, _, option) = press { does(option).does == .settle("drop") } else { false } }
     /// What an option does when it is pressed: "Task:", "Study:" and "Idea:" make a card of it, "Park:" and "Drop:"
-    /// settle the idea, and any other is a reply. "Decided:" is offered no more (T1027): on an old answer it is Done, as on the board.
+    /// settle the idea, "Tell the PM:" sends its words to the PM as they stand (T1107), and any other is a reply. "Decided:" is offered no more (T1027): on an old answer it is Done, as on the board.
     static func does(_ option: String) -> (does: Does, words: String) {
-        guard let m = option.wholeMatch(of: /(?is)\s*(?:\*\*|__)?(task|study|idea|park|drop|decided)(?:\*\*|__)?\s*:(?:\*\*|__)?\s*(\S.*?)\s*/) else { return (.reply, option.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        guard let m = option.wholeMatch(of: /(?is)\s*(?:\*\*|__)?(task|study|idea|park|drop|decided|tell\s+the\s+pm)(?:\*\*|__)?\s*:(?:\*\*|__)?\s*(\S.*?)\s*/) else { return (.reply, option.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let words = String(m.2)
         switch m.1.lowercased() {
         case "task": return (.make(.task), words)
         case "study": return (.make(.study), words)
         case "idea": return (.make(.idea), words)
+        case let tell where tell.hasPrefix("tell"): return (.tell, words)
         case let settles: return (.settle(settles), words)
         }
     }

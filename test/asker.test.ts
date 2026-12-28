@@ -416,6 +416,9 @@ describe("Make a task (T442)", () => {
     expect(await answer(p, { id: "Q4", thread: "Q3", text: "yes, do it" }, s.deps)).toBe(`Good.\n\n${NO_TASK}`);
     expect(pendingTasks(p)).toEqual([]);
     expect(s.calls[0].prompt).toContain(IDEA_ASK);
+    // T1107: Tell the PM is for a small change to what is there; a new feature goes by its guide (both places say so)
+    expect(IDEA_ASK).toContain("Never offer it for a new feature, even a one-card one. A build guide is for a new feature");
+    expect(fs.readFileSync(PROMPT_FILE, "utf8")).toContain("A new feature or screen is never small, even as one card");
   });
   it("a Kind line before the task line is still read", async () => {
     fs.writeFileSync(qfile(), JSON.stringify([{ id: "Q1", text: "make it" }]));

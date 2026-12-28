@@ -3,8 +3,7 @@
 // the PM with a release-go line, and the dialog says "Releasing…" until `ringmaster release tagged` lands, then
 // "Released". The tag command is behind a quiet "Show the command". Opened from Release… in the map's Release
 // details (T636: no "Cut" item in Your work; a Cut item left from before opens it too). Beside Release, Keep adding
-// (T307, D-T307) holds the version open for more work: it goes back to planned, and the dialog closes. With an eval due
-// (T183), it says so under the command.
+// (T307, D-T307) holds the version open for more work: it goes back to planned, and the dialog closes.
 import { Button, StatusCardDialog } from '@levain/ui-react';
 import { motion as motionFor } from '@levain/tokens';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
@@ -210,8 +209,6 @@ export function ReleaseDialog({ id, open, onClose, number, v, phase, onRelease, 
           </p>
         )}
         <Command command={v.command} />
-        {/* the eval offer (T183), on the Cut item in Your work until T636 */}
-        {v.eval && <p data-release-eval className={'type-body-sm ' + muted}>{v.eval}</p>}
         <p className={'type-body-sm ' + muted}>When it's tagged, its notes are saved to knowledge/releases/{v.version}.md.</p>
       </DialogBody>
       {newer && phase === 'ready' ? (

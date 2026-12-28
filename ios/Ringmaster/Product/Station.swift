@@ -2,6 +2,8 @@ import SwiftUI
 
 extension BoardState {
     func count(at stages: Stage...) -> Int { progress?.stages.values.count { stages.contains($0.stage) } ?? 0 }
+    /// PR checks and Landing CI, where the project doesn't use them (T1105); an older server doesn't say, and then all show.
+    var unusedStations: [Int] { [(3, mapStations?.checks), (4, mapStations?.landing)].compactMap { $1 == false ? $0 : nil } }
 }
 
 /// How a station, a line or a card is doing, in the Flow map's four colours.

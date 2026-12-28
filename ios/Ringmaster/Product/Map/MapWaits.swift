@@ -21,26 +21,26 @@ enum MapWaits {
 
     /// From Queued to station `to` and on along lane `index` there, `aside` of the line; `lanes`: how many each station
     /// has. With no `index` (a card past its station's lanes) it ends at that station's ring.
-    static func route(to: Int, index: Int?, lanes: [Int], aside: CGFloat) -> [Corner] {
+    static func route(to: Int, index: Int?, lanes: [Int], aside: CGFloat, on map: MapLayout = .whole) -> [Corner] {
         func at(_ y: CGFloat, _ over: CGFloat) -> CGPoint {
-            CGPoint(x: min(MapLayout.size.width - 3, max(3, MapLayout.line - over)), y: min(MapLayout.size.height - 3, max(3, y)))
+            CGPoint(x: min(MapLayout.width - 3, max(3, MapLayout.line - over)), y: min(map.height - 3, max(3, y)))
         }
-        var out = [Corner(at: at(MapLayout.ys[0], aside))]
+        var out = [Corner(at: at(map.ys[0], aside))]
         guard to >= 1 else { return out }
-        for s in 1...to {
-            let count = max(1, lanes[s]), (a, b) = MapLayout.fan(s), over: CGFloat
+        for s in 1...to where map.has(s) {
+            let count = max(1, lanes[s]), (a, b) = map.fan(s), over: CGFloat
             if s == to, let index, index < count {
-                let gap = count > 1 ? MapLayout.lane(s, 1, of: count).offset - MapLayout.lane(s, 0, of: count).offset : .infinity
-                over = min(aside, gap / 2) - MapLayout.lane(s, index, of: count).offset
-            } else { over = abs(MapLayout.lane(s, 0, of: count).offset) + aside }
-            out.append(Corner(at: at(MapLayout.ys[s], aside), last: s == to))
+                let gap = count > 1 ? map.lane(s, 1, of: count).offset - map.lane(s, 0, of: count).offset : .infinity
+                over = min(aside, gap / 2) - map.lane(s, index, of: count).offset
+            } else { over = abs(map.lane(s, 0, of: count).offset) + aside }
+            out.append(Corner(at: at(map.ys[s], aside), last: s == to))
             let more = over - aside
             if abs(more) > 0.5 {
                 let lead = tan(.pi / 8) * aside * (more < 0 ? -1 : 1), run = abs(more)
                 out += [at(a - lead, aside), at(a - lead + run, over), at(b + lead - run, over), at(b + lead, aside)].map { Corner(at: $0, tight: true) }
             }
         }
-        return out + [Corner(at: at(MapLayout.ys[to + 1], aside))]
+        return out + [Corner(at: at(map.node(map.next(to)).y, aside))]
     }
 
     private static func size(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(b.x - a.x, b.y - a.y) }
@@ -79,12 +79,12 @@ enum MapWaits {
     /// height, and past all the chips (`end`) before it turns off.
     static func row(_ spot: CGPoint, _ spots: [CGPoint], side: CGFloat) -> (way: CGFloat, high: CGFloat, end: CGFloat) {
         let passed = spots.count { $0.y == spot.y && ($0.x - spot.x) * side > 0 }
-        return (spot.y > MapLayout.chips(0, 1)[0].y ? 1 : -1, 1 + CGFloat(passed), side * (spots.map { $0.x * side }.max() ?? 0) + side * 21)
+        return (spot.y > MapLayout.whole.chips(0, 1)[0].y ? 1 : -1, 1 + CGFloat(passed), side * (spots.map { $0.x * side }.max() ?? 0) + side * 21)
     }
     /// From one of Queued's chips to its route, zoomed in: beside its row, then straight on or up or down to it, the
     /// shorter; by the station's ring if neither meets it. `run`: where along the route it comes in.
     private static func wayOut(_ spot: CGPoint, _ spots: [CGPoint], _ route: [Corner], _ aside: CGFloat) -> (points: [CGPoint], run: CGFloat) {
-        let node = MapLayout.node(0), name: [CGFloat] = [MapLayout.names, MapLayout.names + 150]
+        let node = MapLayout.whole.node(0), name: [CGFloat] = [MapLayout.names, MapLayout.names + 150]
         var best: (points: [CGPoint], run: CGFloat, size: CGFloat)?, ring = best
         for side: CGFloat in [1, -1] {
             let row = row(spot, spots, side: side), y = spot.y + (6 + row.high) * row.way, past = name[side > 0 ? 1 : 0] + side * 5
@@ -115,7 +115,7 @@ enum MapWaits {
     /// the same card are one, dash on dash. On the full map it ends at Queued's ring; `near`, 0 to 1, is how far zoomed in
     /// to Queued's chips it is: then a second piece goes from its own chip, at `spot`, to meet the first.
     static func line(_ route: [Corner], aside: CGFloat, from: CGPoint, end: CGPoint, near: CGFloat = 0, spot: CGPoint? = nil, spots: [CGPoint] = []) -> [[Corner]] {
-        let node = MapLayout.node(0), close = nearest(route, end, aside), stop = close.run - close.gap - before
+        let node = MapLayout.whole.node(0), close = nearest(route, end, aside), stop = close.run - close.gap - before
         var start = aside, lead = [Corner(at: from)], own: [Corner] = []
         let chip = near > 0 ? spot : nil
         if let chip {

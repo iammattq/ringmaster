@@ -45,7 +45,7 @@ actor SampleSource: BoardSource {
                           answers: [:], work: Work(people: []), todo: [], next: [], at: board.at, release: board.release)
     }
     nonisolated func live(project: String) -> AsyncStream<LiveEvent> { AsyncStream { c in c.yield(.up); if project == Self.state.project.name { Task { await hear(c) } } } }
-    func send(_ action: BoardAction, project: String) -> BoardState {
+    func send(_ action: BoardAction, id _: UUID, project: String) -> BoardState? {
         guard project == board.project.name else { return state(project: project) }
         switch action {
         case let .answer(id, text, _): board.answers[id] = text

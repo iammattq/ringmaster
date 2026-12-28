@@ -426,7 +426,7 @@ describe("the build guide (2b, 2c)", () => {
   /** The agent's replies to one message in Q1's chat, in turn; the prompts it was sent. */
   const says = async (...replies: string[]) => {
     const prompts: string[] = [];
-    await asker.answer(p(), { id: "Q1", thread: "Q1", text: "Write it up", ...(have("questions.json", [])[0].brainstorm ? { brainstorm: true } : {}) } as never, { sleep: async () => {}, call: async (a: { prompt: string; session?: string }) => { prompts.push(a.prompt); return { ok: true, text: replies.shift(), session: a.session ?? "s1" }; } } as never);
+    await asker.answer(p(), { id: "Q1", thread: "Q1", text: "Write it up", ...(have("questions.json", [])[0].brainstorm ? { brainstorm: true } : {}) } as never, { sleep: async () => {}, check: async () => ({ ok: true, text: "Good as it is" }), call: async (a: { prompt: string; session?: string }) => { prompts.push(a.prompt); return { ok: true, text: replies.shift(), session: a.session ?? "s1" }; } } as never);
     return prompts;
   };
   const answer = () => have("question-answers.json", {}).Q1;

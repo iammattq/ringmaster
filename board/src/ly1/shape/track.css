@@ -37,11 +37,6 @@ html.dark .rmb .rm-this-idea { background: var(--color-surface-section); }
   .rmb .track-item { min-height: 44px; align-items: center; }
 }
 
-/* a chip off a card's top line (T539): an item's idea in its dialog's head, a concept's name in a look. The card's
+/* a chip off a card's top line (T539): an item's idea in its dialog's head. The card's
    `.meta .cat` pill as it is; only the line it sits on differs (inline, its own width) */
-.rmb .idea-meta, .rmb .concept-chip { display: inline-flex; flex: none; justify-content: flex-start; max-width: 100%; }
-
-/* a concept opened over a look (its chip): the look behind is dimmed and the concept has an edge, so the upper dialog
-   reads as upper on a white look too */
-.rmb > .fixed:has(> [role='dialog']) ~ .fixed:has(> [role='dialog'] [data-concept-dialog]) { background: color-mix(in srgb, #000 22%, transparent); }
-.rmb > .fixed:has(> [role='dialog']) ~ .fixed > [role='dialog']:has([data-concept-dialog]) { outline: 1px solid var(--color-border-default); }
+.rmb .idea-meta { display: inline-flex; flex: none; justify-content: flex-start; max-width: 100%; }

@@ -27,6 +27,7 @@ const { lineFor } = (await load("bell.ts")) as { lineFor: (b: object) => string 
 
 describe("a line about an idea", () => {
   it.each([
+    ["tell", 'The designer pressed "Tell the PM" in the chat Q14. Answer in that chat: ringmaster reply chat Q14b "<answer>".\n\nOn T370, call the button "Resume",  not **Continue**'],
     ["drop", "The designer dropped an idea for good. Out of Queued: T12. Its studies, now deleted: T10, T11, T12. Start, resume or re-look none of them. Put aside when it was parked, now deleted: T40. Off their list, unanswered: L-T11, D-T11paint, 1 more of its own. Gone from To do: T13."],
     ["later", "Parked Q1 (Kites that fold flat, with a tail of three colours and a string of cotton). Out of Queued: T12, T14, T15."],
     ["proceed", "Proceed on Q1 (Kites that fold flat). Build it from the prototype at /preview/t10-fold/, with these words: thinner rods, please, and a longer tail."],

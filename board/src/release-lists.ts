@@ -40,8 +40,6 @@ export type ReleaseView = {
   command: string;
   /** Its Mac run (T511 r2): Releasing says it waits on it, or that it failed. */
   mac?: Cut['mac'];
-  /** The eval offer when one is due (T183; the Cut item's words until T636). */
-  eval?: string;
 };
 
 const LABEL: Record<ReleaseKind, string> = { breaking: 'Breaking', feature: 'Features', fix: 'Fixes' };
@@ -62,7 +60,7 @@ export function releaseView(r: Releases | undefined): ReleaseView | null {
       })),
     })).filter(g => g.lines.length);
   });
-  return { version: c.version, planned: c.planned, raw: c.lines.map(l => l.text), since: r.latest, kind: kindOf(c.version, r.latest), count: c.lines.length, groups, moved: c.moved, to: c.to, command: c.command, ...(c.mac ? { mac: c.mac } : {}), ...(c.eval ? { eval: c.eval } : {}) };
+  return { version: c.version, planned: c.planned, raw: c.lines.map(l => l.text), since: r.latest, kind: kindOf(c.version, r.latest), count: c.lines.length, groups, moved: c.moved, to: c.to, command: c.command, ...(c.mac ? { mac: c.mac } : {}) };
 }
 
 /** Two cuts' lines are the same, in any order. */

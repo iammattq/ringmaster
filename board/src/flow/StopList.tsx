@@ -183,8 +183,8 @@ export function StopList({ state, station, cards, of, lead = true }: { state: Bo
 
 const kept = (h?: History): h is History => !!h && !!(h.queue.length || h.backs.length || h.rounds.length);
 /** What a card has been through, in its window: what its queue did with it, its returns and its landings. Read as it opens.
- *  `named`: with its number, in a window with more cards than one. */
-export function CardHistory({ id, project, named }: { id: string; project: string; named?: boolean }) {
+ *  `named`: with its number, in a window with more cards than one. `without`: the stations its project doesn't use (T1105). */
+export function CardHistory({ id, project, named, without }: { id: string; project: string; named?: boolean; without?: number[] }) {
   const [history, setHistory] = useState<History | 'none'>();
   useEffect(() => {
     if (DEMO) return;
@@ -196,7 +196,7 @@ export function CardHistory({ id, project, named }: { id: string; project: strin
   if (history === 'none') return <p className="type-body-sm text-[var(--color-text-muted)]">History unavailable</p>;
   return kept(history) && <div className="card-history"><details data-history>
     <summary>{named && id + ' · '}History · {history.backs.length} {history.backs.length === 1 ? 'return' : 'returns'}</summary>
-    {historySignals(history).map((signal, j) => <SignalLine key={j} {...signal} />)}
+    {historySignals(history, without).map((signal, j) => <SignalLine key={j} {...signal} />)}
   </details></div>;
 }
 

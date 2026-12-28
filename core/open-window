@@ -31,7 +31,7 @@
 #               command gets this process's environment (and --env), not the server's. Exits 3 without tmux, 1 when the
 #               session already runs. --title names the tmux window; --terminal and --with-e don't apply
 #
-# The terminal contract (the eval's opener too, core/eval/scratch.mjs termScript): ghostty is run as
+# The terminal contract: ghostty is run as
 # `ghostty --title=<t> --working-directory=<dir> -e <command…>`; any other terminal as `<terminal> <command…>` in <dir>
 # (`<terminal> -e <command…>` with --with-e).
 # On macOS (T272) ghostty is the app, not a command (its binary there only runs +actions): each window is a new instance

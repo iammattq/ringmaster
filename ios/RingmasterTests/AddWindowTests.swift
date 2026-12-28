@@ -8,7 +8,7 @@ actor Spy: AnswerSource {
     private(set) var pressed: [Press] = []
     let error: BoardError?
     init(_ error: BoardError? = nil) { self.error = error }
-    func press(_ press: Press, project: String) async throws -> BoardState {
+    func press(_ press: Press, id _: UUID, project: String) async throws -> BoardState? {
         pressed.append(press)
         try await Task.sleep(for: .milliseconds(60))
         if let error { throw error }
@@ -25,7 +25,7 @@ actor Spy: AnswerSource {
     func flow(project: String, ids: [String]) async throws -> FlowFeed { try await sample.flow(project: project, ids: ids) }
     func notes(_ slug: String, project: String) async throws -> String? { nil }
     nonisolated func live(project: String) -> AsyncStream<LiveEvent> { AsyncStream { $0.finish() } }
-    func send(_ action: BoardAction, project: String) async throws -> BoardState { try await sample.send(action, project: project) }
+    func send(_ action: BoardAction, id _: UUID, project: String) async throws -> BoardState? { try await sample.send(action, project: project) }
 }
 
 /// New's window (T1022): the web's + window, for the phone.

@@ -325,12 +325,6 @@ if [ "$task" != - ] && [ -z "${CONTINUE:-}${RESUME:-}${WAIT:-}" ] && [ "$tier" !
     echo "ringmaster team: $task: $why" >&2
     exit 1
   fi
-  # T509: a Concepts: line names at most three concept files, each saved (core/concepts.mjs); read again from the
-  # worktree for the prompt below
-  if ! why="$(node "$here/concepts.mjs" brief "$repo" "$repo" <<<"$brief" 2>&1 >/dev/null)"; then
-    echo "ringmaster team: $task: ${why:-the concepts check failed}" >&2
-    exit 1
-  fi
 fi
 # A brief judged by ear or eye whose Done = sets a number the designer never gave: a warning, never a refusal (T437,
 # D-T262fixes; core/brief-checks.mjs judged). An S batch checks each of its briefs.
@@ -540,15 +534,6 @@ tools=(
 for v in $(env | grep -o '^CLAUDE[A-Z_]*'); do unset "$v"; done
 unset RINGMASTER_PM
 export RINGMASTER_PROJECT="$project" PATH="$harness/current/bin:$PATH"
-
-# T509: the concepts the brief names (its Concepts: line), their text from the member's worktree, on a fresh start of a
-# full brief (an S card's paragraph names none)
-if [ -n "$fresh" ] && [ "$tier" != S ] && [ -n "${brief:-}" ]; then
-  concepts="$(node "$here/concepts.mjs" brief "$repo" "$dir" <<<"$brief")" || { echo "ringmaster team: $task: its concepts couldn't be read from $dir" >&2; exit 1; }
-  [ -z "$concepts" ] || prompt="$prompt
-
-$concepts"
-fi
 
 # resumed by id, or a new conversation with the id the registry records
 cont=(--session-id "$sid")

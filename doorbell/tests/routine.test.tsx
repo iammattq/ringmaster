@@ -330,11 +330,11 @@ describe('the check-in timer', () => {
     expect(w.out.runs.length).toBe(1)
     await w.tick(60)
     expect(w.out.runs.length).toBe(2)
-    expect(w.out.prompts).toEqual(['Check-in (what changed since the last one that woke you):\n- eng2 done: T80 the thing\n- eng1: 2 new commits: a | b'])
+    expect(w.out.prompts).toEqual(['Check-in (new since the last one that woke you, and what is still unanswered):\n- eng2 done: T80 the thing\n- eng1: 2 new commits: a | b'])
     // checkin.mjs's first line (T362) heads the prompt
     said = 'new: eng3 done T354\neng3 done: T354 landed\neng1: 1 new commit: c'
     await w.tick(60 * 10)
-    expect(w.out.prompts[1]).toBe('Check-in, new: eng3 done T354 (what changed since the last one that woke you):\n- eng3 done: T354 landed\n- eng1: 1 new commit: c')
+    expect(w.out.prompts[1]).toBe('Check-in, new: eng3 done T354 (new since the last one that woke you, and what is still unanswered):\n- eng3 done: T354 landed\n- eng1: 1 new commit: c')
     code = 1
     await w.tick(60 * 20)
     expect(w.out.runs.length).toBe(5)
@@ -353,7 +353,7 @@ describe('the check-in timer', () => {
     w.files[KICK] = JSON.stringify({ at: 'a' })
     await w.tick()
     expect(w.out.runs.map(r => r.argv.join(' '))).toEqual([RUN])
-    expect(w.out.prompts).toEqual([`Check-in, new: ${line} (what changed since the last one that woke you):\n- ${line}`])
+    expect(w.out.prompts).toEqual([`Check-in, new: ${line} (new since the last one that woke you, and what is still unanswered):\n- ${line}`])
     // once per kick
     await w.tick(30)
     expect(w.out.runs.length).toBe(1)
@@ -381,7 +381,7 @@ describe('the check-in timer', () => {
     await end($, w)
     await w.tick()
     expect(w.out.runs.map(r => r.argv.join(' '))).toEqual([`node ${TIMEOUT} -k 5 50 ${BIN} checkin --ring`])
-    expect(w.out.prompts).toEqual(['Check-in, new: eng3 done T354 (what changed since the last one that woke you):\n- eng3 done: T354 landed'])
+    expect(w.out.prompts).toEqual(['Check-in, new: eng3 done T354 (new since the last one that woke you, and what is still unanswered):\n- eng3 done: T354 landed'])
   })
 
   test('a hot reload (T146) keeps a failing check-in rung once: it rings again only after one has worked', { timeoutMs: 30_000 }, async ($, on) => {

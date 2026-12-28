@@ -133,6 +133,7 @@ struct IdeaChat: View {
                     switch line {
                     case let .said(s):
                         SaidView(said: s, guide: q.flatMap { guide(s, idea, $0) }).id(line.id)
+                        if line.id == thread.buttons { options(q, idea) }
                     case let .event(_, e):
                         // a study whose look is up has its buttons where it was asked, too
                         if q != nil, let look = e.open?.id, asked[look] == line.id, let answer = study(list?.studies.first { $0.look == look }, line.id) { BrandCard { answer } } else { event(e, idea) }
@@ -140,14 +141,8 @@ struct IdeaChat: View {
                         if run.url != nil, q?.isNewestEnded(run) == true, let answer = study(list?.studies.first { $0.name == run.name }, line.id) { BrandCard { answer } } else { ended(run) }
                     }
                 }
-                if let who = thread.waitingFor { HStack(spacing: 9) { StatusRing(state: .working, size: 16); Text("Waiting for \(who)…").font(.inter(14)).foregroundStyle(Color.muted) }.accessibilityElement(children: .combine) }
-                if let q, let text = q.last.answer?.text, case let options = Options.read(text).options, !options.isEmpty {
-                    let shut = q.archived != nil || q.closed != nil || q.made != nil
-                    OptionButtons(question: q, options: options, canMake: (idea.state == "active" || idea.aside != nil) && !shut, idea: idea, off: talk.sending.contains(key(idea))) { press, label in
-                        // a board whose Drop deletes asks first, here too
-                        if Options.isDrop(press), board.state?.dropped != nil { go(.drop, idea) } else { act(press, label, idea) }
-                    }
-                }
+                if let q, thread.waitingFor != nil { HStack(spacing: 9) { StatusRing(state: .working, size: 16); Text(q.waiting(board.streams)).font(.inter(14)).foregroundStyle(Color.muted) }.accessibilityElement(children: .combine) }
+                if !thread.lines.dropFirst(hidden).contains(where: { $0.id == thread.buttons }) { options(q, idea) }
                 if board.state?.joined == nil, idea.dropped != true, let n = idea.studies?.count, n > 0 { onBoard("Answer its \(n == 1 ? "study" : "studies") on the board", idea) }
                 rest(idea)
             }
@@ -157,6 +152,16 @@ struct IdeaChat: View {
         .scrollDismissesKeyboard(.interactively).id(idea.id)
         .task(id: nav.line) { await jump(idea, thread, hidden, to) }
         } }
+    }
+    /// What the last answer can be answered with.
+    @ViewBuilder private func options(_ q: Question?, _ idea: Idea) -> some View {
+        if let q, let text = q.last.answer?.text, case let options = Options.read(text).options, !options.isEmpty {
+            let shut = q.archived != nil || q.closed != nil || q.made != nil
+            OptionButtons(question: q, options: options, canMake: (idea.state == "active" || idea.aside != nil) && !shut, idea: idea, off: talk.sending.contains(key(idea))) { press, label in
+                // a board whose Drop deletes asks first, here too
+                if Options.isDrop(press), board.state?.dropped != nil { go(.drop, idea) } else { act(press, label, idea) }
+            }
+        }
     }
     private func opened(_ idea: Idea, _ first: Bool) -> Binding<Bool> { let key = key(idea); return Binding { talk.lists[key] ?? (first || Launch.text("list") == "open") } set: { talk.lists[key] = $0 } }
     /// To the line that was asked for. One a summary stands for is brought out first.

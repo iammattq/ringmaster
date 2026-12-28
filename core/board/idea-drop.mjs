@@ -8,7 +8,6 @@ import { stateFor } from "../paths.mjs";
 import { readJson, withQueueLock, writeState } from "../queue-lib.mjs";
 import { chatOf, isLive, runsOf } from "../discovery.mjs";
 import { savedBefore } from "../idea-folder.mjs";
-import { readSaves } from "../knowledge.mjs";
 import { nameProblem, pageRecord, previewBases, previewsDir } from "../previews.mjs";
 import { opensStudy, sidesOf } from "./idea-extras.mjs";
 import { joinedInto, joinsOf } from "./idea-joins.mjs";
@@ -217,9 +216,6 @@ export function askDrop(p, ideas, { id, study = "" }, opts = {}) {
   if (dropping(p, id)) return { error: `${id} is being dropped already` };
   const list = dropList(p, idea, { ...opts, study, ideas });
   if (list.error) return { error: list.error };
-  // a knowledge page the designer saved from it is on its way to main by that record
-  const saves = readSaves(p), saving = list.turns.find(t => saves[t] && !saves[t].saved && !saves[t].error);
-  if (saving) return { error: `A knowledge page from it (${saving}) is still being saved: drop it once that is in` };
   return list.tasks.length ? { error: dropTasks(list) } : { list };
 }
 

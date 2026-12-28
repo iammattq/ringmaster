@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T560: the T539 review's minors. A stopped review says what stopped it once; a running review's age is the same in its
-// dialog and on its track row; a draft concept's row opens its draft; an item takes its idea only from a code it leads
+// dialog and on its track row; an item takes its idea only from a code it leads
 // with, never one inside its title's sentence.
 import fs from "node:fs";
 import { act, createElement } from "../board/node_modules/react";
@@ -10,10 +10,9 @@ import { ShapeContext, type ShapeValue } from "../board/src/ly1/shape/context";
 import { liveItem } from "../board/src/ly1/shape/Track";
 import { ThisIdea } from "../board/src/ly1/shape/IdeaSide";
 import { ReviewDialog, runningAge, runningLine } from "../board/src/ly1/shape/ReviewDialog";
-import { conceptStage } from "../board/src/ly1/shape/ConceptDialog";
 import { reviewLabel } from "../board/src/ly1/QuestionThread";
 import { itemIdea } from "../board/src/items";
-import type { BoardConcept, BoardReview } from "../core/types";
+import type { BoardReview } from "../core/types";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root;
@@ -60,20 +59,6 @@ describe("2. a running review's age: the dialog and the track row from the same 
     const back = { text: "Fable review", line: "done · $0.84", open: { kind: "review" as const, id: "R" } };
     expect(liveItem(back, [{ reviews: [{ id: "R", at: "2026-12-01T10:00:00.000Z", cap: 2, answer: { at: "2026-12-01T10:03:00.000Z", text: "x", cost: 0.84 } } as BoardReview] }])).toBe(back);
     expect(liveItem(back, [])).toBe(back);
-  });
-});
-
-describe("3. a concept row marked draft opens its draft", () => {
-  for (const name of ["ideas", "ideas-track", "ideas-chat", "ideas-many"]) it(`${name}.json`, () => {
-    const s = load(name);
-    const concepts = new Map<string, BoardConcept>(s.questions.flatMap((q: { concepts?: BoardConcept[] }) => (q.concepts ?? []).map(c => [c.id, c])));
-    const drafts = s.ideas.flatMap((i: { track: Record<string, { line?: string; open?: { kind: string; id: string } }[]> }) => (i.track.Concept ?? []).filter(x => x.line === "draft"));
-    for (const row of drafts) {
-      expect(row.open?.kind).toBe("concept");
-      const c = concepts.get(row.open!.id);
-      expect(c, `${name}: ${row.open!.id}`).toBeDefined();
-      expect(conceptStage(c)).toBe("draft");
-    }
   });
 });
 

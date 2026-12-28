@@ -114,6 +114,18 @@ final class Nav {
     /// A tap on a card, or on a station of the map.
     func openCard(_ id: String) { sheet = .card(id) }
     func openStation(_ name: String) { sheet = .station(name) }
+    /// A page is open over the list in a station's sheet: a card's, its chat over that, or a release's.
+    var inStation = false
+    /// The stations the map is without (T1105).
+    var offMap: [String] = []
+    /// A station has left the map: its list closes. What is being read or written over the list stays.
+    func gone(station name: String) { if sheet == .station(name), !inStation { sheet = nil } }
+    /// The page over a station's list closes. Whether the sheet closes with it: its station has left the map since.
+    func closesStation() -> Bool {
+        guard case .station(let name) = sheet, offMap.contains(name) else { return false }
+        sheet = nil
+        return true
+    }
     func home() { menu = false; sheet = nil; stack = false; adding.leave(); report = nil; tab = .product; page = .ideas; toList() }
     /// Another project is open: a chat is one project's.
     func toList() { chat = false; idea = nil; said = nil }

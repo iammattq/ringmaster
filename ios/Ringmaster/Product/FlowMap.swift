@@ -16,6 +16,8 @@ struct FlowMap: View {
     @State private var scene: MapScene?
     @State private var camera = MapCamera(scale: CGFloat(Double(Launch.text("zoom")) ?? 1))
     @State private var busy = false
+    /// The room the map has, once laid out.
+    @State private var fitted: MapCamera.Room?
     @State private var glide: Task<Void, Never>?
     /// The cards' ways so far, once read; `read` when it has answered or can't.
     @State private var feed: FlowFeed?
@@ -38,23 +40,27 @@ struct FlowMap: View {
     static func seen(_ nav: Nav, _ phase: ScenePhase) -> Bool { nav.tab == .product && nav.page == .build && phase == .active }
 
     var body: some View {
+        let lines = session.dependencyLines // read here: a change inside the Canvas isn't seen
         GeometryReader { box in
-            let unit = box.size.width / MapLayout.size.width, room = CGRect(x: 0, y: 0, width: MapLayout.size.width, height: max(1, (box.size.height - Self.floats) / max(unit, 0.01)))
+            let unit = box.size.width / MapLayout.width, room = CGRect(x: 0, y: 0, width: MapLayout.width, height: max(1, (box.size.height - Self.floats) / max(unit, 0.01))), high = map.height
             TimelineView(.animation(minimumInterval: busy ? nil : 1, paused: !seen)) { tick in
                 Canvas { g, size in
-                    guard let scene else { return }
+                    let time = tick.date.timeIntervalSinceReferenceDate
+                    guard scene != nil, let scene = motion.scene(at: time, board.now) else { return }
+                    // the line closes: what is on the screen stays over the map
+                    let camera = motion.changing && scene.map.height < high ? self.camera.bound(room, scene.map.height) : self.camera
                     #if DEBUG
-                    MapDemo.drew(motion.busy(tick.date.timeIntervalSinceReferenceDate))
+                    MapDemo.drew(motion.busy(time))
                     #endif
-                    MapDraw(scene: scene, motion: motion, camera: camera, landing: shown.landingProgress, pm: shown.pm, now: board.now, time: tick.date.timeIntervalSinceReferenceDate)
+                    MapDraw(scene: scene, motion: motion, camera: camera, landing: shown.landingProgress, pm: shown.pm, now: board.now, time: time, lines: lines)
                         .draw(g, size, unit: unit)
                 }
             }
             .contentShape(Rectangle())
-            .gesture(MapDrag { by in stop(); camera = MapCamera(x: camera.x + by.x / unit, y: camera.y + by.y / unit, scale: camera.scale).bound(room, from: camera) }
+            .gesture(MapDrag { by in stop(); camera = MapCamera(x: camera.x + by.x / unit, y: camera.y + by.y / unit, scale: camera.scale).bound(room, from: camera, high) }
                 ended: { fling(CGPoint(x: $0.x / unit, y: $0.y / unit), room) })
             .gesture(MapPinch { by, at in
-                stop(); camera = camera.pinched(at: CGPoint(x: at.x / unit, y: at.y / unit), to: camera.scale * by, room).bound(room, from: camera)
+                stop(); camera = camera.pinched(at: CGPoint(x: at.x / unit, y: at.y / unit), to: camera.scale * by, room, high).bound(room, from: camera, high)
             })
             .onTapGesture { tap(camera.onMap(CGPoint(x: $0.x / unit, y: $0.y / unit)), reach: 16 / (unit * camera.scale)) }
             .accessibilityChildren { spoken }
@@ -71,16 +77,18 @@ struct FlowMap: View {
             #if DEBUG
             .task {
                 await MapDemo.play(state: shown, show: { moved = true; board.take($0, board.project) }) { to in
-                    camera = camera.pinched(at: CGPoint(x: MapLayout.line, y: 300), to: to, room).bound(room, from: camera)
+                    camera = camera.pinched(at: CGPoint(x: MapLayout.line, y: 300), to: to, room, high).bound(room, from: camera, high)
                 }
             }
             #endif
             .onChange(of: room, initial: true) {
                 // a picture's station, in the middle of the map
-                if let i = Int(Launch.text("station")), MapLayout.ys.indices.contains(i) {
-                    camera.x = room.midX - MapLayout.line * camera.scale; camera.y = room.midY - MapLayout.ys[i] * camera.scale
+                fitted = room
+                if scene == nil { take() }
+                if let i = Int(Launch.text("station")), map.ys.indices.contains(i) {
+                    camera.x = room.midX - MapLayout.line * camera.scale; camera.y = room.midY - map.ys[i] * camera.scale
                 }
-                camera = camera.bound(room)
+                camera = camera.bound(room, map.height)
             }
         }
         .background(Color.canvas)
@@ -106,17 +114,28 @@ struct FlowMap: View {
         // one watch over the moves, however many looks are taken while they run
         .task(id: busy && seen) {
             guard busy, seen else { return }
-            while motion.busy(Date.now.timeIntervalSinceReferenceDate) { do { try await Task.sleep(for: .milliseconds(100)) } catch { return } }
+            func time() -> Double { Date.now.timeIntervalSinceReferenceDate }
+            repeat {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                if motion.due(time()) { beat += 1 }
+            } while motion.busy(time()) || motion.due(time())
             busy = false
         }
     }
 
     private func take() {
         let state = shown, now = board.now, time = Date.now.timeIntervalSinceReferenceDate
-        let new = MapScene(state, stops: Station.carry(scene?.stops, Station.all(state, feed: feed, now: now), now: now), now: now)
-        motion.take(new, ready: read, near: camera.items > 0.5, instant: still || !seen, fades: still && seen, now: now, time: time)
-        scene = new; busy = motion.busy(time)
+        let stops = Station.carry(scene?.stops, Station.all(state, feed: feed, now: now), now: now), atOnce = still || !seen, was = map.height
+        defer { session.nav.offMap = (motion.gone ?? []).map { Station.names[$0] } }
+        guard motion.open(for: stops, unused: state.unusedStations, atOnce: atOnce, now: now, time: time) else { busy = true; return }
+        motion.take(MapScene(state, stops: stops, on: MapLayout(gone: motion.gone ?? []), now: now), ready: read, near: camera.items > 0.5, instant: atOnce, fades: still && seen, now: now, time: time)
+        if motion.close(atOnce: atOnce, now: now, time: time), let gone = motion.gone {
+            for i in gone { session.nav.gone(station: Station.names[i]) }
+        }
+        scene = motion.scene; busy = motion.busy(time)
+        if let fitted, map.height < was { camera = camera.bound(fitted, map.height) }
     }
+    private var map: MapLayout { scene?.map ?? .whole }
 
     // MARK: The hand
 
@@ -130,7 +149,7 @@ struct FlowMap: View {
                 try? await Task.sleep(for: .milliseconds(8))
                 if Task.isCancelled { return }
                 let t = Date.now, dt = CGFloat(t.timeIntervalSince(last)), k = exp(-dt / 0.2); last = t
-                camera = MapCamera(x: camera.x + v.x * dt, y: camera.y + v.y * dt, scale: camera.scale).bound(room, from: camera)
+                camera = MapCamera(x: camera.x + v.x * dt, y: camera.y + v.y * dt, scale: camera.scale).bound(room, from: camera, map.height)
                 v = CGPoint(x: v.x * k, y: v.y * k)
             }
             if !Task.isCancelled { glide = nil }
@@ -149,7 +168,7 @@ struct FlowMap: View {
     @ViewBuilder private var spoken: some View {
         if let scene {
             Button("PM, \(PmVitals.caption(shown.pm, board.now))") { panel = true }
-            ForEach(scene.stops.indices, id: \.self) { i in
+            ForEach(scene.stops.indices.filter(scene.map.has), id: \.self) { i in
                 let s = scene.stops[i]
                 Button("\(s.name), \(s.count), \(scene.caption(i))") { onStation(s.name) }
                 ForEach(s.cards.filter { !$0.plain }) { card in Button(card.spoken) { onCard(card.id) } }

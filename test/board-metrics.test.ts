@@ -6,15 +6,15 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
-import type { Completed, DoneLine, EvalSum, LandedReply, MetricsSnapshot, TaskStats } from "../core/types";
+import type { Completed, DoneLine, LandedReply, MetricsSnapshot, TaskStats } from "../core/types";
 import { Metrics, PullRequests, Shipping } from "../board/src/metrics/Metrics";
 import { CardStats } from "../board/src/DoneLine";
-import { readEvals, readMetrics } from "../core/board/state.mjs";
+import { readMetrics } from "../core/board/state.mjs";
 // @ts-ignore
 import { BENCH_INBOX, inboxOf } from "../core/metrics.mjs";
 // @ts-ignore
 import { BENCH_INBOX as BENCH_FILE } from "../core/bench-later.mjs";
-import { areasOf, askLine, changeOf, changeWords, codeOf, followUpLine, isPartial, KEY, kTok, ledgerOf, replayLine, sparkline, tilesOf, TILES, valueAt, waitsLine, withLanded } from "../board/src/metrics/model";
+import { areasOf, askLine, changeOf, changeWords, codeOf, followUpLine, isPartial, KEY, kTok, ledgerOf, sparkline, tilesOf, TILES, valueAt, waitsLine, withLanded } from "../board/src/metrics/model";
 /** T541: Metrics takes the Releases page's data (Completed); a project with these lines and no release yet */
 const done = (lines: DoneLine[]): Completed => ({ releases: [], lines, stats: { releases: 0, averageGapDays: null, unreleased: 0, placed: 0, total: lines.length } });
 
@@ -80,52 +80,6 @@ describe("readMetrics", () => {
     const first = (readMetrics(d) as MetricsSnapshot[])[0]!;
     expect(first.cards.merged).toBeNull();
     expect(first.partial).toContain("cards.merged");
-  });
-});
-
-describe("the replay test's line (T461)", () => {
-  const sum = (o: Partial<EvalSum> = {}): EvalSum => ({ version: "v0.34.0", at: null, cards: ["T154", "T164", "T165", "T344", "T267"], passed: 4, usd: 12.5, pmTurns: 104, minutes: 66, ...o });
-  it("is the latest eval with each change against the baseline", () => {
-    expect(replayLine({ latest: sum({ version: "v0.35.0", passed: 5, usd: 11.4, pmTurns: 96, minutes: 70.25 }), baseline: sum() }))
-      .toBe("Replay test v0.35.0 against the baseline v0.34.0: 5/5 pass (+1), $11.40 (−$1.10), 96 PM turns (−8), 70.3 min (+4.3)");
-    expect(replayLine({ latest: sum({ version: "v0.35.0" }), baseline: sum() })).toBe("Replay test v0.35.0 against the baseline v0.34.0: 4/5 pass (±0), $12.50 (±0), 104 PM turns (±0), 66 min (±0)");
-  });
-  it("is the baseline alone with no later eval; a sum either lacks has no change; null with no eval", () => {
-    expect(replayLine({ latest: sum(), baseline: sum() })).toBe("Replay test v0.34.0 (the baseline): 4/5 pass, $12.50, 104 PM turns, 66 min");
-    expect(replayLine({ latest: sum({ version: "v0.35.0" }), baseline: sum({ version: "v0.17.0", pmTurns: null }) })).toContain("104 PM turns, 66 min (±0)");
-    expect(replayLine({ latest: sum({ version: "v0.35.0", pmTurns: null }), baseline: sum() })).toContain("PM turns not recorded, 66 min");
-    expect(replayLine({ latest: sum({ version: "v0.35.0", usd: null }), baseline: sum() })).toContain("4/5 pass (±0), $ not recorded, 104 PM turns (±0)");
-    expect(replayLine(null)).toBeNull();
-    expect(replayLine(undefined)).toBeNull();
-  });
-});
-
-describe("readEvals (T461)", () => {
-  const card = (pass: boolean, usd: number | null, pmTurns: number | null, minutes: number) => ({ pass, median: { usd, pmTurns, minutes } });
-  it("is the newest eval by when it ran against the newest baseline, summed over the cards both ran", () => {
-    const d = dataDir({
-      "eval-v0.9.0.json": { version: "v0.9.0", baseline: true, at: "2026-11-01T00:00:00Z", cards: { T1: card(true, 1, null, 2) } },
-      "eval-v0.20.0.json": { version: "v0.20.0", baseline: true, at: "2026-11-20T00:00:00Z", cards: { T1: card(true, 2, 20, 10), T2: card(false, 3, 30, 20) } },
-      "eval-v0.21.0.json": { version: "v0.21.0", baseline: false, at: "2026-11-21T00:00:00Z", cards: { T1: card(true, 1.5, 15, 8), T2: card(true, 2, 25, 10), T3: card(true, 9, 9, 9) } },
-      "eval-v0.22.0.json": "{not json", "v0.21.0.json": snap("v0.21.0"),
-    });
-    expect(readEvals(d)).toEqual({
-      latest: { version: "v0.21.0", at: "2026-11-21T00:00:00Z", cards: ["T1", "T2"], passed: 2, usd: 3.5, pmTurns: 40, minutes: 18 },
-      baseline: { version: "v0.20.0", at: "2026-11-20T00:00:00Z", cards: ["T1", "T2"], passed: 1, usd: 5, pmTurns: 50, minutes: 30 },
-    });
-  });
-  it("goes by when an eval ran, not its version: v0.34.0-cost ran after the v0.34.0-main baseline", () => {
-    const d = dataDir({
-      "eval-v0.34.0-main.json": { version: "v0.34.0-main", baseline: true, at: "2026-12-05T17:14:00Z", cards: { T1: card(true, 2, 20, 10) } },
-      "eval-v0.34.0-cost.json": { version: "v0.34.0-cost", baseline: false, at: "2026-12-06T09:00:00Z", cards: { T1: card(true, 1, 12, 8) } },
-      "eval-v0.33.0.json": { version: "v0.33.0", baseline: false, cards: { T1: card(false, 9, 90, 90) } },
-    });
-    expect(readEvals(d)).toMatchObject({ latest: { version: "v0.34.0-cost", usd: 1 }, baseline: { version: "v0.34.0-main", usd: 2 } });
-  });
-  it("leaves a sum null when a card lacks it (an eval before PM turns were counted), and is null with no eval", () => {
-    const d = dataDir({ "eval-v0.1.0.json": { version: "v0.1.0", baseline: true, cards: { T1: card(true, 1, null, 2) } } });
-    expect(readEvals(d)).toEqual({ latest: expect.objectContaining({ version: "v0.1.0", pmTurns: null, at: null }), baseline: expect.objectContaining({ version: "v0.1.0" }) });
-    expect(readEvals(dataDir({ "v0.1.0.json": snap("v0.1.0") }))).toBeNull();
   });
 });
 
@@ -365,7 +319,6 @@ describe("the view, on the real snapshots", () => {
     expect(html).toContain("+$0.98 since v0.10.0");
     expect(html).toMatch(/data-tile="breakages"[\s\S]*?<p data-change[^>]*>\u00a0<\/p>/);
     expect(html.match(/not recorded yet/g)).toHaveLength(7); // the five tiles once each, each area's incidents once
-    expect(html).not.toContain("data-replay"); // no eval
     expect(html).not.toContain("— since");
   });
   it("draws the sparklines: v0.6.0 (2 cards) hollow, v0.1.0–v0.2.0 (partial) a dashed lead-in, breakages per card one dashed line", () => {
@@ -401,11 +354,6 @@ describe("the view, on the real snapshots", () => {
       expect(s.cost).toBeNull();
       expect(s.partial.filter(p => !/^(cards\.merged|perCard|ledger|breakages)(\.|$)/.test(p))).toEqual([]);
     }
-  });
-  it("shows the replay test's line under the tiles (T461)", () => {
-    const sum = { version: "v0.34.0", at: null, cards: ["T1", "T2"], passed: 2, usd: 10, pmTurns: 50, minutes: 30 };
-    const withEval = renderToStaticMarkup(createElement(Metrics, { list: real, completed: done(lines), evals: { latest: sum, baseline: sum } }));
-    expect(withEval).toMatch(/data-tile="suite"[\s\S]*<p data-replay[^>]*>Replay test v0\.34\.0 \(the baseline\): 2\/2 pass, \$10\.00, 50 PM turns, 30 min<\/p>/);
   });
   it("says so with no snapshot yet", () => {
     expect(renderToStaticMarkup(createElement(Metrics, { list: [], completed: done([]) }))).toContain("No release has metrics yet");

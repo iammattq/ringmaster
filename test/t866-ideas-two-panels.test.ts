@@ -193,7 +193,7 @@ for (const narrow of [false, true]) describe(narrow ? "on a phone" : "on a compu
     expect(button().getAttribute("aria-expanded")).toBe("true");
     expect(panel()!.dataset.sidePanel).toBe(narrow ? "dialog" : "aside");
     expect(panel()!.querySelector("h2")!.textContent).toBe("This idea");
-    expect([...panel()!.querySelectorAll<HTMLElement>("[data-idea-part]")].map(s => s.dataset.ideaPart)).toEqual(["started", "concept", "reviews", "cards"]);
+    expect([...panel()!.querySelectorAll<HTMLElement>("[data-idea-part]")].map(s => s.dataset.ideaPart)).toEqual(["started", "reviews", "cards"]);
     expect(panel()!.querySelector("[data-badge]")!.textContent).toBe(fixture.ideas.find((i: Any) => i.id === waiting).badge);
     const x = panel()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
     x.focus();

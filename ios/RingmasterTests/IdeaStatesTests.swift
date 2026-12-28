@@ -104,6 +104,69 @@ private struct Expected: Decodable {
         #expect(press("Study: badges", brainstorm: true) == .make(.study, from: "Q1", option: "Study: badges"))
         #expect(press("Task: badges", brainstorm: nil) == .make(.task, from: "Q1", option: "Task: badges"))
     }
+    // MARK: Tell the PM (T1107)
+
+    private let words = "Tell the PM: T7: the button says “Go  offline”, **not** a_b"
+    private func told(_ answers: [Question.Told]? = nil, thread: [Question.Turn]? = nil, brainstorm: Bool? = nil) -> Question {
+        Question(id: "Q1", at: "2027-01-05T09:00:00.000Z", text: "The offline button", answer: Answer(at: "2027-01-05T09:01:00.000Z", text: "It can.\n\nOptions:\na. Leave a note\nb. \(words)"), thread: thread, read: "2027-01-05T09:02:00.000Z", brainstorm: brainstorm,
+                 picks: [.init(on: "Q1", option: words, make: "tell", ref: "Q1b", answers: answers)])
+    }
+    @Test func tellThePMSendsItsOwnWordsFromAnyChat() {
+        #expect(Options.does(words).does == .tell); #expect(Options.does(words).words == "T7: the button says “Go  offline”, **not** a_b", "as they stand")
+        #expect(Options.does("Ask the PM: is it soon?").does == .reply)
+        let sends = Press.settle(idea: "Q1", on: "Q1", option: words)
+        for i in [nil, idea("Q1", "active"), idea("Q1", "parked"), idea("Q1", "done")] {
+            #expect(OptionButtons.press(1, words, of: Question(id: "Q1", at: "", text: "Friends", brainstorm: i == nil ? nil : true), canMake: false, idea: i) == sends)
+        }
+    }
+    @Test func theSampleKeepsWhatWasSentAndTheIdeaGoesOn() async throws {
+        let s = SampleSource.state, board = Board(source: SampleSource(), hello: Hello(computer: "studio", projects: s.projects.map { .init(name: $0.name) }), address: nil)
+        board.take(s, s.project.name)
+        let on = try #require(s.questions?.first { $0.id == "Q14" }).last.on
+        try await board.press(.settle(idea: "Q14", on: on, option: words))
+        let pick = try #require(board.state?.questions?.first { $0.id == "Q14" }?.picks?.last)
+        #expect(pick.make == "tell" && pick.on == on && pick.option == words && pick.answers == nil)
+        #expect(board.state?.ideas?.first { $0.id == "Q14" }?.state == "active")
+    }
+    @Test func sentWordsSayWhereTheyStand() {
+        #expect(ToldWords.stands(nil) == "Tell the PM")
+        #expect(ToldWords.stands(told().picks?.first) == "Sent to the PM, not answered yet")
+        #expect(ToldWords.stands(told([.init(at: "2027-01-05T09:09:00.000Z", text: "Done")]).picks?.first) == "Sent to the PM")
+    }
+    @Test func thePMsAnswerComesIntoTheChatAndForYou() {
+        let answer = Question.Told(at: "2027-01-05T09:09:00.000Z", text: "T7 says it now.\n\nOptions:\na. Fine")
+        #expect(!told().answerWaits && !told().isNew, "a press leaves For you")
+        let q = told([answer])
+        #expect(q.answerWaits && q.isNew && q.newestAnswer == answer && q.newsAt == answer.at)
+        #expect(ForYouItem(id: "answer-Q1", ask: .answer(q)).line == "The PM: T7 says it now.")
+        let lines = IdeaThread(q).lines
+        #expect(lines.map(\.id) == ["Q1", "Q1-answer", "Q1b-told-1-answer"]); #expect(IdeaThread(q).buttons == "Q1-answer"); #expect(IdeaThread(told()).buttons == nil)
+        guard case let .said(last)? = lines.last else { Issue.record("no answer"); return }
+        #expect(last.who == "The PM" && last.told && last.text == answer.text)
+        var idea = q; idea.brainstorm = true
+        #expect(!idea.answerWaits, "an idea's is on Ideas")
+    }
+    @Test func anAnswerToOlderWordsStandsWhereItCame() {
+        let on = Question.Turn(id: "Q2", text: "And the map?", answer: Answer(at: "2027-01-05T10:01:00.000Z", text: "It stays."), at: "2027-01-05T10:00:00.000Z")
+        let q = told([.init(at: "2027-01-05T09:30:00.000Z", text: "First."), .init(at: "2027-01-05T10:30:00.000Z", text: "Second.")], thread: [on]), thread = IdeaThread(q)
+        #expect(thread.lines.map(\.id) == ["Q1", "Q1-answer", "Q1b-told-1-answer", "Q2", "Q2-answer", "Q1b-told-2-answer"])
+        guard case let .said(first) = thread.lines[1] else { Issue.record("no answer"); return }
+        #expect(first.sent == q.picks, "the answer it was sent from still says so")
+        #expect(q.newestAnswer?.text == "Second.")
+        var waits = told([.init(at: "2027-01-05T10:30:00.000Z", text: "Late.")], thread: [.init(id: "Q2", text: "And the map?", at: "2027-01-05T10:00:00.000Z")]); waits.read = nil
+        #expect(IdeaThread(waits).lines.last?.id == "Q1b-told-1-answer" && IdeaThread(waits).waitingFor != nil)
+    }
+    @Test func aWaitingChatSaysWhenOpusChecksItsAnswer() {
+        let check = "Opus is checking this answer"
+        var q = Question(id: "Q1", at: "2027-01-05T09:00:00.000Z", text: "Which lamp?", model: "sonnet")
+        #expect(q.waiting([:]) == "Waiting for Sonnet…")
+        #expect(q.waiting(["Q1": "reading lamp.md", "Q9": check]) == "Waiting for Sonnet…")
+        #expect(q.waiting(["Q1": check]) == check)
+        q.activity = check // opened while it is checked
+        #expect(q.waiting([:]) == check && q.waiting(["Q1": ""]) == "Waiting for Sonnet…")
+        q.answer = Answer(at: "2027-01-05T09:01:00.000Z", text: "Brass."); q.thread = [.init(id: "Q2", text: "And then?", activity: check)]
+        #expect(q.waiting(["Q1": "writing"]) == check)
+    }
     private func idea(_ id: String, _ state: String, _ change: (inout Idea) -> Void = { _ in }) -> Idea { var i = Idea(id: id, title: "Idea \(id)", state: state, at: ""); change(&i); return i }
     @Test func aRowThatLeavesItsGroupSaysWhereItWent() {
         var now = SampleSource.state

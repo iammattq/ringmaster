@@ -64,7 +64,9 @@ struct ForYouItem: Identifiable, Equatable {
         case let .look(l, _), let .prototype(l, _): return l.title != nil ? l.what : count(Shot.of(l).count, "image")
         case let .run(r), let .alarm(r): return r.title != nil ? r.what : count(r.commands.count, "command")
         case let .release(_, waits): return waits
-        case let .answer(q): return (q.last.answer?.text ?? "").split(separator: "\n").first.map(String.init) ?? ""
+        case let .answer(q):
+            let a = q.newestAnswer
+            return (a != nil && a == q.toldNews ? "The PM: " : "") + (a?.text.split(separator: "\n").first.map(String.init) ?? "")
         }
     }
 

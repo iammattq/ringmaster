@@ -4,6 +4,8 @@ connect-approve -connect approve
 product -board sample
 build -board sample -page build
 menu -board sample -menu yes
+projects-recent -board sample -page build -sheet projects -visited Fieldnotes,Ledger
+menu-recent -board sample -page build -menu yes -visited Fieldnotes,Ledger
 knowledge -board sample -tab knowledge
 metrics -board sample -tab metrics
 settings -board sample -tab settings
@@ -49,8 +51,13 @@ map-near -board sample -page build -map busy -zoom 2.6 -station 1
 map-landing -board sample -page build -map busy -station 4
 map-stopped-prod -board sample -page build -map stopped -station 7
 map-pm -board sample -page build -map busy -pm open
+map-lines-on -board sample -page build -demo held
+map-lines-off -board sample -page build -demo held -dependencyLines NO
 map-taken -board sample -page build -map taken
 map-parts -board sample -page build -map parts
+map-no-checks -board sample -page build -map no-checks -station 3
+map-neither -board sample -page build -map neither -station 3
+map-unused -board sample -page build -map unused -station 3
 knowledge-read -board sample -tab knowledge -read routes
 knowledge-notes -board sample -tab knowledge -read v1.4.0
 metrics-latest -board sample -tab metrics -at latest-release-v1-4-0
@@ -72,6 +79,7 @@ ideas-none -board sample -only none
 ideas-empty -board sample -idea new
 ideas-new -board sample -ask yes
 ideas-box -board sample -idea new -fill box
+ideas-words -board sample -idea new -fill note
 ideas-chat -board sample -idea Q14
 ideas-chat-top -board sample -idea Q14 -scroll top
 ideas-chat-typing -board sample -idea Q14 -ask yes
@@ -82,6 +90,12 @@ ideas-chat-parked -board sample -idea Q7
 ideas-chat-dropped -board sample -idea Q3
 ideas-drop -board sample -drop Q9
 ideas-chat-drop -board sample -idea Q9 -drop Q9
+tell-guide -board sample -page ideas -demo tell-guide
+tell -board sample -page ideas -demo tell
+tell-sent -board sample -page ideas -demo tell-sent
+tell-answered -board sample -page ideas -demo tell-answered
+tell-none -board sample -page ideas -demo tell-none
+tell-check -board sample -page ideas -demo tell-check
 ideas-drop-tasks -board sample -drop Q11
 stack-one -board sample -page build -stack yes -only D-14
 stack-two -board sample -page build -stack yes -only D-14,L-T39 -front L-T39
@@ -116,6 +130,10 @@ foryou-note -board sample -sheet foryou -item L-T39 -fill box
 foryou-undo -board sample -sheet foryou -item D-12 -press 1
 foryou-run -board sample -sheet foryou -item R-7
 foryou-answer -board sample -sheet foryou -item Q16
+study-making -board sample -sheet foryou -item Q16 -demo study-making
+study-refused -board sample -sheet foryou -item Q16 -demo study-refused
+study-again -board sample -sheet foryou -item Q16 -demo study-again
+study-card -board sample -stack yes -front Q16 -demo study-making
 stays-start -board sample -stack yes -only Q16 -front Q16
 stays-closed -board sample -stack yes -only Q16 -front Q16 -play stays
 add-feature -board sample -page build -add feature

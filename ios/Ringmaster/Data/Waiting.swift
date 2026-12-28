@@ -50,7 +50,7 @@ extension Question {
     /// Its last answer waits in For you, opened or not, by the board's rule (core/board/unread.mjs): nothing was done with it
     /// since it came, and the thread isn't put away.
     var answerWaits: Bool {
-        guard brainstorm != true, let last = turns.last?.answer, done == nil, archived == nil, unarchived == nil, dismissed == nil else { return false }
+        guard brainstorm != true, let last = newestAnswer, done == nil, archived == nil, unarchived == nil, dismissed == nil else { return false }
         return read == nil || When.later(last.at, than: read)
     }
 }

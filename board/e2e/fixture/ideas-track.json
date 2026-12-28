@@ -160,34 +160,6 @@
       "stopped": "time"
      }
     }
-   ],
-   "concepts": [
-    {
-     "id": "Q802-C1",
-     "at": "2026-11-29T15:12:00.000Z",
-     "slug": "netcode",
-     "draft": {
-      "at": "2026-11-29T15:13:00.000Z",
-      "text": "# Netcode\n\nTwo boards kept in step."
-     },
-     "save": {
-      "slug": "netcode",
-      "at": "2026-11-29T15:14:00.000Z",
-      "saved": {
-       "at": "2026-11-29T15:14:00.000Z",
-       "rel": "knowledge/netcode.md"
-      }
-     }
-    },
-    {
-     "id": "Q802-C2",
-     "at": "2026-11-29T15:20:00.000Z",
-     "slug": "co-op",
-     "draft": {
-      "at": "2026-11-29T15:21:00.000Z",
-      "text": "# Co-op mode\n\nTwo players share one board, each with a cursor of their own.\n\n## Why\n\nWaits for netcode."
-     }
-    }
    ]
   },
   {
@@ -612,16 +584,6 @@
       "line": "12 messages"
      }
     ],
-    "Concept": [
-     {
-      "text": "mixers.md",
-      "line": "saved",
-      "open": {
-       "kind": "concept",
-       "id": "knowledge/mixers.md"
-      }
-     }
-    ],
     "Cards": [
      {
       "text": "T601 · Pools feel pointless on short routes: step 1",
@@ -858,32 +820,6 @@
       }
      }
     ],
-    "Concept": [
-     {
-      "text": "pools.md",
-      "line": "saved",
-      "open": {
-       "kind": "concept",
-       "id": "knowledge/pools.md"
-      }
-     },
-     {
-      "text": "netcode.md",
-      "line": "saved",
-      "open": {
-       "kind": "concept",
-       "id": "Q802-C1"
-      }
-     },
-     {
-      "text": "co-op.md",
-      "line": "draft",
-      "open": {
-       "kind": "concept",
-       "id": "Q802-C2"
-      }
-     }
-    ],
     "Cards": [
      {
       "text": "T630 · Two cursors on one board",
@@ -914,16 +850,6 @@
      {
       "text": "This chat",
       "line": "8 messages"
-     }
-    ],
-    "Concept": [
-     {
-      "text": "mixers.md",
-      "line": "saved",
-      "open": {
-       "kind": "concept",
-       "id": "knowledge/mixers.md"
-      }
      }
     ],
     "Cards": [

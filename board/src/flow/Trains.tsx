@@ -1,7 +1,7 @@
-import { useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type MouseEvent } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { duration } from '@levain/tokens';
 import { useMap } from './Arrange';
-import { bend, branch, chipSpots, lane, layout, nameWidth, rounded, timeWidth, type Point, type Which } from './layout';
+import { bend, branch, chipSpots, isPhone, lane, layout, nameWidth, past, rounded, shownOn, timeWidth, type Point, type Which } from './layout';
 import { chipsOf, elapsed, overdue, placeAt, seated, type Card, type stations } from './model';
 import { CardsContext, Peek } from './Peek';
 import { asides, waitPath, waitRoute } from './waits';
@@ -89,7 +89,7 @@ function track(which: Which, station: number, index: number, count: number) {
   const middle: Point = [...only.at], off = Math.abs(own.at[across] - only.at[across]);
   middle[across] = own.at[across];
   // the same clearance as Building's trains have
-  return { middle, span: Math.max(2, only.straight - off - (which === true ? 22 : 26)), inline: own.inline, half: only.room - off, way, upright, tight };
+  return { middle, span: Math.max(2, only.straight - off - (isPhone(which) ? 22 : 26)), inline: own.inline, half: only.room - off, way, upright, tight };
 }
 /** A card's place on its run now: how far its chip is from the middle, to the right or down; its name and time go on
  *  its roomier side, `x` and on (`before`: back from `x`), in `room` units. On a short line its name goes where it doesn't
@@ -227,12 +227,12 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens, 
   const lively = useRef<SVGGElement>(null);
   const path = useRef<SVGPathElement>(null), train = useRef<SVGGElement>(null);
   const map = useMap(phone), line = branch(map, index, count), run = track(map, 1, index, count);
-  const { along, x, before, room, name, nameless, lean } = seatOf(run, card), { since, usual } = card.ride ?? {};
+  const { along, x, before, room, name, nameless, lean } = seatOf(run, card), { since, usual, steps } = card.ride ?? {}, done = steps?.done ?? 0;
   const backs = card.history?.backs.length ?? 0;
   const look = useLooks(card, run, instant), tone = toneOf(card, 'good');
-  const trip = useRef({ backs: -1, start: 0, distance: 0, path: '' });
+  const trip = useRef({ backs: -1, start: 0, distance: 0, along: 0, path: '', done });
   useSurge(lively, { on: !!card.working && ready && !out, still: instant, id: card.id, way: run.way,
-    room: () => run.span - seatOf(run, card).along,
+    room: () => run.span - trip.current.along,
     hold: () => { const g = train.current!; return pinned === card.id || !!g.parentElement!.hasAttribute('data-arriving')
       || !!g.querySelector(':focus-visible') || (g.matches(':hover') && matchMedia('(hover:hover)').matches); } });
   useLayoutEffect(() => {
@@ -244,7 +244,7 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens, 
       car.setAttribute('transform', `translate(${run.upright ? mx : mx + at} ${run.upright ? my + at : my}) rotate(${run.upright ? 90 : 0})`);
       car.classList.remove('returning');
       car.style.opacity = '1';
-      prev.backs = backs; prev.start = -Infinity; prev.path = '';
+      prev.backs = backs; prev.start = -Infinity; prev.path = ''; prev.along = seatOf(run, card).along;
       return;
     }
     const length = rail.getTotalLength();
@@ -265,7 +265,9 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens, 
     if (ready && prev.backs !== backs) {
       prev.backs = backs;
       prev.start = now + index * duration.quick;
-    }
+      // T1100: a step reported while it's still on its way in takes it from where it is to the step's mark
+    } else if (ready && done > prev.done) prev.start = -Infinity;
+    prev.done = done;
     const reverse = duration.travel * 7.5;
     const depart = backs ? reverse + duration.travel * 2 : 0;
     const ride = duration.shift * 5 + duration.travel * 4 * fraction;
@@ -287,6 +289,7 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens, 
       setOut(!settle && t < depart + ride);
       if (progress === 1 && Math.abs(d - drawn) < .05) return false;
       prev.distance = drawn = d;
+      prev.along = d - middle;
       const p = rail.getPointAtLength(d), a = rail.getPointAtLength(d-1), b = rail.getPointAtLength(d+1);
       let angle = Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI;
       // T846: its ID is never upside down: to the left it reads as to the right, and up as down
@@ -300,7 +303,7 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens, 
     if (instant) { draw(now); return; }
     return keep(draw);
     // one that only gets placed is placed at each render
-  }, [line.d, line.span, index, since, usual, phone, backs, instant, ready, instant && along, arranging, arranging && String(run.middle)]);
+  }, [line.d, line.span, index, since, usual, done, steps?.of, steps?.at, phone, backs, instant, ready, instant && along, arranging, arranging && String(run.middle)]);
   return <g className="train" data-tone={tone} data-over={filled(card, tone)} data-progress={card.ride ? placeAt(card.ride, Date.now()) : 0}>
     <path ref={path} fill="none" d={line.d} />
     <g ref={train}>
@@ -384,20 +387,27 @@ function nearest(path: SVGPathElement, [x, y]: Point) {
   return best;
 }
 
-/** `now`: where its moving chip is, once it has set off. `near`: zoomed in, where the chips beside a station show.
+/** `way`: the stations it goes by, from where it is to where it stops (T1105: the ones the map had when it set off; it keeps
+ *  them). `now`: where its moving chip is, once it has set off. `near`: zoomed in, where the chips beside a station show.
  *  `rolling`: it goes on from where an earlier trip had it, so no chip leaves. */
-type Trip = { id: string; from: Place; to: number; start: number; hops: number; near: boolean; rolling?: boolean; now?: Place };
+type Trip = { id: string; from: Place; to: number; way: number[]; start: number; hops: number; near: boolean; rolling?: boolean; now?: Place };
+/** T1105: the map for a card's `way`: a station that came after it set off is no stop of its, only a place its line goes past. */
+function wayMap(which: Which, way: number[]): Which {
+  const more = shownOn(layout(which).gone).filter(i => i > way[0] && i < way.at(-1)! && !way.includes(i));
+  return more.length ? past(layout(which), more) : which;
+}
 const seat = (place: Place, near: boolean) => place.spot && (place.onLine || near) ? place.spot : place.node;
 
 /** One card on its way. Its arriving chip stays hidden until the moving one stops there (flow.css data-arriving). */
-function Moving({ trip, place, stops, map, done }: { trip: Trip; place: Place; stops: Stops; map: Which; done: () => void }) {
-  const { id, from, to, hops, near } = trip;
+function Moving({ trip, place, stops, map: drawn, done }: { trip: Trip; place: Place; stops: Stops; map: Which; done: () => void }) {
+  const { id, from, to, way, hops, near } = trip, map = wayMap(drawn, way);
+  const slide = useRef<{ x: number; y: number; since: number; over: number }>(undefined);
   const layer = useRef<SVGGElement>(null), last = useRef<Point>(undefined);
   const start = seat(from, near), end = seat(place, near);
   // The line out of each station on its way, then the one it stops on. It leaves on the drawn one that was its own, or
   // the next to it, and passes a station on the middle one.
   const rides = !hops ? [] : Array.from({ length: hops }, (_, k) => {
-    const lines = linesOf(map, stops, from.station + k);
+    const lines = linesOf(map, stops, way[k]);
     const index = k ? lines.length - 1 >> 1 : Math.min(from.index, lines.length - 1);
     return { index, d: lines[index] };
   });
@@ -429,20 +439,22 @@ function Moving({ trip, place, stops, map, done }: { trip: Trip; place: Place; s
     // Eases from where the card was to its line: from its old chip, and when a push moves the lines under it.
     const since = last.current ? performance.now() : trip.start, over = last.current ? FADE : hopTime(hops || 1) / 2;
     const was = last.current ?? start, first = hops ? at(since) : undefined;
+    // T1105: while a station comes or goes the line moves a little at each frame, and the card with it
+    if (first && !(slide.current && layout(map).mix)) slide.current = { x: was[0] - first.x, y: was[1] - first.y, since, over };
     let frame = 0;
     function draw(time: number) {
       const m = moment(time - trip.start, hops), leaving = trip.rolling ? 0 : m.leaving;
       if (ghost) ghost.style.opacity = String(leaving);
       arriving?.style.setProperty('--arrive', String(m.here));
       if (car) {
-        const p = at(time), slip = 1 - smooth((time - since) / over);
-        const x = p.x + (was[0] - first!.x) * slip, y = p.y + (was[1] - first!.y) * slip;
+        const p = at(time), off = slide.current!, slip = 1 - smooth((time - off.since) / off.over);
+        const x = p.x + off.x * slip, y = p.y + off.y * slip;
         last.current = [x, y];
         car.setAttribute('transform', `translate(${x} ${y})`);
         car.style.opacity = String(trip.rolling ? 1 - m.here : m.moving);
         const turn = from.turn + (place.turn - from.turn) * (m.hop + m.along) / hops;
         car.style.setProperty('--turn', String(turn));
-        if (time > trip.start || trip.rolling) trip.now = { ...place, station: from.station + p.leg, index: rides[p.leg].index, spot: [x, y], onLine: true, turn };
+        if (time > trip.start || trip.rolling) trip.now = { ...place, station: way[p.leg], index: rides[p.leg].index, spot: [x, y], onLine: true, turn };
       }
       if (m.here < 1) frame = requestAnimationFrame(draw);
       else done();
@@ -467,7 +479,8 @@ function Moving({ trip, place, stops, map, done }: { trip: Trip; place: Place; s
 // Travel between observed stations only. Never infer a deployment or an
 // unobserved return from a missing card. Building handles its own returns.
 // A trip outlives the pushes that come while it runs: only its own card's next move changes it (T833).
-export function Transfers({ stops, phone, reduced }: { stops: Stops; phone: boolean; reduced: boolean }) {
+// `ways` (T1105): the ones there are, for what stations must stay (coming.ts); `landed`: one is done.
+export function Transfers({ stops, phone, reduced, ways, landed }: { stops: Stops; phone: boolean; reduced: boolean; ways?: RefObject<number[][]>; landed?: () => void }) {
   const layer = useRef<SVGGElement>(null);
   const map = useMap(phone), now = places(stops, map);
   const previous = useRef(now);
@@ -480,15 +493,22 @@ export function Transfers({ stops, phone, reduced }: { stops: Stops; phone: bool
     if (!moved.length && going.length === trips.length) return;
     const at = performance.now(), gap = beat(moved.length);
     const near = +layer.current!.ownerSVGElement!.style.getPropertyValue('--items') > .5;
-    setTrips([...going, ...moved.map(({ card: { id }, station: to }, k): Trip => {
-      const old = trips.find(t => t.id === id), hops = (from: Place) => reduced ? 0 : to - from.station;
+    const next = [...going, ...moved.map(({ card: { id }, station: to }, k): Trip => {
+      const old = trips.find(t => t.id === id);
+      const go = (from: Place) => { const way = shownOn(layout(map).gone).filter(i => i >= from.station && i <= to); return { from, to, way, hops: reduced ? 0 : way.length - 1 }; };
       // it moves again on its way: on from where it is, to its new station; not set off yet, straight there
-      if (old?.now) return { id, from: old.now, to, start: at, hops: hops(old.now), near, rolling: true };
-      if (old) return { ...old, to, hops: hops(old.from) };
-      const from = { ...before.get(id)! }; // where it is now
-      return { id, from, to, start: at + k * gap, hops: hops(from), near };
-    })]);
+      if (old?.now) return { id, ...go(old.now), start: at, near, rolling: true };
+      if (old) return { ...old, ...go(old.from) };
+      return { id, ...go({ ...before.get(id)! }), start: at + k * gap, near }; // from where it is now
+    })];
+    if (ways) ways.current = next.map(t => t.way);
+    setTrips(next);
   });
+  // the other size's map has none of these trips (Flow's key): no station waits for one
+  useLayoutEffect(() => () => { if (ways) ways.current = []; }, []);
+  // before the map's own effect, so a station goes once its last card is out
+  const count = trips.length, had = useRef(0);
+  useLayoutEffect(() => { if (count < had.current) { if (ways) ways.current = trips.map(t => t.way); landed?.(); } had.current = count; }, [count]);
   return <g ref={layer} className="flow-transfers" aria-hidden="true">
     {trips.map(t => now.get(t.id)?.station === t.to && <Moving key={`${t.id} ${t.to} ${t.start}`} trip={t} place={now.get(t.id)!}
       stops={stops} map={map} done={() => setTrips(all => all.filter(x => x !== t))} />)}

@@ -1,25 +1,20 @@
-// Notifications (T59, D341): each item that newly appears in a project's Your work (a decide, look or run, a watchdog
-// alarm or the PM logged out, an answer to the designer's question) is announced once, on the laptop's desktop
-// (notify-send, core/board/desktop.mjs) and on the phone (Web Push, core/board/push.mjs). The board server polls each
-// project it serves, whether or not a page is open; an id once announced is never announced again: an update, a
-// re-render or a board restart doesn't repeat it. The ids announced are kept in the project's state folder
-// (notified.json); the first look at a project (no file yet) announces nothing and only remembers what is there.
+// Notifications (T59, D341): each item new in a project's Your work (a decide, look or run, an alarm, an answer) is
+// announced once, on the laptop's desktop (desktop.mjs) and the phone (push.mjs, apns.mjs). The board server polls every
+// project it serves, page open or not. The ids announced are kept in the project's state folder (notified.json), so no
+// update or restart repeats one; the first look at a project (no file yet) only remembers what is there.
 //
-// Repeat alerts (T187): a warning is announced again every hour (REPEAT_MS) until it clears: a member's blocker, its
-// question once it's the designer's (asks.mjs), a member parked on another project (core/board/waiting.mjs), and a
-// watchdog alarm. A Decide, Look or Run item (or a look + decide pair) is a decision, not a warning: it alerts once when
-// it arrives and never repeats (T222, D-T222how). A member's block is announced at once (nothing else announces it), an
-// alarm an hour after it first showed (its first announcement is the one above). Each can be
-// silenced (1 hour, 4 hours, until 08:00 tomorrow) from its alert or its card: a silence stops the alerts only, the
-// item stays. When each was first seen and last announced, and the silences, are kept beside notified.json
-// (repeat.json), so a board restart neither repeats one early nor forgets a silence. The first look (no file) announces
-// none of them and starts each one's hour.
+// Repeat alerts (T187): a warning is announced every hour (REPEAT_MS) until it clears: a member's blocker, its question
+// once it's the designer's (asks.mjs), a member parked on another project (waiting.mjs), and an alarm (an hour after its
+// first announcement above). A Decide, Look or Run is a decision and never repeats (T222). A silence stops an item's
+// alerts, not the item. repeat.json keeps when each was seen and announced, and the silences; the first look starts each hour.
 import { gateFor } from "../looks.mjs";
 import { loginRuns } from "../pm-login-alarm.mjs";
 import { stateFor } from "../paths.mjs";
-import { answerNew, answerWaits, workNews } from "./unread.mjs";
+import { answerNew, answerWaits, toldNew, toldNews, workNews } from "./unread.mjs";
+import { withTold } from "../asker.mjs";
 import { cardAnswers } from "../card-chat.mjs";
 import { chatOf, runsOf } from "../discovery.mjs";
+import { parseOptions } from "./options.mjs";
 import { notDismissed, readJson, writeState } from "../queue-lib.mjs";
 import { latestLine } from "./asks.mjs";
 import { waitsOf } from "./waiting.mjs";
@@ -32,10 +27,27 @@ export const KEEP = 1000;
 const arr = (v) => (Array.isArray(v) ? v : []);
 const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 
+const LEAD = /^\s*(?:(?:>|(?:[-*+]|\d{1,2}[.)]|#{1,6})\s(?:\s*\[[ xX]\]\s)?)\s*)+/, LINK = /!?\[([^\]]*)\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])|<(https?:[^\s>]+)>/g;
+/** A line of Markdown as plain words (T1106): a mark in code, escaped, unpaired or inside a word (`src/**`, 2 ** 8, a_b_c) is the text's own. */
+function plainLine(line) {
+  const kept = [], keep = (c) => `\0${kept.push(c) - 1}\0`;
+  const s = line.replace(LEAD, "").replace(/\\([!-/:-@[-`{-~])|(`+)(.+?)\2/g, (_, e, _t, c) => keep(e ?? c)).replace(LINK, (_, w, u) => w ?? u)
+    .replace(/\*\*(?![\s/])(.+?)(?<![\s/])\*\*/g, "$1").replace(/^\*\*(?![\s/])|`/g, "").replace(/(?<![\w/*])(\*|_{1,2})(?![\s.])([^*_]+)(?<!\s)\1(?!\w|\/|\.\w)/g, "$2");
+  return s.replace(/\0(\d+)\0/g, (_, i) => kept[i] ?? "").replace(/\s+/g, " ").trim();
+}
+/** An answer's words in a notification (T1106): its first line that has any, above its `Options:` block. */
+export function answerWords(text) {
+  const { body, options } = parseOptions(text);
+  for (const l of (options.length ? body : String(text)).split("\n")) {
+    const s = /^\s*(```|~~~)/.test(l) ? "" : plainLine(l.slice(0, 2000));
+    if (/[\p{L}\p{N}]/u.test(s)) return s.length > 200 ? `${s.slice(0, 199).replace(/\s+\S{0,40}$|[\ud800-\udbff]$/, "")}…` : s;
+  }
+  return "Your question is answered";
+}
+
 /**
- * A project's Your work, as the board shows it (core/board/state.mjs, board/src/model.tsx, ly1/Board.tsx): the decides,
- * looks (those that pass the look gate) and runs not yet answered, the alarms not dismissed (the watchdog's and the PM
- * logged out), and the answers to the designer's questions not yet done (T49, once it is there).
+ * A project's Your work, as the board shows it (state.mjs, board/src/model.tsx): the decides, looks (past the look gate)
+ * and runs not yet answered, the alarms not dismissed, and the answers to the designer's questions not yet done (T49).
  * @returns {{ key: string, kind: string, id: string, title: string }[]}
  */
 export function workItems(p) {
@@ -50,7 +62,7 @@ export function workItems(p) {
   const runs = notDismissed([...arr(readJson(p.watch, null)?.runs), ...loginRuns(stateFor(p.name))], readJson(p.dismissed, []));
   for (const r of runs) add("Alarm", r?.id, r?.title ?? r?.what);
   // the answers to the designer's questions (T49), as many as For you holds: until they act on one (T1048). A Brainstorm's
-  // is never there, so it is here only while it's new
+  // is never there, so it is here only while it's new: not one they had seen before their last message, which clears `opened` (T1106)
   if (p.questions) {
     const qa = obj(readJson(p.questionAnswers, {}));
     // a response's answer (T105) is open while its thread's first question is; a Make an idea (or Make a task, T251) turn's reply is a card, not an answer; a Summarize turn's (T508) is a concept draft in the thread
@@ -59,24 +71,29 @@ export function workItems(p) {
     const last = new Map(said.map(q => [q.followUp ?? q.id, q]));
     for (const q of said) {
       const first = q.followUp ? byId.get(q.followUp) : q;
-      if (first && (first.brainstorm ? answerNew(first, qa[q.id]) : last.get(first.id) === q && answerWaits(first, qa[q.id])) && !q.dismissed && typeof qa[q.id]?.text === "string") add("Answer", q.id, q.text);
+      if (first && (first.brainstorm ? answerNew(first, qa[q.id]) && !(Date.parse(qa[q.id].at) <= Date.parse(first.seen)) : last.get(first.id) === q && answerWaits(first, qa[q.id])) && !q.dismissed && typeof qa[q.id]?.text === "string") add("Answer", q.id, answerWords(qa[q.id].text));
+    }
+    // the PM's answer to words sent from a chat (T1107), by the same rule
+    for (const q of said) {
+      const c = !q.followUp && q.picked && { ...q, picks: withTold(p, q.picked), thread: [last.get(q.id)] }, t = c && toldNews(c);
+      if (t && !q.dismissed && (toldNew(c) || (!q.brainstorm && answerWaits(q, t)))) out.push({ key: `Answer:${q.id}@${t.at}`, kind: "Answer", id: q.id, title: `The PM: ${answerWords(t.text)}` });
     }
     // a page a discovery worker left in a chat, or its stop by itself (T1031): the same rule as the page's unread list
     const runs = runsOf(p);
     for (const q of qs) {
       const w = q && !q.followUp && workNews({ ...q, work: runs.filter(r => chatOf(r) === q.id) });
-      if (w) out.push({ key: `Answer:${q.id}@${w.id}`, kind: "Answer", id: q.id, title: w.state === "done" ? `${w.title} is ready` : `${w.title} stopped` });
+      // (Make a study titles its run with the designer's own first line, questions.mjs studyAsk: not said back to them)
+      const own = w && String(byId.get(w.idea)?.text ?? "").split("\n")[0].slice(0, 100).replace(/\s+/g, " ").trim() === w.title;
+      if (w) out.push({ key: `Answer:${q.id}@${w.id}`, kind: "Answer", id: q.id, title: `${own ? "Your study" : w.title} ${w.state === "done" ? "is ready" : "stopped"}` });
     }
     // and an answer in a card's chat, each announced once
-    for (const c of cardAnswers(p)) out.push({ key: `Answer:${c.id}@${c.at}`, kind: "Answer", id: c.id, title: c.text.split("\n")[0].slice(0, 200) });
+    for (const c of cardAnswers(p)) out.push({ key: `Answer:${c.id}@${c.at}`, kind: "Answer", id: c.id, title: answerWords(c.text) });
   }
   return out;
 }
 
-/**
- * The items not announced before, and what to remember now. `seen` null (the first look at a project) announces none.
- * @param {{ key: string }[]} items @param {string[] | null} seen
- */
+/** The items not announced before, and what to remember now. `seen` null (the first look at a project) announces none.
+ * @param {{ key: string }[]} items @param {string[] | null} seen */
 export function fresh(items, seen) {
   const before = new Set(seen ?? items.map(i => i.key));
   const news = items.filter(i => !before.has(i.key));
@@ -86,10 +103,8 @@ export function fresh(items, seen) {
 }
 
 /**
- * A look paired with a decide (`for`, T46/T54) is one card answered in two steps, so the pair is one notification (T82):
- * both new in the same poll: one, worded for the pair (a "Look + decide" at the look's id); one half announced before
- * (a decide a poll ahead of its look, or a re-posted look for a decide already announced): the other half is silent.
- * Both are still remembered. Unpaired items are untouched.
+ * A look paired with a decide (`for`, T46/T54) is one card, so one notification (T82): both new in the same poll: a
+ * "Look + decide" at the look's id; one half announced before: the other is silent. Both are still remembered.
  * @param {{ key: string, kind: string, id: string, for?: string }[]} news @param {string[] | null} seen
  */
 export function paired(news, seen) {
@@ -133,9 +148,7 @@ export function check(list, send, read = workItems) {
 
 /* ---------------- repeat alerts (T187) ---------------- */
 
-/** How often a warning is announced again. */
 export const REPEAT_MS = 60 * 60_000;
-/** The Silence choices, the alerts' and the card's. */
 // the Silence choices and when each ends (silence.mjs: the page reads them too)
 export { SILENCES, silenceUntil } from "./silence.mjs";
 
@@ -146,10 +159,8 @@ export function readRepeat(name) {
   return v && typeof v === "object" ? { items: obj(v.items), silences: obj(v.silences) } : null;
 }
 
-/**
- * Silences `key`'s alerts until `until` (ms), or lifts its silence (`until` 0, or past). Returns "" or why not.
- * @param {string} name @param {string} key @param {number} until
- */
+/** Silences `key`'s alerts until `until` (ms), or lifts its silence (`until` 0, or past). Returns "" or why not.
+ * @param {string} name @param {string} key @param {number} until */
 export function silence(name, key, until, now = Date.now()) {
   if (typeof key !== "string" || !key || key.length > 300) return "no such alert";
   if (!Number.isFinite(until) || until > now + 7 * 24 * 60 * 60_000) return "a silence ends within a week";
@@ -176,9 +187,8 @@ function latestLines(dir) {
 }
 
 /**
- * A project's warnings that repeat, each { key, kind, id, title, wait }: `wait` the time (ms) from first sight to the
- * first repeat: 0 for a member's block (announced at once), REPEAT_MS for an alarm (announced as new). `id` is what a
- * tap opens: the member's name or the alarm's id. Decide, Look and Run items never repeat (T222).
+ * A project's warnings that repeat, each { key, kind, id, title, wait }: `wait` (ms) from first sight to the first repeat:
+ * 0 for a member's block, REPEAT_MS for an alarm (announced as new). `id` is what a tap opens: the member or the alarm.
  */
 export function blockedItems(p, { items = workItems(p), now = Date.now() } = {}) {
   const out = [];
@@ -194,10 +204,9 @@ export function blockedItems(p, { items = workItems(p), now = Date.now() } = {})
 }
 
 /**
- * The blocked items to announce now, and the repeat state to keep. `had` null (the first look) announces none and
- * starts each one's clock; an item first seen later is due after its `wait`, then every REPEAT_MS after it was last
- * announced; a silence (until later than now) skips it without moving its clock, so it's announced at the silence's end
- * when an hour has passed. Items gone are forgotten; silences are kept until they end.
+ * The blocked items to announce now, and the repeat state to keep. `had` null (the first look) announces none; an item
+ * first seen later is due after its `wait`, then every REPEAT_MS; a silence skips it without moving its clock, so it's
+ * announced at the silence's end when an hour has passed. Items gone are forgotten; silences are kept until they end.
  * @param {{ key: string, wait: number }[]} items @param {{ items: Record<string, { since: number, last: number }>, silences: Record<string, number> } | null} had
  */
 export function repeats(items, had, now = Date.now()) {
@@ -211,10 +220,7 @@ export function repeats(items, had, now = Date.now()) {
   return { due, state: { items: kept, silences } };
 }
 
-/**
- * Each project's repeat alerts, once: announces what's due through `send` (with its `key`, for the Silence actions)
- * and keeps the repeat state. A state that can't be saved announces nothing (rather than every poll).
- */
+/** Announces each project's due repeat alerts through `send` (with `key`, for Silence); none when the state can't be saved. */
 export function checkRepeats(list, send, now = Date.now(), read = workItems) {
   for (const { name, p } of list) {
     let items, had;

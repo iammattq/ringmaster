@@ -93,9 +93,8 @@ describe("merge: a stacked branch whose base was deleted (T892)", () => {
     expect(fs.existsSync(repo + "/src/base.ts")).toBe(false);
   });
 
-  it("refuses a concept or release notes branch at --landed too, which merges it for real", () => {
-    for (const doc of ["knowledge/t238-top", "release-notes/v0.1.0"]) {
-      if (!git("branch", "--list", BASE)) git("branch", BASE, "knowledge/t238-top~1");
+  it("refuses a release notes branch at --landed too, which merges it for real", () => {
+    for (const doc of ["release-notes/v0.1.0"]) {
       git("branch", doc, BASE);
       git("config", `branch.${doc}.ringmasterBase`, BASE);
       on(doc, () => commit("docs/concepts/top.html", doc, "T238: the page"));

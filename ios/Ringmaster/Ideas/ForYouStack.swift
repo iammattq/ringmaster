@@ -186,7 +186,7 @@ struct SaidLine: View {
             Spacer(minLength: 0)
             Button(action: close) { Icon("x", 16).foregroundStyle(Color.muted).frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("Close this message")
         }
-        .padding(.leading, 14).background(Color.elevated, in: .rect(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(good ? Color.lineStrong : .red) }
+        .padding(.leading, 14).background(Color.elevated, in: .rect(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(good || word.calm ? Color.lineStrong : .red) }
     }
 }
 
@@ -326,11 +326,13 @@ struct ItemCard: View {
     // MARK: answer
 
     @ViewBuilder private func answer(_ q: Question) -> some View {
-        ForEach(IdeaThread(q).lines) { line in
+        let thread = IdeaThread(q)
+        ForEach(thread.lines) { line in
             // the first is the card's title already
             if case let .said(s) = line, s.id != q.id || !s.you { SaidView(said: s) }
+            if line.id == thread.buttons, q.made == nil { AnswerActions.options(q, busy, now) }
         }
-        AnswerActions(question: q, off: busy, act: now)
+        AnswerActions(question: q, off: busy, options: thread.buttons == nil, act: now)
     }
 
     // MARK: parts
@@ -351,18 +353,23 @@ struct ItemCard: View {
 struct AnswerActions: View {
     let question: Question
     let off: Bool
+    /// The answer's own options here too. In the sheet they can stand in the thread.
+    var options = true
     let act: (Press, String) -> Void
+    @ViewBuilder static func options(_ q: Question, _ off: Bool, _ act: @escaping (Press, String) -> Void) -> some View {
+        if let text = q.last.answer?.text { OptionButtons(question: q, options: Options.read(text).options, canMake: true, idea: nil, off: off) { act($0, $1) }.id(q.last.on) }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            let q = question, on = q.last.on
+            let q = question
             if let made = q.made { Text("Made into \(made).").font(.inter(14)).foregroundStyle(Color.muted) }
-            else if let text = q.last.answer?.text { OptionButtons(question: q, options: Options.read(text).options, canMake: true, idea: nil, off: off) { act($0, $1) }.id(on) }
+            else if options { Self.options(q, off, act) }
             VStack(spacing: 10) {
                 if q.made == nil, !q.isWaiting {
                     make(q.writing, "Save for later", .main) { act(.make(.idea, from: q.id, option: nil), "Save for later") }
                     HStack(spacing: 10) {
                         make(q.writingTask, "Make a task", .outline) { act(.make(.task, from: q.id, option: nil), "Make a task") }
-                        make(q.writingStudy, "Make a study", .outline) { act(.make(.study, from: q.id, option: nil), "Make a study") }
+                        if q.offersStudy { make(q.writingStudy, "Make a study", .outline) { act(.make(.study, from: q.id, option: nil), "Make a study") } }
                     }
                 }
                 HStack(spacing: 10) {

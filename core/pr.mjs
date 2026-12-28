@@ -19,14 +19,10 @@
 //       core/pre-push.mjs branchNames), naming file:line and the fix.
 //       A card's first PR is refused before the push when the "Private-data scan" would fail on it (T980): the same scan of
 //       the branch's commits (core/release-scan.mjs), so a hit is known before the PR and its checks, not after them.
-//       D-T508save: a concept branch knowledge/<slug> (`ringmaster concept save` makes it) with the designer's Save
-//       recorded at its head (<data>/concepts.json, core/knowledge.mjs saveAt) and a diff against main of that one plain
-//       file (conceptOnly) runs no check: "Test suite" is posted passed as "a concept only" (the Save is the go). Its name
-//       check and the GitHub scan run as on any PR. Any other branch, a concept file with anything beside it, or one
-//       changing a knowledge file with no Save, is an ordinary branch.
 //       D-T536pub: a release's notes branch release-notes/<version> (`ringmaster release tagged` makes it) recorded at
 //       its head (<data>/release-notes.json, core/knowledge.mjs notesDiff) and changing only that record's notes files
-//       under knowledge/releases/ runs no check the same way (the designer's Release is the go).
+//       under knowledge/releases/ runs no check: "Test suite" is posted passed as "release notes only" (the designer's
+//       Release is the go). Its name check and the GitHub scan run as on any PR.
 //   ringmaster pr review <branch> <file>   posts the review in <file> on the PR as a review comment (the PM and the
 //                                          designer share one GitHub account, which can't approve its own PR: the
 //                                          designer's board answer is the approval, which the merge records on it)
@@ -37,13 +33,13 @@
 // and both required checks passed (asked of GitHub once, then). After the local --no-ff merge it comments the approval
 // on the PR and pushes main to the dev repo (`landed`), which GitHub marks as the PR merged.
 // The check-in (core/checkin.mjs) reads each open PR's checks into the record, which the board shows.
-// The PM hears of a PR's checks ending at once: the background run that posts "Test suite" then watches the PR's
+// The check-in reads a PR's checks ending at once (a card's pass then waits for its next ring, T1103): the background run that posts "Test suite" then watches the PR's
 // checks to their end (watchChecks) and asks for the check-in now (STATE/checkin-kick.json), starting the landing queue
-// on a pass. Unwatched, left to the 10-minute check-in as before: a concept-only PR and a release's notes PR (neither
-// has a run to watch from), and a watch that gave up.
+// on a pass. Unwatched, left to the 10-minute check-in as before: a release's notes PR (it has no run to watch
+// from), and a watch that gave up.
 //
 // Record: STATE/prs.json { <branch>: { number, url, head, codes, title, opened, state: open | merged | closed,
-// suite?: { head, state: running | green | red | unrun, at, log?, skipped?: "concept" (D-T508save: no run), rerun?: { files, results, code, green }, why?, firstUnrun?, retried?, ring?: { why, retried }, pid? }, checks?: { state, failed, pending, at, head, passedAt?, failedAt? } }
+// suite?: { head, state: running | green | red | unrun, at, log?, skipped?: "notes" (D-T536pub: no run), rerun?: { files, results, code, green }, why?, firstUnrun?, retried?, ring?: { why, retried }, pid? }, checks?: { state, failed, pending, at, head, passedAt?, failedAt? } }
 // (`suite.firstUnrun`: the why of the first not-run check at its head, kept through a restart at that head, so the check-in
 // rings it once per head; `retried`: when the check-in started it again for that, once per head, T543; `ring`: the not-run
 // check the PM is rung for, once per head: after its retry also didn't run, or at once when no retry is possible, T592;
@@ -67,7 +63,7 @@ import { branchNames, namesRefusal, optionsFor, repoKey } from "./pre-push.mjs";
 import { scan } from "./release-scan.mjs";
 import { append, refused } from "./metrics-events.mjs";
 import { failedFiles } from "./flaky.mjs";
-import { conceptDiff, notesDiff, saveAt } from "./knowledge.mjs";
+import { notesDiff } from "./knowledge.mjs";
 import { pcDown, runHeavy } from "./heavy.mjs";
 import { liveBase } from "./notices.mjs";
 
@@ -349,14 +345,9 @@ export function open(branch, { codes: given, title, log = console.log } = {}) {
   const dev = devOf();
   const sha = tryGit("rev-parse", "-q", "--verify", `refs/heads/${branch}^{commit}`);
   if (!sha) throw new Error(`no branch ${branch}`);
-  // a concept only (D-T508save): a concept branch with the designer's Save at this head, changing its one plain file;
-  // the suite skips it. Any other branch, even one changing a knowledge file alone, is ordinary
-  const save = saveAt(DATA, branch, sha);
-  const concept = save && conceptDiff(PROJECT, `main...${sha}`) === `knowledge/${save[1].slug}.md` ? `knowledge/${save[1].slug}.md` : "";
   // a release's notes only (D-T536pub): its branch recorded at this head, changing that record's notes files alone
-  const notes = concept ? [] : notesDiff(PROJECT, DATA, branch, sha);
-  const doc = concept ? { file: concept, what: "a concept only", skipped: "concept", by: "D-T508save" }
-    : notes.length ? { file: notes.length === 1 ? notes[0] : `${notes.length} files under knowledge/releases/`, what: "release notes only", skipped: "notes", by: "D-T536pub" } : null;
+  const notes = notesDiff(PROJECT, DATA, branch, sha);
+  const doc = notes.length ? { file: notes.length === 1 ? notes[0] : `${notes.length} files under knowledge/releases/`, what: "release notes only", skipped: "notes", by: "D-T536pub" } : null;
   const named = namesAt(branch, sha);
   if (named) throw new Error(named);
   // the first PR only: a branch whose PR is open is scanned by its check after each push, as before (T980)
@@ -534,7 +525,7 @@ function checkAt(sha) {
   return prCheck(touchedTests(changed, all, text), { scripts, base: base || "main" });
 }
 
-/** D-T508save, D-T536pub: a concept-only or release-notes-only head's "Test suite", passed with no run, and the record
+/** D-T536pub: a release-notes-only head's "Test suite", passed with no run, and the record
  *  green with `skipped`. `doc`: { file, what, skipped, by }. */
 function skipSuite(branch, sha, repo, doc, log) {
   postStatus(repo, sha, "success", `${doc.what} (${doc.file}): no suite, ${doc.by}`);
@@ -810,7 +801,7 @@ export function pollChecks(ghBin = gh(), { start = Date.now() - process.uptime()
     // the head the checks ran on (T387): a new head passing after an earlier one passed is a new result
     // the not-run check at this head the PM is rung for (T543, T592: after its retry, or with no retry): once per head
     const unrun = r.suite?.head && r.suite.head === r.head && r.suite.ring ? { unrun: { head: r.head, why: r.suite.ring.why, retried: Boolean(r.suite.ring.retried) } } : {};
-    out[b] = { pr: r.number, url: r.url, head: r.head, state: c.state, failed: c.failed.map(f => f.name), ...unrun };
+    out[b] = { pr: r.number, url: r.url, head: r.head, codes: r.codes, state: c.state, failed: c.failed.map(f => f.name), ...unrun };
   }
   return out;
 }

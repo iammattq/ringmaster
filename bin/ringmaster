@@ -84,8 +84,6 @@
 #   ringmaster feedback bug|request "<text>" [--card <ID>] [--cmd "<command>"] [--error "<output>"] [--cause "<guess>"] [--ask "<fix>"] [--repro "<commands>"]
 #                                 report a Ringmaster bug or request from any project (T817): files R-<n> with the installed
 #                                 release filled in and prints its ID and status, new or held for the designer (core/feedback.mjs)
-#   ringmaster concept save <project> <slug>   a concept the designer saved from a Brainstorm, into the project's
-#                                 knowledge/ (T508, core/knowledge.mjs)
 #   ringmaster reply [--back [--branch <b>]] <member> "<answer>"   answer a member's question or blocker (--back: send work back): recorded in its inbox
 #                                                         (it says if anything more is needed; core/reply.mjs)
 #   ringmaster review-ask <card> <review file> [--look '<look json>' --capture <p>] | --dry-run   the designer approves a review
@@ -116,8 +114,6 @@
 #                                 cards lack, from the inbox's done lines and the finish; a rounds file gets its earlier dones
 #   ringmaster stats fast [--days n] [--cards ID…] [--json]  per card: build time, done-to-merged, rounds (T515)
 #   ringmaster metrics bank | show <v> | backfill [--dry] [--force] the release snapshots, <data>/metrics/<v>.json (core/metrics.mjs)
-#   ringmaster eval --version <v> [--cards T154,…] [--runs 2] [--cap <$>]  the frozen cards run by a scratch team, scored
-#                                 against the last eval (core/eval/run.mjs; T183)
 #   ringmaster release status | plan [<v> <item…> [--notes "…"]] | ready <v> | tagged <v> | redate <v> [--with-next]
 #                    | unplan <v> <item…> | publish <v> [--dry] | deploy <v>
 #                                                        the release plan (<data>/releases.json): the PM forecasts versions
@@ -180,10 +176,10 @@ page_due() {
 }
 
 # What a harness version is made of, in <src> at <ref>: what sync copies and fingerprints, and what the board's page
-# build reads (board/ imports ../core). eval/ holds the replay test's frozen cards (core/eval reads them, T245).
+# build reads (board/ imports ../core).
 harness_parts() {
   local f
-  for f in core bin systemd playbook doorbell mailbox board eval package.json pnpm-lock.yaml; do git -C "$1" cat-file -e "$2:$f" 2>/dev/null && echo "$f"; done
+  for f in core bin systemd playbook doorbell mailbox board package.json pnpm-lock.yaml; do git -C "$1" cat-file -e "$2:$f" 2>/dev/null && echo "$f"; done
 }
 
 # The board page's result for <hash> in sync.json (page: built, failed, or building while it waits for the PC; its note
@@ -567,7 +563,7 @@ case "$cmd" in
     # Bring the harness up to main first. If main's copy is broken, the last good one is used and the reason is printed.
     # The board's page builds in the background (sync later, HF9), so nothing here waits on the PC; a step past 2 s says
     # what it is waiting for, once per step.
-    # RINGMASTER_NO_SYNC=1 (the eval's scratch team, T183): the harness copy under test stays as it is.
+    # RINGMASTER_NO_SYNC=1: the harness copy under test stays as it is.
     if [ -z "${RINGMASTER_NO_SYNC:-}" ]; then
       stepf="$(mktemp "${TMPDIR:-/tmp}/ringmaster-pm-step.XXXXXX")"
       SYNC_STEP="$stepf" sync later >/dev/null & spid=$!
@@ -693,10 +689,8 @@ case "$cmd" in
   say) exec node "$core/card-chat.mjs" say "$@" ;;
   idea) exec node "$core/idea-cmd.mjs" "$@" ;;
   feedback) exec node "$core/feedback.mjs" "$@" ;;
-  concept) exec node "$core/knowledge.mjs" "$@" ;;
   stats) exec node "$core/stats.mjs" "$@" ;;
   metrics) exec node "$core/metrics.mjs" "$@" ;;
-  eval) exec node "$core/eval/run.mjs" "$@" ;;
   release) exec node "$core/release.mjs" "$@" ;;
   # one merge or answer at a time per project (T85): the doorbell's routine runs and the PM's own can't overlap
   merge|answer) vars="$(node "$core/env.mjs")" || die "no project here (set RINGMASTER_PROJECT)"; eval "$vars"; mkdir -p "$state"

@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 import Testing
 @testable import Ringmaster
 
@@ -10,23 +10,64 @@ private func near(_ a: [CGPoint], _ b: [(CGFloat, CGFloat)], _ by: CGFloat = 0.0
 
 struct MapLayoutTests {
     @Test func buildingsLanes() {
-        let one = MapLayout.lane(1, 0, of: 3), close = MapLayout.lane(1, 2, of: 8)
+        let one = MapLayout.whole.lane(1, 0, of: 3), close = MapLayout.whole.lane(1, 2, of: 8)
         #expect(near(one.at, 64, 319) && one.offset == -22 && one.span == 59 && !one.inline)
         #expect(near(one.points, [(86, 184), (86, 216), (64, 238), (64, 400), (86, 422), (86, 454)]))
         #expect(near(close.offset, -20.571) && near(close.span, 53.429) && close.inline)
     }
     @Test func restingLanes() {
-        let one = MapLayout.lane(2, 0, of: 1), two = MapLayout.lane(2, 1, of: 2), six = MapLayout.lane(3, 4, of: 6), last = MapLayout.lane(2, 13, of: 14)
+        let one = MapLayout.whole.lane(2, 0, of: 1), two = MapLayout.whole.lane(2, 1, of: 2), six = MapLayout.whole.lane(3, 4, of: 6), last = MapLayout.whole.lane(2, 13, of: 14)
         #expect(one.points.count == 2 && near(one.at, 86, 574) && one.room == 80)
         #expect(two.offset == 11 && two.room == 69 && near(two.points, [(86, 454), (86, 486), (97, 497), (97, 651), (86, 662), (86, 694)]))
         #expect(near(six.at, 114.8, 814) && near(six.room, 51.2) && !six.inline)
         #expect(near(last.at, 124, 594) && last.room == 0 && last.inline, "fourteen rest in two rows")
     }
     @Test func placesBesideTheLine() {
-        #expect(near(MapLayout.more(2), 140, 574))
-        #expect(near(MapLayout.chips(0, 5), [(173, 80), (205, 80), (237, 80), (173, 95), (205, 95)]))
-        #expect(MapLayout.chips(0, 9).count == 6)
+        #expect(near(MapLayout.whole.more(2), 140, 574))
+        #expect(near(MapLayout.whole.chips(0, 5), [(173, 80), (205, 80), (237, 80), (173, 95), (205, 95)]))
+        #expect(MapLayout.whole.chips(0, 9).count == 6)
         #expect(MapLayout.timeWidth("8m", room: 60) == 15 && MapLayout.timeWidth("2h 5m", room: 18) == 0 && MapLayout.timeWidth("3d 4h", room: 90) == 21)
+    }
+}
+
+/// T1105: the map of a project that uses neither PR checks nor Landing CI, one of them, or both (test/t1105-flow-layout.test.ts
+/// has the same numbers).
+struct MapStationsTests {
+    private let checks = 3, landing = 4
+    @Test func bothAreTheMapThereWas() {
+        #expect(MapLayout.whole.ys == [52, 184, 454, 694, 934, 1174, 1288, 1402, 1516] && MapLayout.whole.height == 1582)
+        #expect((0..<8).allSatisfy { MapLayout.whole.next($0) == $0 + 1 && MapLayout.whole.fan($0) == (MapLayout.whole.ys[$0] + 32, MapLayout.whole.ys[$0 + 1] - 32) })
+    }
+    @Test func theLineClosesUp() {
+        let noChecks = MapLayout(gone: [checks]), noLanding = MapLayout(gone: [landing]), neither = MapLayout(gone: [checks, landing])
+        #expect(noChecks.ys == [52, 184, 454, 694, 694, 934, 1048, 1162, 1276] && noChecks.height == 1342)
+        #expect(noLanding.ys == [52, 184, 454, 694, 934, 934, 1048, 1162, 1276] && noLanding.height == 1342)
+        #expect(neither.ys == [52, 184, 454, 694, 694, 694, 808, 922, 1036] && neither.height == 1102)
+        #expect(noChecks.next(2) == 4 && noLanding.next(3) == 5 && neither.next(2) == 5 && neither.way(1, 6) == [1, 2, 5, 6])
+        for map in [noChecks, noLanding, neither] {
+            #expect(map.lane(2, 0, of: 1) == MapLayout.whole.lane(2, 0, of: 1) && map.lane(2, 1, of: 3) == MapLayout.whole.lane(2, 1, of: 3), "Review and before stay")
+        }
+    }
+    @Test func onTheWayBetweenTwoMaps() {
+        let from = MapLayout(gone: [], from: [checks], 0), half = MapLayout(gone: [], from: [checks], 0.5), to = MapLayout(gone: [], from: [checks], 1)
+        #expect(from.ys == MapLayout(gone: [checks]).ys && to == .whole && half.ys[4] == 814 && half.ys[3] == 694)
+        #expect(!half.has(checks) && half.next(2) == landing && from.shows(checks) == 0 && half.shows(checks) > 0 && half.shows(checks) < 1)
+        #expect(half.lane(2, 0, of: 2).points.dropLast() == MapLayout.whole.lane(2, 0, of: 2).points.dropLast(), "Review's lanes stay as they are")
+    }
+    @Test func whatTheStateSays() throws {
+        let busy = try #require(MapSample.state("busy")), no = try #require(MapSample.state("no-checks")), neither = try #require(MapSample.state("neither")), unused = try #require(MapSample.state("unused"))
+        #expect(busy.unusedStations == [] && no.unusedStations == [checks] && neither.unusedStations == [checks, landing])
+        #expect(unused.leftOut == [landing] && neither.leftOut == [checks, landing] && busy.leftOut == [], "a card at PR checks keeps it")
+    }
+    @Test func noTapNorDashedLineAtAHiddenOne() throws {
+        let s = try #require(MapSample.state("neither")), now = When.date(s.at)!
+        let map = MapScene(s, stops: Station.all(s, now: now), on: MapLayout(gone: s.unusedStations), now: now)
+        #expect(map.lines[checks].isEmpty && map.lines[landing].isEmpty && map.lines[2].allSatisfy { $0.point(at: $0.length) == CGPoint(x: 86, y: 694) })
+        #expect(map.hit(CGPoint(x: 86, y: 694), reach: 16, camera: MapCamera(), now: now) == .station("Ready"))
+        let past = MapWaits.route(to: 2, index: nil, lanes: [2, 1, 1, 0, 0, 0, 0, 0, 0], aside: 12, on: map.map)
+        #expect(past.last?.at == CGPoint(x: 74, y: 694))
+        let whole = MapWaits.route(to: 4, index: nil, lanes: [2, 1, 1, 0, 1, 0, 0, 0, 0], aside: 12), short = MapWaits.route(to: 4, index: nil, lanes: [2, 1, 1, 0, 1, 0, 0, 0, 0], aside: 12, on: MapLayout(gone: [checks]))
+        #expect(short.last?.at.y == 934 && whole.last?.at.y == 1174 && short.count < whole.count)
     }
 }
 
@@ -48,7 +89,7 @@ struct MapWaitTests {
         #expect(near(line[0].map(\.at), [(64, 300), (64, 280), (53, 269), (53, 232), (74, 211), (74, 184), (74, 64), (86, 52)], 0.1))
     }
     @Test func zoomedInItStartsAtItsChip() {
-        let line = MapWaits.line(route, aside: 12, from: CGPoint(x: 173, y: 80), end: CGPoint(x: 64, y: 300), near: 1, spot: CGPoint(x: 205, y: 80), spots: MapLayout.chips(0, 4))
+        let line = MapWaits.line(route, aside: 12, from: CGPoint(x: 173, y: 80), end: CGPoint(x: 64, y: 300), near: 1, spot: CGPoint(x: 205, y: 80), spots: MapLayout.whole.chips(0, 4))
         #expect(line.count == 2)
         #expect(near(line[0].last!.at, 94, 72, 0.1) && near(line[1].map(\.at), [(173, 74), (205, 72), (94, 72)], 0.1), "two pieces that meet")
     }
@@ -291,6 +332,58 @@ struct MapStateTests {
         #expect(motion.arrived("T44", 10.1) == 0 && abs(motion.arrived("T44", 10.3) - 0.5) < 0.001, "another state doesn't end it")
         #expect(motion.moving(10.5, now).isEmpty && motion.arrived("T44", 10.5) == 1)
     }
+    /// As FlowMap.take does: the line opens before the card sets off, and closes once it is out.
+    @Test func aStationComesForItsCardAndGoesAfterIt() throws {
+        let state = try #require(MapSample.state("neither")), now = try #require(When.date(state.at)), motion = MapMotion(), first = Station.all(state, now: now)
+        func at(_ station: Int) throws -> [Station] {
+            var stops = first
+            let k = try #require(stops[2].cards.firstIndex { $0.id == "T41" })
+            stops[station].cards.append(stops[2].cards.remove(at: k)); return stops
+        }
+        @discardableResult func take(_ stops: [Station], _ time: Double, atOnce: Bool = false, fades: Bool = false) -> Bool {
+            guard motion.open(for: stops, unused: [3, 4], atOnce: atOnce, now: now, time: time) else { return false }
+            motion.take(MapScene(state, stops: stops, on: MapLayout(gone: motion.gone!), now: now), ready: true, near: false, instant: atOnce, fades: fades, now: now, time: time)
+            _ = motion.close(atOnce: atOnce, now: now, time: time); return true
+        }
+        #expect(take(first, 0) && motion.gone == [3, 4] && !motion.changing)
+        let checks = try at(3), ready = try at(5)
+        #expect(!take(checks, 10) && motion.changing && motion.gone == [4] && motion.trips.isEmpty, "the line opens first")
+        #expect(abs(try #require(motion.scene(at: 10.23, now)).map.ys[5] - 814) < 0.01)
+        #expect(!take(checks, 10.3) && !motion.due(10.3) && motion.due(10.47))
+        #expect(take(checks, 10.5) && motion.trips["T41"]?.way == [2, 3] && motion.scene?.map == MapLayout(gone: [4]))
+        #expect(motion.moving(13, now).isEmpty && !motion.due(13))
+        #expect(take(ready, 20) && motion.trips["T41"]?.way == [3, 5] && !motion.changing && motion.gone == [4] && !motion.due(21), "it stays while the card leaves")
+        #expect(motion.due(22.5) && take(ready, 22.5) && motion.changing && motion.gone == [3, 4])
+        let ys = (0...10).compactMap { motion.scene(at: 22.5 + 0.046 * Double($0), now)?.map.ys[5] }
+        #expect(ys == ys.sorted(by: >) && ys.first == 934 && ys.last == 694)
+        #expect(take(ready, 23) && motion.scene?.map == MapLayout(gone: [3, 4]) && !motion.due(23))
+        // Reduce Motion: there at once, and gone at once when the card has faded out of it
+        #expect(take(first, 30) && take(checks, 40, atOnce: true, fades: true) && !motion.changing && motion.gone == [4])
+        _ = motion.moving(41, now)
+        #expect(take(ready, 50, atOnce: true, fades: true) && motion.gone == [4] && motion.due(50.5))
+        #expect(take(ready, 50.5, atOnce: true, fades: true) && motion.gone == [3, 4] && !motion.changing)
+        // off the screen nothing waits
+        #expect(take(checks, 60, atOnce: true) && motion.gone == [4] && take(ready, 61, atOnce: true) && motion.gone == [3, 4])
+    }
+    @Test func aCardOnItsWayMovesWithTheLine() throws {
+        let state = try #require(MapSample.state("neither")), now = try #require(When.date(state.at)), motion = MapMotion(), first = Station.all(state, now: now)
+        func scene(_ stops: [Station]) -> MapScene { MapScene(state, stops: stops, on: MapLayout(gone: motion.gone!), now: now) }
+        var gone = first
+        let ready = try #require(first[5].cards.first)
+        gone[5].cards.removeFirst(); gone[6].cards.append(ready)
+        var asks = gone
+        let k = try #require(asks[2].cards.firstIndex { $0.id == "T41" })
+        asks[3].cards.append(asks[2].cards.remove(at: k))
+        #expect(motion.open(for: first, unused: [3, 4], atOnce: false, now: now, time: 0))
+        motion.take(scene(first), ready: true, near: false, instant: false, now: now, time: 0)
+        #expect(motion.open(for: gone, unused: [3, 4], atOnce: false, now: now, time: 10))
+        motion.take(scene(gone), ready: true, near: false, instant: false, now: now, time: 10)
+        #expect(!motion.open(for: asks, unused: [3, 4], atOnce: false, now: now, time: 10.8))
+        var ys: [CGFloat] = []
+        for n in 0...60 { _ = motion.scene(at: 10.8 + Double(n) * 0.0167, now); ys += motion.moving(10.8 + Double(n) * 0.0167, now).map(\.at.y) }
+        let steps = zip(ys, ys.dropFirst()).map { $1 - $0 }
+        #expect(ys.count == 61 && steps.allSatisfy { $0 >= 0 && $0 < 20 }, "down with the line, without a jump: \(steps.max() ?? 0)")
+    }
     /// It was brought to its lane, so the next state doesn't send it out from the station again.
     @Test func aCardTakenFromTheQueueSetsOutOnce() throws {
         let (motion, now) = try start(), (next, _) = try scene(["T47": 1]), place = try #require(next.places["T47"])
@@ -300,6 +393,51 @@ struct MapStateTests {
         motion.take(next, ready: true, near: false, instant: false, now: now, time: 20)
         let still = try #require(motion.seat(place, 20.2, now)?.at)
         #expect(there == still && there == place.chip(now))
+    }
+}
+
+/// Settings' Dependency lines (T1116).
+@MainActor struct DependencyLinesTests {
+    @Test func onUntilSwitchedOffAndKept() {
+        let kept = UserDefaults.standard, key = "dependencyLines", was = kept.object(forKey: key), taps = Taps.shared.open
+        defer { kept.set(was, forKey: key); Taps.shared.open = taps }
+        kept.removeObject(forKey: key)
+        let first = Session()
+        #expect(first.dependencyLines, "nothing kept: on")
+        first.dependencyLines = false
+        #expect(!Session().dependencyLines, "still off after a new start")
+        first.dependencyLines = true
+        #expect(Session().dependencyLines)
+    }
+
+    /// The map as it is drawn, on a phone's width.
+    private func picture(_ scene: MapScene, _ motion: MapMotion, _ state: BoardState, lines: Bool, zoom: CGFloat, now: Date, time: Double) throws -> Data {
+        let size = CGSize(width: 402, height: 900)
+        let map = Canvas { g, size in
+            MapDraw(scene: scene, motion: motion, camera: MapCamera(scale: zoom), landing: state.landingProgress, pm: state.pm, now: now, time: time, lines: lines)
+                .draw(g, size, unit: size.width / MapLayout.width)
+        }
+        let image = try #require(ImageRenderer(content: map.frame(width: size.width, height: size.height)).cgImage)
+        return try #require(image.dataProvider?.data as Data?)
+    }
+    /// Off, it is the picture of the same scene with no dashed line in it: whole, zoomed in, and while a card moves.
+    @Test(arguments: [1, 1.8, 2.6] as [CGFloat], [false, true]) func offLeavesOutTheLinesAlone(_ zoom: CGFloat, moving: Bool) throws {
+        let state = try #require(MapSample.state("busy")), now = try #require(When.date(state.at)), motion = MapMotion()
+        var stops = Station.all(state, now: now)
+        let first = MapScene(state, stops: stops, now: now)
+        motion.take(first, ready: true, near: zoom > 1, instant: false, now: now, time: 0)
+        if moving { // the card that T48 waits for goes on to Review
+            let k = try #require(stops[1].cards.firstIndex { $0.id == "T44" })
+            stops[2].cards.append(stops[1].cards.remove(at: k))
+            motion.take(MapScene(state, stops: stops, now: now), ready: true, near: zoom > 1, instant: false, now: now, time: 10)
+        }
+        let scene = try #require(motion.scene), time = moving ? 11.0 : 5
+        #expect(scene.waits.count == 2 && motion.trips.isEmpty != moving)
+        var bare = scene; bare.waits = []
+        let on = try picture(scene, motion, state, lines: true, zoom: zoom, now: now, time: time), off = try picture(scene, motion, state, lines: false, zoom: zoom, now: now, time: time)
+        let without = try picture(bare, motion, state, lines: true, zoom: zoom, now: now, time: time)
+        #expect(on != without, "they are drawn with it on")
+        #expect(off == without)
     }
 }
 

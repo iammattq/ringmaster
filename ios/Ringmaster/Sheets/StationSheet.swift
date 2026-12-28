@@ -4,6 +4,7 @@ import SwiftUI
 /// list, which stays where it was.
 struct StationSheet: View {
     @Environment(Board.self) private var board
+    @Environment(Session.self) private var session: Session?
     let name: String
     @State private var feed: FlowFeed?
     @State private var noHistory = false
@@ -28,13 +29,14 @@ struct StationSheet: View {
                 .background(Color.section).transition(.move(edge: .trailing))
             }
         }
+        .onChange(of: page != nil, initial: true) { session?.nav.inStation = page != nil }.onDisappear { session?.nav.inStation = false }
         .onEachRead(board) {
             if Launch.on("release"), page == nil, let v = ReleaseView(board.state?.releases) { page = .release(v) }
             do { feed = try await board.source.flow(project: board.project, ids: []); noHistory = false } catch is CancellationError {} catch { noHistory = feed == nil }
         }
     }
     private func title(_ page: Page) -> String { switch page { case .row(_, let name): name; case .release(let v): "Release \(v.version)" } }
-    private func show(_ next: Page?) { withAnimation(.snappy(duration: 0.28)) { page = next } }
+    private func show(_ next: Page?) { if next == nil, session?.nav.closesStation() == true { return }; withAnimation(.snappy(duration: 0.28)) { page = next } }
 }
 
 private struct Holds: View {
@@ -189,8 +191,9 @@ struct Fold<Content: View>: View {
 }
 
 struct WayLines: View {
+    @Environment(Board.self) private var board
     let way: CardHistory
-    var body: some View { VStack(alignment: .leading, spacing: 8) { ForEach(Array(way.way.enumerated()), id: \.offset) { WayLine(sign: $0.element) } } }
+    var body: some View { VStack(alignment: .leading, spacing: 8) { ForEach(Array(way.way(without: board.state?.leftOut ?? []).enumerated()), id: \.offset) { WayLine(sign: $0.element) } } }
 }
 
 /// "→ Building · Taken · Dec 24 at 10:32 AM"

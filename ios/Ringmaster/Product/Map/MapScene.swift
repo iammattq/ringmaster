@@ -56,12 +56,12 @@ struct MapPath: Sendable {
 struct MapRun: Equatable, Sendable {
     var middle: CGPoint, span: CGFloat, inline: Bool, half: CGFloat
 
-    init(_ station: Int, _ index: Int, of count: Int) {
-        let own = MapLayout.lane(station, index, of: count)
+    init(_ station: Int, _ index: Int, of count: Int, on map: MapLayout) {
+        let own = map.lane(station, index, of: count)
         if station == 1 { middle = own.at; span = own.span; inline = own.inline; half = own.room; return }
         // chips resting in two rows have no run: they stay in their rows
         guard own.room > 0 else { middle = own.at; span = 0; inline = own.inline; half = 0; return }
-        let only = MapLayout.lane(station, 0, of: 1), off = abs(own.offset), (a, b) = MapLayout.fan(station)
+        let only = map.lane(station, 0, of: 1), off = abs(own.offset), (a, b) = map.fan(station)
         middle = CGPoint(x: own.at.x, y: only.at.y); span = max(2, (b - a) / 2 - off - 22); inline = own.inline; half = only.room - off
     }
     /// A card's place on it: how far below the middle its chip is; its name and time go on its roomier side, `x` and on
@@ -93,10 +93,12 @@ struct MapScene: Sendable {
     struct Wait: Sendable { var from: String, to: String, rule: Bool, aside: CGFloat, route: [MapWaits.Corner] }
 
     var stops: [Station]
+    /// Where everything is: without the stations its project doesn't use.
+    private(set) var map = MapLayout.whole
     /// Each station's lines to the next: a lane a card, or the one line.
-    var lines: [[MapPath]]
+    var lines: [[MapPath]] = []
     /// The cards on them, and how many more there are.
-    var seated: [(cards: [MapCard], more: Int)]
+    var seated: [(cards: [MapCard], more: Int)] = []
     var places: [String: Place] = [:]
     var waits: [Wait] = []
     var queued: [CGPoint] = []
@@ -104,20 +106,30 @@ struct MapScene: Sendable {
     /// Prod's words: the version it holds and how long ago it went out.
     var prod: String?
 
-    init(_ state: BoardState, stops: [Station], now: Date) {
+    init(_ state: BoardState, stops: [Station], on map: MapLayout = .whole, now: Date) {
         self.stops = stops
         returns = stops[1].cards.filter { $0.history?.backs.isEmpty == false }
         seated = stops.enumerated().map { i, s in MapLayout.fans.contains(i) ? Station.seated(s.cards, at: i) : ([], 0) }
+        if let live = MapVersions(state).live, let at = MapTime.date(live.deploy?.deployedAt) {
+            prod = "\(live.tag) · deployed \(Station.elapsed(max(0, now.timeIntervalSince(at) / 60)).split(separator: " ")[0])"
+        }
+        lay(map)
+    }
+    /// The same cards on another map: a station came or went, or is on its way.
+    mutating func lay(_ map: MapLayout) {
+        self.map = map
+        places = [:]
         lines = (0..<8).map { [seated] i in
             let n = max(1, seated[i].cards.count)
-            guard MapLayout.fans.contains(i) else { return [MapPath(lane: [MapLayout.node(i), MapLayout.node(i + 1)])] }
-            return (0..<n).map { MapPath(lane: MapLayout.lane(i, $0, of: n).points) }
+            guard map.has(i) else { return [] }
+            guard MapLayout.fans.contains(i) else { return [MapPath(lane: [map.node(i), map.node(map.next(i))])] }
+            return (0..<n).map { MapPath(lane: map.lane(i, $0, of: n).points) }
         }
         var order: [Place] = []
         for (i, s) in stops.enumerated() {
-            let chips = Station.chips(s.cards, at: i), fan = MapLayout.fans.contains(i), spots = fan ? [] : MapLayout.chips(i, chips.count), n = seated[i].cards.count
+            let chips = Station.chips(s.cards, at: i), fan = MapLayout.fans.contains(i), spots = fan ? [] : map.chips(i, chips.count), n = seated[i].cards.count
             for (k, card) in chips.enumerated() {
-                order.append(Place(card: card, station: i, index: k, run: fan && k < n ? MapRun(i, k, of: n) : nil, spot: k < spots.count ? spots[k] : nil))
+                order.append(Place(card: card, station: i, index: k, run: fan && k < n ? MapRun(i, k, of: n, on: map) : nil, spot: k < spots.count ? spots[k] : nil))
             }
         }
         for p in order { places[p.card.id] = p }
@@ -130,18 +142,15 @@ struct MapScene: Sendable {
         let apart = MapWaits.asides(ways.count), counts = seated.enumerated().map { i, s in MapLayout.fans.contains(i) ? s.cards.count : stops[i].cards.count }
         waits = pairs.compactMap { from, to in
             guard let k = ways.firstIndex(where: { $0.key == "\(to.card.id) \(from.card.rule)" }) else { return nil }
-            return Wait(from: from.card.id, to: to.card.id, rule: from.card.rule, aside: apart[k], route: MapWaits.route(to: to.station, index: to.index, lanes: counts, aside: apart[k]))
-        }
-        if let live = MapVersions(state).live, let at = MapTime.date(live.deploy?.deployedAt) {
-            prod = "\(live.tag) · deployed \(Station.elapsed(max(0, now.timeIntervalSince(at) / 60)).split(separator: " ")[0])"
+            return Wait(from: from.card.id, to: to.card.id, rule: from.card.rule, aside: apart[k], route: MapWaits.route(to: to.station, index: to.index, lanes: counts, aside: apart[k], on: map))
         }
     }
 
     /// The lanes are close, so their lines and cars are thinner.
-    func dense(_ i: Int) -> Bool { let n = seated[i].cards.count; return n > 0 && (n > 6 || MapLayout.lane(i, 0, of: n).inline) }
+    func dense(_ i: Int) -> Bool { let n = seated[i].cards.count; return n > 0 && (n > 6 || map.lane(i, 0, of: n).inline) }
     func caption(_ i: Int) -> String { i == 8 ? prod ?? stops[i].caption : stops[i].caption }
     /// The line's own colour out of a station that has no lanes.
-    func railTone(_ i: Int) -> Tone { i == 1 ? .idle : stops[i == 7 ? 8 : i == 2 ? 3 : i].tone }
+    func railTone(_ i: Int) -> Tone { i == 1 ? .idle : stops[i == 7 ? 8 : i == 2 ? map.next(2) : i].tone }
     func tone(_ p: Place, _ now: Date) -> Tone { p.run == nil ? stops[p.station].tone : p.card.tone(on: p.station == 1 ? .good : stops[p.station].rest, now) }
 
     enum Hit: Equatable { case card(String), station(String), pm }
@@ -155,8 +164,9 @@ struct MapScene: Sendable {
         if let card { return .card(card.id) }
         let ring = max(reach, MapDraw.ring + 4), square = CGSize(width: ring, height: ring)
         if let i = stops.indices.first(where: { i in
-            let l = MapLayout.label(i), more = MapLayout.more(min(max(i, 1), 4))
-            return inside(MapLayout.node(i), square) || camera.detail < 1 && CGRect(x: l.x - 4, y: l.y - 16, width: 180, height: 44).contains(p)
+            guard map.has(i) else { return false }
+            let l = map.label(i), more = map.more(min(max(i, 1), 4))
+            return inside(map.node(i), square) || camera.detail < 1 && CGRect(x: l.x - 4, y: l.y - 16, width: 180, height: 44).contains(p)
                 || seated[i].more > 0 && camera.items > 0.5 && CGRect(x: more.x - 4, y: more.y - 10, width: 50, height: 20).contains(p)
         }) { return .station(stops[i].name) }
         if inside(MapLayout.pm, CGSize(width: ring + 10, height: ring + 10)) { return .pm }
