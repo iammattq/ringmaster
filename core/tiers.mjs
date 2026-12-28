@@ -369,8 +369,7 @@ export function queueGone(code, { gone = true } = {}) {
  * logs {kind: "queue-state", code, state} on the metrics log (`log`): a card that was held for want of a member is
  * logged free from when its member got free (freeMembers' `since`), not from this run; a card off the queue logs
  * "gone". The last ones, and when each was logged, are kept in metrics/queue-states.json
- * (`states`, `saveStates`), so a release can count the minutes a card stood ready with a member free (metrics-events.mjs
- * freeMinutes). Returns whether next.json's holds changed.
+ * (`states`, `saveStates`), so each change is logged once. Returns whether next.json's holds changed.
  */
 export function refreshHolds(list, { taken = readJson(TAKEN, []), board = readJson(BOARD, { people: [] }), members = () => freeMembers({ board }), log = (e) => append(DATA, e), states = () => readJson(QUEUE_STATES, {}), saveStates = (m) => writeJson(QUEUE_STATES, m) } = {}) {
   const running = runningCards(taken);
@@ -574,9 +573,6 @@ export function readyHolds(list, facts = {}) {
 
 /** The hold the PM wrote on a queued card, also while the harness line's own stands in for it (harnessHold's `was`). */
 export const pmHold = (item) => (item?.hold?.auto ? item.hold.was : item?.hold);
-/** A hold the PM wrote, as one thing to ring for (T887): when it was written and what it waits on. The check-in and the PM
- *  guard each say it is ready once per key, however its blockers go on (done, sent back, done again, merged). */
-export const holdKey = (hold) => [hold.at ?? "", (hold.after ?? []).join(","), ...(hold.merged ? ["merged"] : [])].join(" ");
 
 /** The ready holds that can start now, in queue order (T887): not one held again since, nor one on the harness line (`line`)
  *  while the line has no room for it (harnessRoom) beside those named before it (T897), since its take would be refused.

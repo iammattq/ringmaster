@@ -11,7 +11,7 @@
 //   - L-T186d · 2026-11-25 · <the look's title> — Needs work: <the designer's words> [look]
 // "[look]" marks it a look's notes, not a decision: the Metrics counts and the completed list skip it (isLookNote).
 // A Needs-work line stays open until a look that answers it (looks add's "answers") is answered Good: it is then
-// superseded by that look (openNotes, supersede).
+// superseded by that look (supersede).
 import fs from "node:fs";
 import { LEDGER } from "./paths.mjs";
 import { recOption } from "./board/rec.mjs";
@@ -85,11 +85,6 @@ export const lineWords = s => String(s ?? "").replace(/\s+/g, " ").trim().replac
 
 /** A look's Needs-work line (T195). */
 export const needsWork = e => /^needs work\b/i.test(String(e.answer ?? ""));
-/** The feature's Needs-work lines no later look has answered (not superseded), oldest first. */
-export function openNotes(feature, file = LEDGER) {
-  const f = String(feature ?? "").toLowerCase();
-  return readLedger(file).filter(s => s.feature.toLowerCase() === f).flatMap(s => s.entries).filter(e => needsWork(e) && !e.supersededBy);
-}
 /** A card's code from an id or branch ("L-T197b", "D-T197m", "feature/t197-x": "T197"; "L206": "L206"), or "". */
 export const cardCode = s => {
   const m = /^([a-z]+\d+)/i.exec(String(s ?? "").split("/").pop().replace(/^[LDR]-/i, ""));

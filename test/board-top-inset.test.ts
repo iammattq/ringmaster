@@ -2,7 +2,7 @@
 // inset alone (T83's extra 2.5rem in the Home Screen app was the empty band under the clock), and nothing else on the
 // page adds it. The startup page, in the Home Screen app, is the screen's own size from the screen's top (index.html
 // gives it, startup.css uses it), so it doesn't move when iOS's layout viewport grows at launch. The look in a browser
-// is checked on the PC (board/e2e/t232-capture.mjs).
+// is checked on the PC.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import vm from "node:vm";

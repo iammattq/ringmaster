@@ -65,6 +65,7 @@ import { RERUNS, filesCmd, readPrs, rerunFiles, rerunResults } from "./pr.mjs";
 import { incident, readEvents } from "./metrics-events.mjs";
 import { checkoutRefusal, NOT_MAIN, stoppedLine } from "./merge.mjs";
 import { reviewOf } from "./reviewed.mjs";
+import { goodAtRisk } from "./looks.mjs";
 import { baseOf, conflictFiles, inMain } from "./notices.mjs";
 import { pausedLine, pauseLine } from "./landing-line.mjs";
 import { idCode, sureCode } from "./id-code.mjs";
@@ -303,8 +304,6 @@ function requeue(id, why) {
   });
 }
 
-/** The outcomes a round line can have. */
-export const OUTCOMES = ["landed", "landed after a flake", "already passed", "sent back", "split", "unrun", "tested green but not landed", "nothing ready", "runner died", "main red", "paused", "main red cleared on rerun"];
 const cardsOf = (l) => l.map(h => ({ code: codesOf(h).join(", "), branch: h.branch, queuedAt: h.at ?? null }));
 /** The queue's entries for the codes a running round shows (landing.json's `cards`); a code no longer queued, alone. */
 const cardsByCodes = (codes = []) => { const q = readHeld(); return [...new Set(codes.map(c => q.find(h => codesOf(h).includes(c)) ?? { branch: null, codes: [c], at: null }))]; };
@@ -489,12 +488,12 @@ function digest(text) {
 }
 const answerOf = (h) => { const i = h.args.indexOf("--expect"); return i >= 0 ? h.args[i + 1] : undefined; };
 /** Sends a queued card back to its member (T517 step 1): marked `back` at its head, so it waits until the branch moves
- *  (the fix, reviewed), and rung to the PM; the designer's go stands. */
+ *  (the fix, reviewed), and rung to the PM; the designer's go stands, a Good on its look only while the page does (T1102). */
 export function sendBack(h, why, head, say = console.log) {
   patchHeld(h.branch, (x) => ({ ...x, back: { at: new Date().toISOString(), why, head } }));
   setWait(h, "member", { fresh: true });
-  const go = h.id ? `The designer's go on ${h.id} (${answerOf(h) ?? "approved"})` : `The review's go on ${h.branch} (an S fix)`;
-  ring(h.id ?? codesOf(h)[0], `${go} stands, but ${heldName(h)} didn't land: ${why}. Send it back to its member (one send-back, with this): once the fix is reviewed (ringmaster reviewed ${h.branch} <head>) and its PR's checks pass, it lands by itself. Don't ask the designer again.`);
+  const go = h.id ? `The designer's go on ${h.id} (${answerOf(h) ?? "approved"})` : `The review's go on ${h.branch} (an S fix)`, risk = goodAtRisk(h.branch);
+  ring(h.id ?? codesOf(h)[0], `${go} stands, but ${heldName(h)} didn't land: ${why}. Send it back to its member (one send-back, with this): once the fix is reviewed (ringmaster reviewed ${h.branch} <head>) and its PR's checks pass, it ${risk ? `can land. ${risk}` : "lands by itself. Don't ask the designer again."}`);
   say(`landing: ${heldName(h)} sent back: ${why}`);
 }
 

@@ -96,13 +96,26 @@ describe("a member whose code is out to the designer (T119)", () => {
     queue([{ id: "D-T112drawer", q: "Phone menu: levain has no side panel" }]);
     run("checkin");
     const w = tick();
-    expect(w.runs).toEqual([]);
+    expect([...w.runs, ...(w.pm ?? [])]).toEqual([]);
     expect(w.people.eng3).toMatchObject({ state: "parked", parked: "waiting on the designer: D-T112drawer" });
     expect(run("checkin", ["--ring"])).toBe("");
     // the designer answered: the wait is the PM's now, so silence alarms again
     write(data("decisions-answers.json"), { "D-T112drawer": "A" });
-    expect(tick().runs.map((r: { id: string }) => r.id)).toEqual(["W-eng3"]);
-    expect(run("checkin", ["--ring"]).split("\n")).toContain("alarm: eng3 silent 40 min: check its window");
+    expect(tick().pm.map((r: { id: string }) => r.id)).toEqual(["W-eng3"]);
+    // with why, on the one line (T1096)
+    const rung = run("checkin", ["--ring"]).split("\n").find(l => l.startsWith("alarm: "));
+    expect(rung).toMatch(/^alarm: eng3 silent 40 min: check its window\. eng3 has a task \(T112: Phone menu: steps 1–2 committed\) but hasn't done anything for 40 minutes: /);
+  });
+
+  it("rings the PM's own alarm with its what, cut to one line; the designer's and finished work by title, as before (T1096)", () => {
+    write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "PM" }], done: [] });
+    run("checkin");
+    write(data("watch.json"), { runs: [{ id: "PC-down", title: "PC unreachable", what: "hidden one" }], pm: [
+      { id: "W-laptop-load", title: "Laptop pinned: load 9.6 on 8 cores", what: "The laptop's\nload " + "x".repeat(900) },
+      { id: "W-pr-x", title: "T1: checks passed", what: "hidden two" }, { id: "J-eng1-1-2", title: "eng1's job stalled", what: "hidden three" }] });
+    const rung = run("checkin", ["--ring"]).split("\n");
+    expect(rung.find(l => l.startsWith("alarm: Laptop"))).toMatch(/^alarm: Laptop pinned: load 9\.6 on 8 cores\. The laptop's load x+…$/);
+    expect(rung).toEqual(expect.arrayContaining(["alarm: PC unreachable", "alarm: T1: checks passed", "alarm: eng1's job stalled"]));
   });
 
   it("still alarms for a member silent 15 minutes when no item names its code", async () => {
@@ -110,7 +123,7 @@ describe("a member whose code is out to the designer (T119)", () => {
     write(data("team-status.json"), { updated: new Date().toISOString(), people: [{ who: "eng3", tree: t, now: "T112: Phone menu" }], done: [] });
     queue([{ id: "D-T99m", title: "Merge: something (T99)" }], [{ id: "L-T1120", title: "T1120 look" }]);
     const w = tick();
-    expect(w.runs.map((r: { id: string }) => r.id)).toEqual(["W-eng3"]);
+    expect(w.pm.map((r: { id: string }) => r.id)).toEqual(["W-eng3"]);
     expect(w.people.eng3.state).toBe("silent");
   });
 

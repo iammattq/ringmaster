@@ -34,11 +34,7 @@
 # EFFORT=<level> sets the session's effort (low, medium, high, xhigh, max on Claude; low, medium, high, xhigh on agy),
 # overriding the card's pick (T408).
 # PICK_WHY=<why> says why MODEL=/EFFORT= override the card (T467): it goes on the launch's stamp; an override without it
-# warns and is stamped with no reason. Experiment sides are the launcher's (T474, core/experiments.mjs): a fresh V or L
-# card is put on a side of E1 (check: a self-check block on its opening prompt; plain: none), kept for every later launch
-# of the card, and stamped experiment E1 with that side. SIDE=<side> with PICK_WHY=<why> on a fresh launch overrides the
-# block one card gets (stamped sideRan, listed in E1.json's overrides), never the side it is analysed on. On a card with
-# no E1 side, EXPERIMENT=<name> and SIDE=<name> are recorded on the stamp as given. Every start or resume of a task (not WAIT, not task "-") puts one `launched` event on the metrics
+# warns and is stamped with no reason. EXPERIMENT=<name> and SIDE=<name> are recorded on the stamp as given. Every start or resume of a task (not WAIT, not task "-") puts one `launched` event on the metrics
 # log with the model and effort and where each came from (core/stamps.mjs); a stamp never fails the launch.
 # PROMPT=<text> is added after the opening prompt, never in place of it (T428: the opening prompt carries "report done";
 # a PROMPT that replaced it left two members idle with finished work): `ringmaster reply --back` resumes a member with
@@ -430,22 +426,6 @@ else sid="$(node -e 'console.log(crypto.randomUUID())')"; fi
 fresh=""; [ "${CONTINUE:-}" = 1 ] || [ "${WAIT:-}" = 1 ] || [ "$task" = - ] || fresh=1
 if [ "${REPLACE:-}" = 1 ]; then node "$sessions" close "$member" --force >&2 || true; fi
 node "$sessions" check "$member" "$dir" || exit 1
-# Experiment E1's side (T474, core/experiments.mjs): a fresh V or L card is assigned one (kept in
-# <data>/experiments/E1.json, so a resume, a new conversation or a send-back keeps it); a card already on a side is
-# looked up. Three lines (experiment, side, side run), then the self-check block on a fresh launch run on check. Under a
-# flock, so two launches at once count the same block; it never fails the launch.
-e1_exp=""; e1_side=""; e1_ran=""; e1_block=""
-if [ "$task" != - ] && [ "${WAIT:-}" != 1 ]; then
-  e1_code="$(basename "$task" .md)"; e1_code="${e1_code%%-*}"
-  e1_args=(launch --code "$e1_code" --tier "${tier:--}"); [ -z "$fresh" ] || e1_args+=(--fresh)
-  [ -z "${SIDE:-}" ] || e1_args+=(--side "$SIDE" --why "${PICK_WHY:-}")
-  if mkdir -p "$data/experiments" 2>/dev/null; then
-    e1_out="$(flock -w 10 "$data/experiments/E1.lock" node "$here/experiments.mjs" "${e1_args[@]}" 8>&-)" || { e1_out=""; echo "ringmaster team: warning: E1's side wasn't read (lock busy or the call failed): $member opens with no side" >&2; }
-    if [ -n "$e1_out" ]; then
-      { IFS= read -r e1_exp || true; IFS= read -r e1_side || true; IFS= read -r e1_ran || true; e1_block="$(cat)"; } <<<"$e1_out"
-    fi
-  fi
-fi
 # a pool member's new task: the last task's scratch (/tmp/ringmaster/<project>/<member>/) goes, its context handoff stays
 # (a tidy-up never blocks the task)
 [ -z "$fresh" ] || node "$here/pool.mjs" clean-scratch "$member" >&2 || true
@@ -538,16 +518,6 @@ if [ -n "$fresh" ] && [ "$tier" != S ] && [ -n "${brief:-}" ]; then
   [ -z "$related" ] || prompt="$prompt
 
 $related"
-fi
-# E1's check side (T474): the self-check block, on a fresh launch only; the brief file is never changed
-if [ -n "$fresh" ] && [ -n "$e1_block" ]; then
-  if [ "$agent" = codex ]; then
-    e1_block="${e1_block/before you report done/before codex-finish}"
-    e1_block="${e1_block/on your branch\'s head/in your worktree}"
-  fi
-  prompt="$prompt
-
-$e1_block"
 fi
 # a small fix (T104): the light path
 if [ "$tier" = S ]; then
@@ -681,11 +651,8 @@ if [ "${WAIT:-}" != 1 ] && [ "$task" != - ]; then
   jstr() { local v="$1"; v="${v//\\/\\\\}"; v="${v//\"/\\\"}"; v="${v//$'\n'/\\n}"; v="${v//$'\t'/\\t}"; v="${v//$'\r'/\\r}"; printf '"%s"' "$v"; }
   srcof() { case "$1" in env) echo pm ;; card|tier|recorded|default-opus) echo "$1" ;; *) echo default ;; esac; }
   stamp_tasks=""; for t in "${given[@]}"; do stamp_tasks="$stamp_tasks${stamp_tasks:+,}$(jstr "$t")"; done
-  # an E1 card: E1, its assigned side, and the side it ran when an override changed it; any other: EXPERIMENT=/SIDE= (T467)
-  if [ -n "$e1_exp" ]; then stamp_exp="$e1_exp"; stamp_side="$e1_side"; stamp_ran=""; [ "$e1_ran" = "$e1_side" ] || stamp_ran="$e1_ran"
-  else stamp_exp="${EXPERIMENT:-}"; stamp_side="${SIDE:-}"; stamp_ran=""; fi
   stamp_model="${resolved:-${MODEL:-}}"; stamp_resume=false; [ "${CONTINUE:-}" != 1 ] || stamp_resume=true
-  stamp="{\"tasks\":[$stamp_tasks],\"branch\":$(jstr "$branch"),\"member\":$(jstr "$member"),\"agent\":$(jstr "$agent"),\"model\":$(jstr "$stamp_model"),\"modelFrom\":\"$(srcof "$model_from")\",\"effort\":$(jstr "${effort:-}"),\"effortFrom\":\"$(srcof "$effort_from")\",\"why\":$(jstr "${PICK_WHY:-}"),\"tier\":$(jstr "$tier"),\"experiment\":$(jstr "$stamp_exp"),\"side\":$(jstr "$stamp_side"),\"sideRan\":$(jstr "$stamp_ran"),\"resume\":$stamp_resume}"
+  stamp="{\"tasks\":[$stamp_tasks],\"branch\":$(jstr "$branch"),\"member\":$(jstr "$member"),\"agent\":$(jstr "$agent"),\"model\":$(jstr "$stamp_model"),\"modelFrom\":\"$(srcof "$model_from")\",\"effort\":$(jstr "${effort:-}"),\"effortFrom\":\"$(srcof "$effort_from")\",\"why\":$(jstr "${PICK_WHY:-}"),\"tier\":$(jstr "$tier"),\"experiment\":$(jstr "${EXPERIMENT:-}"),\"side\":$(jstr "${SIDE:-}"),\"resume\":$stamp_resume}"
   node "$here/stamps.mjs" launch "$stamp" >&2 8>&- || true
 fi
 

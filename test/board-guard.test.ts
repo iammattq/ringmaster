@@ -1,6 +1,6 @@
 // T62: the board's error boundary (board/src/boundary.tsx) and the page's error reports (board/src/report.ts). The
-// catch itself (a throwing card leaves its column's message and the rest of the board) is checked in a real browser:
-// board/e2e/t62-check.mjs, on the PC.
+// catch itself (a throwing card leaves its column's message and the rest of the board) is checked in a real browser,
+// on the PC.
 // react lives in the board's own node_modules (the harness root has none)
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";

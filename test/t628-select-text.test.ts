@@ -1,6 +1,6 @@
 // T628 item 5: on the phone the page turns text selection off (a hold on a button selected text on iOS), and a chat's
 // words turn it back on: the question's own words, the PM's answer (its Markdown only: the option buttons beside it stay
-// off) and a review's. The real selection and long-press checks are board/e2e/t628-capture.mjs's, on the PC.
+// off) and a review's. The real selection and long-press checks run in a browser, on the PC.
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";

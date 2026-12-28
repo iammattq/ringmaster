@@ -333,8 +333,6 @@ describe("Active over a Park, for a look asked after it (T1027)", () => {
     }, "asked for a study from"],
     ["Refine", () => act({ kind: "idea-verdict", id: "Q1", look: "L-T5", verdict: "refine", text: "thinner" }), ""],
     ["Proceed", () => proceed(), ""],
-    ["Needs work on the study's own card", () => act({ kind: "study-needs-work", name: "rail", text: "thinner" }), "asked for another round of rail, on"],
-    ["Go ahead on the study's own card", () => act({ kind: "study-go", name: "rail" }), "said Go ahead on rail, on"],
     ["Needs work on its look", () => answer("Needs work: thinner"), "answered L-T5 in their own words, on"],
     ["Good with a note on its look", () => answer("Good: ship it with the grey"), "answered L-T5 in their own words, on"],
     ["an option with a note on its decide", () => { ask(); return answer("Left: on the phone too", "D-Q1rail"); }, "answered D-Q1rail in their own words, on"],

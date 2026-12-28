@@ -35,10 +35,6 @@ async function sampleState(name: string): Promise<BoardState> {
   const s = moved(raw) as BoardState;
   // ?empty: nothing waiting on the designer (Your work's empty state)
   if (new URLSearchParams(location.search).has('empty')) { s.queue = { ...s.queue, decide: [], look: [], run: [] }; s.watch = { ...s.watch, runs: [] }; s.questions = []; }
-  // ?context: the PM's context warning (T45) first in Your work, as the watchdog's alarms are
-  if (name !== 'sample-site' && new URLSearchParams(location.search).has('context')) {
-    s.watch = { ...s.watch!, runs: [{ id: 'W-pm-context', title: 'PM context over 300k', what: "The PM's context is over 300k tokens, which makes every turn slow and costly. Press Restart PM in the PM's vitals at the top of the board: the PM brings its handoff (.ringmaster/PM-HANDOFF.md) up to date and a fresh conversation starts from it.", note: '/compact instead keeps this conversation, with a summary in place of its history.', commands: ['/compact'], context: 328_000, auto: 'pm-guard' }, ...(s.watch?.runs ?? [])] };
-  }
   // ?slots: heavy jobs holding slots (T121): eng3's suite on the PC 40 minutes, eng2's bench on the laptop 2h10
   if (name !== 'sample-site' && new URLSearchParams(location.search).has('slots')) {
     const minsAgo = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -85,25 +81,14 @@ async function sampleState(name: string): Promise<BoardState> {
   }
   // ?questions: the designer's questions (T49; e2e/fixture/questions.json): Q3 answered, its Answer in Your work; Q4 waiting
   // ?questions=t80: those two with images (T80)
-  // ?questions=t69 (T69; e2e/fixture/questions-t69.json): Q67's long answer with a table, Q3's short one, Q68 waiting,
-  // and Q1 and Q2 in the archive (Q1 made into an idea)
   if (name !== 'sample-site' && new URLSearchParams(location.search).has('questions')) {
-    const t69 = new URLSearchParams(location.search).get('questions') === 't69';
-    const q = (t69 ? await import('../e2e/fixture/questions-t69.json') : await import('../e2e/fixture/questions.json')).default as unknown as Pick<BoardState, 'questions'>;
+    const q = (await import('../e2e/fixture/questions.json')).default as unknown as Pick<BoardState, 'questions'>;
     s.questions = moved(q.questions) as BoardState['questions'];
-    s.ids = { ...s.ids, last: { ...s.ids.last, Q: Math.max(s.ids.last.Q, t69 ? 68 : 4) } };
+    s.ids = { ...s.ids, last: { ...s.ids.last, Q: Math.max(s.ids.last.Q, 4) } };
     // ?questions=t80 (T80): T49's two with images: Q3 (answered) the screenshot and the target, Q4 (waiting) the screenshot
     if (new URLSearchParams(location.search).get('questions') === 't80') {
       s.questions = s.questions.map(x => (x.id === 'Q3' ? { ...x, images: [shot, target] } : x.id === 'Q4' ? { ...x, images: [shot] } : x));
     }
-  }
-  // ?assess (T99; e2e/fixture/assess.json): Assess on the ideas: T4 assessed (Q5 answered, its Assessed link and its answer
-  // in Your work), T10 a new idea mid-assessment (Q6, Assessing…), T5 not yet, for pressing Assess
-  if (name !== 'sample-site' && new URLSearchParams(location.search).has('assess')) {
-    const fx = moved((await import('../e2e/fixture/assess.json')).default) as unknown as Pick<BoardState, 'todo' | 'questions'>;
-    s.todo = [...s.todo, ...fx.todo];
-    s.questions = [...(s.questions ?? []), ...fx.questions];
-    s.ids = { ...s.ids, last: { ...s.ids.last, T: Math.max(s.ids.last.T, 10), Q: Math.max(s.ids.last.Q, 6) } };
   }
   // ?long (T87): a long decide, a long run and a long look-and-decide pair first in Your work, for the dialogs' fit
   if (name !== 'sample-site' && new URLSearchParams(location.search).has('long')) {
@@ -200,8 +185,7 @@ function sampleLive(name: string): Live {
 }
 
 /** The sample PM's vitals (T31), or another reading for the captures and checks: `?pm=working|idle|waiting|stuck|amber|red|unpriced|none`.
- *  With ?context (the context warning, T47) and no ?pm, the PM is at the warning's 328k. T50: `?compactions=<n>`, and
- *  `?restart=waiting|handoff|restarting|done|stopped` for a restart at that step; T172: `ending|opening`, Restart anyway's. */
+ *  T50: `?compactions=<n>`, and `?restart=waiting|handoff|restarting|done|stopped` for a restart at that step; T172: `ending|opening`, Restart anyway's. */
 function samplePm(dflt: PmVitals): PmVitals | null {
   const pm = samplePmReading(dflt);
   if (!pm) return pm;
@@ -217,7 +201,6 @@ function samplePm(dflt: PmVitals): PmVitals | null {
 }
 function samplePmReading(dflt: PmVitals): PmVitals | null {
   const t = Date.now(), q = new URLSearchParams(location.search), want = q.get('pm');
-  if (!want && q.has('context')) return { ...dflt, tokens: 328_000 };
   const pms: Record<string, PmVitals | null> = {
     working: { state: 'working', since: t - 4 * 60_000 - 12_000, tokens: 188_000, cost: 3.2 },
     idle: { state: 'idle', since: t - 23 * 60_000, tokens: 142_000, cost: 2.75 },

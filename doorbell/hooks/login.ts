@@ -5,7 +5,7 @@ import type { Paths } from './paths'
 // The PM logged out (T152). On 2026-11-24 the PM's only reply to a wake was "Login reached its time limit · Please run
 // /login", and every prompt after it would have got the same, so nothing moved for 38 minutes. The doorbell already
 // hears each of the PM's turns end, with its final text: one that says to run /login raises an alarm on the board
-// (pm-login.json in the state folder, read with the context warning), and the next turn that answers normally clears it.
+// (pm-login.json in the state folder, read by core/pm-login-alarm.mjs), and the next turn that answers normally clears it.
 // No poll of its own: it acts only at a turn's end.
 
 /** The login-expiry reply, matched loosely: its "Please run /login" part, whatever is around it. */

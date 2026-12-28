@@ -330,17 +330,6 @@ describe("a write made between another's read and its write", () => {
     expect(main.err).toContain("the same words");
     expect(cards("next.json")).toHaveLength(2);
   }, T);
-  it("Close on an idea: a verdict the designer gives just before its lock stands, and the close is refused", () => {
-    write(data("questions.json"), [{ id: "Q1", at, text: "An idea", brainstorm: true }]);
-    write(data("question-answers.json"), { Q1: { at, text: "Here is how." } });
-    write(data("next.json"), [{ text: "no number yet", at, category: "fix" }]);
-    const { main } = race("first lock", "", code(`const { apply } = await import("${CORE}/board/actions.mjs"); process.stdout.write(apply(p.project, { kind: "brainstorm-close", id: "Q1", text: "Done with it" }, { designer: false }));`),
-      code(`writeJson(p.data + "/ideas.json", { Q1: { verdict: { how: "proceed", at: "${at}" } } });`));
-    expect(main.code, main.err).toBe(0);
-    expect(main.out).toMatch(/^Only the designer/);
-    expect((read(data("ideas.json")) as Record<string, { verdict?: object }>).Q1.verdict).toMatchObject({ how: "proceed" });
-    expect((read(data("questions.json")) as Array<{ closed?: string }>)[0].closed).toBeUndefined();
-  }, T);
   it("next unqueue --answer: a card with no number yet gets it first, so its answer names it", () => {
     write(data("next.json"), [{ text: "just queued", at, category: "fix" }]);
     const r = node(next("unqueue", "1", "why", "--answer", "not now"));
@@ -431,10 +420,6 @@ describe("every write of the three files is read and written under the lock", ()
     ["board: Start it next", () => press({ kind: "nudge", id: "T2" }), NEXT],
     ["board: a category, queued", () => press({ kind: "category", id: "T1", category: "feature" }), NEXT],
     ["board: a category, taken", () => press({ kind: "category", id: "T9", category: "feature" }), TAKEN],
-    ["board: Make an idea", () => press({ kind: "question-idea", id: "Q1", text: "an idea" }), TODO, () => {
-      write(data("questions.json"), [{ id: "Q1", at, text: "A question" }]);
-      write(data("question-answers.json"), { Q1: { at, text: "yes" } });
-    }],
     ["board: Park an idea", () => press({ kind: "idea-park", id: "Q1", how: "later", reason: "later" }), NEXT, idea],
     ["board: an answer's Park option", () => press({ kind: "idea-option", id: "Q1", on: "Q1", option: "Park: not now" }), NEXT, () => {
       idea();

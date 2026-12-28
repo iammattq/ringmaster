@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T914: a card held by a team rule (four harness cards at once, or the PM's hold on a card with the same files) says which rule, in
 // the hold's blue, on its Queued card, in its dialog and on the Flow map. A hold on another card's work stays as it was,
-// red on Flow (T847), and a blocked member stays red. As painted: board/e2e/t914.mjs, on the PC.
+// red on Flow (T847), and a blocked member stays red. As painted: in a browser, on the PC.
 import fs from 'node:fs';
 import path from 'node:path';
 import { act, createElement } from '../board/node_modules/react';

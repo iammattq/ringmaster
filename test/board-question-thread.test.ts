@@ -1,6 +1,6 @@
 // T230: a question's thread as a chat (board/src/ly1/QuestionThread.tsx), as markup: the order and the sides, the
 // waiting and archived states, and the reply box's send. The box itself, the scroll and the phone's keyboard run in a
-// real browser: board/e2e/t230-capture.mjs, on the PC.
+// real browser, on the PC.
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -66,8 +66,8 @@ describe("the waiting and archived states (T230)", () => {
   });
   it("answered: Make an idea, Make a task, Archive, Dismiss, and the reply box under them, ready", () => {
     const f = foot(byId("Q32"));
-    // the reply box's Add image (T680), as the new-chat box's; gone while the box is off (above)
-    expect(buttons(f)).toEqual(["Save for later", "Make a task", "Make a study", "Archive", "Dismiss", "", "Add image"]);
+    // Send, then the reply box's + (T680, T1095); gone while the box is off (above)
+    expect(buttons(f)).toEqual(["Save for later", "Make a task", "Make a study", "Archive", "Dismiss", "", ""]);
     expect(f).toMatch(/data-question-actions="answered"[^]*<textarea/);
     expect(box(f)).not.toContain("disabled");
     expect(f).toContain('aria-label="Send"');

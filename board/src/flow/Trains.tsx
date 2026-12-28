@@ -19,7 +19,8 @@ export const chipOf = (map: Element, id: string) => [...map.querySelectorAll('[d
 export function cardAt(map: Element, x: number, y: number) {
   let nearest: { id: string; gap: number; middle: number } | undefined;
   for (const chip of map.querySelectorAll('.car ~ [data-chip]')) {
-    const host = chip.parentElement as unknown as SVGGElement, box = chip.querySelector('rect')!.getBoundingClientRect();
+    // the group its lane or line places, over the surge's (T1091)
+    const host = chip.closest('.lane-chip > g, .train > g') as SVGGElement, box = chip.querySelector('rect')!.getBoundingClientRect();
     if (!box.width || chip.closest('.lane-chip, .train')!.matches('[data-off], [data-arriving]') || host.style.opacity === '0') continue;
     const dx = Math.abs(x - (box.left + box.right) / 2), dy = Math.abs(y - (box.top + box.bottom) / 2);
     if (dx > Math.max(box.width, REACH) / 2 || dy > Math.max(box.height, REACH) / 2) continue;
@@ -176,19 +177,64 @@ export function Fold({ cards, all, tone, station, index, count, phone }: { cards
 }
 export const named = (card: Card) => card.id + (card.who ? ', ' + card.who : '') + (card.steps ? ', ' + card.steps : '') + ': ' + card.title + (card.reason ? '. ' + card.reason : '');
 
+/** T1091: a train at work surges this far forward along its lane, in viewBox units, and eases back, this often (ms). */
+export const SURGE = 6;
+const EVERY = 2000, EASE = 400;
+/** How far off its place a train is `t` ms into its surge: out quickly, back slowly, and never more than `room` ahead of
+ *  it, the run left before its end: what it lacks there it takes behind. */
+export function surge(t: number, room: number) {
+  const p = (t % EVERY) / EVERY, out = p < .35 ? smooth(p / .35) : 1 - smooth((p - .35) / .65);
+  return out * SURGE - (SURGE - Math.min(SURGE, Math.max(0, room)));
+}
+/** Where in its surge a card starts: each a little out of step with the next, and the same at every push. */
+export const offbeat = (id: string) => (Number(id.replace(/\D/g, '')) * .618 % 1) * EVERY;
+/** Moves `part` while `on`, easing in and out of it; `still` puts it at its place at once (Reduce Motion, arranging). Held
+ *  where it is while `hold` says so: under the pointer, in focus or held open. Its clock is its own, so a push never
+ *  starts it over. `way`: forward along the lane, in the car's own x. */
+function useSurge(part: { current: SVGGElement | null }, { on, still, id, way, room, hold }: { on: boolean; still: boolean; id: string; way: number; room: () => number; hold: () => boolean }) {
+  const state = useRef({ clock: offbeat(id), much: 0 }), latest = useRef({ way, room, hold });
+  useLayoutEffect(() => { latest.current = { way, room, hold }; });
+  useLayoutEffect(() => {
+    const g = part.current!, now = state.current;
+    const rest = () => { now.much = 0; g.removeAttribute('transform'); };
+    if (still) return rest();
+    let frame = 0, last: number | undefined;
+    function draw(time: number) {
+      const passed = last === undefined ? 0 : Math.min(100, time - last);
+      last = time;
+      if (!latest.current.hold()) {
+        now.much = clamp(now.much + (on ? passed : -passed) / EASE);
+        if (!on && !now.much) return rest();
+        now.clock += passed;
+        g.setAttribute('transform', `translate(${(latest.current.way * smooth(now.much) * surge(now.clock, latest.current.room())).toFixed(2)} 0)`);
+      }
+      frame = requestAnimationFrame(draw);
+    }
+    if (on || now.much) frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [on, still]);
+}
+
 // Each train owns its frame handle. Camera gestures never reset a trip, and
 // board pushes adjust a destination without replaying the departure.
 // `placed` (T878): it's put at its place and never sets out: while the stations are arranged, and back from a count.
 export function Train({ card, phone, index, count, instant, ready, peek, opens, placed = false, arranging = false }: {
   card: Card; phone: boolean; index: number; count: number; instant: boolean; ready: boolean; peek: boolean; opens: boolean; placed?: boolean; arranging?: boolean;
 }) {
-  const { chip } = useContext(CardsContext);
+  const { chip, pinned } = useContext(CardsContext);
+  /** T1091: it has set out and not yet come to its place: no surge until then */
+  const [out, setOut] = useState(!instant && !placed);
+  const lively = useRef<SVGGElement>(null);
   const path = useRef<SVGPathElement>(null), train = useRef<SVGGElement>(null);
   const map = useMap(phone), line = branch(map, index, count), run = track(map, 1, index, count);
   const { along, x, before, room, name, nameless, lean } = seatOf(run, card), { since, usual } = card.ride ?? {};
   const backs = card.history?.backs.length ?? 0;
   const look = useLooks(card, run, instant), tone = toneOf(card, 'good');
   const trip = useRef({ backs: -1, start: 0, distance: 0, path: '' });
+  useSurge(lively, { on: !!card.working && ready && !out, still: instant, id: card.id, way: run.way,
+    room: () => run.span - seatOf(run, card).along,
+    hold: () => { const g = train.current!; return pinned === card.id || !!g.parentElement!.hasAttribute('data-arriving')
+      || !!g.querySelector(':focus-visible') || (g.matches(':hover') && matchMedia('(hover:hover)').matches); } });
   useLayoutEffect(() => {
     const rail = path.current!, car = train.current!, prev = trip.current;
     if (placed && prev.backs < 0) { prev.backs = backs; prev.start = -Infinity; }
@@ -237,6 +283,8 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens, 
       const progress = settle ? 1 : updating ? smooth((time-now)/duration.travel) : smooth((t-depart)/ride);
       const d = returning ? length * (1-smooth(t/reverse)) : endNow() * progress + (updating ? from * (1-progress) : 0);
       look();
+      // T1091: on its way in or back, not while a push only moves its end
+      setOut(!settle && t < depart + ride);
       if (progress === 1 && Math.abs(d - drawn) < .05) return false;
       prev.distance = drawn = d;
       const p = rail.getPointAtLength(d), a = rail.getPointAtLength(d-1), b = rail.getPointAtLength(d+1);
@@ -257,6 +305,8 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens, 
     <path ref={path} fill="none" d={line.d} />
     <g ref={train}>
       {!peek && <title>{card.id} · {card.member} · {elapsed(card.age)}{card.steps && ' · ' + card.steps}{card.reason && ' · ' + card.reason}</title>}
+      {/* T1091: all of the train, about its place */}
+      <g ref={lively} className="surge" data-working={card.working || undefined}>
       <rect className="car" x="-12" y="-7" width="24" height="14" rx="4" />
       <Peek id={card.id} reason={card.reason} on={peek} placement={run.upright ? 'right' : 'bottom'}><g className="ticket" data-chip={card.id} role="button"
         tabIndex={peek ? 0 : -1} aria-label={named(card)} {...chip(card.id, opens)}>
@@ -266,6 +316,7 @@ export function Train({ card, phone, index, count, instant, ready, peek, opens, 
       {!!backs && <g transform={run.upright ? 'translate(-24 0) rotate(-90)' : 'translate(-24 0)'}>
         <circle r="7" fill="var(--stop)" /><text textAnchor="middle" dy=".35em" fontSize="7.9" fill="var(--ground)">{backs}</text>
       </g>}
+      </g>
     </g>
   </g>;
 }
@@ -477,7 +528,10 @@ export function WaitLines({ stops, phone }: { stops: Stops; phone: boolean }) {
       // a train not set out yet (Train's `ready`) has no place of its own
       if (!chip || !near || chip.closest('.train > g:not([transform])')) return place.node;
       const box = chip.getBoundingClientRect(), [nx, ny] = place.node;
-      const [x, y] = screen ? on(screen, (box.left + box.right) / 2, (box.top + box.bottom) / 2) : place.spot!;
+      // T1091: to its place, not where a surge has it, or the line would be redrawn at each frame
+      const part = chip.closest<SVGGElement>('.surge'), by = part?.getAttribute('transform') ? part.transform.baseVal.consolidate()!.matrix.e : 0;
+      const along = by ? (part!.parentNode as SVGGElement).getScreenCTM()! : null;
+      const [x, y] = screen ? on(screen, (box.left + box.right) / 2 - (along?.a ?? 0) * by, (box.top + box.bottom) / 2 - (along?.b ?? 0) * by) : place.spot!;
       return [round(nx + (x - nx) * near), round(ny + (y - ny) * near)];
     }
     /** The box of each name and caption you see, a little larger. */

@@ -1,7 +1,7 @@
 // T185: the startup page (D-T185study2, Cut). index.html draws it from the first frame (board/src/startup/startup.css),
 // shows the connecting line after a second, and React hands off through board/src/startup/handoff.ts: an error is a
-// quiet line under it, the first state fades it out. The motion and the hand-off in a browser are checked on the PC
-// (board/e2e/t185-check.mjs, and T204's board/e2e/t204-capture.mjs); this guards the markup, the timers, the hand-off,
+// quiet line under it, the first state fades it out. The motion and the hand-off in a browser are checked on the PC;
+// this guards the markup, the timers, the hand-off,
 // the CSS's still state and (T204) the launch loop's geometry: the ring's one path between a line and the circle.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";

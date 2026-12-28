@@ -30,7 +30,7 @@ export type Look = { id: string; title?: string; what: string; link?: string; li
 /** A concept on a look (T509, core/concepts.mjs lookConcepts): its diff on the branch, or the member's report line. `intent`: a change to what the game does, called out at the top of the look. */
 export type LookConcept = { file: string; card: string; status: 'updated' | 'unchanged' | 'proposed' | 'not updated'; words: string; intent?: boolean; diff?: string; /** The header is seen to already: the board leaves none of the diff's lines out as one (T939). A look from before has none. */ whole?: true; changesEdited?: true; private?: true }
 /** Something only the designer can run: the commands, in order, each copied with one press. */
-export type Run = { id: string; title?: string; what: string; commands: string[]; note?: string; links?: Link[]; auto?: string; /** The PM's context warning (W-pm-context, T47): its context in tokens when it was raised; the board shows the live reading when it has one. */ context?: number; /** false: an alarm the designer can't answer "Not now" (the PM's context card at red, T101) */ dismiss?: false; /** The Not now key in place of the title (a member's silence alarm, T101): a dismissal holds while this stays the same. */ snooze?: string; /** "warning": amber, a warning not an alarm (D334); else an alarm, red */ tone?: "warning";
+export type Run = { id: string; title?: string; what: string; commands: string[]; note?: string; links?: Link[]; auto?: string; /** false: an alarm the designer can't answer "Not now" (the PM logged out, T152) */ dismiss?: false; /** The Not now key in place of the title (W-pm-idle's, T571): a dismissal holds while this stays the same. */ snooze?: string; /** "warning": amber, a warning not an alarm (D334); else an alarm, red */ tone?: "warning";
   /** Answer buttons in place of Done: a member's permission prompt (auto "permission", core/permission.mjs, HF6) has Allow / Deny. */ options?: string[];
   /** The member a permission prompt is from. */ member?: string
   /** The held report it is for (auto "feedback", T819): its options are the report's actions, done by the board, never an answer for the PM. */ feedback?: string
@@ -65,8 +65,6 @@ export type Todo = { at: string; text: string; /** Its category for the metrics 
   /** The effort level a New task card asks for (T408): omitted for default; 'max' is Claude-only. Copied to taken.json
    *  by `next take`, dropped by Unqueue. */ effort?: Effort
   /** The answered decide this card followed (T1030: `next add --decide`); taken.json keeps it. */ followed?: string }
-/** Which idea each decide is on, once something followed from it or it followed another (T1030, <data>/idea-decides.json): ids only. */
-export type IdeaDecides = Record<string, string>
 /** The board's card numbers: the last handed out of each kind (T: to-dos and Queued lines, which keep theirs in todo.json
  * and next.json; Q: lines in people's own `next` in team-status.json; F: done lines), and Q and F numbers by their text. */
 export type Ids = { last: { T: number; Q: number; F: number }; queued: Record<string, string>; done: Record<string, string> }
@@ -1092,12 +1090,9 @@ export type CardChatReply = { ok: true; id: string; lines: CardChatLine[]; /** T
  *   worker-harness  the default worker harness (`pm` | `claude` | `agy`) into <data>/settings.json as `workerHarness` (T414)   no bell
  *   desktop-notify  the laptop's desktop notifications on or off: <data>/settings.json `desktopNotify` (T108)   no bell
  *   question a new question on questions.json, numbered Q# (T49); with `about` (T99, Assess) on To do idea `about`, its text built by the server   bell: question (rung as an /ask turn)
- *   question-done  question `id`'s answer dismissed (Done)               no bell
  *   question-read  Ask thread `id`'s answer opened (T406 step 3)         no bell
  *   question-archive / question-unarchive  answered question `id` into or out of the archive (T69)   no bell
  *   question-dismiss  answered question `id` out of For you, its thread kept (T1048); an unanswered one removed (T455)  no bell
- *   study-archive / study-unarchive  study `name` into or out of <data>/studies-archived.json (T400)   no bell
- *   question-idea  a new to-do from `text`, linked to answered question `id`; the question archived, linked to it (T69)   no bell
  *   release-prep   "Prep next release" (T635): <state>/release-prep.json, once while it stands   bell: release-prep
  *   restart  Restart PM (T50): <state>/pm-restart.json `asked`, for the doorbell to carry out; refused while a member's
  *            question or blocker is unanswered, with no PM or an old doorbell, or while one runs   no bell
@@ -1185,15 +1180,9 @@ export type BoardAction =
   | { kind: 'question'; makeConcept: string }
   /** Save on a concept draft (T508): the (edited) text as knowledge/<slug>.md, through the PM */
   | { kind: 'concept-save'; id: string; slug: string; text: string }
-  /** Done on an answer: the question is marked done */
-  | { kind: 'question-done'; id: string }
   | { kind: 'question-read'; id: string }
   /** an answered question into or out of the archive (T69), or out of For you (T1048) */
   | { kind: 'question-archive' | 'question-unarchive' | 'question-dismiss'; id: string }
-  /** a brainstorm's own response `from` marked as its pick (T406 step 2): the conclusion line */
-  | { kind: 'brainstorm-pick'; id: string; from: string }
-  /** Close with conclusion (T406 step 2): the line goes to decided.md (B-<id>), the brainstorm out of the open list */
-  | { kind: 'brainstorm-close'; id: string; text: string }
   /** Park an idea (T535): `how` "later" → Parked, "no" → Done, dropped (Drop is this); `reason` one line, or none (T1027: nothing asks);
    *  its queued cards leave Queued and stay on the idea, cards in progress finish; `summarize` runs Summarize to doc
    *  first (a Brainstorm's). Kept in <data>/ideas.json */
@@ -1246,16 +1235,8 @@ export type BoardAction =
   | { kind: 'idea-side-back' | 'idea-side-remove'; id: string; side: string }
   /** Start a job → Fable review on an open brainstorm (T507), and Raise its job limit from the refusal ($10 more, a decided.md line) */
   | { kind: 'brainstorm-review' | 'brainstorm-raise'; id: string }
-  /** a study into or out of this board's archive (T400) */
-  | { kind: 'study-archive' | 'study-unarchive'; name: string }
-  /** Needs work on an open study (T406): the designer's words (and images, T396) ring the PM as a `study` bell line */
-  | { kind: 'study-needs-work'; name: string; text: string; images?: string[] }
-  /** Go ahead on an open study (T406): decided, a decided.md line with the words if any; no bell */
-  | { kind: 'study-go'; name: string; text?: string }
-  /** Drop an open study (T406): decided and archived, with a one-line reason if any (T1027); no bell */
+  /** Drop on a study, from a page before the confirm (T1028): refused, as every Drop without one (actions.mjs oldDrop) */
   | { kind: 'study-drop'; name: string; text?: string }
-  /** Make an idea from an answered question (T69, D356): the idea is `text`, as the designer typed it */
-  | { kind: 'question-idea'; id: string; text: string }
   /** Restart PM (T50): the doorbell brings the handoff up to date and clears the PM (<state>/pm-restart.json); no bell */
   | { kind: 'restart' }
   /** Restart anyway (T172): only for a stuck PM (PmVitals.stuck); the board ends its Claude and opens a fresh `ringmaster pm`

@@ -14,7 +14,7 @@ import path from "node:path";
 import { QueueBusy, localIso, readJson, withQueueLock, writeJson } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
 import { unbrokenSince } from "../pm-compactions.mjs";
-import { featureOf, readLedger, record } from "../ledger.mjs";
+import { featureOf, record } from "../ledger.mjs";
 import { actionOf, letterOf, parseOptions, pickedIn, settles, workerOf } from "./options.mjs";
 import { CALL_MS, JOB_MS, MODEL, askerOn, asks, attachmentLines, forgetThread, lockHeld, openAsks, rekeySession, takeTasks, tasksFile, withLock } from "../asker.mjs";
 import { streamFile } from "../card-chat.mjs";
@@ -66,16 +66,6 @@ export function addQuestion(p, ids, text, at = new Date().toISOString(), images 
 /** Question `id` as the board shows it: the last top-level one with that id, else any. Two questions can share an id
  *  from before T214 (another project's Q105: an old follow-up and a new question); the board's actions name the top-level one. */
 export const byId = (qs, id) => qs.findLast(x => x.id === id && !x.followUp && !x.makeIdea && !x.makeTask) ?? qs.find(x => x.id === id);
-
-/** Marks question `id` done (its answer dismissed). Returns "" or why it couldn't be. */
-export function questionDone(p, id, at = new Date().toISOString()) {
-  const qs = list(p.questions), q = byId(qs, id);
-  if (!q) return `no question ${id}`;
-  if (!answersOf(p.questionAnswers)[id]) return `${id} has no answer yet`;
-  if (q.done) return "";
-  writeJson(p.questions, qs.map(x => (x === q ? { ...x, done: at } : x)));
-  return "";
-}
 
 /** Sets fields on answered question `id`. Returns "" or why it couldn't be. */
 function mark(p, id, fields) {
@@ -130,24 +120,10 @@ export function questionDismiss(p, id, at = new Date().toISOString(), dry = fals
   return mark(p, id, x => ({ ...x, read: at }));
 }
 
-/** Why question `id` can't be made into an idea, or "": it must be answered, not dismissed, not made into one yet, and its thread not closed (T858: decided). */
-export function ideaRefusal(p, id) {
-  const qs = list(p.questions), q = byId(qs, id);
-  if (!q) return `no question ${id}`;
-  if (!answersOf(p.questionAnswers)[id]) return `${id} has no answer yet`;
-  if (q.dismissed) return `${id} was dismissed`;
-  if (q.idea) return `${id} is already idea ${q.idea}`;
-  const root = byId(qs, rootId(q));
-  if (root?.closed) return `${root.id} is closed: its conclusion is in decided.md`;
-  return "";
-}
-
 /* ---------------- a brainstorm's conclusion (T406 step 2) ---------------- */
 
 /** One line: whitespace folded. */
 const fold = (t) => String(t ?? "").replace(/\s+/g, " ").trim();
-/** The longest a conclusion may be, as a question's. */
-export const CONCLUSION_MAX = MAX_QUESTION;
 
 /** Brainstorm `id`'s first question in questions.json. */
 const isRoot = (x, id) => x.id === id && x.brainstorm && !x.followUp;
@@ -165,50 +141,6 @@ function openBrainstorm(qs, id) {
   if (root.closed) return { error: `${id} is closed already` };
   if (root.archived) return { error: `${id} is archived: unarchive it first` };
   return { root };
-}
-
-/**
- * The designer's own response marked as the pick (T406 step 2): response `from` in brainstorm `id`'s thread becomes its
- * conclusion line, in its words, folded to one line. A later pick (this, or a lettered response) replaces it. Returns ""
- * or why it couldn't be.
- */
-export function brainstormPick(p, id, from, at = new Date().toISOString()) {
-  const qs = list(p.questions), { root, error } = openBrainstorm(qs, id);
-  if (error) return error;
-  const r = qs.find(x => x.id === from && x.followUp === root.id && !makeOf(x));
-  if (!r) return `${from} isn't a response in ${root.id}`;
-  conclude(p, root.id, { text: fold(r.text), at, from: r.id });
-  return "";
-}
-
-/**
- * Close with conclusion (T406 step 2): brainstorm `id` leaves the open list (archived, `closed`) with its conclusion
- * (`text`, the designer's, required, one line) written to decided.md as `B-<id>`, under the feature of the newest line
- * for the cards made from it, else "Brainstorms" (the rule Go ahead's studyFeature follows). Never `ringmaster answer`.
- * Refused while one of its Makes is being written (the card would find it closed); one that never came back is given up for
- * good (`failed`), so a reopened thread can't get its card late. One reopened since an earlier close (a response,
- * addFollowUp) gets a line of its own, superseding the latest (by its number: the ledger is in feature order). Only a page
- * from before T1027 sends it, and Done comes with it (actions.mjs). Returns "" or why it couldn't be.
- */
-export function brainstormClose(p, id, text, at = new Date().toISOString(), dry = false) {
-  const qs = list(p.questions), answers = answersOf(p.questionAnswers), { root, error } = openBrainstorm(qs, id);
-  if (error) return error;
-  const line = fold(text);
-  if (!line) return "Say the conclusion, in a line";
-  if (line.length > CONCLUSION_MAX) return `A conclusion is at most ${CONCLUSION_MAX.toLocaleString("en-CA")} characters (this one is ${line.length.toLocaleString("en-CA")})`;
-  for (const make of KINDS) if (writing(qs, answers, root.id, Date.parse(at), make)) return `${root.id}'s ${make} is being written: close it once it's made`;
-  if (dry) return "";
-  const cards = threadOf(qs, root.id).flatMap(x => [...["ideas", "tasks", "studies"].flatMap(k => (Array.isArray(x[k]) ? x[k] : [])), ...KINDS.map(k => x[k]).filter(Boolean)]);
-  // the ledger line's parts keep its shape: " — " splits title from answer; square brackets would read as a rec; a
-  // trailing "(superseded by X)" would read as the line being superseded
-  const safe = (t) => t.replace(/ — /g, " - ").replace(/\[/g, "(").replace(/\]/g, ")").replace(/\s*\((superseded by [^)]*)\)\s*$/i, " - $1");
-  const title = fold(root.text).length > 120 ? fold(root.text).slice(0, 119).trimEnd() + "…" : fold(root.text);
-  const own = `B-${root.id}`, before = readLedger(p.ledger).flatMap(s => s.entries.map(e => e.id)).map(x => (x === own ? 1 : x.startsWith(own + "-") && /^\d+$/.test(x.slice(own.length + 1)) ? Number(x.slice(own.length + 1)) : 0));
-  const last = Math.max(0, ...before);
-  record({ id: last ? `${own}-${last + 1}` : own, date: localIso(new Date(at)).slice(0, 10), title: safe(`${root.brainstorm ? "Brainstorm" : "Question"}: ${title}`), answer: safe(line) }, featureOf(cards, p.ledger, "Brainstorms"), last > 1 ? `${own}-${last}` : last ? own : undefined, p.ledger);
-  const late = (x) => KINDS.some(make => x[MAKES[make].turn] === root.id) && !x.dismissed && !x.failed && !madeAny(x);
-  writeJson(p.questions, list(p.questions).map(x => (x.id === root.id && !x.followUp ? { ...x, conclusion: { text: line, at }, closed: at, archived: x.archived ?? at } : late(x) ? { ...x, failed: at } : x)));
-  return "";
 }
 
 /* ---------------- threads (T105): Respond, Make an idea and Make a task (T251) ---------------- */
@@ -592,8 +524,6 @@ export function markSettled(p, id, { on, option, kind }, at = new Date().toISOSt
 
 /** The model picked in idea `id`'s chat (T900: one of the asker's CHAT_MODELS), on its thread's first question. */
 export const setChatModel = (p, id, model) => writeJson(p.questions, list(p.questions).map(q => (q.id === id && !q.followUp ? { ...q, chatModel: model } : q)));
-
-export const addMakeIdea = (p, ids, id, at) => addMake(p, ids, id, "idea", at);
 
 /** A Make a study reply as its card's text (T406): it says it is a study, so the member's start prompt treats it as one
  *  (previews isStudy reads the card's text); "Study: " goes in front of one that doesn't. */

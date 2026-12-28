@@ -11,11 +11,9 @@
 //        checks the look, stamps verifiedAt with the branch head, and appends it to decisions.json. A visual decision's
 //        look adds `"for":"D288"`, a decide on the queue: the board pins the look over it and they're answered together
 //   A look whose branch (or, with `for`, its decide's) is stacked on one (T125) that isn't in main and has no approved
-//        merge on the queue is refused (T373): its merge would stop there (core/stack.mjs, the rule `ringmaster merge`'s
-//        guard applies), naming the base and its state: unmerged, sent back, or no merge on the queue
+//        merge on the queue is refused (T373), naming the base and its state: its merge would stop there (core/stack.mjs)
 //   ringmaster looks add '<json>' --capture <path>   the same, with the capture as its screenshot (T65): verifiedAt is
-//        always the branch's head, so the look needs only id, what, branch and target besides. With no target, the
-//        capture's `-before.png` beside it is the target when it exists (T142: x.png or x-after.png → x-before.png)
+//        the branch's head. With no target, the `-before.png` beside it is (T142: x.png or x-after.png → x-before.png)
 //   ringmaster looks add --file <path> [flags]   the same, its JSON read from a file (T905: quotes in the words cost tries): a
 //        regular file or the shell's own <(…), at most 1 MB (T928)
 //   A target is a file (in the project, or absolute) or a URL: anything else, prose included, is refused
@@ -32,9 +30,8 @@
 //        earlier look <L-id> used, or (naming the look's own id) one taken before the branch's last commits, when no
 //        commit since the commit it was checked at touches a rendered file (board/: the board's code, its @levain pins
 //        and lockfile; in ringmaster's own tree also every file the page loads, below). The commits are counted from
-//        <L-id>'s verified head (recorded at each add), else from the
-//        newest branch commit no newer than the screenshot; a rebased commit with the same patch as before isn't
-//        counted. It names the commits it let through, or refuses naming the commit that touched what.
+//        <L-id>'s verified head (recorded at each add), else from the newest branch commit no newer than the screenshot,
+//        less a rebased one with the same patch. It names those it let through, or the one that touched what.
 //   A screenshot older than the head commit (T366) passes without --relook, in ringmaster's own tree (one with
 //        core/board/server.mjs), when no commit after it touches a file the page loads: board/ less its capture scripts
 //        (board/e2e/), the files the server reads at run time (.ringmaster/config.json, through paths.mjs, and the root
@@ -63,8 +60,7 @@
 //        under the look: Good answers with the rec (its answer stays "Good", so a look with `branch` merges on it as any
 //        other), and another option answers with that option's words, which rings the PM and never merges
 //   ringmaster looks edit <id> [--title <t>] [--what <w>]   rewords a look in place (T168): nothing else changes
-//   Every refusal exits 1 with its reason on stderr (T221); a refused look `for` a queued decide also names that decide as
-//        out of step (it went up first and now stands without its look)
+//   Every refusal exits 1 with its reason on stderr (T221), naming a queued decide the look was `for`: it now stands alone
 //   A study look (T297, D-T297): `"study": true`, a page the designer opens rather than a capture of built work (an
 //        HTML report, a design study, a comparison). Its `link` is the page's preview address, which `ringmaster previews
 //        publish <name> <folder>` prints; the page must be up (its index.html in the previews folder). It has no
@@ -870,6 +866,14 @@ function retakeHead({ id, branch, verifiedAt }) {
   const passed = reviewOf(branch)?.head;
   if (passed?.length >= 7 && buildsOn(passed) && mainMergedIn(passed, head).merges) return head;
   throw new Error(`${branch} moved beyond merges of main: review the fix and run ringmaster reviewed ${branch} ${head}`);
+}
+
+/** What the PM is told when `branch` goes back for a fix (T1102), "" unless a look on it (its own, or its decide's) is
+ *  answered Good. The fix isn't written yet, so it's a may: merge.mjs pageGuard decides once it is. */
+export function goodAtRisk(branch) {
+  const given = readJson(ANSWERS, {});
+  const ids = (readJson(QUEUE, {})?.look ?? []).filter(l => branch && l.branch === branch && l.verifiedAt && !l.sendBack && lookApproves(given?.[l.id])).map(l => l.id);
+  return ids.length ? `The designer's Good on ${ids.join(" and ")} may not hold: if the fix changes what the page shows (any file it loads), they have to look again, so don't tell them it lands by itself. A pure conflict fix keeps the Good with --retake ${ids[0]} (ringmaster guide looks, "A moved head").` : "";
 }
 
 function retake(json, capture, id) {

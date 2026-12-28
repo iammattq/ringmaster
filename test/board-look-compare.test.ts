@@ -1,6 +1,6 @@
 // T217: a look's Before and After (T242: or Reference and After) open in levain's slider only when the two overlap (the same aspect ratio within
 // 2%); otherwise side by side (stacked on the phone), each labelled above it. The slider's labels sit below the image,
-// never on it (board.css). The viewers themselves run in a real browser: board/e2e/t217-capture.mjs, on the PC.
+// never on it (board.css). The viewers themselves run in a real browser, on the PC.
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { describe, expect, it } from "vitest";

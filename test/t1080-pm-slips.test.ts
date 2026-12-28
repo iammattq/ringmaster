@@ -109,6 +109,21 @@ describe("a machine alarm that comes back", () => {
     write(TOLD(), told);
   }
 
+  it("covers the PM's own list as it does the designer's, each with its what on one line, and not the two kinds told elsewhere (T1096)", () => {
+    const what = "eng1 has a task (T9)\n  but hasn't done anything for 20 minutes. " + "x".repeat(1500);
+    write(data("watch.json"), { runs: [{ id: "PC-down", title: "PC unreachable", what: "the designer's what" }, { id: "W-pm-prompt", title: "pm stuck" }],
+      pm: [{ ...silent, what }, { ...load, what: "top: node" }, { id: "J-eng2-1-2", title: "eng2 is parked and its PC job stalled", what: "w" }, { id: "W-pr-x", title: "T1: checks passed", what: "w" }] });
+    const stopped = () => { const r = spawnSync("node", [`${CORE}/pm-guard.mjs`], { env: { ...env(), RINGMASTER_PM: "1" }, encoding: "utf8", cwd: repo, input: "{}" }); return r.stdout + r.stderr; };
+    const said = stopped();
+    expect(said).toContain("eng1 silent 20 min: check its window. eng1 has a task (T9) but hasn't done anything for 20 minutes.");
+    expect(said).toContain("…");
+    expect(said).not.toContain("x".repeat(900));
+    expect(said).toContain("Laptop pinned: load on 8 cores. top: node");
+    expect(said).toContain("PC unreachable");
+    for (const no of ["pm stuck", "eng2 is parked", "T1: checks passed", "the designer sees it there too"]) expect(said).not.toContain(no);
+    expect(stopped()).not.toContain("The watchdog flags");
+  });
+
   it("/tmp: quiet at the same measure, raised past the next band, then measured from that telling", () => {
     expect(stop([tmp(83)])).toEqual([true]);
     expect(stop([tmp(84)])).toEqual([false]); // the same spell

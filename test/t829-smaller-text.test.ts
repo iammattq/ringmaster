@@ -1,5 +1,5 @@
 // T829: the board's text is one step down levain's type scale, mapped once at the root (board/src/styles.css); levain
-// itself is unchanged. The computed sizes, spacing and clipping are checked in a browser on the PC (board/e2e/t829.mjs).
+// itself is unchanged. The computed sizes, spacing and clipping are checked in a browser on the PC.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 

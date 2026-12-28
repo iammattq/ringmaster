@@ -211,3 +211,18 @@ describe("look verdicts", () => {
     expect(JSON.parse(j.stdout)).toHaveLength(3);
   });
 });
+
+// events from experiment E1 (T474, ended) carry sideRan: the reader stays
+describe("launchEvent's sideRan", () => {
+  const base = { codes: ["T1"], member: "eng1", branch: "t1-x", agent: "claude", experiment: "E1", side: "check" };
+  it("is kept with its why", () => {
+    expect(launchEvent({ ...base, sideRan: "plain", why: "x" }, () => {})).toMatchObject({ side: "check", sideRan: "plain", why: "x" });
+    expect(launchEvent({ ...base }, () => {})).not.toHaveProperty("sideRan");
+    expect(launchEvent({ ...base }, () => {})).not.toHaveProperty("why");
+  });
+  it("a bad one is dropped with a warning", () => {
+    const warn: string[] = [];
+    expect(launchEvent({ ...base, sideRan: "a b" }, m => warn.push(m))).not.toHaveProperty("sideRan");
+    expect(warn).toHaveLength(1);
+  });
+});

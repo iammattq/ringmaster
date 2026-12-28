@@ -15,11 +15,11 @@
 // scroll); the + is hidden while Chat is the column in view. levain's ColumnStrip has no hook for a column's place
 // during a swipe (a design-system gap): the strip's own scroll events are read here.
 import './chat.css';
-import { Button, ChatInput, Popover, Prose, TextInput, Transcript, TranscriptItem, TranscriptMessage } from '@levain/ui-react';
+import { Button, Popover, Prose, TextInput, Transcript, TranscriptItem, TranscriptMessage } from '@levain/ui-react';
 import { Ellipsis } from 'lucide-react';
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import type { BoardQuestion, BoardReview, Idea, IdeaEvent, IdeaOpen, SaidElsewhere } from '../../../../core/types';
+import type { BoardQuestion, BoardReview, ChatModel, Idea, IdeaEvent, IdeaOpen, SaidElsewhere } from '../../../../core/types';
 import { droppedSaid, wasDropped } from '../../../../core/board/drop-words.mjs';
 import { looksOf, TITLE_MAX } from '../../../../core/board/idea-extras.mjs';
 import { actionOf } from '../../../../core/board/options.mjs';
@@ -35,17 +35,17 @@ import { modelLabel } from '../modelLabel';
 import { studyText } from '../AddMenu';
 import { kindWord } from '../pageTitle';
 import { jobRows, type JobRow } from '../QuestionActions';
-import { actsOf, ANSWERER, answererOf, atNewest, boxScroller, Bubble, Jumps, messagesOf, ResponseInput, settleActs, Time, useFollow, WaitingLine, type Message, type SaveConcept, type Scroller } from '../QuestionThread';
+import { actsOf, ANSWERER, answererOf, atNewest, boxScroller, Bubble, ChatBox, Jumps, messagesOf, ResponseInput, settleActs, Time, useFollow, WaitingLine, type Message, type SaveConcept, type Scroller } from '../QuestionThread';
 import { StatusIcon } from '../status';
 import { ThinkingMark } from '../ThinkingMark';
-import { fits, ImageField, Thumbs } from '../TodoDialog';
+import { fits, Thumbs } from '../TodoDialog';
 import { dropAskThere, toPrototype } from './arriving';
 import { pickedIdea, useShapeContext, type Started } from './context';
 import { DropConfirm, DropState, type DropTarget } from './DropConfirm';
 import { showPlace, useJumps, useKeeping, opensAt, useOpenAt, type Place } from './Highlights';
 import { useReadWhileShown } from '../useReadWhileShown';
 import { unreadOf } from './IdeasList';
-import { ModelPicker, picksModel } from './ModelPicker';
+import { ModelMenu, ModelPicker, picksModel } from './ModelPicker';
 import { cut } from './IdeaChip';
 import { ideaNumber, studyLine, studyOf } from './PrototypeCard';
 import { closeSide, SideButtons, SideLine, useSide } from './SideThread';
@@ -816,13 +816,16 @@ export function madeBy(sent: { text: string; before: Set<string> }, ideas: Idea[
  * New: no idea yet, as Idea view opens (T866). The thread's place holds one line; a press on New focuses the box; no
  * tools until there's an answer. Send starts the idea (today's brainstorm action); the words show as sent, waiting on their
  * answer, until the board has the idea, which is then the one in view; leaving Idea view meanwhile keeps them (`started`,
- * the shape's). A send the network lost puts the words back in the box (T173), then or on the way back.
+ * the shape's). A send the network lost puts the words back in the box (T173), then or on the way back. Its model
+ * (T1095) is Opus unless another is picked, kept with the words, sent with them (`featurePick`) and back with them.
  */
 function NewIdea() {
   const { state, m, pickIdea, newAsked, started, setStarted } = useShapeContext();
   const { text, setText, images, setImages } = useReply(state.project.name, draftId());
+  const [kept, setKept] = useDraft(state.project.name, draftId() + '#model');
   const [busy, setBusy] = useState(false);
   const sent = started?.failed ? null : started;
+  const picked = ((sent ? sent.model : kept) || 'opus') as ChatModel, answerer = modelLabel({ model: picked });
   const ideas = state.ideas ?? [];
   // the board has the idea this message started: it's the one in view from here. Its own: a new Brainstorm whose words
   // are the ones sent, never one an Ask made at the same moment (T558)
@@ -832,31 +835,32 @@ function NewIdea() {
   }, [ideas, sent]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!started?.failed) return;
-    if (!text.trim()) setText(started.text);
+    // (its model comes back with its words only: words typed since keep the model picked for them)
+    if (!text.trim()) { setText(started.text); setKept(started.model ?? ''); }
     if (!images.length) setImages(started.images);
     setStarted(null);
   }, [started]); // eslint-disable-line react-hooks/exhaustive-deps
   const send = () => {
     const words = text.trim();
     if (!words || !fits(words) || busy || sent) return;
-    const mine: Started = { project: state.project.name, text: words, images, at: new Date().toISOString(), before: new Set(ideas.map(i => i.id)) };
+    const mine: Started = { project: state.project.name, text: words, images, at: new Date().toISOString(), before: new Set(ideas.map(i => i.id)), ...(picked === 'opus' ? {} : { model: picked }) };
     setStarted(mine);
-    setText(''); setImages([]);
-    void m.brainstorm(words, images).then(went => { if (!went) setStarted({ ...mine, failed: true }); });
+    setText(''); setImages([]); setKept('');
+    void (mine.model ? m.brainstorm(words, images, { agent: 'claude', model: mine.model }) : m.brainstorm(words, images)).then(went => { if (!went) setStarted({ ...mine, failed: true }); });
   };
   const messages: Message[] = sent ? [
     { key: 'new', from: 'you', at: sent.at, text: sent.text, label: 'You', ...(sent.images.length ? { images: sent.images } : {}) },
-    { key: 'new-waiting', from: 'pm', at: sent.at, text: '', waiting: true, label: ANSWERER },
+    { key: 'new-waiting', from: 'pm', at: sent.at, text: '', waiting: true, label: answerer },
   ] : NONE;
   return (
     // (swap: the thread's list is drawn only once the message is sent, so useFollow binds to it then, T558)
     <Frame kind="new" head={<Head title="New feature" />} messages={messages} swap={sent ? 'sent' : ''} asked={newAsked}
       foot={(
         <div className="chat-composer" data-chat-composer="new">
-          <ChatInput id="idea-chat-new" aria-label="A new feature" submitLabel="Send" data-reply-box
-            placeholder={sent ? `Waiting for ${ANSWERER}…` : 'What’s on your mind?'} value={text} onChange={e => setText(e.target.value)} disabled={!!sent} onSubmit={send}
+          <ChatBox id="idea-chat-new" label="A new feature" text={text} setText={setText} placeholder={sent ? `Waiting for ${answerer}…` : 'What’s on your mind?'}
+            off={!!sent} busy={busy} onBusy={setBusy} images={images} onImages={setImages} holds="A feature" send={send}
+            tools={<ModelMenu now={picked} name={answerer} off={!!sent} onPick={model => setKept(model === 'opus' ? '' : model)} />}
             error={fits(text) ? undefined : `This is ${text.trim().length.toLocaleString('en-CA')} characters; the most is 2,000.`} />
-          {!sent && <ImageField images={images} onImages={setImages} onBusy={setBusy} holds="A feature" />}
         </div>
       )}>
       {list => (sent

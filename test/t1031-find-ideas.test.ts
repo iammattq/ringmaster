@@ -637,8 +637,8 @@ describe("two ideas joined", () => {
     fs.writeFileSync(runsFile(b.p), JSON.stringify({ n: 1, runs: [{ id: "W1", idea: "Q1", ask: "Q1", kind: "research", title: "Hinges", words: "x", piece: "hinges", name: "t1031-q1-hinges", round: 1, state: "done", url: "/x", at, endedAt: at }] }));
     b.press({ kind: "idea-join", id: "Q1", into: "Q2" });
     setWorkStarter({ spawn: () => ({ on() {}, once() {}, unref() {} }), problem: () => "" } as never);
-    try { expect(startWork(b.p, { idea: "Q2", ask: "R-1", kind: "research", title: "Hinges", words: "Wider", name: workersPage(b.p, { kind: "study-needs-work", name: "t1031-q1-hinges" })!.name })).toMatchObject({ run: { round: 2 } }); } finally { setWorkStarter(null as never); }
-    expect(workersPage(b.p, { kind: "study-needs-work", name: "t1031-q1-hinges" })).toMatchObject({ idea: "Q2" });
+    try { expect(startWork(b.p, { idea: "Q2", ask: "R-1", kind: "research", title: "Hinges", words: "Wider", name: workersPage(b.p, { kind: "idea-verdict", verdict: "refine", study: "t1031-q1-hinges" })!.name })).toMatchObject({ run: { round: 2 } }); } finally { setWorkStarter(null as never); }
+    expect(workersPage(b.p, { kind: "idea-verdict", verdict: "refine", study: "t1031-q1-hinges" })).toMatchObject({ idea: "Q2" });
   });
 
   it("a summary being written when the two are joined or taken apart isn't kept: it is of other messages", async () => {
@@ -749,7 +749,7 @@ describe("a join by the command and a press on the board, at once", () => {
     const read = () => FILES.map(f => fs.readFileSync(path.join(b.p.data, f), "utf8"));
     const presses = [
       { kind: "question", text: "And three hinges?", followUp: "Q1" }, { kind: "question", text: "A quieter fan", brainstorm: true }, { kind: "question", makeTask: "Q2" }, { kind: "question", makeConcept: "Q1" },
-      { kind: "question-read", id: "Q1" }, { kind: "question-done", id: "Q2" }, { kind: "question-archive", id: "Q2" }, { kind: "question-unarchive", id: "Q2" }, { kind: "question-dismiss", id: "Q2" },
+      { kind: "question-read", id: "Q1" }, { kind: "question-archive", id: "Q2" }, { kind: "question-unarchive", id: "Q2" }, { kind: "question-dismiss", id: "Q2" },
       { kind: "brainstorm-review", id: "Q1" }, { kind: "idea-keep", id: "Q1", on: "Q1", text: "Twice." }, { kind: "idea-unkeep", id: "Q1", line },
       { kind: "idea-side", id: "Q1", on: "Q1", line: "It could.", text: "When?" }, { kind: "idea-side-say", id: "Q1", side, text: "Which hinges?" }, { kind: "idea-side-back", id: "Q1", side }, { kind: "idea-side-remove", id: "Q1", side },
     ];

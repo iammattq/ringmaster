@@ -123,12 +123,6 @@ it("gives a small Codex fix a short report and a harness commit", () => {
   expect(prompt).not.toMatch(/ringmaster laptop|message the PM|report.sh done|one commit per fix/);
 });
 
-it("checks the uncommitted worktree on the Codex self-check side", () => {
-  write(data("taken.json"), [{ id: "T235", text: "x", at: "t", tier: "L" }]);
-  const a = start("codex", { SIDE: "check", PICK_WHY: "exercise the self-check prompt" });
-  expect(a.cmd.at(-1)).toContain("Self-check before codex-finish: check every Done = line in your worktree");
-});
-
 // T674: start at each creation path and inspect the command delivered to the live slot.
 for (const source of ["New task", "Make a task", "CLI"]) {
   it.each(["codex", "inherited", "sonnet", "unavailable"])(source + " assigns %s to the right worker", async choice => {

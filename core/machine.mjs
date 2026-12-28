@@ -36,9 +36,6 @@ export const memberWindows = (m = read()) => ((process.env.MACHINE_MEMBER_WINDOW
 export const MAC_USER = "builder";
 /** The Mac's SSH host for iOS builds (T776), or "". */
 export const macHost = (m = read()) => process.env.RINGMASTER_MAC ?? m.mac ?? "";
-/** The tmux server a project's hidden members run in, and a member's session on it (tmux turns . and : into _). */
-export const tmuxServer = (project) => `ringmaster-${project}`;
-export const tmuxSession = (project, name) => `${project}-${name}`.replace(/[.:]/g, "_");
 
 if (isMain(import.meta.url)) {
   const [cmd, a, b] = process.argv.slice(2);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T826: the phone map's zoomed-in station names stand beside the rail, with no halo to cut their letters (Safari paints
-// each letter's stroke over the letter before it). What's painted is board/e2e/t826.mjs's to check, in WebKit too.
+// each letter's stroke over the letter before it). What's painted is checked in a browser on the PC, in WebKit too.
 import { readFileSync } from 'node:fs';
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot, type Root } from '../board/node_modules/react-dom/client';

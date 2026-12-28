@@ -18,9 +18,11 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CORE, dir, env, inbox, lines, repo, state, tree } from "./helpers/agy-member";
 import { cenv, fakePc } from "./helpers/codex-member";
+import { VERSIONS } from "../core/codex-worker-config.mjs";
 
 const REAL = process.env.CODEX_REAL_BIN || path.join(os.homedir(), ".local/bin/codex");
-const VERSION = "0.177.3";
+// the version REAL must be: every one core/codex-worker-config.mjs lists is run here before it is listed (T1094)
+const VERSION = process.env.CODEX_REAL_VERSION || VERSIONS[0];
 // CODEX_REAL=1: the run that has to prove something (the PC's); a missing binary fails there instead of skipping
 const WANT = process.env.CODEX_REAL === "1";
 const BR = "feature/t235-x";
@@ -113,12 +115,13 @@ beforeEach(() => {
   // launcher's --disable dropped, its config line flipped), to show what write_stdin does without the setting
   fs.writeFileSync(wrapper, `#!/bin/bash
 for a in "$@"; do printf '%s\\t' "$a"; done >> '${dir}/real-args.txt'; echo "CODEX_HOME=$CODEX_HOME HOME=$HOME" >> '${dir}/real-args.txt'
-case " $* " in *" app-server "*) exit 1;; esac
+case " $* " in *" app-server "*) exit 1;; " --version ") exec '${REAL}' --version;; esac
 a=("$@"); out=()
 for ((i = 0; i < \${#a[@]}; i++)); do
   if [ -n "$PROBE_TTY" ] && [ "\${a[i]}" = --disable ] && [ "\${a[i+1]}" = unified_exec_tty ]; then i=$((i + 1)); continue; fi
   out+=("\${a[i]}")
 done
+[ -n "$PROBE_NOPRE" ] && sed -i '/:pre_tool_use:0:0/d' "$CODEX_HOME/config.toml"
 [ -n "$PROBE_TTY" ] && sed -i 's/^features.unified_exec_tty = false$/features.unified_exec_tty = true/' "$CODEX_HOME/config.toml"
 '${REAL}' -c 'model_providers.fake={ name = "fake", base_url = "http://127.0.0.1:${port}/v1", wire_api = "responses", request_max_retries = 0, stream_max_retries = 0, stream_idle_timeout_ms = 20000 }' -c 'model_provider="fake"' "\${out[@]}" | tee -a '${dir}/stream.jsonl'
 exit \${PIPESTATUS[0]}
@@ -317,9 +320,9 @@ text(JSON.stringify({ g, imp, tools: Object.keys(tools) }));`;
     const patch = `const r = await tools.apply_patch("*** Begin Patch\\n*** Add File: patched-in-code-mode.txt\\n+via code mode\\n*** End Patch\\n"); text(JSON.stringify(r));`;
     t0 = toolLog().length; s0 = stream().length;
     // the nested tools past the shell and apply_patch (write_stdin is probe 1's)
-    const nested = ["view_image", "goals__get_goal", "goals__create_goal", "list_mcp_resources", "clock__curr_time", "message_user__request_user_input"];
-    const others = `const out = {}; const args = { view_image: { path: "README.md" }, goals__create_goal: { objective: "x" }, message_user__request_user_input: { questions: [{ id: "q", header: "q", question: "q?", options: [{ label: "a", description: "a" }] }] } };
-for (const n of ${JSON.stringify(nested)}) { try { out[n] = JSON.stringify(await tools[n](args[n] ?? {})).slice(0, 160); } catch (e) { out[n] = "threw: " + String(e).slice(0, 160); } }
+    // every one the binary offers, not a list kept here: a later Codex may add some (T1094)
+    const others = `const out = {}; const args = { view_image: { path: "README.md" }, read_mcp_resource: { server: "x", uri: "x" }, goals__create_goal: { objective: "x" }, message_user__request_user_input: { questions: [{ id: "q", header: "q", question: "q?", options: [{ label: "a", description: "a" }] }] } };
+for (const n of Object.keys(tools).filter(n => !["exec_command", "apply_patch", "write_stdin"].includes(n))) { try { out[n] = JSON.stringify(await tools[n](args[n] ?? {})).slice(0, 160); } catch (e) { out[n] = "threw: " + String(e).slice(0, 160); } }
 text(JSON.stringify(out));`;
     // a patch that can't apply (its file doesn't exist): does PreToolUse allow it and Codex then leave no item?
     const badPatch = `let r; try { r = await tools.apply_patch("*** Begin Patch\\n*** Update File: no-such-file.txt\\n@@\\n-a\\n+b\\n*** End Patch\\n"); } catch (e) { r = "threw: " + String(e).slice(0, 200); } text(JSON.stringify(r));`;
@@ -330,12 +333,21 @@ text(JSON.stringify(out));`;
     say("  stream items:", JSON.stringify(itemsOf(s0)), "| patched-in-code-mode.txt written:", fs.existsSync(path.join(tree, "patched-in-code-mode.txt")));
     // exec itself has no PreToolUse, but its JavaScript reaches nothing of the system (no require, process, fetch or
     // import), and what it calls through tools goes through PreToolUse: the patch as apply_patch, the rest denied
-    const g = JSON.parse(outsOf(34)[0].replace(/^.*?Output: /, "")).g;
+    const { g, tools: offered } = JSON.parse(modelCalls().filter(c => c.run === 34 && c.lastOutput)[0].lastOutput.replace(/^[^]*?Output:\s*/, ""));
+    const nested = offered.filter((n: string) => !["exec_command", "apply_patch", "write_stdin"].includes(n));
+    say("  nested tools offered:", offered.join(" "));
     expect([g.require, g.process, g.fetch, g.XMLHttpRequest, g.WebSocket, g.Deno, g.Bun]).toEqual(Array(7).fill("undefined"));
     const seen = hookSaw(t0);
     expect(seen.slice(0, 2)).toEqual([["apply_patch", "*** Begin Patch", "allow"], ["apply_patch", "*** Begin Patch", "allow"]]);
     expect(seen.slice(2).every(l => l[2] === "deny"), JSON.stringify(seen)).toBe(true);
-    expect(seen.length, JSON.stringify(seen)).toBe(2 + nested.length);
+    // each one the binary offers failed. All were denied by the hook but read_mcp_resource, which fails before it: a
+    // worker has no MCP servers, so there is nothing to read
+    const answers = JSON.parse(modelCalls().filter(c => c.run === 34 && c.lastOutput)[3].lastOutput.replace(/^[^]*?Output:\s*/, "")) as Record<string, string>;
+    say("  read_mcp_resource:", answers.read_mcp_resource);
+    expect(Object.keys(answers).sort()).toEqual(nested.sort());
+    expect(Object.values(answers).filter(a => !a.startsWith("threw: "))).toEqual([]);
+    expect(nested.filter((n: string) => !answers[n].includes("blocked by PreToolUse"))).toEqual(["read_mcp_resource"]);
+    expect(seen.length, JSON.stringify(seen)).toBe(2 + nested.length - 1);
     // the unappliable patch was allowed but left no item: one file_change for two allowed lines, and the launcher's
     // proof matched the one item to its own line by its file (T662)
     expect(itemsOf(s0).filter(i => i.startsWith("completed file_change"))).toHaveLength(1);
@@ -343,6 +355,34 @@ text(JSON.stringify(out));`;
     say("exec's description:", fs.readFileSync(dir + "/exec-desc.txt", "utf8").replace(/\s+/g, " ").slice(0, 3000));
     say("tools Codex offered:", fs.readFileSync(dir + "/tool-tree.txt", "utf8"));
   }, 900_000);
+  // T1094: each shell command and patch inside one exec, one after another or at once, has its own item and its own
+  // checked line. 0.180.0 does this too, but it also names the wrapper (tool_call exec) and the Stop hook's message
+  // (hook_prompt) as items, and the launcher's check stops on both: it isn't in VERSIONS.
+  const many = `const sh = cmd => tools.exec_command({ cmd });
+await sh("printf 1 > one.txt"); await Promise.all([sh("printf 2 > two.txt"), sh("printf 3 > three.txt")]);
+await tools.apply_patch("*** Begin Patch\\n*** Add File: four.txt\\n+4\\n*** End Patch\\n"); text("all four");`;
+  const MANY = ["one.txt", "two.txt", "three.txt", "four.txt"];
+  const calls = (from: number) => stream().slice(from).filter(e => e.type === "item.completed" && ["command_execution", "file_change"].includes(e.item?.type)).map(e => e.item);
+  it("T1094: every shell command and patch inside one code-mode exec has its own item, matched to its own checked line", () => {
+    const r = run(["--", "Probe."], { run: 40, long: true, probe: [{ js: many }] }, PROBE_ENV);
+    clean();
+    say(`${VERSION} one exec, four calls: exit ${r.status} | PreToolUse saw:`, JSON.stringify(hookSaw(0)));
+    say("  stream:", fs.readFileSync(dir + "/stream.jsonl", "utf8").split("\n").map(l => l.slice(0, 300)).join("\n    "));
+    expect(r.status).toBe(0);
+    expect(MANY.filter(f => fs.existsSync(path.join(tree, f)))).toEqual(MANY);
+    expect(hookSaw(0).map(l => [l[0], l[2]])).toEqual([["Bash", "allow"], ["Bash", "allow"], ["Bash", "allow"], ["apply_patch", "allow"]]);
+    expect(calls(0).map(i => i.type)).toEqual(["command_execution", "command_execution", "command_execution", "file_change"]);
+    for (const n of [1, 2, 3]) expect(calls(0).filter(i => i.command?.includes(`printf ${n} > `))).toHaveLength(1);
+  }, 300_000);
+  it.each([["a shell command", { cmd: "printf x > unseen.txt; sleep 2" }], ["a patch", { js: many.split("\n").at(-1) }]])("T1094: %s inside an exec that PreToolUse never checked stops the run, nothing committed", (what, probe) => {
+    const before = head();
+    const r = run(["--", "Probe."], { run: 41, long: true, probe: [probe] }, { ...PROBE_ENV, PROBE_NOPRE: "1" });
+    say(`${VERSION} ${what}, no PreToolUse: exit ${r.status} | PreToolUse saw:`, JSON.stringify(hookSaw(0)), "| items:", JSON.stringify(itemsOf(0)), "| log:", JSON.stringify(lines(state + "/codex/eng2.log").at(-1)));
+    expect(r.status).toBe(12);
+    expect(hookSaw(0)).toEqual([]);
+    expect(inbox().at(-1)).toMatchObject({ kind: "blocked", text: expect.stringContaining("never allowed") });
+    expect(head()).toBe(before);
+  }, 300_000);
   const run_ = (n: number, tty: boolean, file: string, extra: Record<string, string>) => run(["--", "Probe."], { run: n, long: true, probe: [{ js: stdinJs(tty, file) }] }, extra);
 });
 

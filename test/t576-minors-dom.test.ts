@@ -70,7 +70,7 @@ describe("2: the sample builds ideas", () => {
     for (const i of ideas) expect(questions.find(q => q.id === i.id)).toBeTruthy();
     const codes = new Set([...(state as Any).progress.started.map((c: Any) => c.id), ...(state as Any).completed.lines.map((l: Any) => l.stats?.id).filter(Boolean)]);
     for (const c of Object.keys(cardIdea)) expect(codes).toContain(c);
-    // no ids the sample's other questions use (?questions, ?assess, t69)
+    // no ids the sample's other questions use (?questions)
     for (const q of questions) expect(Number(q.id.slice(1))).toBeGreaterThan(6);
     expect(ideas.find(i => i.state === "done" && !i.dropped)!.release).toBe(releases0());
   });

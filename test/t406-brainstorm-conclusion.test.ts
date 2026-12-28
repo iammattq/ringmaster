@@ -61,24 +61,11 @@ describe("the board's simulator (apply.mjs) keeps a brainstorm's conclusion as t
   const now = "2026-12-01T10:00:00Z";
   const answer = { at: "t", text: "Two.\n\nOptions:\na. Frosted rim\nb. Clear rim, thinner" };
   const base = () => ({ ids: { last: { Q: 3, T: 3 } }, todo: [], next: [], questions: [{ id: "Q3", at: "t", text: "which rim?", brainstorm: true, answer }] }) as any;
-  it("a letter response sets it, a later one replaces it, an ordinary one doesn't; the own-response pick", () => {
+  it("a letter response sets it, a later one replaces it, an ordinary one doesn't", () => {
     let s = apply(base(), { kind: "question", text: "b. Clear rim, thinner", followUp: "Q3" }, now).state;
     expect(s.questions[0].conclusion).toEqual({ text: "Clear rim, thinner", at: now, from: "Q4" });
     s.questions[0].thread[0].answer = answer;
     s = apply(s, { kind: "question", text: "why not both?", followUp: "Q3" }, now).state;
     expect(s.questions[0].conclusion.from).toBe("Q4");
-    s = apply(s, { kind: "brainstorm-pick", id: "Q3", from: "Q5" }, now).state;
-    expect(s.questions[0].conclusion).toEqual({ text: "why not both?", at: now, from: "Q5" });
-    expect(apply(s, { kind: "brainstorm-pick", id: "Q3", from: "Q3" }, now)).toEqual({ error: "Q3 isn't a response in Q3" });
-  });
-  it("Close: required, then closed and archived, out of the open list; closed stays closed", () => {
-    expect(apply(base(), { kind: "brainstorm-close", id: "Q3", text: "  " }, now)).toEqual({ error: "Say the conclusion, in a line" });
-    expect(apply(base(), { kind: "brainstorm-close", id: "Q9", text: "x" }, now)).toEqual({ error: "no brainstorm Q9 on this board" });
-    const s = apply(base(), { kind: "brainstorm-close", id: "Q3", text: " Frosted\n rim " }, now).state;
-    expect(s.questions[0]).toMatchObject({ closed: now, archived: now, conclusion: { text: "Frosted rim", at: now } });
-    expect(apply(s, { kind: "brainstorm-close", id: "Q3", text: "x" }, now)).toEqual({ error: "Q3 is closed already" });
-    expect(apply(s, { kind: "question-unarchive", id: "Q3" }, now)).toEqual({ error: "Q3 is closed: its conclusion is in decided.md" });
-    const writing = base(); writing.questions[0].writingTask = now;
-    expect(apply(writing, { kind: "brainstorm-close", id: "Q3", text: "x" }, now).error).toMatch(/being written/);
   });
 });

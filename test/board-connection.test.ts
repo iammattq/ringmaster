@@ -1,7 +1,7 @@
 // T173: the board on a bad connection (board/src/connection.ts): the backoffs, the line for an action the network lost,
 // and keepLive, the first load and the live socket kept up through a dropped link, on fake timers and a fake socket.
 // The header's lines (ly1/Offline.tsx) as markup. The whole thing in a real browser, offline for minutes and back:
-// board/e2e/t173-check.mjs, on the PC.
+// on the PC.
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

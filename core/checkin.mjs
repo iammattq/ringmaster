@@ -71,7 +71,7 @@ import { isTree, treeGit } from "./tree-git.mjs";
 import { dropPrepBranch, MAC_FILE, MAC_RUNS, macExpired, macLost, macRun, prChecks, publicResult } from "./publish.mjs";
 import { heldVersion, releaseItem } from "./board/release-item.mjs";
 import { releasesFor } from "./release.mjs";
-import { readPrs, sentBackBranches, GH_CALL_MS, pollChecks, retryUnrun } from "./pr.mjs";
+import { alarmLine, pmsActs, readPrs, sentBackBranches, GH_CALL_MS, pollChecks, retryUnrun } from "./pr.mjs";
 import { endDeadReruns } from "./security-review.mjs";
 import { codesOf, kickLanding, readHeld, reviveLanding, ringStuck } from "./suite.mjs";
 import { keptAsks } from "./kept-asks.mjs";
@@ -253,10 +253,11 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   const taken = readJson(TAKEN, []);
   const finished = finishedCodes(taken);
   const age = (now - Date.parse(board.updated)) / 60000;
-  // the PM's own alarms (watch.json `pm`, T571: the passed-PR ones, off the designer's board) ring like the rest
+  // the PM's own alarms (watch.json `pm`, T571, T1096), which nobody else sees, ring like the rest, with their cause
   const w = readJson(WATCH, {}) ?? {};
   const raised = [...(Array.isArray(w.runs) ? w.runs : []), ...(Array.isArray(w.pm) ? w.pm : [])].filter(r => !parkedSilence(board, r));
   const runs = Object.fromEntries(raised.map(r => [r.id, r.title ?? r.what ?? r.id]));
+  const whats = Object.fromEntries(pmsActs(w.pm).map(r => [r.id, alarmLine(r)]));
   const levels = Object.fromEntries(raised.filter(r => Number.isFinite(r.level)).map(r => [r.id, r.level]));
   const answers = readJson(ANSWERS, {}) ?? {};
   const times = lines(`${process.env.HEAVY_STATE || STATE}/heavy-times.jsonl`);
@@ -323,7 +324,7 @@ export function snapshot(now = Date.now(), previous = {}, alerts = []) {
   if (Object.keys(nobody.seen).length) seen.nobody = nobody.seen;
   if (Object.keys(review.seen).length) seen.review = review.seen;
   alerts.push(...alarms, ...flow.lines, ...nobody.lines, ...review.lines);
-  return { alerts: seen, ...(waits ? { waits } : {}), at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, levels, answers, asks, pc: { last: times.slice(-5), down }, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
+  return { alerts: seen, ...(waits ? { waits } : {}), at: new Date(now).toISOString(), people, heads, inbox, stale: !(age <= STALE_MIN), runs, whats, levels, answers, asks, pc: { last: times.slice(-5), down }, publishing: publishing(), pulls: pulled(), stalls: stalled, parks };
 }
 
 /** The taken cards nobody is on (T784): `stages` is the board's, `running` the taken cards not finished. A line per card
@@ -675,7 +676,7 @@ export function delta(a, b, rang = { rung: {}, cleared: [] }, stamps = new Map()
     out.push(`asker question: ${id}: ${cut(text)} (answer: ringmaster reply asker ${id} "<answer>")`);
   }
   // an alarm with a level (/tmp's, T887) rings again only past the next band above the level it last rang at
-  for (const [id, title] of Object.entries(b.runs)) if (a.runs?.[id] !== title && !sameBand(a, b, id)) out.push(`alarm: ${cut(title)}`);
+  for (const [id, title] of Object.entries(b.runs)) if (a.runs?.[id] !== title && !sameBand(a, b, id)) out.push(`alarm: ${b.whats?.[id] ?? cut(title)}`);
   // a sent-back card nobody is on (T463): once per send-back
   for (const [key, line] of Object.entries(b.stalls ?? {})) if (!(key in (a.stalls ?? {}))) out.push(line);
   // a park past an hour (T628): once per park, by its start
@@ -718,17 +719,13 @@ const hhmm = iso => { const d = new Date(iso); return `${String(d.getHours()).pa
 export const RINGS = /^(?:\S+ (?:done|question|blocked|rebased): |\S+ can start: |alarm: |answered |release \S+: (?:PR |Mac run )|pr \S+: PR |watch: )/;
 export const rings = lines => lines.some(l => RINGS.test(l));
 
-/** Whether a delta rings for something newer than the PM's last turn (T202, T221). A question or blocker from before
+/** The lines of a delta that ring for something newer than the PM's last turn (T202, T221): what's new to the PM. A question or blocker from before
  *  that turn ended (`since`: STATE/pm-turn.json's end, the Stop guard's stamp) was the PM's already: it has a bell line,
  *  so the doorbell rang it. A done has none: only the member's own message brings it, and one written mid-turn without
  *  it would never ring, so a done counts from the turn's start (`doneSince`), as T202 had it. A rebase is meant for
  *  the inbox only, so it rings, unless its member messaged the PM after it (`heard`) and before the turn's end (T362:
  *  3 of 10 rebases in four days were messaged too). A line with no time (an alarm, an answer, a card that can start) counts as new.
  *  In v0.14.0, 11 check-ins rang for a done or ask; every one predated the turn before's end, 9 its start. */
-export function ringsSince(lines, stamps, since, doneSince = since, heard = {}) {
-  return newSince(lines, stamps, since, doneSince, heard).length > 0;
-}
-/** The lines that ring by ringsSince's rule: what's new to the PM. */
 export function newSince(lines, stamps, since, doneSince = since, heard = {}) {
   const cutoff = l => /^\S+ rebased: /.test(l) ? doneDealt(l, stamps.get(l), since, heard) ?? -Infinity
     : /^\S+ done: /.test(l) ? doneDealt(l, stamps.get(l), since, heard) ?? doneSince : since;

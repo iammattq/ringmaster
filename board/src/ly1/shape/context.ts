@@ -1,12 +1,12 @@
 // What every pane of the new shape reads (T535): the board's state and model, the idea in view, the view, and what
 // opens a thing. Shape.tsx provides it; a pane never reaches into Board.tsx.
 import { createContext, useContext, type Dispatch, type SetStateAction } from 'react';
-import type { BoardState, Idea, IdeaOpen } from '../../../../core/types';
+import type { BoardState, ChatModel, Idea, IdeaOpen } from '../../../../core/types';
 import type { useBoardModel } from '../../model';
 
 export type ShapeView = 'idea' | 'project' | 'market' | 'knowledge' | 'metrics';
 /** A new idea's first message, sent: `before`, the ideas there were; `failed`, the network lost it, and its words go back in the box. */
-export interface Started { project: string; text: string; images: string[]; at: string; before: Set<string>; failed?: boolean }
+export interface Started { project: string; text: string; images: string[]; at: string; before: Set<string>; failed?: boolean; /** the model picked for it (T1095); none for Opus */ model?: ChatModel }
 export interface ShapeValue {
   state: BoardState
   m: ReturnType<typeof useBoardModel>

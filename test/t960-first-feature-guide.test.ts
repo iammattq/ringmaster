@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T960: a project with no task opens on Ideas with the first-feature guide running, and has no Flow map until it has one;
 // the guide's steps are read from the board's state (board/src/guide.ts) and pass on the real action; a board with work
-// shows only the guide's link; closed, it stays closed. Sizes and what is pinned: board/e2e/t960.mjs, on the PC.
+// shows only the guide's link; closed, it stays closed. Sizes and what is pinned: in a browser, on the PC.
 import fs from "node:fs";
 import path from "node:path";
 import { act, createElement } from "../board/node_modules/react";

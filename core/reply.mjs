@@ -26,19 +26,15 @@
 //
 // A send-back reaches the member on its card (T463, core/back-branch.mjs): the card is --branch, else the first card code
 // the text leads with ("T450 round 2: …"; a D, F or Q code isn't a card). A member on another branch (sessions.json last)
-// is refused, nothing recorded, its remedy by whether its Claude runs:
-//   exited:  "<member> is on <branch> (<card>), not <card's branch>: name the member that holds <card's branch>, or
-//            --branch <card's branch> to resume it there"
-//   running: "<member> is on <branch> (<card>), not <card's branch>: name the member that holds <card's branch>, or send
-//            it back once <member> has reported done (then --branch <card's branch> resumes it there)"
-// (a branch with no code reads "is on <branch>"; its card is the one the latest done on it names, or its brief, else --card <ID>, T907:
-// with neither the send-back is refused, and so is a --card another branch holds, T922). With --branch, only a member whose
-// Claude still runs on another branch is refused ("<member> is working on <branch> now, not …"). On the card, the line
+// is refused, nothing recorded, its remedy by whether its Claude runs (wrongBranch has the words). A branch with no code has
+// the card its latest done or its brief names, else --card <ID> (T907: refused with neither, or with a --card another branch
+// holds, T922). With --branch, only a member whose Claude still runs on another branch is refused. On the card, the line
 // carries the member's branch and the gate and back event the named card's code. No card named: as before.
 //
 // --why (T376) says why the work goes round again: review (a review finding), conflict (main moved), pictures (captures
 // to redo), designer (the designer's Needs work) or checks (tests red). It goes on the back event. A send-back without
 // it is refused, nothing recorded (T467): every round is counted by its reason, never a guessed one.
+// On a branch whose look is answered Good, it prints that the fix may end that Good (T1102, looks.mjs goodAtRisk).
 //
 // For review, repeat --class for each distinct kind of finding. The back event stores them in classes.
 //
@@ -62,19 +58,15 @@
 //
 // A send-back goes on the metrics events log (T179, core/metrics-events.mjs) as {kind: "back", code, member, branch, why}: the
 // card's branch (--branch, else the member's when the text names its card, else its latest done's) and its code: the card
-// the send-back names (T463: the text's leading card code, or --branch's first), else the branch's first, else the done
-// line's leading one, for a done on that branch; one event for each card the text starts with (T907). A plain reply
-// logs nothing; the harness's rebase notices log their own, why conflict (core/notices.mjs, T376).
+// the send-back names (T463), else the branch's first, else the leading one of a done on that branch; one event for each
+// card the text starts with (T907). A plain reply logs nothing; the harness's rebase notices log their own (T376).
 //
 //   ringmaster reply --stop <member> "<the designer's words>"
 //
 // --stop (T433) relays a designer's stop: their words unchanged, then the fixed line STOP_LINE, nothing added. The line
-// carries `stop: true` and `supersedes`: the times (`at`) of every instruction the PM relayed on the member's card
-// before it (its answer lines on the branch it is on, notices and earlier stops aside). Every reply line carries that
-// branch, so a stop never reaches another card's lines or sessions (core/stop-relay.mjs). The inbox is the
-// mark's home: it outlives the member's compaction and restart, unlike its context-handoff.md (the member overwrites
-// that at its next ask, and it shows only after a compaction). The member's SessionStart hook (core/member-notes.mjs)
-// reads it back after either, so a voided instruction a compacted summary kept is named void again.
+// carries `stop: true` and `supersedes`, the times (`at`) of every instruction the PM relayed on the member's card before
+// it (notices and earlier stops aside). It lives in the inbox, so it outlives a compaction or a restart: the member's
+// hooks read it back, on its own card alone (core/stop-relay.mjs).
 //
 //   ringmaster reply --wake [--branch <branch>] <member> "<notes>"
 //
@@ -105,6 +97,7 @@ import { lookFirst, readEvents } from "./study-first.mjs";
 import { previewsDir } from "./previews.mjs";
 import { forMember, heldNotes, markSent } from "./card-note.mjs";
 import { approvalHere } from "./review-gate.mjs";
+import { goodAtRisk } from "./looks.mjs";
 import { backCard, branchOf, cardsOn, isCard, leadCards, memberOn, otherCard, wrongBranch } from "./back-branch.mjs";
 /** A member that runs one headless turn at a time, with no mailbox: on Antigravity (T235) or Codex (T645). */
 const headless = (agent) => agent === "agy" || agent === "codex";
@@ -391,6 +384,8 @@ if (wake) logPm(`${requested ? "Queued for" : "Sent"} ${who} the designer's held
 if (stop) logPm(`Relayed the designer's stop to ${who}${stopFields.supersedes.length ? `; ${stopFields.supersedes.length} earlier instruction(s) on its card void` : ""}`, "other");
 // a send-back goes on the PM's log (T137): to whom, and the first words of why
 if (back) logPm(`Sent ${who}'s work back: ${text.split("\n")[0]}`, "back");
+const risk = back ? goodAtRisk(branch) : "";
+if (risk) console.log(risk);
 if (unread) {
   console.error(`Recorded in ${rel(file)}, but how it reaches ${who} can't be read (${unread.message}): send it with SendMessage too (to ${NAME}-${who}).`);
   process.exit(1);

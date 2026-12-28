@@ -328,7 +328,7 @@ export function apply(state, a, now = new Date().toISOString()) {
       const images = Array.isArray(a.images) ? [...new Set(a.images)] : [];
       if (images.length > 4) return { error: 'A question holds 4 images at most' };
       s.ids.last.Q++;
-      s.questions = [...(s.questions ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...fromRule(a), ...(images.length ? { images } : {}), ...(a.brainstorm === true ? { brainstorm: true } : {}) }];
+      s.questions = [...(s.questions ?? []), { id: 'Q' + s.ids.last.Q, at: now, text, ...fromRule(a), ...(images.length ? { images } : {}), ...(a.brainstorm === true ? { brainstorm: true } : {}), ...(a.brainstorm === true && a.featurePick ? { featurePick: a.featurePick } : {}) }];
       // a Brainstorm is an idea from its first message (T590), as the server's ideasOf (core/board/ideas.mjs) lists it:
       // Active, Talking; the New idea chat waits for it to show (IdeaChat madeBy), then opens it
       if (a.brainstorm === true) s.ideas = [...(s.ideas ?? []), { id: 'Q' + s.ids.last.Q, title: text.split('\n')[0].trim(), state: 'active', from: 'brainstorm', at: now, badge: 'Talking', cards: [], messages: 1, track: {}, events: [] }];
@@ -342,54 +342,6 @@ export function apply(state, a, now = new Date().toISOString()) {
       if (!q) return { error: 'no such question' };
       if (!lastOf(q).answer && !workNews(q)) return { error: `${q.id}'s thread is waiting on its answer` };
       if (!(q.opened || q.read) || chatUnread(q)) q.opened = now;
-      break;
-    }
-    case 'question-done': {
-      const q = (s.questions ?? []).find(x => x.id === a.id);
-      if (!q) return { error: 'no such question' };
-      if (!q.answer) return { error: 'no answer yet' };
-      q.done ??= now;
-      break;
-    }
-    // a study's outcome (T406), as core/board/actions.mjs studyOutcome: on an open study only; Needs work counts a round,
-    // Go ahead moves it to the decided
-    case 'study-needs-work': case 'study-go': {
-      const st = (s.studies ?? []).find(x => x.name === a.name);
-      if (!st) return { error: (s.studiesDecided ?? []).some(x => x.name === a.name) ? `${a.name} is decided already` : `no study ${a.name} on this board` };
-      const words = String(a.text ?? '').trim();
-      const on = (s.ideas ?? []).find(i => i.id === (s.studyIdeas?.[st.name] ?? `study:${st.name}`));
-      if (a.kind === 'study-needs-work') {
-        if (!words) return { error: 'Say what needs work' };
-        st.round = (st.round ?? 1) + 1;
-        goesOn(s, on, now);
-        break;
-      }
-      s.studies = s.studies.filter(x => x !== st);
-      if (on?.id !== `study:${st.name}`) goesOn(s, on, now);
-      s.studiesDecided = [{ ...st, decided: { how: 'go', at: now, ...(words ? { words } : {}) } }, ...(s.studiesDecided ?? [])];
-      break;
-    }
-    // a brainstorm's conclusion (T406 step 2), as questions.mjs brainstormPick / brainstormClose (the decided.md line is
-    // the server's): on an open brainstorm only
-    case 'brainstorm-pick': case 'brainstorm-close': {
-      const q = (s.questions ?? []).find(x => x.id === a.id && x.brainstorm);
-      if (!q) return { error: `no brainstorm ${a.id} on this board` };
-      if (q.closed) return { error: `${q.id} is closed already` };
-      if (q.archived) return { error: `${q.id} is archived: unarchive it first` };
-      if (a.kind === 'brainstorm-pick') {
-        const r = (q.thread ?? []).find(x => x.id === a.from);
-        if (!r) return { error: `${a.from} isn't a response in ${q.id}` };
-        q.conclusion = { text: r.text.replace(/\s+/g, ' ').trim(), at: now, from: r.id };
-        break;
-      }
-      const line = String(a.text ?? '').replace(/\s+/g, ' ').trim();
-      if (!line) return { error: 'Say the conclusion, in a line' };
-      if (line.length > 2000) return { error: `A conclusion is at most 2,000 characters (this one is ${line.length.toLocaleString('en-CA')})` };
-      if (q.writing || q.writingTask || q.writingStudy) return { error: `${q.id}'s card is being written: close it once it's made` };
-      q.conclusion = { text: line, at: now };
-      q.closed = now;
-      q.archived ??= now;
-      s.ideas = s.ideas?.map(x => (x.id === q.id ? ended(s, x, now) : x));
       break;
     }
     // Start a job → Fable review and Raise (T507), as questions.mjs startReview / raiseJobLimit on the board's shape
@@ -751,24 +703,14 @@ export function apply(state, a, now = new Date().toISOString()) {
       c.save = { slug: a.slug, at: now, question: q.id };
       break;
     }
-    case 'question-archive': case 'question-unarchive': case 'question-dismiss': case 'question-idea': {
-      // an answered question (T69): archived, back, dismissed (out of For you, its thread kept: T1048), or made into an idea (the question archived)
+    case 'question-archive': case 'question-unarchive': case 'question-dismiss': {
+      // an answered question (T69): archived, back, or dismissed (out of For you, its thread kept: T1048)
       const q = (s.questions ?? []).find(x => x.id === a.id);
       if (!q) return { error: 'no such question' };
       if (!q.answer) return { error: 'no answer yet' };
       if (a.kind === 'question-dismiss') { q.read = now; break; }
       if (a.kind === 'question-unarchive' && q.closed) return { error: `${q.id} is closed: its conclusion is in decided.md` };
       if (a.kind === 'question-unarchive') { delete q.archived; q.unarchived = now; break; }
-      if (a.kind === 'question-idea') {
-        const text = String(a.text ?? '').trim();
-        if (q.idea) return { error: 'already an idea' };
-        if (q.closed) return { error: `${q.id} is closed: its conclusion is in decided.md` };
-        if (!text) return { error: 'an empty idea' };
-        if (text.length > 2000) return { error: 'This idea is too long (2,000 characters at most)' };
-        s.ids.last.T++;
-        q.idea = 'T' + s.ids.last.T;
-        s.todo.push({ at: now, text, id: q.idea, question: q.id, ...(q.images?.length ? { images: q.images } : {}) });
-      }
       q.archived ??= now;
       break;
     }

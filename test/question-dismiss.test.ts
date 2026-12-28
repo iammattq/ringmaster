@@ -77,21 +77,6 @@ describe("Dismiss on a question whose id another already has (another project's 
     expect(r.root.id).toBe("Q105");
     expect(r.q).toMatchObject({ id: "Q106", followUp: "Q105" });
   });
-  it("Make an idea's idea carries the shown question's images, not the other's (question-idea)", () => {
-    const root = fs.mkdtempSync(path.join(dir, "proj-"));
-    const data = path.join(root, ".ringmaster");
-    fs.mkdirSync(path.join(data, "attachments"), { recursive: true });
-    write(path.join(root, ".ringmaster", "config.json"), { name: "proj" });
-    fs.writeFileSync(path.join(data, "attachments", "a1.png"), "x");
-    p = Object.fromEntries(["todo", "next", "ids", "board", "questions", "questionAnswers"].map(k => [k, path.join(data, { questionAnswers: "question-answers", board: "team-status", ids: "board-ids" }[k] ?? k) + ".json"]));
-    dup();
-    const qs = read(p.questions);
-    qs[2].images = ["attachments/a1.png"];
-    write(p.questions, qs);
-    expect(apply(root, { kind: "question-idea", id: "Q105", text: "Bring the sounds back" })).toBe("");
-    expect(read(p.todo).at(-1)).toMatchObject({ question: "Q105", images: ["attachments/a1.png"] });
-    expect(read(p.questions)[2].archived).toBeTruthy();
-  });
 });
 
 describe("Dismiss on a question that never got an answer (T455)", () => {

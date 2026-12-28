@@ -161,8 +161,6 @@ export const TMP = realOr(trim(process.env.RINGMASTER_TMP || "/tmp"));
 export const CLAUDE_TMP = TMP + "/claude-" + os.userInfo().uid;
 /** Where the project's tools put scratch: the session clean-up empties what goes stale there (core/sessions.mjs). */
 export const SCRATCH = `${TMP}/ringmaster/${NAME || "_"}`;
-/** The PM's Claude transcripts: the folder Claude Code keeps for the main checkout. */
-export const PM_PROJECT = os.homedir() + "/.claude/projects/" + PROJECT.replace(/[^A-Za-z0-9]/g, "-");
 
 /** A path as the PM reads it in a message: relative to the project when inside it. */
 export const rel = p => (PROJECT && p.startsWith(PROJECT + "/") ? p.slice(PROJECT.length + 1) : p);

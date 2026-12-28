@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T833: a card that changes station on the Flow map travels as its own chip, one hop at a time, and never shows twice.
-// The same in a browser, every frame: board/e2e/t833.mjs, on the PC.
+// The same in a browser, every frame: on the PC.
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot, type Root } from '../board/node_modules/react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

@@ -333,59 +333,6 @@ describe("the PC's disk (T882)", () => {
     expect(process.env.HEAVY_TMP).toBe("/nonexistent/ringmaster-test-tmp");
   });
 
-  it("the old members' folders go only by a list, on --go, those to keep copied and checked first", async () => {
-    const root = tmp + "/ringmaster", list = dir + "/list.txt", keep = dir + "/keep.txt", save = dir + "/saved";
-    const mk = (p: string) => { fs.mkdirSync(`${root}/${p}`, { recursive: true }); fs.writeFileSync(`${root}/${p}/a.png`, p); old(`${root}/${p}/a.png`); old(`${root}/${p}`); };
-    for (const p of ["lg/m1/cap", "lg/m1/final", "lg/m2/today", "lg/m2/unlisted", "lg/m3/used"]) mk(p);
-    fs.symlinkSync(home, root + "/lg/m3/link"); fs.symlinkSync(root + "/lg/m1", root + "/lg/m4");
-    fs.writeFileSync(root + "/lg/m2/today/a.png", "new"); // written since the list: its folder's own time is old
-    const write = (...p: string[]) => fs.writeFileSync(list, `# listed ${new Date(Date.now() - 3600_000).toISOString()}\n` + p.map((x) => `1\t${x}\n`).join(""));
-    write("lg/m1/cap", "lg/m1/final", "lg/m2/today", "lg/m3/used", "lg/m3/link", "lg/m4/cap", "lg/m5/gone");
-    fs.writeFileSync(keep, "lg/m1/final\n");
-    const go = (args: string[], extra = {}) => spawnSync("node", [path.resolve(__dirname, "../scripts/pc-old-folders.mjs"), list, ...args], { env: { ...process.env, RINGMASTER_PROJECT: laptop, RINGMASTER_PC: "pc-host", HEAVY_SSH: dir + "/ssh", STUB_HOME: home, HEAVY_TMP: tmp, HEAVY_RSYNC: rsync(), ...extra }, encoding: "utf8" });
-    const there = () => ["m1/cap", "m1/final", "m2/today", "m2/unlisted", "m3/used", "m3/link"].filter((p) => fs.lstatSync(`${root}/lg/${p}`, { throwIfNoEntry: false }));
-    const before = there();
-    fs.symlinkSync("a.png", root + "/lg/m1/final/same.png"); execFileSync("touch", ["-h", "-d", "2 days ago", root + "/lg/m1/final/same.png"]); old(root + "/lg/m1/final");
-    const c = spawn("sleep", ["60"], { cwd: root + "/lg/m3/used", stdio: "ignore" });
-    try {
-      await wait(100);
-      const dry = go(["--keep", keep, "--save", save]);
-      expect([dry.status, dry.stdout]).toEqual([0, expect.stringContaining("Nothing was copied or removed")]);
-      expect(there()).toEqual(before);
-      // a copy that fails or doesn't match, or a save folder in /tmp: nothing goes
-      expect(go(["--keep", keep, "--save", save, "--go"], { HEAVY_RSYNC: "false" }).stderr).toContain("nothing was removed");
-      expect(go(["--keep", keep, "--save", save, "--go"], { HEAVY_RSYNC: "true" }).stderr).toContain("don't match");
-      for (const cut of [["--go", "--keep"], ["--go", "--save"], ["--keep", "--save", save, "--go"], ["--keep", keep, "--save", "--go"], ["--go", keep]]) expect(go(cut).stderr).toContain("not understood");
-      expect(there()).toEqual(before);
-      expect(go(["--keep", keep, "--save", tmp + "/x", "--go"]).stderr).toContain("outside /tmp");
-      fs.mkdirSync(tmp + "/in"); fs.symlinkSync(tmp + "/in", dir + "/way-in");
-      expect(go(["--keep", keep, "--save", dir + "/way-in/x", "--go"]).stderr).toContain("outside /tmp");
-      // a copy with its files right and a link wrong
-      fs.writeFileSync(dir + "/rsync-links", `#!/usr/bin/env bash\n${rsync()} "$@" && ln -sfn elsewhere ${save}/lg/m1/final/same.png\n`, { mode: 0o755 });
-      expect(go(["--keep", keep, "--save", save, "--go"], { HEAVY_RSYNC: dir + "/rsync-links" }).stderr).toContain("don't match");
-      // the root itself a link
-      fs.renameSync(root, dir + "/far"); fs.symlinkSync(dir + "/far", root);
-      expect(go(["--keep", keep, "--save", save, "--go"]).stderr).toContain("isn't a real folder of this user's");
-      fs.rmSync(root); fs.renameSync(dir + "/far", root);
-      // one that can't be looked through
-      fs.chmodSync(root + "/lg/m1/cap", 0);
-      expect(go([]).stdout).toContain("unread: 1");
-      fs.chmodSync(root + "/lg/m1/cap", 0o755);
-      expect(there()).toEqual(before);
-      fs.writeFileSync(dir + "/mine", "mine"); fs.symlinkSync(dir + "/mine", save + "/SHA256SUMS");
-      const r = go(["--keep", keep, "--save", save, "--go"]);
-      expect(fs.readFileSync(dir + "/mine", "utf8")).toBe("mine");
-      expect([r.status, r.stderr]).toEqual([0, ""]);
-      expect(there()).toEqual(["m2/today", "m2/unlisted", "m3/used", "m3/link"]);
-      expect(fs.readFileSync(save + "/lg/m1/final/a.png", "utf8")).toBe("lg/m1/final");
-      write("lg/../m2");
-      expect(go(["--go"]).stderr).toContain("not <project>/<member>/<entry>");
-      write("lg/m2/unlisted");
-      fs.symlinkSync("/tmp", dir + "/also-tmp");
-      for (const HEAVY_TMP of ["", "/tmp/", dir + "/also-tmp"]) expect(go([], { HEAVY_TMP }).stderr).toContain("a test without a temp folder of its own");
-    } finally { c.kill(); }
-  }, 60_000);
-
   it("the script reads the free space and takes the checkout's lock before the command", () => {
     const s = remoteScript({ cwdRel: "", cmd: ["x"], env: {}, out: null, slot: 1, r: "p" });
     const at = ["got a pc slot", PC_FREE_MARK, "git clone -q --shared ~/p.git ~/p-1", ".git/heavy-use; flock -n", "git fetch -q ~/p.git run-1", "refs/keep/p-1/HEAD", "starting the job"].map((x) => s.lastIndexOf(x));

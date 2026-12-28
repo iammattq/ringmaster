@@ -34,7 +34,7 @@ const box = async l => { await l.scrollIntoViewIfNeeded(); const r = await l.bou
 // (default 4) once all are queued; their PASS/FAIL lines print in this file's order. A scene that throws is a FAIL line (T541).
 // T137: a scene that times animations in real time (solo(), the morphs) runs alone after the others, so its frames don't
 // depend on what its neighbours draw: the phone switcher's close check failed under that load and passes alone, on main
-// and on T137's branch alike (t137-switcher.mjs: 10/10 each).
+// and on T137's branch alike (10/10 each).
 const scenes = [], soloAt = new Set(), scene = fn => scenes.push(fn), solo = fn => soloAt.add(scenes.push(fn) - 1);
 async function runScenes(fns, limit) {
   const outs = fns.map(() => []), thrown = [];
@@ -322,7 +322,7 @@ try {
     await pause(500); check('…and a pulse with no reading leaves "PM" alone', (await p.locator(VITALS).count()) === 0 && (await p.locator(HEAD).count()) === 1);
     await ctx.close();
   });
-  // Reduce Motion: Restart offered is red and still (no turn, no rays); the ring and the warning's bar jump
+  // Reduce Motion: Restart offered is red and still (no turn, no rays); the ring jumps
   scene(async results => { const check = (n, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} phone (logic only): PM strip, Reduce Motion: ${n}`);
     const ctx = await b.newContext({ viewport: { width: 402, height: 874 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
     const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message));
@@ -333,13 +333,10 @@ try {
     check(`Restart offered is red and still (${r?.colour}; turn ${r?.turn}; rays ${[...new Set(r?.rays ?? [])].join(', ')})`, !!r && red(r.colour) && r.turn === 'none' && r.rays.every(x => x === 'none 0'));
     const icons = await p.evaluate(() => [...document.querySelectorAll('[data-pm-log] .pm-kind, [data-pm-log] .pm-kind > .lucide')].map(e => getComputedStyle(e).animationName));
     check(`the log's icons don't move: no ease-in, no loop (${[...new Set(icons)].join(', ')}, ${icons.length} elements)`, icons.length === 10 && icons.every(x => x === 'none'));
-    await p.goto(`${base}?mode=dark&pm=working&context`, { waitUntil: 'networkidle' }); await startup(p); await pause(900); await pmPanel(p);
+    await p.goto(`${base}?mode=dark&pm=working`, { waitUntil: 'networkidle' }); await startup(p); await pause(900); await pmPanel(p);
     const timeOf = q => p.locator(q).first().evaluate(e => getComputedStyle(e).transitionDuration);
     const ring = await timeOf('[data-pm-head] [data-pm-tokens] [data-part="arc"]');
-    // the warning is a card in For you, its bar with it
-    await p.keyboard.press('Escape'); await pause(900); await p.locator('.fy-bar').tap(); await pause(900);
-    const bar = await timeOf('[data-ctx-bar] [data-part="fill"]').catch(() => 'none drawn');
-    check(`the ring and the warning's bar don't animate (ring ${ring}, bar ${bar})`, ring === '0s' && bar === '0s');
+    check(`the ring doesn't animate (${ring})`, ring === '0s');
     await ctx.close(); });
   // T148: the newest icon's loop in WebKit (iOS Safari's engine), phone 402: it runs (its animation running, its time
   // moving), it draws (the newest line held at the blink's closed eye differs from it held at rest; WebKit's

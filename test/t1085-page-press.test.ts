@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // T1085, on the page's model (board/src/model.tsx): an answer that approves something goes to the board at once, as every
-// other answer does, and nothing keeps it for a second press. That the browser is never asked for a key: board/e2e/t983.mjs.
+// other answer does, and nothing keeps it for a second press. That the browser is never asked for a key is checked in a browser, on the PC.
 import { createElement as h, act } from "../board/node_modules/react";
 import { createRoot } from "../board/node_modules/react-dom/client";
 import { expect, it, vi } from "vitest";

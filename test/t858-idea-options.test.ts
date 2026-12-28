@@ -46,7 +46,6 @@ describe("the server", () => {
   const idea = (id = "Q1") => ideas().find(i => i.id === id);
   const ledger = () => { const f = paths.projectPaths(root).ledger; return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : ""; };
   const press = (option: string, on = "Q1", id = "Q1") => mod.apply(root, { kind: "idea-option", id, on, option } as Any, { designer: true });
-  const close = (text: string) => mod.apply(root, { kind: "brainstorm-close", id: "Q1", text } as Any, { designer: true });
   const conclusion = () => qmod.questionsFor(paths.projectPaths(root)).find((q: Any) => q.id === "Q1")!.conclusion?.text;
   const say = (text: string, id = "Q1") => mod.apply(root, { kind: "question", text, followUp: id } as Any);
   /** Every data file's text: unchanged means nothing was written. */
@@ -142,19 +141,6 @@ describe("the server", () => {
       if (option !== PARK) expect(have("ideas.json", {}).Q1.parked).toBeUndefined();
     }
   });
-  it("parked, then decided by the older close (an old page): Done, with its conclusion in the ledger; a message brings it back", () => {
-    KINDS["an Active Brainstorm"]();
-    expect(press(PARK)).toBe("");
-    expect(close("")).not.toBe("");
-    expect(idea()).toMatchObject({ state: "parked" });
-    expect(mod.apply(root, { kind: "brainstorm-close", id: "Q1", text: "one rail" } as Any)).toMatch(/^Only the designer/);
-    expect(close("one rail")).toBe("");
-    expect(idea()).toMatchObject({ state: "done" });
-    expect(conclusion()).toBe("one rail");
-    expect(ledger()).toMatch(/B-Q1 ·.*one rail/);
-    expect(say("and on a tablet?")).toBe("");
-    expect(idea()).toMatchObject({ state: "active" });
-  });
   it("a question made into a card: the first message goes on in the same idea, and the asker has the question and answer", () => {
     put(file("questions.json"), [{ id: "Q1", at: now(), text: "Why a rail?", archived: now(), task: "T1" }]);
     put(file("board-ids.json"), { last: { Q: 1, T: 1 } });
@@ -234,16 +220,6 @@ describe("the server", () => {
     qmod.settleIdeas(paths.projectPaths(root), new Date(Date.now() + 1000).toISOString(), () => {});
     expect(have("next.json", [])).toHaveLength(2);
     expect(idea().state).toBe("done");
-  });
-  it("the older close again: the line it supersedes is the latest by number, wherever the ledger's features put it", () => {
-    KINDS["an Active Brainstorm"]();
-    const f = paths.projectPaths(root).ledger;
-    fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.writeFileSync(f, "## Rails\n- B-Q1-2 · 2026-12-20 · Brainstorm: A rail — second\n\n## Brainstorms\n- B-Q1 · 2026-12-19 · Brainstorm: A rail — first (superseded by B-Q1-2)\n");
-    expect(close("one rail")).toBe("");
-    expect(ledger()).toMatch(/B-Q1-3 ·.*one rail/);
-    expect(ledger()).toMatch(/second \(superseded by B-Q1-3\)/);
-    expect(ledger()).toMatch(/first \(superseded by B-Q1-2\)/);
   });
   it("Decided with its card still queued: Done at once; a response opens it, and the last conclusion stands", async () => {
     KINDS["an Active Brainstorm"]();
@@ -379,7 +355,7 @@ describe("in memory, as the server (board/src/apply.mjs)", () => {
     const s = { ...s0(), questions: [], todo: [{ id: "T7", at, text: "n".repeat(1500) }], ideas: [{ id: "T7", from: "todo", state: "parked", title: "A note", at, cards: [], messages: 0, track: {}, events: [] }] };
     expect((applyTo(s, { kind: "idea-pickup", id: "T7", text: "m".repeat(600) } as Any, at) as Any).error).toMatch(/^T7 and this message together are 2,102 characters/);
     const made = s0({}, { brainstorm: undefined, task: "T1", archived: at, closed: at });
-    for (const a of [{ kind: "question", makeStudy: "Q1" }, { kind: "question-idea", id: "Q1", text: "An idea" }])
+    for (const a of [{ kind: "question", makeStudy: "Q1" }])
       expect((applyTo(made, a as Any, at) as Any).error).toBe("Q1 is closed: its conclusion is in decided.md");
   });
 });

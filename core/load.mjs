@@ -1,14 +1,10 @@
-// The laptop pinned (T298): the watchdog's alarm when the laptop's CPU stays busier than it has cores. Its tick is
-// 5 minutes apart, so it can't see "3 minutes in a row" itself; the kernel's 5-minute load average is that window: from
-// idle, a load of 18 on 8 cores takes it over 8 in about 3 minutes, and it falls back under about 5 minutes after the
-// load drops. One reading over was often a spike already gone by the time the PM looked (T365: 2 of the alarms in
-// four days), so the alarm needs two in a row: the 5-minute average over the core count at this tick and the last (the
-// watchdog keeps the last reading in STATE/laptop-load.json; one older than READING_GAP_MIN isn't the last tick, nor one under
-// READING_MIN_GAP_MIN old or in the future: a hand run just after a tick, or a clock set back). It is
-// gone the first tick the average is back under. It names the top processes by CPU, the designer's own only (`ps -U`), each with
-// its project, or project and member, when its folder is one of the machine's projects or their team worktrees.
-// Raised in the machine's Ringmaster project alone (`source` in the machine config), as the board's restarts are: the
-// laptop is the machine's, not a project's. Its `snooze` stays the same while it is up, so a Not now holds until it clears.
+// The laptop pinned (T298): the watchdog's alarm when the laptop's CPU stays busier than it has cores: its 5-minute load
+// average over the core count at two ticks in a row (T365: one reading was often a spike already gone by the time the PM
+// looked), gone the first tick it is back under. The last reading is in STATE/laptop-load.json; one older than
+// READING_GAP_MIN isn't the last tick, nor one under READING_MIN_GAP_MIN old or in the future (a hand run just after a
+// tick, or a clock set back). It names the top processes by CPU, the user's own only (`ps -U`), each with its project, or
+// project and member, when its folder is one of the machine's projects or their team worktrees. Raised in the machine's
+// Ringmaster project alone (`source` in the machine config): the laptop is the machine's. The PM's alone (T1096).
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";

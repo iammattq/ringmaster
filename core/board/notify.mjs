@@ -1,5 +1,5 @@
 // Notifications (T59, D341): each item that newly appears in a project's Your work (a decide, look or run, a watchdog
-// alarm or the PM's context warning, an answer to the designer's question) is announced once, on the laptop's desktop
+// alarm or the PM logged out, an answer to the designer's question) is announced once, on the laptop's desktop
 // (notify-send, core/board/desktop.mjs) and on the phone (Web Push, core/board/push.mjs). The board server polls each
 // project it serves, whether or not a page is open; an id once announced is never announced again: an update, a
 // re-render or a board restart doesn't repeat it. The ids announced are kept in the project's state folder
@@ -15,7 +15,7 @@
 // (repeat.json), so a board restart neither repeats one early nor forgets a silence. The first look (no file) announces
 // none of them and starts each one's hour.
 import { gateFor } from "../looks.mjs";
-import { contextRuns } from "../context-warning.mjs";
+import { loginRuns } from "../pm-login-alarm.mjs";
 import { stateFor } from "../paths.mjs";
 import { answerNew, answerWaits, workNews } from "./unread.mjs";
 import { cardAnswers } from "../card-chat.mjs";
@@ -34,8 +34,8 @@ const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 
 /**
  * A project's Your work, as the board shows it (core/board/state.mjs, board/src/model.tsx, ly1/Board.tsx): the decides,
- * looks (those that pass the look gate) and runs not yet answered, the alarms not dismissed (the watchdog's and the PM's
- * context warning), and the answers to the designer's questions not yet done (T49, once it is there).
+ * looks (those that pass the look gate) and runs not yet answered, the alarms not dismissed (the watchdog's and the PM
+ * logged out), and the answers to the designer's questions not yet done (T49, once it is there).
  * @returns {{ key: string, kind: string, id: string, title: string }[]}
  */
 export function workItems(p) {
@@ -47,8 +47,8 @@ export function workItems(p) {
   for (const d of arr(queue.decide)) if (!(d?.id in answers)) add("Decide", d?.id, d?.title ?? d?.q);
   for (const l of arr(queue.look)) if (!(l?.id in answers) && !(l?.id in bad)) add("Look", l?.id, l?.title ?? l?.what, typeof l?.for === "string" ? l.for : "");
   for (const r of arr(queue.run)) if (!(r?.id in answers)) add("Run", r?.id, r?.title ?? r?.what);
-  const runs = notDismissed([...arr(readJson(p.watch, null)?.runs), ...contextRuns(stateFor(p.name))], readJson(p.dismissed, []));
-  for (const r of runs) add(r?.auto === "pm-guard" ? "Warning" : "Alarm", r?.id, r?.title ?? r?.what);
+  const runs = notDismissed([...arr(readJson(p.watch, null)?.runs), ...loginRuns(stateFor(p.name))], readJson(p.dismissed, []));
+  for (const r of runs) add("Alarm", r?.id, r?.title ?? r?.what);
   // the answers to the designer's questions (T49), as many as For you holds: until they act on one (T1048). A Brainstorm's
   // is never there, so it is here only while it's new
   if (p.questions) {

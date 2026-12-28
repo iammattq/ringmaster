@@ -279,25 +279,27 @@ describe("releases (T44)", () => {
 describe("actions", () => {
   const noTmp = () => expect(fs.readdirSync(data("")).filter(f => f.endsWith(".tmp"))).toEqual([]);
 
-  it("the PM's context warning shows as an alarm beside the watchdog's, with or without watch.json, and can be put off", async () => {
-    const warning = { id: "W-pm-context", title: "PM context over 300k", what: "w", commands: ["/compact"] };
-    put(dir + "/state/proj/context-warning.json", { session: "s1", run: warning });
-    expect((await req("GET", "/api/state")).json.watch.runs.map((x: { id: string }) => x.id)).toEqual(["W-pm-context"]);
+  const shown = async () => ((await req("GET", "/api/state")).json.watch?.runs ?? []).map((x: { id: string }) => x.id);
+
+  it("a context warning an older version left behind shows nowhere, with or without watch.json, and can't be dismissed (T1092)", async () => {
+    put(dir + "/state/proj/context-warning.json", { session: "s1", run: { id: "W-pm-context", title: "PM context over 300k", what: "w", commands: ["/compact"], auto: "pm-guard" } });
+    expect(await shown()).toEqual([]);
     put(data("watch.json"), { at: "x", runs: [{ id: "W-eng1", title: "eng1 silent", what: "w", commands: [] }] });
-    expect((await req("GET", "/api/state")).json.watch.runs.map((x: { id: string }) => x.id)).toEqual(["W-eng1", "W-pm-context"]);
-    const r = await act({ kind: "dismiss", id: "W-pm-context" });
-    expect(r.json.state.watch.runs.map((x: { id: string }) => x.id)).toEqual(["W-eng1"]);
+    expect(await shown()).toEqual(["W-eng1"]);
+    expect((await act({ kind: "dismiss", id: "W-pm-context" })).json.error).toContain("isn't on the board");
     fs.rmSync(dir + "/state/proj/context-warning.json");
-    expect((await req("GET", "/api/state")).json.watch.runs.map((x: { id: string }) => x.id)).toEqual(["W-eng1"]);
   });
 
-  it("the PM-logged-out alarm the doorbell raises (T152) shows beside the watchdog's; its {} once cleared shows nothing", async () => {
+  it("the PM-logged-out alarm the doorbell raises (T152) shows with or without the watchdog's, and can't be dismissed; its {} once cleared shows nothing", async () => {
     const run = { id: "W-pm-login", title: "PM logged out: run /login in its terminal", what: "w", commands: ["/login"], dismiss: false, auto: "doorbell" };
-    put(data("watch.json"), { at: "x", runs: [{ id: "W-eng1", title: "eng1 silent", what: "w", commands: [] }] });
     put(dir + "/state/proj/pm-login.json", { run });
-    expect((await req("GET", "/api/state")).json.watch.runs.map((x: { id: string }) => x.id)).toEqual(["W-eng1", "W-pm-login"]);
+    expect(await shown()).toEqual(["W-pm-login"]);
+    put(data("watch.json"), { at: "x", runs: [{ id: "W-eng1", title: "eng1 silent", what: "w", commands: [] }] });
+    expect(await shown()).toEqual(["W-eng1", "W-pm-login"]);
+    expect((await act({ kind: "dismiss", id: "W-pm-login" })).json.error).toContain("can't be dismissed");
+    expect(await shown()).toEqual(["W-eng1", "W-pm-login"]);
     put(dir + "/state/proj/pm-login.json", {});
-    expect((await req("GET", "/api/state")).json.watch.runs.map((x: { id: string }) => x.id)).toEqual(["W-eng1"]);
+    expect(await shown()).toEqual(["W-eng1"]);
   });
 
   it("dismiss (\"Not now\") hides a watchdog alarm while it stays the same, and rings which one; an unknown one is refused", async () => {
@@ -806,20 +808,6 @@ describe("a to-do's images (T23, D257)", () => {
     await act({ kind: "question", text: "plain?" });
     expect(read(data("questions.json"))[1]).not.toHaveProperty("images");
     expect(bells().at(-1)).not.toHaveProperty("images");
-    // Make an idea: the idea carries the question's images; one from a plain question has none
-    put(data("question-answers.json"), { Q3: { at: "2026-11-23T12:00:00Z", text: "A rim." }, Q4: { at: "2026-11-23T12:00:00Z", text: "No." } });
-    expect((await act({ kind: "question-idea", id: "Q3", text: "Fix the rim" })).json.ok).toBe(true);
-    expect((await act({ kind: "question-idea", id: "Q4", text: "Plain idea" })).json.ok).toBe(true);
-    const todo = read(data("todo.json"));
-    expect(todo.find((x: { text: string }) => x.text === "Fix the rim")).toMatchObject({ question: "Q3", images: [im[0], im[1]] });
-    expect(todo.find((x: { text: string }) => x.text === "Plain idea")).not.toHaveProperty("images");
-    // checked again as they're copied: one gone since, or not ours, is left out; the idea is still made
-    await act({ kind: "question", text: "these?", images: [im[2], im[3]] });
-    fs.rmSync(data(im[2]));
-    put(data("questions.json"), read(data("questions.json")).map((q: { id: string; images?: string[] }) => (q.id === "Q5" ? { ...q, images: [...q.images!, "../decisions.json"] } : q)));
-    put(data("question-answers.json"), { ...read(data("question-answers.json")), Q5: { at: "2026-11-23T12:00:00Z", text: "Yes." } });
-    expect((await act({ kind: "question-idea", id: "Q5", text: "Checked copy" })).json.ok).toBe(true);
-    expect(read(data("todo.json")).find((x: { text: string }) => x.text === "Checked copy").images).toEqual([im[3]]);
   });
 
   it("Assess (T99): a question `about` a To do idea, its text built here, the idea's images with it; one bell; refuses a Queued or unknown id and a second while one waits", async () => {
@@ -886,7 +874,7 @@ describe("the studies (T399)", () => {
 });
 
 describe("studies, round 2 (T400)", () => {
-  it("lists a project's study, opens it through the previews folder, and archives and restores a study in the data folder", async () => {
+  it("lists a project's study, opens it through the previews folder", async () => {
     child?.kill(); child = null;
     const previews = dir + "/previews";
     // a second registered project with a study of its own (T403: never on this board, never opened from it)
@@ -921,24 +909,10 @@ describe("studies, round 2 (T400)", () => {
     // ...though its own board lists it (and the page recorded as its) and opens it
     expect((await req("GET", "/api/state?project=other")).json.studies.map((x: { name: string }) => x.name)).toEqual(["other--pages-x-study", "theirs"]);
     expect((await req("GET", "/api/study?name=other--pages-x-study&project=other", { headers: { "sec-fetch-site": "same-origin" } })).status).toBe(302);
-
-    // archive: out of the list into studiesArchived, kept in the data folder; restore brings it back
-    expect((await act({ kind: "study-archive", name: "own" })).status).toBe(200);
-    expect(read(data("studies-archived.json"))).toHaveProperty("own");
-    st = (await req("GET", "/api/state")).json;
-    expect(st.studies.map((x: { name: string }) => x.name)).toEqual([name]);
-    expect(st.studiesArchived).toHaveLength(1);
-    expect(st.studiesArchived[0]).toMatchObject({ name: "own", title: "Own" });
-    expect(fs.existsSync(previews + "/own/index.html")).toBe(true);
-    expect((await act({ kind: "study-unarchive", name: "own" })).status).toBe(200);
-    st = (await req("GET", "/api/state")).json;
-    expect(st.studies).toHaveLength(2);
-    expect(st.studiesArchived).toEqual([]);
-    expect((await act({ kind: "study-archive", name: "../x" })).status).toBe(400);
   });
 });
 
-describe("a study's outcome (T406)", () => {
+describe("a study's Drop (T1028)", () => {
   // two of this project's studies (T403: recorded as its), one with a card whose decided.md lines are under Mixer
   const setup = async () => {
     child?.kill(); child = null;
@@ -954,50 +928,7 @@ describe("a study's outcome (T406)", () => {
   const state = async () => (await req("GET", "/api/state")).json;
   const names = (l: { name: string }[] = []) => l.map(x => x.name).sort();
 
-  it("Needs work rings the PM with the study, its card, the words and images, and counts the round; it stays open", async () => {
-    await setup();
-    expect((await act({ kind: "study-needs-work", name: "rim", text: "  " })).json).toMatchObject({ ok: false, error: "Say what needs work" });
-    expect((await act({ kind: "study-needs-work", name: "rim", text: "", images: ["attachments/notes.png"] })).json).toMatchObject({ ok: false, error: "Images go with an answer: say what you see" });
-    expect((await act({ kind: "study-needs-work", name: "rim", text: "x", images: ["attachments/nope.png"] })).json).toMatchObject({ ok: false, error: "no image attachments/nope.png" });
-    expect(bells().filter(b => b.kind === "study")).toEqual([]);
-    const r = await act({ kind: "study-needs-work", name: "rim", text: " The third reads too dark. ", images: ["attachments/notes.png"] });
-    expect(r.json.ok).toBe(true);
-    expect(bells().at(-1)).toMatchObject({ kind: "study", name: "rim", title: "Rim — three ways", card: "T9", text: "The third reads too dark.", url: r.json.state.studies.find((x: { name: string }) => x.name === "rim").url, round: 2, images: [data("attachments/notes.png")] });
-    expect(read(data("studies-outcomes.json"))).toEqual({ rim: { rounds: 1 } });
-    expect(r.json.state.studies.find((x: { name: string }) => x.name === "rim")).toMatchObject({ round: 2 });
-    await act({ kind: "study-needs-work", name: "rim", text: "Closer." });
-    expect(bells().at(-1)).toMatchObject({ kind: "study", round: 3 });
-    expect(bells().at(-1).card).toBe("T9");
-    expect(bells().at(-1).images).toBeUndefined();
-    const sky = await act({ kind: "study-needs-work", name: "sky", text: "Bluer." });
-    expect(bells().at(-1)).toMatchObject({ kind: "study", name: "sky", round: 2 });
-    expect(bells().at(-1).card).toBeUndefined();
-    expect(names(sky.json.state.studies)).toEqual(["rim", "sky"]);
-    expect(sky.json.state.studiesDecided).toEqual([]);
-    // decided.md is untouched
-    expect(fs.readFileSync(data("decided.md"), "utf8")).not.toContain("S-");
-  });
 
-  it("Go ahead writes a decided.md line under the card's feature (else Studies), with the words; the study is decided, no bell", async () => {
-    await setup();
-    const before = bells().length;
-    const r = await act({ kind: "study-go", name: "rim", text: " Ship B,\n on both sizes " });
-    expect(r.json.ok).toBe(true);
-    const md = fs.readFileSync(data("decided.md"), "utf8");
-    expect(md).toMatch(/## Mixer\n- D-T9 · 2026-11-20 · Rim\? — frosted\n- S-rim · \d{4}-\d\d-\d\d · Study: Rim - three ways — Go ahead: Ship B, on both sizes\n/);
-    expect(bells().length).toBe(before);
-    expect(read(data("studies-outcomes.json")).rim.decided).toMatchObject({ how: "go", words: "Ship B,\n on both sizes".trim() });
-    expect(names(r.json.state.studies)).toEqual(["sky"]);
-    expect(r.json.state.studiesDecided).toEqual([expect.objectContaining({ name: "rim", decided: expect.objectContaining({ how: "go" }) })]);
-    expect(r.json.state.studiesDecided[0].archived).toBeUndefined();
-    // no card: under Studies, and no words
-    await act({ kind: "study-go", name: "sky" });
-    expect(fs.readFileSync(data("decided.md"), "utf8")).toMatch(/## Studies\n- S-sky · \d{4}-\d\d-\d\d · Study: Sky — Go ahead\n/);
-    // decided once
-    expect((await act({ kind: "study-go", name: "rim" })).json).toMatchObject({ ok: false, error: "rim is decided already" });
-    expect((await act({ kind: "study-needs-work", name: "rim", text: "x" })).json).toMatchObject({ ok: false, error: "rim is decided already" });
-    expect(names((await state()).studiesDecided)).toEqual(["rim", "sky"]);
-  });
 
   it("Drop (T1028): what it would delete is asked first, and only the designer's own press with that list's key is taken", async () => {
     await setup();
@@ -1017,45 +948,8 @@ describe("a study's outcome (T406)", () => {
     expect(fs.existsSync(data("studies-archived.json"))).toBe(false);
   });
 
-  it("refuses an archived study (restore it first), one not on this board, and a bad name", async () => {
-    await setup();
-    await act({ kind: "study-archive", name: "rim" });
-    expect((await act({ kind: "study-go", name: "rim" })).json).toMatchObject({ ok: false, error: "rim is archived: restore it first" });
-    expect((await act({ kind: "study-needs-work", name: "nope", text: "x" })).json).toMatchObject({ ok: false, error: "no study nope on this board" });
-    expect((await act({ kind: "study-go", name: "../x", text: "x" })).json.ok).toBe(false);
-    expect(fs.existsSync(data("studies-outcomes.json"))).toBe(false);
-  });
 
-  it("refuses another project's study (T403: a page recorded as its in .studies.json): Needs work and Go ahead write nothing", async () => {
-    await setup();
-    const previews = dir + "/previews";
-    put(previews + "/theirs/index.html", "<title>Theirs</title>");
-    put(previews + "/.studies.json", { ...read(previews + "/.studies.json"), theirs: { project: "other", at: "2026-01-04T00:00:00Z" } });
-    const md = fs.readFileSync(data("decided.md"), "utf8"), rung = bells().length;
-    for (const a of [{ kind: "study-needs-work", text: "x" }, { kind: "study-go", text: "x" }])
-      expect((await act({ ...a, name: "theirs" })).json).toMatchObject({ ok: false, error: "no study theirs on this board" });
-    expect(bells()).toHaveLength(rung);
-    expect(fs.readFileSync(data("decided.md"), "utf8")).toBe(md);
-    expect(fs.existsSync(data("studies-outcomes.json"))).toBe(false);
-    expect(fs.existsSync(data("studies-archived.json"))).toBe(false);
-  });
 
-  it("a project study's Needs work (T400: source) rings with its folder and its full address, not the board's /api/study link", async () => {
-    child?.kill(); child = null;
-    const previews = dir + "/previews";
-    put(dir + "/machine.json", { designer: "Sam", projects: [repo], previewsDir: previews, remoteHost: "laptop.example-tail.ts.net" });
-    put(repo + "/pages/intro-study/index.html", "<title>Intro study</title>");
-    await serve();
-    const name = "proj--pages-intro-study";
-    expect((await act({ kind: "study-needs-work", name, text: "Shorter." })).json.ok).toBe(true);
-    expect(bells().at(-1)).toEqual(expect.objectContaining({ kind: "study", name, title: "Intro study", text: "Shorter.", round: 2, url: `https://laptop.example-tail.ts.net/preview/${name}/`, source: expect.stringMatching(/\/proj\/pages\/intro-study$/) }));
-    // an own (published) study keeps its page's address and has no source
-    put(previews + "/sky/index.html", "<title>Sky</title>");
-    put(previews + "/.studies.json", { sky: { project: "proj", at: "2026-01-03T00:00:00Z" } });
-    expect((await act({ kind: "study-needs-work", name: "sky", text: "Bluer." })).json.ok).toBe(true);
-    expect(bells().at(-1)).toMatchObject({ url: "https://laptop.example-tail.ts.net/preview/sky/" });
-    expect(bells().at(-1).source).toBeUndefined();
-  });
 });
 
 describe("Make a study (T406)", () => {
@@ -1138,92 +1032,9 @@ describe("a brainstorm's conclusion (T406 step 2)", () => {
     expect(root().conclusion).toBeUndefined();
   });
 
-  it("the designer's own response marked as the pick is the conclusion line; refused off the thread", async () => {
-    await start();
-    await act({ kind: "question", text: "Frosted,\n but only on the phone", followUp: "Q3" });
-    answer("Q4", "Noted. " + OPTIONS);
-    await act({ kind: "question", text: "b", followUp: "Q3" });
-    expect(root().conclusion).toMatchObject({ text: "Clear rim, thinner", from: "Q5" });
-    expect((await act({ kind: "brainstorm-pick", id: "Q3", from: "Q4" })).json.ok).toBe(true);
-    expect(root().conclusion).toEqual({ text: "Frosted, but only on the phone", at: expect.any(String), from: "Q4" });
-    expect((await act({ kind: "brainstorm-pick", id: "Q3", from: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 isn't a response in Q3" });
-    expect((await act({ kind: "brainstorm-pick", id: "Q3", from: "Q99" })).json).toMatchObject({ ok: false, error: "Q99 isn't a response in Q3" });
-    expect(bells().filter(b => b.kind !== "question")).toEqual([]);
-  });
 
-  it("Close with conclusion writes B-<id> to decided.md under its cards' feature, else Brainstorms, and leaves the open list; no bell", async () => {
-    put(data("decided.md"), "# Decided\n\n## Mixer\n- D-T4 · 2026-11-20 · Rim? — frosted\n");
-    await start();
-    await act({ kind: "question", text: "a. Frosted rim", followUp: "Q3" });
-    answer("Q4", "Good. Shall I write it up?");
-    // a task made from it (T4, whose decision sits under Mixer) leaves it open
-    await act({ kind: "question", makeTask: "Q4" });
-    answer("Q5", "Frost the rim on both sizes.");
-    const s = (await req("GET", "/api/state")).json;
-    expect(s.questions.find((q: { id: string }) => q.id === "Q3").archived).toBeUndefined();
-    expect(s.questions.find((q: { id: string }) => q.id === "Q3").thread[0]).toMatchObject({ id: "Q4", tasks: ["T4"] });
-    // an empty conclusion is refused; nothing written
-    expect((await press({ kind: "brainstorm-close", id: "Q3", text: " \n " })).json).toMatchObject({ ok: false, error: "Say the conclusion, in a line" });
-    expect((await press({ kind: "brainstorm-close", id: "Q3", text: "x".repeat(2001) })).json).toMatchObject({ ok: false, error: "A conclusion is at most 2,000 characters (this one is 2,001)" });
-    // only the designer's own press (T1027): it ends the idea
-    expect((await act({ kind: "brainstorm-close", id: "Q3", text: "Frosted" })).json).toMatchObject({ ok: false, error: "Only the designer's Done ends an idea, on the board" });
-    expect(ledger()).not.toContain("B-");
-    const before = bells().length;
-    const r = await press({ kind: "brainstorm-close", id: "Q3", text: " Frosted rim —\n on both [sizes] " });
-    expect(r.json.ok).toBe(true);
-    expect(ledger()).toMatch(/## Mixer\n- D-T4 · 2026-11-20 · Rim\? — frosted\n- B-Q3 · \d{4}-\d\d-\d\d · Brainstorm: which rim\? — Frosted rim - on both \(sizes\)\n/);
-    expect(bells().length).toBe(before);
-    expect(root()).toMatchObject({ closed: expect.any(String), archived: expect.any(String), conclusion: { text: "Frosted rim — on both [sizes]" } });
-    // out of the open list, where archived brainstorms go, still there to open
-    expect(r.json.state.questions.find((q: { id: string }) => q.id === "Q3")).toMatchObject({ closed: expect.any(String), archived: expect.any(String), answer: expect.anything() });
-    // closed stays closed: no second close, no unarchive, no pick
-    expect((await press({ kind: "brainstorm-close", id: "Q3", text: "again" })).json).toMatchObject({ ok: false, error: "Q3 is closed already" });
-    expect((await act({ kind: "question-unarchive", id: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 is closed: its conclusion is in decided.md" });
-    expect((await act({ kind: "brainstorm-pick", id: "Q3", from: "Q4" })).json).toMatchObject({ ok: false, error: "Q3 is closed already" });
-    expect(ledger().match(/B-Q3/g)).toHaveLength(1);
-    // T4 is still open, so the idea is Active, and a response opens it again (T858)
-    expect((await act({ kind: "question", text: "one more", followUp: "Q3" })).json.ok).toBe(true);
-    expect(root().closed).toBeUndefined();
-    expect(root().archived).toBeUndefined();
-  });
 
-  it("a brainstorm with no cards closes under Brainstorms; one with a card being written, or archived, is refused", async () => {
-    await start();
-    // Make a study from it leaves it open, and while it's written Close waits
-    await act({ kind: "question", makeStudy: "Q3" });
-    expect((await press({ kind: "brainstorm-close", id: "Q3", text: "Frosted" })).json).toMatchObject({ ok: false, error: "Q3's study is being written: close it once it's made" });
-    answer("Q4", "Compare three rims.");
-    const s = (await req("GET", "/api/state")).json;
-    expect(s.questions.find((q: { id: string }) => q.id === "Q3")).toMatchObject({ studies: ["T4"] });
-    expect(s.questions.find((q: { id: string }) => q.id === "Q3").archived).toBeUndefined();
-    // T4 has no decided.md line: Brainstorms
-    // review 1: a trailing "(superseded by …)" is rewritten, so the line doesn't read as superseded
-    expect((await press({ kind: "brainstorm-close", id: "Q3", text: "Frosted (superseded by D8)" })).json.ok).toBe(true);
-    expect(ledger()).toMatch(/## Brainstorms\n- B-Q3 · \d{4}-\d\d-\d\d · Brainstorm: which rim\? — Frosted - superseded by D8\n/);
-    expect(ledger()).not.toContain("(superseded by");
-    // an archived one: unarchive first
-    const g = (await act({ kind: "question", text: "glow?", brainstorm: true })).json.state.questions.find((q: { text: string }) => q.text === "glow?").id;
-    answer(g, "Maybe.");
-    await act({ kind: "question-archive", id: g });
-    expect((await press({ kind: "brainstorm-close", id: g, text: "No glow" })).json).toMatchObject({ ok: false, error: `${g} is archived: unarchive it first` });
-  });
 
-  it("refuses a plain question and another project's brainstorm (as T403's other-project studies are)", async () => {
-    // another project with a brainstorm Q50 and its own decided.md
-    const other = dir + "/other";
-    put(other + "/.ringmaster/config.json", { name: "other" });
-    put(other + "/.ringmaster/questions.json", [{ id: "Q50", at: "2026-11-24T10:00:00Z", text: "theirs", brainstorm: true }]);
-    put(other + "/.ringmaster/question-answers.json", { Q50: { at: "2026-11-24T11:00:00Z", text: OPTIONS } });
-    put(other + "/.ringmaster/decided.md", "# Decided\n");
-    await act({ kind: "question", text: "plain?" });
-    answer("Q3", OPTIONS);
-    expect((await press({ kind: "brainstorm-close", id: "Q50", text: "Frosted" })).json).toMatchObject({ ok: false, error: "no brainstorm Q50 on this board" });
-    expect((await act({ kind: "brainstorm-pick", id: "Q50", from: "Q51" })).json).toMatchObject({ ok: false, error: "no brainstorm Q50 on this board" });
-    expect((await press({ kind: "brainstorm-close", id: "Q3", text: "Frosted" })).json).toMatchObject({ ok: false, error: "no brainstorm Q3 on this board" });
-    expect(fs.readFileSync(other + "/.ringmaster/decided.md", "utf8")).toBe("# Decided\n");
-    expect(ledger()).not.toContain("B-");
-    expect(read(other + "/.ringmaster/questions.json")[0].closed).toBeUndefined();
-  });
 });
 
 describe("the PM's vitals for the header (T31)", () => {
@@ -1986,18 +1797,12 @@ describe("questions from the board (T49)", () => {
     expect(bells()).toEqual([]);
   });
 
-  it("the doorbell's answer shows with its question; Done marks it done; a done one leaves after a day", async () => {
+  it("the doorbell's answer shows with its question; a done one leaves after a day", async () => {
     await act({ kind: "question", text: "why?" });
-    expect((await act({ kind: "question-done", id: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 has no answer yet" });
     put(data("question-answers.json"), { Q3: { at: "2026-11-23T12:00:00Z", text: "Because.\n\nMore." } });
     const s = (await req("GET", "/api/state")).json;
     expect(s.questions[0]).toMatchObject({ id: "Q3", answer: { text: "Because.\n\nMore." } });
     expect(s.questions[0].done).toBeUndefined();
-    const done = await act({ kind: "question-done", id: "Q3" });
-    expect(done.json.ok).toBe(true);
-    expect(done.json.state.questions[0].done).toBeTruthy();
-    expect(bells()).toHaveLength(1); // Done rings nothing
-    expect((await act({ kind: "question-done", id: "Q9" })).json).toMatchObject({ ok: false, error: "no question Q9" });
     // a day on, it is gone from the board and still in the file
     const qs = read(data("questions.json"));
     put(data("questions.json"), qs.map((q: object) => ({ ...q, done: new Date(Date.now() - 25 * 3600e3).toISOString() })));
@@ -2014,7 +1819,7 @@ describe("answered questions: archive, dismiss, make an idea (T69)", () => {
 
   it("an unanswered question takes none of them", async () => {
     await act({ kind: "question", text: "why?" });
-    for (const a of [{ kind: "question-archive" }, { kind: "question-dismiss" }, { kind: "question-idea", text: "x" }])
+    for (const a of [{ kind: "question-archive" }, { kind: "question-dismiss" }])
       expect((await act({ ...a, id: "Q3" })).json).toMatchObject({ ok: false, error: "Q3 has no answer yet" });
     expect(read(data("questions.json"))[0]).toEqual(expect.not.objectContaining({ archived: expect.anything() }));
     expect(read(data("todo.json"))).toHaveLength(2); // the fixture's own two
@@ -2046,23 +1851,6 @@ describe("answered questions: archive, dismiss, make an idea (T69)", () => {
     expect([kept.dismissed, kept.archived]).toEqual([undefined, undefined]);
   });
 
-  it("Make an idea adds the designer's text as a numbered idea linked to the question, and archives the question linked to it", async () => {
-    await answered();
-    expect((await act({ kind: "question-idea", id: "Q3", text: "  " })).json).toMatchObject({ ok: false, error: "an empty idea" });
-    expect((await act({ kind: "question-idea", id: "Q3", text: "x".repeat(2001) })).json.ok).toBe(false);
-    const r = await act({ kind: "question-idea", id: "Q3", text: "  Split the fixture  " });
-    expect(r.json.ok).toBe(true);
-    const todo = read(data("todo.json")).slice(2); // after the fixture's own two
-    expect(todo).toEqual([expect.objectContaining({ text: "Split the fixture", question: "Q3", id: expect.stringMatching(/^T\d+$/) })]);
-    const q = read(data("questions.json"))[0];
-    expect(q).toMatchObject({ archived: expect.any(String), idea: todo[0].id });
-    expect(r.json.state.todo.at(-1)).toMatchObject({ id: todo[0].id, question: "Q3" });
-    expect(bells()).toHaveLength(1); // an added idea rings nothing
-    expect((await act({ kind: "question-idea", id: "Q3", text: "again" })).json).toMatchObject({ ok: false, error: `Q3 is already idea ${todo[0].id}` });
-    // queued, the idea carries its question to the PM's bell line
-    await act({ kind: "queue", id: todo[0].id });
-    expect(bells().at(-1)).toMatchObject({ kind: "next", id: todo[0].id, question: "Q3" });
-  });
 });
 
 describe("Respond and Make an idea (T105)", () => {

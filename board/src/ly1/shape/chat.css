@@ -117,17 +117,37 @@
 
 /* ---- the foot: the composer and its tools, or a read-only idea's bar ---- */
 .rmb .chat-foot { flex-shrink: 0; padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-3xs); }
-.rmb .chat-composer { display: flex; flex-direction: column; gap: var(--spacing-2xs); }
-/* under the reply box (T900): Add image, and the model at the row's end */
-.rmb .chat-under { display: flex; align-items: flex-end; gap: var(--spacing-xs); }
-.rmb .chat-under > [data-image-field] { flex: 1 1 0; min-width: 0; }
-.rmb .chat-under > :last-child { flex-shrink: 0; margin-left: auto; }
+/* the message box (T1095), every ResponseInput's and a new idea's: ImageField's root is the box, a grid, and levain's
+   ChatInput gives its parts to it (its own frame goes, `display: contents`), as it has no place for controls in its row
+   (a levain gap). The pictures, the words, what's wrong, then the row: +, how many it holds, the model, send. */
+.rmb .chat-box { display: grid; padding: 0.375rem; grid-template: 'pics pics pics pics' 'words words words words' 'error error error error' 'note note note note' 'add full tools send' / auto minmax(0, 1fr) auto auto;
+  align-items: center; border: 1px solid var(--color-border-emphasis); border-radius: 0.75rem; background: var(--color-surface-card); transition: border-color var(--rm-quick) var(--rm-ease-out); }
+.rmb .chat-box:has(textarea:focus) { border-color: var(--color-primary); box-shadow: 0 0 0 1px var(--color-primary); }
+.rmb .chat-box[data-off] { border-color: var(--color-border-default); background: var(--color-surface-canvas); box-shadow: none; }
+.rmb .chat-box:has(textarea[aria-invalid='true']) { border-color: var(--color-error); }
+.rmb .chat-box:has(textarea[aria-invalid='true']:focus) { box-shadow: 0 0 0 1px var(--color-error); }
+.rmb .chat-box[data-drop-over] { outline: 2px dashed var(--color-text-muted); outline-offset: 4px; }
+.rmb .chat-box-input, .rmb .chat-box-input > div:has(> textarea) { display: contents; }
+.rmb .chat-box > ul { grid-area: pics; margin: 0; padding: 0.5rem 0.5rem 0.25rem; }
+.rmb .chat-box textarea { grid-area: words; }
+.rmb .chat-box-input > p { margin: 0; padding: 0 0.5rem 0.25rem; grid-area: error; }
+.rmb .chat-box > [role='alert'] { margin: 0; padding: 0 0.5rem 0.25rem; grid-area: note; }
+/* (levain's Button stands in a span of its own) */
+.rmb .chat-box > :has(> .chat-box-add) { grid-area: add; }
+.rmb .chat-box-add { position: relative; }
+.rmb .chat-box-add svg { width: 1.125rem; height: 1.125rem; }
+.rmb .chat-box-full { min-width: 0; padding-left: var(--spacing-2xs); grid-area: full; }
+.rmb .chat-box-tools { margin-right: var(--spacing-3xs); grid-area: tools; }
+.rmb .chat-box textarea + div { padding: 0; grid-area: send; }
+.rmb .chat-box > :has(> .chat-box-send) { grid-area: send; }
+/* (pictures with no words: ChatInput's own arrow is off, so ours stands in its place) */
+.rmb .chat-box:has([data-send-chips]) textarea + div { display: none; }
 .rmb [data-model-picker] { position: relative; }
 .rmb [data-model-picker] svg { margin-left: var(--spacing-3xs); }
-/* the send arrow at Add image's height (T900): ChatInput's own is 20px, with no size to ask for (a levain gap). It's
-   found by its place in ChatInput, the button in the row under the words: the boxes' submit labels differ */
-.rmb :where(.chat-composer) textarea + div > span > button { width: 2rem; height: 2rem; }
-.rmb :where(.chat-composer) textarea + div > span > button svg { width: 1.125rem; height: 1.125rem; }
+/* send at the +'s height (T1095): ChatInput's own is 20px, with no size to ask for (a levain gap). It's found by its place
+   in ChatInput, the button in the row under the words: the boxes' submit labels differ */
+.rmb :where(.chat-box) textarea + div > span > button, .rmb .chat-box-send { width: 1.75rem; height: 1.75rem; }
+.rmb :where(.chat-box) textarea + div > span > button svg, .rmb .chat-box-send svg { width: 1rem; height: 1rem; }
 .rmb .chat-models { width: 17rem; max-width: calc(100vw - 2rem); }
 .rmb .chat-model { display: flex; flex-direction: column; padding-block: var(--spacing-3xs); white-space: normal; }
 .rmb .chat-model > .type-caption { color: var(--color-text-muted); }
@@ -186,20 +206,19 @@
      where that's more */
   .rmb :is(.chat-head, .chat-tools, .chat-rest, .chat-needs, .chat-making, .chat-fold-foot, .side-acts, [data-rule-box] > :first-child, [data-question-actions],
     [data-reply-letters], [data-card-chat-member], [data-stop-step], [data-draft-note], .chat-ask, [data-message='concept']) button,
-  .rmb :is([data-fab-content], [data-response-input], .chat-composer, [data-refine]) [data-image-field] > div button,
-  .rmb :is([data-task-pick-trigger], [data-feature-pick-trigger], [data-model-picker], [data-send-chips], [data-verdict], [data-verdict-change], [data-refine-send], [data-concept-link]:not([data-concept-dialog] *), [data-unread-only], [data-join-undo], .chat-jump, .proto-link),
+  .rmb :is([data-fab-content], [data-refine]) [data-image-field] > div button, .rmb .chat-box-add,
+  .rmb :is([data-task-pick-trigger], [data-feature-pick-trigger], [data-model-picker], [data-verdict], [data-verdict-change], [data-refine-send], [data-concept-link]:not([data-concept-dialog] *), [data-unread-only], [data-join-undo], .chat-jump, .proto-link),
   .rmb :is([role='dialog'], aside):has([data-card-chat-foot], [data-card-chat-open], [data-question-foot], .side-foot) :is(button[aria-label='Close'], button.cat) {
     position: relative; overflow: visible;
     /* (levain's filled Button clips what's outside it, the reach too: its hover and press layers keep its corners instead) */
     > span { border-radius: inherit; }
     &::after { position: absolute; inset: min(0px, calc(50% - 1.375rem)); content: ''; }
   }
-  /* a picture's × reaches in over its own picture: outward is the next picture, or the Send above */
+  /* a picture's × reaches in over its own picture: outward is the next picture, or the box's edge */
   .rmb [data-image-field] li > button:last-child:not(:first-child)::after { position: absolute; top: -1px; right: -1px; width: 2.75rem; height: 2.75rem; content: ''; }
   /* rows of them stand far enough apart for two reaches */
   .rmb :is(.side-acts, [data-question-actions], [data-card-chat-member], [data-stop-step] > div, [data-draft-note] div, [data-add-form] > :last-child, [data-refine],
     [data-message='concept'] > div:has([data-concept-save])) { row-gap: 0.75rem; }
-  .rmb [data-response-input]:has([data-send-chips]) { row-gap: 0.75rem; }
   /* a member's two idea chips fill their line and the category goes under them: the pills are 15 px tall, so 30 between */
   .rmb [role='dialog'] ul:has([data-item-idea] button):has([data-dialog-category] button) { row-gap: 1.875rem; }
   .rmb .proto-link { margin-bottom: 0.75rem; }
@@ -223,8 +242,8 @@
   /* the link's own line: drawn at 44, so it takes no room from the words over it or the tools under it (T1031) */
   .rmb .chat-found a { display: flex; width: fit-content; min-width: 2.75rem; min-height: 2.75rem; align-items: center; }
   /* every message box's send button is thumb-sized to look at too (T1021), over the idea chat's size with a mouse */
-  .rmb textarea + div > span > button { width: 2.75rem; height: 2.75rem; }
-  .rmb textarea + div > span > button svg { width: 1.5rem; height: 1.5rem; }
+  .rmb textarea + div > span > button, .rmb .chat-box-send { width: 2.75rem; height: 2.75rem; }
+  .rmb textarea + div > span > button svg, .rmb .chat-box-send svg { width: 1.5rem; height: 1.5rem; }
 }
 
 /* ---- the Park dialog, and /keys ---- */

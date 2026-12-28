@@ -2,7 +2,7 @@
 // T1063: on a computer's Ideas and Knowledge the panes run down to the page's own small margin, and For you
 // and the + float over them. The room for the two is the panes' own: at the end of each scroll, and beside the chat's foot.
 // Here: which parts of a drawn page float.css reaches, and that it reaches nothing of a phone's or of Build and Deploy's.
-// Where they stand on a real page, to the pixel, is board/e2e/t1063.mjs's.
+// Where they stand on a real page, to the pixel, is checked in a browser, on the PC.
 import { readFileSync } from "node:fs";
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T836: a stopped card is red on the Flow map with its reason, and its station's time is that card's own. The holders
 // are the server's rule (holderOf), so a reason it words differently one day fails here. The same in a browser, with
-// the lanes and the preview: board/e2e/t836.mjs, on the PC.
+// the lanes and the preview: on the PC.
 import { act, createElement } from '../board/node_modules/react';
 import { createRoot } from '../board/node_modules/react-dom/client';
 import { expect, it, vi } from 'vitest';

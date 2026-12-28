@@ -3,7 +3,7 @@
 // (core/knowledge-docs.mjs); the daily check tells the PM of one that names none, or one that isn't there. On the board the
 // documents are in a container for each domain: closed at first, its count on it, a domain
 // with no document greyed with nothing to open. What you open is kept by project; with no domains it is one list, as T871's
-// test has it. How they look, light and dark: board/e2e/t948.mjs, on the PC.
+// test has it. How they look, light and dark: in a browser, on the PC.
 import fs from "node:fs";
 import path from "node:path";
 import { act, createElement } from "../board/node_modules/react";

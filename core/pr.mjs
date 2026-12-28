@@ -58,6 +58,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ANSWERS, CONFIG, DATA, HARNESS, MACHINE, PROJECT, STATE, TASKS, harnessEnv, needProject } from "./paths.mjs";
 import { isMain, readJson, writeJson } from "./queue-lib.mjs";
+import { cut } from "./permission.mjs";
 import { handoffs } from "./board/progress.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { ghRepo, prChecks, REQUIRED } from "./publish.mjs";
@@ -823,12 +824,9 @@ export function statusLines(prs) {
 export const STUCK_MIN = 30;
 /** The watchdog's alarms for finished work nobody was shown (T387): an open PR whose checks passed on its current head
  *  STUCK_MIN minutes ago or more, with no decide or look on the queue naming its branch. One per branch, W-pr-<branch>;
- *  gone once an item names it, or the PR is merged, closed or moves to a new head. On 2026-11-30 PR #42 sat passed for
- *  55 minutes with nothing asked, until the designer noticed.
- *  The PM's alone (T571, D-idlewait3): the watchdog keeps them in watch.json's `pm`, off the designer's board, with no
- *  Not now; the Stop guard refuses every stop while one stands (pmAlarmReason). Each carries its `branch`, `codes` and
- *  `since` (when it first stood: the pass plus STUCK_MIN). Not for a branch in the landing queue (`landing`, T517): its
- *  go is given and the harness lands it.
+ *  gone once an item names it, or the PR is merged, closed or moves to a new head. The PM's alone (T571, D-idlewait3):
+ *  the Stop guard refuses every stop while one stands (pmAlarmReason). Each carries its `branch`, `codes` and `since`
+ *  (when it first stood: the pass plus STUCK_MIN). Not for a branch in the landing queue (`landing`, T517).
  *  Not while the work is back with its member (T428; two false alarms on 2026-12-04): a branch whose card reads Building
  *  (`building`, sentBackBranches), or one sent back (`backAt`: the branch's latest send-back, ms) at or after its passed
  *  head was made (`headAt(sha)`: the commit's time in ms, or null when unknown).
@@ -918,23 +916,40 @@ export function pmAlarmReason(items) {
   return `Finished work is waiting on nobody: ${named.join(", ")} passed ${items.length === 1 ? "its" : "their"} checks over ${STUCK_MIN} min ago and nothing on the designer's board names ${items.length === 1 ? "it" : "them"}. Post each one's merge decide or look (naming the branch; a stacked branch whose base can't merge yet takes a decide with no branch whose id names the card, e.g. D-T537plan), or close its PR (ringmaster pr close <branch> --why "<why>"). A note on the card doesn't clear this: you are sent back at every stop until one of those.`;
 }
 
-/** How long the PM may end no turn while a passed-PR alarm of its stands before the designer hears (T571). */
+/** Whether an alarm is the PM's alone (T1096): one it can act on (free the laptop or /tmp, look at a member or a held
+ *  slot, see why the watchdog is blind). Else the designer's, an id not known here too: the PM is stuck, or only they can
+ *  do it, as with a member at a permission prompt (by its title) whose Allow / Deny item isn't on the board. `members`:
+ *  the ids of the members' alarms; `asked`: of those whose item is up, which is what the designer sees. */
+export const forPm = (r, members, asked = new Set()) => /^W-(laptop-load|tmp|blind|slot-.+)$/.test(r.id)
+  || (members.has(r.id) && (asked.has(r.id) || !/^\S+ waiting for permission: /.test(r.title ?? "")));
+
+/** The PM's alarms (watch.json `pm`) its Stop guard tells as the watchdog's, and one's words, its `what` with it, on one
+ *  line (T1096). Finished work and parked members' stalled jobs are told on their own. */
+export const pmsActs = (list) => [].concat(list ?? []).filter(r => r?.id && !/^(W-pr|J)-/.test(r.id));
+export const alarmLine = (r) => cut(`${r.title ?? r.id}. ${r.what ?? ""}`, 900);
+
+/** How long the PM may end no turn while an alarm of its stands before the designer hears (T571). */
 export const PM_IDLE_MIN = 15;
-/** The designer's item when the PM sits on its passed-PR alarms (`items`, stuckPrItems') with no turn for PM_IDLE_MIN
- *  minutes (T571): counted from the later of its last turn's end (`turn`, STATE/pm-turn.json) and the first alarm's
- *  `since`. null otherwise. One per spell: its Not now key is the last turn's end, and the next turn's end clears it. */
-export function pmIdleItem(items, turn, now = Date.now()) {
-  if (!items?.length) return null;
-  const end = Date.parse(turn?.end) || 0;
-  const first = Math.min(...items.map(i => Date.parse(i.since)).filter(Number.isFinite));
-  const from = Math.max(end, Number.isFinite(first) ? first : now);
-  const mins = Math.floor((now - from) / 60_000);
-  if (mins < PM_IDLE_MIN) return null;
-  const cards = items.map(i => (i.codes ?? [])[0] ?? i.branch);
+/** The designer's item when the PM sits on its alarms with no turn for PM_IDLE_MIN minutes; null otherwise. Finished work
+ *  (`items`, stuckPrItems'; T571) counts from the later of its last turn's end (`turn`, STATE/pm-turn.json) and the first
+ *  one's `since`. A member's or a slot's alarm (`alarms`, { who, since }; T1096) counts until a turn ends after it was
+ *  raised (its Stop guard or the check-in tells it), and not while the PM is in one (`busy`): from the later of its `since` and
+ *  the PM last seen in one (`seen`), so a PM that died in a turn counts too. One per spell: its Not now key is the last turn's end. */
+export function pmIdleItem(items, turn, now = Date.now(), { alarms = [], busy = false, seen = "" } = {}) {
+  const end = Date.parse(turn?.end) || 0, last = Date.parse(seen) || 0;
+  const first = Math.min(...(items ?? []).map(i => Date.parse(i.since)).filter(Number.isFinite));
+  const mins = items?.length ? Math.floor((now - Math.max(end, Number.isFinite(first) ? first : now)) / 60_000) : 0;
+  const cards = mins >= PM_IDLE_MIN ? items.map(i => (i.codes ?? [])[0] ?? i.branch) : [];
+  const who = busy ? [] : alarms.filter(a => Date.parse(a.since) > end && now - Math.max(Date.parse(a.since), last) >= PM_IDLE_MIN * 60_000).map(a => a.who);
+  if (!cards.length && !who.length) return null;
+  const one = cards.length === 1, waits = [
+    ...(cards.length ? [`Finished work is waiting on the PM: ${cards.join(", ")} passed ${one ? "its" : "their"} checks and nothing about ${one ? "it" : "them"} is on your board`] : []),
+    ...(who.length ? [`${who.join(", ")} ${who.length === 1 ? "needs" : "need"} the PM to look`] : []),
+  ];
   return {
     id: "W-pm-idle",
     title: "The PM isn't responding",
-    what: `Finished work is waiting on the PM: ${cards.join(", ")} passed ${cards.length === 1 ? "its" : "their"} checks and nothing about ${cards.length === 1 ? "it" : "them"} is on your board, and the PM hasn't ended a turn for ${mins} minutes${end ? ` (since ${new Date(end).toTimeString().slice(0, 5)})` : ""}. Check its window: it may be stuck at a prompt, at a usage limit, or not running.`,
+    what: `${waits.join(". ")}, and the PM hasn't ended a turn for ${end ? `${Math.floor((now - end) / 60_000)} minutes (since ${new Date(end).toTimeString().slice(0, 5)})` : `${PM_IDLE_MIN} minutes or more`}. Check its window: it may be stuck at a prompt, at a usage limit, or not running.`,
     commands: [],
     cards,
     snooze: `pm idle ${turn?.end ?? "never"}`,

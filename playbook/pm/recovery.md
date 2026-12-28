@@ -2,7 +2,7 @@
 
 ## A member looks stuck
 
-Check the member's inbox, board status, job and PC connection before describing the problem. Quote its own progress line. At 15 minutes of unexplained silence investigate and tell the designer if it is stuck. A running or queued heavy job, an unanswered designer item and a deliberate hold explain different waits. Park a deliberate hold with `ringmaster status --park <name> "<why>"`. Clear it with a new now or `--park <name> ""`. A closed session or permission prompt can still raise an alarm.
+Check the member's inbox, board status, job and PC connection before describing the problem. Quote its own progress line. At 15 minutes of unexplained silence investigate and tell the designer if it is stuck: the board shows them no alarm for a silent or stopped member, a slot, the laptop or /tmp. A running or queued heavy job, an unanswered designer item and a deliberate hold explain different waits. Park a deliberate hold with `ringmaster status --park <name> "<why>"`. Clear it with a new now or `--park <name> ""`. A closed session or permission prompt can still raise an alarm.
 
 A waiting PC job normally accounts for silence for up to three hours. A running job uses twice the label's usual duration (the median of its last five eligible runs), at least ten minutes, or an hour for a new label. The alarm names the overlong job. Use its actual status before resuming a member. The doorbell checks deltas every ten minutes while idle. A failed check-in rings once until one succeeds. `ringmaster checkin` by hand shows the delta. Let the doorbell own the timer.
 
@@ -10,7 +10,7 @@ A waiting PC job normally accounts for silence for up to three hours. A running 
 - A pool member's Claude exits after reporting done. The reusable slot stays free. If it exits without reporting done, inspect its card and worktree. A role-named member has its own registered window. Ask the designer before stopping or replacing running work.
 - `ringmaster sessions list` shows the registry. `ringmaster close <name>` refuses busy sessions, prompts, shell commands, locks or dirty trees. Use force only with authorization. A pool close ends the process in the slot. `CONTINUE=1 ringmaster team <name> <branch> -` resumes the recorded conversation. Sessions outside the registry belong to their owner.
 - The watchdog can close finished idle role sessions after 20 minutes. Uncommitted work keeps the window open. After merges, `ringmaster team prune --dry` lists old, clean, merged, unregistered, unused worktrees outside the pool and keep list. `team prune` removes only eligible worktrees and keeps the branches. Housekeeping goes in the log.
-- The watchdog clears stale project scratch and closed sessions' temporary folders when /tmp passes 60% of quota. Above 80% after cleanup, the board names the largest holders. Start there on a space warning.
+- The watchdog clears stale project scratch and closed sessions' temporary folders when /tmp passes 60% of quota. Above 80% after cleanup, an alarm to you names the largest holders. Start there.
 
 ## Machine time
 

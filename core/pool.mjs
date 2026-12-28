@@ -119,21 +119,6 @@ const inboxLines = (name) => {
 export function lastLine(name) {
   try { return JSON.parse(inboxLines(name).at(-1) ?? "{}"); } catch { return {}; }
 }
-/** A line that says nothing about where the member's task stands (T166): the PM's plain answer (ringmaster reply) and
- *  the harness's notes under its card ("harness: …", core/sessions.mjs). A send-back or the rebase notice (an answer
- *  with back) puts the card back to Building, and a fresh open's "<ID> started" or a slot's "resumed in its slot" starts
- *  work: those count. */
-const besideTheTask = (l) => (l.kind === "answer" && !l.back) || (l.kind === "progress" && /^harness: /.test(l.text ?? ""));
-/** The kind ("done", "progress"…) of the member's own last report, past the lines besideTheTask skips; "" if none. A
- *  kind of done means the task in hand is finished. The watchdog reads it too. */
-export function lastKind(name) {
-  for (const raw of inboxLines(name).reverse()) {
-    let l;
-    try { l = JSON.parse(raw); } catch { continue; }
-    if (!besideTheTask(l)) return l.kind ?? "";
-  }
-  return "";
-}
 /** The member's own last report finishes the task in hand: done, or rebased after the harness's rebase notice (T85;
  *  the board and checkin read it the same way). The watchdog reads it too. */
 export const isFinished = (name) => reportedDone(name);

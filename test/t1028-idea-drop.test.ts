@@ -547,7 +547,7 @@ describe("a study being made", () => {
   it("takes nothing more while it stops", () => {
     run({ now: T, memberState: on("working"), reply: () => ({ ok: true, out: "" }) });
     for (const a of [{ kind: "question", followUp: "Q1", text: "And?" }, { kind: "question", followUp: "Q2", text: "And?" }, { kind: "idea-park", id: "Q1", how: "later" }, { kind: "question", makeTask: "Q1" },
-      { kind: "study-go", name: "t11-fly" }, { kind: "card-chat", id: "T11", text: "And wind?" }, { kind: "card-note", id: "T10", text: "And rain?" }, { kind: "study-needs-work", name: "t11-fly", text: "Redo it" }, { kind: "answer", id: "L-T11", text: "Good" }, { kind: "answers", answers: [{ id: "L-T20", text: "Good" }, { id: "D-Q1string", text: "Cotton" }] }])
+      { kind: "card-chat", id: "T11", text: "And wind?" }, { kind: "card-note", id: "T10", text: "And rain?" }, { kind: "answer", id: "L-T11", text: "Good" }, { kind: "answers", answers: [{ id: "L-T20", text: "Good" }, { id: "D-Q1string", text: "Cotton" }] }])
       expect(apply(root, a as never, { designer: true })).toBe("Q1 is being dropped: nothing more goes on it");
     untouched();
   });

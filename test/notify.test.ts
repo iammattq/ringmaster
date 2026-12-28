@@ -12,7 +12,7 @@ process.env.RINGMASTER_STATE_ROOT = dir + "/state";
 process.env.RINGMASTER_CONFIG = dir + "/machine.json";
 process.env.RINGMASTER_HARNESS = dir + "/h";
 process.env.RINGMASTER_PROJECT = dir + "/none";
-const { workItems, check, fresh } = await import("../core/board/notify.mjs");
+const { workItems, blockedItems, check, fresh } = await import("../core/board/notify.mjs");
 const { desktopOn, desktopSender, notifyArgs, desktopLine } = await import("../core/board/desktop.mjs");
 const { projectPaths } = await import("../core/paths.mjs");
 const { pushChannel, pushDir, subjectFor, subscribe, subscriptions, unsubscribe } = await import("../core/board/push.mjs");
@@ -33,20 +33,34 @@ beforeEach(() => {
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("Your work's items", () => {
-  it("are the unanswered decides, looks and runs, the alarms not dismissed, the context warning and the answers", () => {
+  it("are the unanswered decides, looks and runs, the alarms not dismissed, the PM logged out and the answers; never a context warning left behind (T1092)", () => {
     put(data("decisions.json"), { decide: [{ id: "D1", title: "Sky", q: "Blue?" }, { id: "D2", q: "Red?" }], look: [{ id: "L1", what: "fails the look gate: hidden on the board" }], run: [{ id: "R1", what: "Log in", commands: [] }] });
     put(data("decisions-answers.json"), { D2: "No" });
     put(data("watch.json"), { runs: [{ id: "W-eng1", title: "eng1 silent", what: "", commands: [] }, { id: "W-eng2", title: "gone", commands: [] }] });
     put(data("watch-dismissed.json"), [{ id: "W-eng2", title: "gone" }]);
-    put(`${dir}/state/${name}/context-warning.json`, { session: "s", run: { id: "C1", title: "PM context at 60%", auto: "pm-guard" } });
+    put(`${dir}/state/${name}/context-warning.json`, { session: "s", run: { id: "W-pm-context", title: "PM context over 250k", auto: "pm-guard" } });
+    put(`${dir}/state/${name}/pm-login.json`, { run: { id: "W-pm-login", title: "PM logged out", auto: "doorbell" } });
     put(data("questions.json"), [{ id: "Q3", at: "t", text: "Why?" }, { id: "Q4", at: "t", text: "When?" }, { id: "Q5", at: "t", text: "Done one", done: "t" },
       // put away (T69): archived, back from the archive, dismissed
       { id: "Q6", at: "t", text: "a", archived: "t" }, { id: "Q7", at: "t", text: "u", unarchived: "t" }, { id: "Q8", at: "t", text: "d", dismissed: "t" }]);
     put(data("question-answers.json"), { Q3: { at: "t", text: "Because" }, Q5: { at: "t", text: "x" }, Q6: { at: "t", text: "x" }, Q7: { at: "t", text: "x" }, Q8: { at: "t", text: "x" } });
     const p = { ...projectPaths(repo), questions: data("questions.json"), questionAnswers: data("question-answers.json") };
     expect(workItems(p).map((i: any) => [i.kind, i.id, i.title])).toEqual([
-      ["Decide", "D1", "Sky"], ["Run", "R1", "Log in"], ["Alarm", "W-eng1", "eng1 silent"], ["Warning", "C1", "PM context at 60%"], ["Answer", "Q3", "Why?"],
+      ["Decide", "D1", "Sky"], ["Run", "R1", "Log in"], ["Alarm", "W-eng1", "eng1 silent"], ["Alarm", "W-pm-login", "PM logged out"], ["Answer", "Q3", "Why?"],
     ]);
+  });
+});
+
+describe("the PM's own alarms (T1096)", () => {
+  it("are no item, no repeat and no alarm on the board's page", async () => {
+    // @ts-ignore
+    const { alerts, readState } = await import("../core/board/state.mjs");
+    put(data("watch.json"), { runs: [{ id: "PC-down", title: "PC unreachable", commands: [] }], pm: ["W-laptop-load", "W-tmp", "W-blind", "W-slot-4", "W-eng1"].map(id => ({ id, title: id, commands: [] })) });
+    const p = projectPaths(repo), alarms = workItems(p).filter((i: any) => i.kind === "Alarm").map((i: any) => i.id);
+    expect(alarms).toEqual(["PC-down"]);
+    expect(blockedItems(p).map((i: any) => i.id)).toEqual(["PC-down"]);
+    expect(readState(repo, { readOnly: true }).watch.runs.map((r: any) => r.id)).toEqual(["PC-down"]);
+    expect(alerts(repo, { stack: false }).blocked).toBe(1);
   });
 });
 
@@ -54,7 +68,6 @@ describe("Your work's answers in a thread (T105)", () => {
   it("a response's answer stands for its thread, as in For you (T1048); a Make an idea or Make a task (T251) reply never is, nor a Summarize turn's concept draft (T508)", () => {
     put(data("decisions.json"), { decide: [], look: [], run: [] });
     put(data("watch.json"), { runs: [] });
-    fs.rmSync(`${dir}/state/${name}/context-warning.json`, { force: true });
     put(data("questions.json"), [{ id: "Q3", at: "t", text: "Why?" }, { id: "Q4", at: "t", text: "And?", followUp: "Q3" }, { id: "Q5", at: "t", text: "Make an idea from Q3", makeIdea: "Q3" }, { id: "Q8", at: "t", text: "Make a task from Q3", makeTask: "Q3" }, { id: "Q9", at: "t", text: "Summarize Q3 to a doc", makeConcept: "Q3" },
       { id: "Q6", at: "t", text: "Put away", archived: "t" }, { id: "Q7", at: "t", text: "Its response", followUp: "Q6" }]);
     put(data("question-answers.json"), { Q3: { at: "t", text: "Because" }, Q4: { at: "t", text: "More" }, Q5: { at: "t", text: "An idea" }, Q6: { at: "t", text: "x" }, Q7: { at: "t", text: "y" }, Q8: { at: "t", text: "A task" }, Q9: { at: "t", text: "---\ntype: tool\n---\n\n# A concept" } });

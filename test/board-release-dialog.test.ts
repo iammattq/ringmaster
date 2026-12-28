@@ -1,5 +1,5 @@
 // T87: the release dialog's lists from the version's lines, its kind and count; its actions' states as markup (the
-// clicks themselves, Release asking first and Cancel writing nothing, run in a real browser: board/e2e/t87-check.mjs).
+// clicks themselves, Release asking first and Cancel writing nothing, run in a real browser, on the PC).
 import { createElement } from "../board/node_modules/react";
 import { renderToStaticMarkup } from "../board/node_modules/react-dom/server";
 import { readFileSync } from "node:fs";

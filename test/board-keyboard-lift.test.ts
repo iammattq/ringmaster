@@ -1,7 +1,7 @@
 // T448: the phone's keyboard covered the answer box in an item's sheet. The sheet lifts its answers above the keyboard
 // (board/src/dialog.tsx): the page carries the keyboard's height, the sheet's body takes it as bottom padding
 // (board.css), and the focused field is scrolled into what's left. In a browser with a shortened visual viewport:
-// board/e2e/t448-capture.mjs, on the PC.
+// on the PC.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import { keyboardInset, revealBy, watchKeyboard } from "../board/src/dialog";

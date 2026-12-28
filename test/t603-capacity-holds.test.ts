@@ -8,7 +8,6 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CORE, PM, data, dir, env, guard, read, repo, write } from "./helpers/harness";
 import { memberTree } from "./helpers/member-tree";
-import { freeMinutes } from "../core/metrics-events.mjs";
 import { freeMembers, isCapacityHold, queueState, refreshHolds } from "../core/tiers.mjs";
 
 function next(args: string[] = []) {
@@ -150,9 +149,6 @@ describe("the capacity hold (T603)", () => {
     expect(states("T60")).toEqual(["free", "gone"]);
     next();
     expect(states("T60")).toEqual(["free", "gone"]);
-    // the spell closed at the take: an hour on, it still counts only the seconds it stood
-    const f = freeMinutes(events(), { until: Date.now() + 3_600_000 });
-    expect(f.cards.T60 ?? 0).toBeLessThan(1);
     expect(events().find(e => e.kind === "started")?.code).toBe("T61");
   });
 
@@ -172,7 +168,6 @@ describe("the capacity hold (T603)", () => {
     guard({});
     const free = events().find(e => e.kind === "queue-state" && e.code === "T60" && e.state === "free");
     expect(Math.abs(Date.parse(free.at) - Date.parse(ago(20)))).toBeLessThan(5_000);
-    expect(freeMinutes(events()).cards.T60).toBeGreaterThanOrEqual(19.9);
   });
 });
 

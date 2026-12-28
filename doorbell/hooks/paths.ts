@@ -50,7 +50,7 @@ export type Paths = {
   /** The current harness's core/timeout.mjs (T269: timeout(1) in node), which the routine answers and the check-in run under. */
   timeout: string
   /** The PM-logged-out alarm (T152, login.ts): { run } while the PM's turns end in "Please run /login", else {}. The
-   *  board shows it as it shows the context warning (core/context-warning.mjs reads both). */
+   *  board shows it among its alarms (core/pm-login-alarm.mjs reads it). */
   login: string
   /** Where the doorbell says which harness version it runs, for the board and the PM's guard to compare with current. */
   running: string

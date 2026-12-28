@@ -251,10 +251,12 @@ export function run(branch, { again = false } = {}) {
   if (read.pass) return passed(branch, f);
   note(branch, { state: "findings" });
   const name = memberBranches().find(m => m.branch === branch)?.name, n = read.findings.length, list = read.findings.map((x, i) => `${i + 1}. ${x}`).join(" ").slice(0, 1800);
-  // the first two rounds go back to the member by code; a third is the PM's to judge
-  const back = name && f.round <= BACKS ? asPm("reply", "--back", "--why", "review", "--class", "other", "--branch", branch, name, "--", `${f.id}: its review (round ${f.round}) found ${n === 1 ? "one thing" : `${n} things`}: ${list} Whole review: ${f.file}. Fix each that holds; for one that doesn't, say why in your report. Then report done.`) : null;
-  if (back?.ok) { note(branch, { sentBack: f.round }); return `${branch}: ${n} findings, sent back to ${name}`; }
-  const lead = back ? `Sending them back to ${name} failed: ${last(back.said)}. ` : f.round > BACKS ? `It has gone back ${BACKS} times already. ` : "";
+  // the first two rounds go back to the member by code; a third is the PM's to judge. A member the board's rows don't
+  // show on the branch is named by the card's code, which reply resolves itself (T887)
+  const to = name ?? f.id;
+  const back = f.round <= BACKS ? asPm("reply", "--back", "--why", "review", "--class", "other", "--branch", branch, to, "--", `${f.id}: its review (round ${f.round}) found ${n === 1 ? "one thing" : `${n} things`}: ${list} Whole review: ${f.file}. Fix each that holds; for one that doesn't, say why in your report. Then report done.`) : null;
+  if (back?.ok) { note(branch, { sentBack: f.round }); return `${branch}: ${n} findings, sent back to ${to}`; }
+  const lead = back ? `Sending them back to ${to} failed: ${last(back.said)}. ` : f.round > BACKS ? `It has gone back ${BACKS} times already. ` : "";
   ring(f.id, `${f.id}'s review (round ${f.round}) found ${n === 1 ? "one thing" : `${n} things`}: ${list} Whole review: ${f.file}. ${lead}Judge each. What holds goes back once: ringmaster reply --back ${name ?? "<member>"} --why review --class <kind> "<what to fix>". If none does: ringmaster card-review ${branch} --pass "<why>".`);
   return `${branch}: ${n} findings, the PM rung`;
 }

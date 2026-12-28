@@ -48,7 +48,7 @@ function App() {
   useStartup(ready, !ready && error ? 'The board server isn’t answering: ' + error : null);
   // the add screen is one element at one place, so it stays up when the welcome gives way to a board (T959)
   if (!state) return hello ? <><Welcome hello={hello} lost={!!error} unopened={unopened} /><AddProject key="add" /></> : null;
-  // ?throw=page: the browser checks' crash above every column's Guard, on the first state (e2e/t185-check.mjs)
+  // ?throw=page: the browser checks' crash above every column's Guard, on the first state
   maybeThrow('page');
   // T174: in the Home Screen app, a same-origin link (a preview) opens in a sheet over the board, with a way back
   return <>

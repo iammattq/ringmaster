@@ -70,16 +70,3 @@ struct TabPage<Content: View>: View {
         .bar().background(Color.canvas)
     }
 }
-
-/// A page the app doesn't have yet, on a real board: said plainly, never filled with sample data.
-struct NotYet: View {
-    let what: String
-    var body: some View {
-        BrandCard {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Not in the app yet").font(.inter(16, .medium)).foregroundStyle(Color.ink)
-                Text(what).font(.inter(14)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}

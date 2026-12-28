@@ -2,7 +2,7 @@
 // T871: Product, Knowledge and Metrics at the top, and Knowledge itself. The whole board is drawn on a computer and on a
 // phone: the three, and Product's own; every address the board has had still opens its screen; the phone menu's rows;
 // Knowledge's list, a document's reader with its contents list, and the line of a rule nobody decided. The sizes, the
-// scrolling and the marked section: board/e2e/t871-knowledge.spec.ts, on the PC.
+// scrolling and the marked section: in a browser, on the PC.
 import fs from "node:fs";
 import path from "node:path";
 import { act, createElement } from "../board/node_modules/react";

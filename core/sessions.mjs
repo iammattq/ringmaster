@@ -779,7 +779,7 @@ export function holders() {
 
 /**
  * The /tmp clean-up, once: { used, limit, over, gone: [{ path, why, bytes }], freed, after, run }, or null when the quota
- * can't be read. `over` is whether usage passed TMP_CLEAN; `run` is a run item while /tmp stays over TMP_ALARM.
+ * can't be read. `over` is whether usage passed TMP_CLEAN; `run` is the PM's alarm (T1096) while /tmp stays over TMP_ALARM.
  * With `dry`, nothing is deleted and `gone` is the plan, shown whatever the usage.
  */
 export function tmpClean({ now = Date.now(), dry = false } = {}) {
@@ -804,7 +804,7 @@ export function tmpClean({ now = Date.now(), dry = false } = {}) {
   res.run = {
     id: "W-tmp",
     title: `/tmp is ${level}% full: clear some space`,
-    // the Not now key (queue-lib runKey, T887): its level, not its title, which changes with every point
+    // its key (queue-lib runKey, T887): its level, not its title, which changes with every point
     snooze: "/tmp is filling up", level,
     what: `Your /tmp quota is ${gb(u.limit)}; ${gb(res.after)} is used. When it fills, every session's commands fail. ` +
       `The harness cleared ${gb(res.freed)} of its own just now. ` +

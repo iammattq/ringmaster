@@ -394,7 +394,7 @@ const entry = (at, kind, text, extra = {}) => {
 
 /** The question that started a + conversation, by any question of it: a response names it (`followUp`), a Make turn too. */
 const rootOf = (q) => q.followUp ?? q.makeIdea ?? q.makeTask ?? q.makeStudy ?? q.id;
-/** The fields a question names the cards made from it by (questions.mjs settleIdeas, actions.mjs question-idea). */
+/** The fields a question names the cards made from it by (questions.mjs settleIdeas). */
 const MADE = ["idea", "task", "study", "ideas", "tasks", "studies"];
 /** The + conversation a card was made from (T506): its first question's id (Q538), or null. The card's own `question`
  *  (To do, Queued, or taken since T506's take keeps it), else the reverse link questions.json keeps: a question naming

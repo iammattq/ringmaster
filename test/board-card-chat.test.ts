@@ -2,7 +2,7 @@
 // T453: the card chat on every card's sheet (board/src/ly1/CardChat.tsx): the thread as bubbles under "Host", the reply
 // streamed in from card-chat-delta (connection.ts), the draft note's buttons by the member's state, a scope draft
 // flagged, Wake asking first, Stop's empty box, each note marked held or sent, and the phone's tap to open. The look and
-// the phone's pinned input run in a real browser: board/e2e/t453-capture.mjs, on the PC.
+// the phone's pinned input run in a real browser, on the PC.
 import { act, createElement } from "../board/node_modules/react";
 import { createRoot, type Root } from "../board/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

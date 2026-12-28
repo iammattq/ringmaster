@@ -6,7 +6,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { newLine, ringsSince } from "../core/checkin.mjs";
+import { newLine, newSince } from "../core/checkin.mjs";
+const ringsSince = (...a: Parameters<typeof newSince>) => newSince(...a).length > 0;
 import { turnStart } from "../core/transcript.mjs";
 import { CORE, data, dir, env, guard, read, repo, state, write } from "./helpers/harness";
 

@@ -1,6 +1,6 @@
 // T175: page zoom is locked in the Home Screen app only (board/src/zoomLock.ts): the viewport meta, the root's
 // touch-action (board.css under html[data-zoom-lock]) and WebKit's gesture events. A Safari tab keeps page zoom.
-// The page as a browser builds it runs on the PC (board/e2e/t175-capture.mjs).
+// The page as a browser builds it runs on the PC.
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import { LOCK_VIEWPORT, lockedViewport, lockZoom } from "../board/src/zoomLock";

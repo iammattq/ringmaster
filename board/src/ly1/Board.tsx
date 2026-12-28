@@ -66,7 +66,6 @@ import type { FlowPm } from '../flow/PmStop';
 import { CardHistory, CardNow, landedIn, turnOf } from '../flow/StopList';
 import { codeOf, elapsed, stations, stoppedCards } from '../flow/model';
 import { RestartConfirm } from './RestartPm';
-import { PmContextBar } from './context';
 import { SilenceActions } from './SilenceActions';
 import { pmOf } from '../vitals';
 import { Wordmark } from './Wordmark';
@@ -216,12 +215,10 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
 
   /* ----- the designer's stack (D240): their work, Decide, Look, Run and the watchdog's alarms ----- */
   type Work = { key: string; it?: Slot; alarm?: Run; answer?: BoardQuestion };
-  // the PM's context warning (T47) shows the context as a bar: the live reading when there is one, else the one it was raised at
   const pm = pmOf(state, live);
   // T808: the PM's stop on the Flow map (flow/PmStop.tsx) opens the PM's strip in a panel of its own (PmPanel.tsx)
   const [pmOpen, setPmOpen] = useState(false);
   const pmStopRef = useRef<SVGGElement | HTMLButtonElement>(null);
-  const contextOf = (r: Run) => (r.id === 'W-pm-context' ? pm?.tokens ?? r.context ?? null : null);
   // an alarm opens in its own plain dialog (D239: a tap on any card opens it); it keeps the last one shown while it closes
   const [openAlarm, setOpenAlarm] = useState<string | null>(null);
   // Restart anyway from the stuck-PM alarm (T172): its confirmation open, and a refusal said in the dialog
@@ -258,7 +255,7 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     : state.cardChats?.[asked] ? { view: 'current', go: () => cardAt(asked)?.go() } // an answer in a card's chat (T1031)
     : m.allQuestions.some(q => q.id === asked) ? { view: 'current', go: () => openWork('answer-' + asked) } : undefined; // a question no idea has: a card's answer, an Assess (T1031)
   // every stack card is one compact size (D241), so the piles read evenly; a tap opens the rest in its dialog
-  const workCard = (w: Work) => (w.it ? <SlotFace s={w.it} /> : w.answer ? <AnswerFace q={w.answer} /> : <AlarmCard r={w.alarm!} context={contextOf(w.alarm!)} />);
+  const workCard = (w: Work) => (w.it ? <SlotFace s={w.it} /> : w.answer ? <AnswerFace q={w.answer} /> : <AlarmCard r={w.alarm!} />);
   // the stack's head carries its glyph: the dot ring, amber when an item in it blocks running work
   const stackIcon = <StatusIcon status={m.items.some(it => it.kind === 'decide' && !!it.d.blocks) ? 'stack-blocks' : 'stack'} decorative />;
   const stale = !state.work.updated || olderThan(state.work.updated, 0.25);
@@ -495,14 +492,12 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     else setOpenAlarm(null);
   };
   const stuckOf = (r: Run) => (r.id === 'W-pm-prompt' && pm?.stuck ? pm.stuck : undefined);
-  /** Whether an alarm has a button of its own below (alarmActs): one that has needs a response (windows.ts, T1052). */
-  const alarmAsks = (r: Run) => r.auto !== 'pm-guard' || r.dismiss !== false || !!stuckOf(r);
   /** An alarm's actions (T806: the same on its For you card, `card` its key there, with Dismiss held like an answer):
    *  Silence, Restart anyway for the PM stuck at a prompt, Dismiss. */
   const alarmActs = (r: Run, card?: string) => {
     const stuck = stuckOf(r);
     return <>
-      {r.auto !== 'pm-guard' && <SilenceActions key={'Alarm:' + r.id} k={'Alarm:' + r.id} until={state.silences?.['Alarm:' + r.id]} silence={board.silence} />}
+      <SilenceActions key={'Alarm:' + r.id} k={'Alarm:' + r.id} until={state.silences?.['Alarm:' + r.id]} silence={board.silence} />
       {(r.auto === 'suite' || r.dismiss !== false || stuck) && (
         <div className="flex flex-wrap gap-3xs" data-dialog-actions>
           {/* the PM stuck at a prompt (T171's alarm, T172): Restart anyway, after the same confirmation as the vitals'; from
@@ -514,11 +509,10 @@ export function Ly1Board({ board, state: liveState, live, dark, onTheme, updated
     </>;
   };
   const alarmDialog = shownAlarm && (
-    <StatusCardDialog id={'alarm-' + shownAlarm.id} open={alarmHeld.open} onClose={closes(alarmHeld.gone || !alarmAsks(shownAlarm) ? 'alarm-cleared' : 'alarm', () => { if (m.failed?.key.startsWith('alarm-')) m.setFailed(null); setOpenAlarm(null); })}
+    <StatusCardDialog id={'alarm-' + shownAlarm.id} open={alarmHeld.open} onClose={closes(alarmHeld.gone ? 'alarm-cleared' : 'alarm', () => { if (m.failed?.key.startsWith('alarm-')) m.setFailed(null); setOpenAlarm(null); })}
       number={shownAlarm.id} kind={{ label: shownAlarm.tone === 'warning' ? <StatusLabel status="warning" /> : <StatusLabel status="blocked">Needs you</StatusLabel> }} title={shownAlarm.title ?? plainText(shownAlarm.what)}>
       {/* an alarm's words carry long unbroken paths (the red card's log): they wrap, never run past the edge (T156) */}
       <DialogBody className="space-y-sm [overflow-wrap:anywhere]">
-      {contextOf(shownAlarm) ? <div className="type-body-sm" data-alarm-context><PmContextBar n={contextOf(shownAlarm)!} /></div> : null}
       {shownAlarm.title && shownAlarm.what && <Markdown text={shownAlarm.what} className="type-body text-[var(--color-text-secondary)]" />}
       {shownAlarm.note && <Markdown text={shownAlarm.note} className="type-body-sm text-[var(--color-text-secondary)]" />}
       {shownAlarm.commands.length > 0 && (
