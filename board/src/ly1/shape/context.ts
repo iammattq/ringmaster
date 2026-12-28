@@ -40,6 +40,8 @@ export interface ShapeValue {
   about: boolean
   setAbout: (on: boolean) => void
   setView: (v: ShapeView) => void
+  /** In-market with that report open (T1083): a For you item's own */
+  toReport: (id: string) => void
   /** opens what a track item, an event or a card names, in today's dialogs; `plain`: opened plainly, not grown from
    *  the track's item (the chat's Open) */
   /** `line`: a landed row's own words, since a card and its later fix can share a number (T1060); `version`: the one it's in,

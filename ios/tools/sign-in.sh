@@ -1,6 +1,6 @@
 #!/bin/bash
 # On the Mac, as a heavy check: the app signs in to a stand-in board (stand-in-board.mjs) with a real one-time code, answers,
-# says what is left to do, hands an approval to Safari, opens again by itself, and is removed. It leaves a recording, five pictures and what the
+# approves a merge with one press (T1087), opens again by itself, and is removed. It leaves a recording, four pictures and what the
 # board was asked: ios/tools/mac.sh <label> <out> ios/tools/sign-in.sh
 set -u
 cd "$(dirname "$0")/../.." || exit 1
@@ -43,12 +43,19 @@ until_ "recording" 40 'grep -q "Recording started" "$at/rec"'
 n=$(grep -c "403 GET /api/hello by=nothing" "$at/requests.log")
 sim launch "$IOS_UDID" "$IOS_BUNDLE_ID" -scan "https://studio.localhost" > /dev/null
 until_ "without a code, it isn't let in" 60 '[ "$(grep -c "403 GET /api/hello by=nothing" "$at/requests.log")" -gt "$n" ]'; sleep 2; shot 1-approve
+pages() { grep -cE " GET /(\?[^ ]*)? by=cookie" "$at/requests.log"; } # the board opened in Safari
+opened=$(pages)
 sim launch --terminate-running-process "$IOS_UDID" "$IOS_BUNDLE_ID" -scan "https://studio.localhost/pair#$(code)" -demo sign-in > /dev/null
 until_ "the app is approved" 60 'asked "^200 POST /api/pair by=nothing origin=no"'; sleep 1.2; shot 2-connected
 until_ "its socket opens" 40 'asked "^101 GET .*by=app"' # a 101 is only ever the socket
 sleep 5; shot 3-for-you
 until_ "its answer is taken" 80 'grep -q "30 days" "$at/Trailhead/.ringmaster/decisions-answers.json" 2>/dev/null'
-until_ "the approval opens in Safari" 60 'asked "open=.*by=cookie"'; sleep 9; shot 4-safari
+# the demo's second press comes 9.5 s after For you opens, and is held for 5 more: sent before the app is started again
+merged() { node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1]))["D-T41"];process.exit((a?.text??a)==="Merge"?0:1)' "$at/Trailhead/.ringmaster/decisions-answers.json" 2>/dev/null; }
+posts() { grep -c "^200 POST /api/action.* by=app" "$at/requests.log"; }
+until_ "one press approves the merge" 80 'merged && [ "$(posts)" -ge 2 ]'; sleep 1.5
+[ "$(posts)" = 2 ] && echo "ok: each press went once" || { echo "FAILED: $(posts) presses were sent"; ok=0; }
+[ "$(pages)" = "$opened" ] && echo "ok: no page opened for it" || { echo "FAILED: a page opened in Safari"; ok=0; }
 
 n=$(grep -c "GET /api/state.*by=app" "$at/requests.log")
 sim launch --terminate-running-process "$IOS_UDID" "$IOS_BUNDLE_ID" > /dev/null
@@ -56,9 +63,8 @@ until_ "opened again, it is still signed in" 40 '[ "$(grep -c "GET /api/state.*b
 at_=http://localhost:$(cat "$at/port")
 id=$(curl -s "$at_/api/devices" | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>console.log(JSON.parse(t).devices.find(d=>/app/.test(d.name)).id))')
 curl -s -o /dev/null -w 'removed on the computer: %{http_code}\n' -H 'content-type: application/json' -d "{\"id\":\"$id\"}" "$at_/api/devices/remove"
-until_ "removed, it is refused" 40 'asked "^403 GET /api/hello.*by=app"'; sleep 1.5; shot 5-removed; sleep 2.5
+until_ "removed, it is refused" 40 'asked "^403 GET /api/hello.*by=app"'; sleep 1.5; shot 4-removed; sleep 2.5
 sim status_bar "$IOS_UDID" override --time 9:42; sleep 0.5 # the clip ends at the last change, so one more
 kill -INT $rec; wait $rec
-grep -q T41 "$at/Trailhead/.ringmaster/decisions-answers.json" 2>/dev/null && { echo "FAILED: the approval was taken without a signature"; ok=0; } || echo "ok: the approval is still waiting"
 sed -E 's/\?[^ ]*//' "$at/requests.log" | sort | uniq -c
 [ $ok = 1 ]

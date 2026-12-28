@@ -52,8 +52,10 @@ const inbox = (name: string, line: Record<string, unknown>) => {
 };
 const inboxLines = (name: string) => fs.readFileSync(data(`inbox/${name}.jsonl`), "utf8").trim().split("\n").map(l => JSON.parse(l));
 const ring = () => run("checkin", ["--ring"]).out;
-/** The check-in's lines that wake the PM: done, rebased, can start (quiet lines held over ride along with them). */
-const loud = (out: string) => out.split("\n").filter(l => !l.startsWith("new: ") && / (done|rebased): | can start: /.test(l));
+/** The check-in's lines that wake the PM: done, rebased (quiet lines held over ride along with them). */
+const loud = (out: string) => out.split("\n").filter(l => !l.startsWith("new: ") && / (done|rebased): /.test(l));
+/** What `ringmaster next` says a held card's blockers are once it is ready (core/start-next.mjs starts it then), times left out; "" while it waits. */
+const ready = () => (/ready: (.*?); start it/.exec(run("next", []).out)?.[1] ?? "").replace(/ at \d\d:\d\d/g, "");
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "ringmaster-t125-"));
@@ -81,12 +83,14 @@ describe("the check-in says when a held card can start (T125 1)", () => {
     run("checkin");
   }
 
-  it("rings once when the blocker's member reports done, naming the branch to stack on; not again on the next tick", () => {
+  it("is ready when the blocker's member reports done, on the branch to stack on; the check-in says only the done", () => {
     held();
     inbox("eng1", { kind: "progress", text: "T105 step 2: the button" });
     expect(ring()).toBe("");
+    expect(ready()).toBe("");
     inbox("eng1", { kind: "done", text: "T105 Respond and Make an idea", hash: "abc", branch: "feature/t105-answer-respond" });
-    expect(loud(ring())).toEqual(["eng1 done: T105 Respond and Make an idea", "T116 can start: T105 is done (stack on feature/t105-answer-respond)"]);
+    expect(loud(ring())).toEqual(["eng1 done: T105 Respond and Make an idea"]);
+    expect(ready()).toBe("T105 done (stack on feature/t105-answer-respond)");
     expect(ring()).toBe("");
     expect(run("checkin").out).toMatch(/^no change since/);
   });
@@ -95,48 +99,43 @@ describe("the check-in says when a held card can start (T125 1)", () => {
     held();
     inbox("eng1", { kind: "done", text: "T105 first pass", branch: "feature/t105-answer-respond" });
     inbox("eng1", { kind: "answer", back: true, text: "fix the label" });
-    expect(loud(ring())).toEqual(["eng1 done: T105 first pass"]);
+    expect(ready()).toBe("");
     inbox("eng1", { kind: "rebased", text: "T105 rebased onto main, checks green" });
-    expect(loud(ring())).toEqual(["eng1 rebased: T105 rebased onto main, checks green"]);
+    expect(ready()).toBe("");
     inbox("eng1", { kind: "done", text: "T105 fixed", branch: "feature/t105-answer-respond" });
-    expect(loud(ring())).toEqual(["eng1 done: T105 fixed", "T116 can start: T105 is done (stack on feature/t105-answer-respond)"]);
+    expect(ready()).toBe("T105 done (stack on feature/t105-answer-respond)");
   });
 
   it("a conflict during review restores the original branch when resolved", () => {
     held();
     inbox("eng1", { kind: "done", text: "T105 first pass", branch: "feature/t105-answer-respond" });
     inbox("eng1", { kind: "answer", back: true, notice: "rebase", text: "main moved" });
-    expect(loud(ring())).toEqual(["eng1 done: T105 first pass"]);
+    expect(ready()).toBe("");
     inbox("eng1", { kind: "rebased", text: "T105 rebased onto main, checks green" });
-    expect(loud(ring())).toEqual(["eng1 rebased: T105 rebased onto main, checks green", "T116 can start: T105 is done (stack on feature/t105-answer-respond)"]);
+    expect(ready()).toBe("T105 done (stack on feature/t105-answer-respond)");
   });
 
   it("a done line with no branch names the member's worktree branch", () => {
     held();
     inbox("eng1", { kind: "done", text: "T105: answers" });
-    expect(ring()).toContain("T116 can start: T105 is done (stack on feature/t105-answer-respond)");
+    expect(ready()).toBe("T105 done (stack on feature/t105-answer-respond)");
   });
 
-  it("waits for every blocker; a merged or closed one counts, and the hold rings once, not again at the merge (T887)", () => {
+  it("waits for every blocker; a merged or closed one counts", () => {
     held(["T105", "T108"]);
     inbox("eng1", { kind: "done", text: "T105 answers", branch: "feature/t105-answer-respond" });
-    expect(ring()).not.toContain("can start");
+    expect(ready()).toBe("");
     write(data("taken.json"), [{ id: "T105", text: "answers", at: "t" }, { id: "T108", text: "other", at: "t", closed: { why: "PM work", at: "t" } }]);
-    // a closed card is no inbox line: it shows on the next check-in that rings, or a plain one
-    expect(run("checkin").out).toContain("T116 can start: T105 is done (stack on feature/t105-answer-respond); T108 closed");
-    expect(run("checkin").out).toMatch(/^no change since/);
-    // T105 merges: the same hold, said already
-    commit(path.join(team, "eng1"), "src/b.ts", "b\n", "T105 step 1");
-    git("merge", "--no-ff", "-q", "-m", "Merge t105-answer-respond: answers (T105, D1)", "feature/t105-answer-respond");
-    expect(ring()).toBe("");
+    expect(ready()).toBe("T105 done (stack on feature/t105-answer-respond); T108 closed");
   });
 
-  it("a plain hold, or an automatic one, never says can start", () => {
+  it("a plain hold, or an automatic one, is never ready", () => {
     write(data("next.json"), [{ id: "T116", text: "x", at: "t", hold: { reason: "waiting on the designer", at: "t" } }, { id: "T117", text: "y", at: "t", hold: { reason: "after T105, same f", at: "t", auto: { after: "T105", why: "touches" } } }]);
     member("eng1", "feature/t105-answer-respond");
     run("checkin");
     inbox("eng1", { kind: "done", text: "T105 answers" });
-    expect(ring()).toBe("new: eng1 done T105\neng1 done: T105 answers\nringmaster guide review");
+    expect(ring()).toBe("new: eng1 done T105\neng1 done: T105 answers");
+    expect(ready()).toBe("");
   });
 });
 
@@ -151,7 +150,7 @@ describe("a stacked branch's whole path (T125 2, 3)", () => {
   }
   const notices = () => JSON.parse(execFileSync("node", ["--input-type=module", "-e", `import { rebaseNotices } from ${JSON.stringify(CORE + "/notices.mjs")}; console.log(JSON.stringify(rebaseNotices("x")))`], { env: env(), encoding: "utf8", cwd: repo }));
 
-  it("hold → done → ring → team --base → base merges → no notice → merge as it is (T519)", () => {
+  it("hold → done → ready → team --base → base merges → no notice → merge as it is (T519)", () => {
     // T105 (an S card) on eng1's branch; T116 held after it
     write(data("taken.json"), [{ id: "T105", text: "answers", at: "t", tier: "S" }]);
     const t105 = member("eng1", "feature/t105-answer-respond");
@@ -159,9 +158,9 @@ describe("a stacked branch's whole path (T125 2, 3)", () => {
     write(data("next.json"), [{ category: "feature", id: "T116", text: "waiting-for links", at: "t", hold: { reason: "after T105", at: "t", after: ["T105"] } }]);
     run("checkin");
     inbox("eng1", { kind: "done", text: "T105 answers", branch: "feature/t105-answer-respond" });
-    expect(ring()).toContain("T116 can start: T105 is done (stack on feature/t105-answer-respond)");
+    expect(ready()).toBe("T105 done (stack on feature/t105-answer-respond)");
 
-    // the PM takes T116 and starts it stacked
+    // T116 is taken and starts it stacked
     expect(run("next", ["take", "T116", "--tier", "S"]).code).toBe(0);
     const r = teamSh(["eng9", "feature/t116-links", "-", "--base", "feature/t105-answer-respond"]);
     expect(r.status, r.stderr).toBe(0);

@@ -38,7 +38,12 @@ export type CardAction =
   | { kind: 'question-read'; id: string }
   | { kind: 'card-note'; id: string; text: string; scope: boolean }
   | { kind: 'card-wake'; id: string }
-  | { kind: 'card-stop'; id: string; words: string };
+  | { kind: 'card-stop'; id: string; words: string }
+  | { kind: 'card-pause'; id: string; words: string }
+  | { kind: 'card-resume'; id: string };
+/** A started card's pause, by its id: the designer's pause with their words, false while it runs; a card that isn't
+ *  started has none, and no Pause. */
+export type Pauses = Record<string, { at: string; why: string } | false>;
 /** Posts a card chat's action (the board's act): true when the board took it. */
 export type CardAct = (a: CardAction) => Promise<boolean>;
 
@@ -252,13 +257,31 @@ export function StopStep({ id, member, act, onClose }: { id: string; member: str
   );
 }
 
+/** Pause: a step for the designer's reason, then Pause. Its member, if one is on it, is told to commit and stop. */
+export function PauseStep({ id, act, onClose }: { id: string; act: CardAct; onClose: () => void }) {
+  const [words, setWords] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pause = async () => { setBusy(true); const ok = await act({ kind: 'card-pause', id, words }); setBusy(false); if (ok) onClose(); };
+  return (
+    <div className="space-y-xs" data-pause-step>
+      <TextArea id={`pause-${id}`} label={`Pause ${id}: why does it wait?`} rows={2} value={words} onChange={e => setWords(e.target.value)} disabled={busy}
+        placeholder="In your own words" />
+      <div className="flex flex-wrap gap-3xs">
+        <Button size="sm" variant="primary" disabled={busy || !words.trim()} onClick={() => void pause()} data-pause-confirm>Pause {id}</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * A card's sheet with its chat: `children` (the card's details) and the thread scroll in the sheet's body; the chat's
  * input, the held notes' Wake and Stop stay at its foot. `ids`: the cards the chat can be on (a member's codes, with a
  * switch when there are two); `narrow`: the phone, where the chat opens on a tap under the details.
  */
-export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', footer, filed, children }: {
+export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', footer, filed, pauses, children }: {
   ids: string[]; chats?: Record<string, ChatBrief>; act: CardAct; narrow?: boolean; bodyClass?: string
+  /** the started cards' pauses (pausesOf): Pause and Resume are offered for a card it names */ pauses?: Pauses
   /** a Task or Idea card's own words and images (T482): the thread's first message, when the chat is on that card */ filed?: Filed
   /** the sheet's own actions, under the details (they stay at the foot, above the chat's input) */ footer?: ReactNode
   children: ReactNode
@@ -283,6 +306,7 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
   const draft = lines ? openDraft(lines) : null;
   const [doneDraft, setDoneDraft] = useState('');
   const [stopping, setStopping] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   useEffect(() => { setSending(false); }, [brief?.n, brief?.waiting]);
@@ -313,6 +337,7 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
   };
   const noteOf = new Map((lines ?? []).map((l, i) => [keyOf(l, i), l] as const));
   const member = brief?.member;
+  const pause = id ? pauses?.[id] : undefined;
   const held = stopped(brief) ? brief?.held ?? 0 : 0;
   const wakeWord = draftButtons(brief).wake;
   const [wakeAsk, setWakeAsk] = useState(false);
@@ -377,8 +402,8 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
       {footer}
       {open && id && (
         <div className="space-y-xs" data-card-chat-foot>
-          {stopping && member ? <StopStep id={id} member={member} act={act} onClose={() => setStopping(false)} /> : (
-            (held > 0 || canStop(brief)) && (
+          {pausing ? <PauseStep id={id} act={act} onClose={() => setPausing(false)} /> : stopping && member ? <StopStep id={id} member={member} act={act} onClose={() => setStopping(false)} /> : (
+            (held > 0 || canStop(brief) || pause !== undefined) && (
               <div className="flex flex-wrap items-center gap-3xs" data-card-chat-member>
                 {held > 0 && <span className="type-caption text-[var(--color-text-muted)]" data-held-count>{held === 1 ? '1 note' : `${held} notes`} held for {member}'s next round</span>}
                 {footWake && !wakeAsk && <Button size="sm" variant="outline" onClick={() => setWakeAsk(true)} data-held-wake>{wakeWord}</Button>}
@@ -386,7 +411,12 @@ export function CardChat({ ids, chats, act, narrow, bodyClass = 'space-y-sm', fo
                   <Button size="sm" variant="primary" onClick={() => { setWakeAsk(false); void act({ kind: 'card-wake', id }); }} data-held-wake-confirm>Wake {member}{typeof brief?.price === 'number' ? ` for about ${money(brief.price)}` : ''}</Button>
                   <Button size="sm" variant="outline" onClick={() => setWakeAsk(false)}>Not yet</Button>
                 </>}
-                {canStop(brief) && <span className="ml-auto"><Button size="sm" variant="danger" onClick={() => setStopping(true)} data-card-stop>Stop {member}</Button></span>}
+                {pause && <span className="type-caption text-[var(--color-text-muted)]" data-card-paused>Paused: {pause.why}</span>}
+                <span className="ml-auto flex flex-wrap gap-3xs">
+                  {pause ? <Button size="sm" variant="primary" onClick={() => void act({ kind: 'card-resume', id })} data-card-resume>Resume</Button>
+                    : pause === false && <Button size="sm" variant="outline" onClick={() => setPausing(true)} data-card-pause>Pause</Button>}
+                  {canStop(brief) && <Button size="sm" variant="danger" onClick={() => setStopping(true)} data-card-stop>Stop {member}</Button>}
+                </span>
               </div>
             )
           )}

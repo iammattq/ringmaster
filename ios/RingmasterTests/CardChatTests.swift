@@ -148,7 +148,7 @@ private actor Slippery: AnswerSource {
     func meanwhile(_ line: CardThread.Line) { other = line }
     func add(_ line: CardThread.Line) { thread.lines.append(line) }
     func cardChat(_: String, project _: String) async throws -> CardThread { thread }
-    func press(_ press: Press, signed _: Signed?, project _: String) async throws -> BoardState {
+    func press(_ press: Press, project _: String) async throws -> BoardState {
         if let refuse { throw BoardError.refused(refuse) }
         sent.append(press)
         if let other { add(other); self.other = nil }
@@ -156,7 +156,6 @@ private actor Slippery: AnswerSource {
         if lose { throw BoardError.noAnswer }
         return SampleSource.state
     }
-    func touch(_: Press, project _: String) async throws -> Touch { Touch(touch: false) }
     func dropAsk(_: String, study _: String?, project _: String) async throws -> DropAsk { throw BoardError.noAnswer }
     func upload(_: Data, type _: String, project _: String) async throws -> String { "" }
     func reports(project _: String) async throws -> [FeedbackReport] { [] }
@@ -185,7 +184,7 @@ private actor Slippery: AnswerSource {
         func json(_ p: Press) throws -> NSDictionary? { try JSONSerialization.jsonObject(with: JSONEncoder().encode(p)) as? NSDictionary }
         #expect(try json(.cardChat("T44", text: "Is it done?")) == ["kind": "card-chat", "id": "T44", "text": "Is it done?"])
         #expect(try json(.cardNote("T44", text: "do x", scope: true)) == ["kind": "card-note", "id": "T44", "text": "do x", "scope": true])
-        for p in [Press.cardChat("T44", text: "a"), .cardNote("T44", text: "a", scope: false)] { #expect(!p.needsSocket && !p.mayNeedKey) }
+        for p in [Press.cardChat("T44", text: "a"), .cardNote("T44", text: "a", scope: false)] { #expect(!p.needsSocket) }
     }
     @Test func aMessageLeavesTheBoxOnceTheBoardHasIt() async {
         let (source, b, nav) = open(asked), (d, key) = write(" Is it done? ", b, nav)
@@ -243,7 +242,7 @@ private actor Slippery: AnswerSource {
     @Test func theSamplesNoteSaysWhereItWent() async throws {
         let s = SampleSource.state, source = SampleSource()
         for (id, goes) in [("T42", "sent"), ("T39", "held"), ("T47", "card")] {
-            let now = try await source.press(.cardNote(id, text: "do x", scope: false), signed: nil, project: s.project.name)
+            let now = try await source.press(.cardNote(id, text: "do x", scope: false), project: s.project.name)
             #expect(try await source.cardChat(id, project: s.project.name).lines.last?.status == goes, "\(id)"); #expect(now.cardChats?[id]?.held == (id == "T39" ? 2 : 0))
         }
     }

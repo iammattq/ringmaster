@@ -1,9 +1,9 @@
 // T771: `next hold --after` (and `next add --from`) find a card under any case, or by the code it was taken from
-// (`next take T692 --as T668a`), and store the card's own spelling, which then drives readiness and the guard's
-// hold-drift check like any other blocker. Run as the CLI and the Stop hook run them, against a scratch project.
+// (`next take T692 --as T668a`), and store the card's own spelling, which then drives readiness
+// like any other blocker. Run as the CLI runs them, against a scratch project.
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { CORE, PM, data, env, guard, read, repo, write } from "./helpers/harness";
+import { CORE, PM, data, env, read, repo, write } from "./helpers/harness";
 
 function run(args: string[]) {
   const r = spawnSync("node", [`${CORE}/next.mjs`, ...args], { env: env(PM), encoding: "utf8", cwd: repo });
@@ -76,15 +76,6 @@ describe("next hold --after a card taken under another name", () => {
     expect(run([]).out).not.toMatch(/ready:/);
     write(data("inbox/eng5.jsonl"), JSON.stringify({ at: ago(10), kind: "done", text: "T668a round 1 landed", hash: "abc12345", branch: "t668a-part" }) + "\n");
     expect(run([]).out).toMatch(/ready: T668a done at \d\d:\d\d \(stack on t668a-part\); start it stacked: ringmaster next take T668b, then ringmaster team … --base t668a-part/);
-  });
-
-  it("the guard sees a reason naming T668a as covered by --after t668a: no hold-drift", () => {
-    setup();
-    run(["hold", "T668b", "waits for T668a's board", "--after", "t668a"]);
-    expect(guard({})).not.toContain("--after doesn't list");
-    // negative control: the same reason held with no link is what the guard flags
-    write(data("next.json"), [{ id: "T668b", text: "part b", at: ago(100), category: "feature", hold: { reason: "waits for T668a's board", at: ago(5) } }]);
-    expect(guard({})).toContain("T668b names T668a");
   });
 });
 

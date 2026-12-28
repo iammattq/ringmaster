@@ -153,7 +153,7 @@ enum CardTalk {
     }
     private static func why(_ error: Error) -> String { error as? BoardError == .noAnswer ? "the board didn’t answer. Try again." : Desk.why(error) }
     private static func press(_ press: Press, _ id: String, _ board: Board, _ project: String) async throws {
-        guard case .done = try await board.press(press, item: id, project: project) else { throw BoardError.refused("the board wants your key for it. Send it on the board’s page") }
+        try await board.press(press, project: project)
     }
 }
 

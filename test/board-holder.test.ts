@@ -24,18 +24,18 @@ describe("holderOf: each state", () => {
   it("a sent-back card counts from the send-back", () => {
     expect(line("T5", { stage: { stage: "building", who: "eng2", since: ago(3) }, started: ago(90) })).toEqual(["eng2 building · 3 min", false]);
   });
-  it("PM reviewing: from the member's done, with no look or decide yet", () => {
-    expect(line("T5", { stage: { stage: "review", who: "eng2" }, fact: { doneAt: ago(5) }, started: ago(60) })).toEqual(["PM reviewing · 5 min", false]);
+  it("review not started: from the member's done, with no look or decide yet", () => {
+    expect(line("T5", { stage: { stage: "review", who: "eng2" }, fact: { doneAt: ago(5) }, started: ago(60) })).toEqual(["PM · review not started · 5 min", false]);
   });
-  it("PM reviewing falls back to the member's latest done line", () => {
-    expect(line("T5", { stage: { stage: "review", who: "eng2" }, fact: {}, line: { kind: "done", at: ago(4) } })).toEqual(["PM reviewing · 4 min", false]);
+  it("review not started falls back to the member's latest done line", () => {
+    expect(line("T5", { stage: { stage: "review", who: "eng2" }, fact: {}, line: { kind: "done", at: ago(4) } })).toEqual(["PM · review not started · 4 min", false]);
   });
   it("checks running: from the suite's start at the PR's head", () => {
     const pr = { head: "abc", opened: ago(10), suite: { head: "abc", at: ago(3) } };
     expect(line("T5", { stage: { stage: "checks", who: "eng2", checks: { state: "running" } }, fact: { at: ago(3) }, pr, usualChecks: 4 })).toEqual(["Checks running · 3 min", false]);
   });
   it("checks passed is the PM's again, from the done; failed says so", () => {
-    expect(line("T5", { stage: { stage: "checks", checks: { state: "passed" } }, fact: { at: ago(1) }, line: { kind: "done", at: ago(6) } })).toEqual(["PM reviewing · 6 min", false]);
+    expect(line("T5", { stage: { stage: "checks", checks: { state: "passed" } }, fact: { at: ago(1) }, line: { kind: "done", at: ago(6) } })).toEqual(["PM · review not started · 6 min", false]);
     expect(line("T5", { stage: { stage: "checks", checks: { state: "failed" } }, fact: { at: ago(2) } })).toEqual(["PM · checks failed · 2 min", false]);
   });
   it("waiting on you: a look or a decide naming it", () => {
@@ -73,10 +73,10 @@ describe("holderOf: each state", () => {
     const parked = { kind: "parked", text: "waits for the pick", at: ago(5) };
     const asks = { kind: "question", to: "you", at: ago(30) };
     const review = { stage: { stage: "review", who: "eng2" }, fact: { doneAt: ago(8) } };
-    expect(line("T4", { ...review, wait: parked })).toEqual(["PM reviewing · 8 min", false]);
-    expect(line("T4", { ...review, wait: asks })).toEqual(["PM reviewing · 8 min", false]);
-    expect(line("T4", { ...review, wait: { kind: "you", at: ago(3), text: "A permission prompt" } })).toEqual(["PM reviewing · 8 min", false]);
-    expect(line("T4", { stage: { stage: "checks", who: "eng2", checks: { state: "passed" } }, fact: { doneAt: ago(8) }, wait: parked })).toEqual(["PM reviewing · 8 min", false]);
+    expect(line("T4", { ...review, wait: parked })).toEqual(["PM · review not started · 8 min", false]);
+    expect(line("T4", { ...review, wait: asks })).toEqual(["PM · review not started · 8 min", false]);
+    expect(line("T4", { ...review, wait: { kind: "you", at: ago(3), text: "A permission prompt" } })).toEqual(["PM · review not started · 8 min", false]);
+    expect(line("T4", { stage: { stage: "checks", who: "eng2", checks: { state: "passed" } }, fact: { doneAt: ago(8) }, wait: parked })).toEqual(["PM · review not started · 8 min", false]);
     // the card being built still carries them
     expect(line("T5", { stage: { stage: "building", who: "eng2" }, wait: parked })).toEqual(["Held · waits for the pick · 5 min", false]);
     expect(line("T5", { stage: { stage: "building", who: "eng2" }, wait: asks })).toEqual(["Waiting on you · question · 30 min", false]);
@@ -86,7 +86,7 @@ describe("holderOf: each state", () => {
       progress: { stages: { T4: { stage: "review", who: "eng2" }, T5: { stage: "building", who: "eng2" } }, facts: { T4: { doneAt: ago(8) } } },
       waiting: { eng2: { kind: "parked", text: "waits for the pick", at: ago(5) } },
     });
-    expect(plain(holderWords(hs.T4, T0)!.text)).toBe("PM reviewing · 8 min");
+    expect(plain(holderWords(hs.T4, T0)!.text)).toBe("PM · review not started · 8 min");
     expect(plain(holderWords(hs.T5, T0)!.text)).toBe("Held · waits for the pick · 5 min");
   });
   it("a stacked card is still its member's to build (waitsOf's \"card\": it merges after its base, not held)", () => {
@@ -145,8 +145,8 @@ describe("holderOf: why a card waits, is blocked or stopped, in a few words (T90
 describe("holderOf: the red rules", () => {
   it("the PM past 20 minutes", () => {
     const f = (min: number) => line("T5", { stage: { stage: "review" }, fact: { doneAt: ago(min) } });
-    expect(f(PM_LATE)).toEqual(["PM reviewing · 20 min", false]);
-    expect(f(PM_LATE + 1)).toEqual(["PM reviewing · 21 min", true]);
+    expect(f(PM_LATE)).toEqual(["PM · review not started · 20 min", false]);
+    expect(f(PM_LATE + 1)).toEqual(["PM · review not started · 21 min", true]);
   });
   it("a member silent past 15 minutes (the watchdog's silent alarm), unless its PC job is running; or its Claude stopped", () => {
     const f = (w: object) => line("T5", { stage: { stage: "building", who: "eng2" }, started: ago(40), w });
@@ -210,7 +210,7 @@ describe("holdersFor and the usual checks time", () => {
     expect(Object.keys(hs)).toEqual(["T2", "T3", "T4"]);
     const w = (c: string) => { const x = holderWords(hs[c], T0)!; return [plain(x.text), x.red]; };
     expect(w("T2")).toEqual(["eng4 building · 7 min", true]);
-    expect(w("T3")).toEqual(["PM reviewing · 25 min", true]);
+    expect(w("T3")).toEqual(["PM · review not started · 25 min", true]);
     expect(w("T4")).toEqual(["Checks running · 2 min", false]);
   });
 });

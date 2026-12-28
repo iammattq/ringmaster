@@ -167,7 +167,7 @@
 .rmb .chat-foot[data-phone] { position: fixed; bottom: var(--rm-keyboard, 0px); left: 0; z-index: 20; box-sizing: border-box; width: 100vw;
   padding: var(--spacing-xs) var(--spacing-sm) calc(var(--spacing-xs) + max(0px, env(safe-area-inset-bottom, 0px) - var(--rm-keyboard, 0px)));
   border-top: 1px solid var(--color-border-default); background: var(--color-surface-canvas); will-change: transform; }
-/* the thread's last message clears it, and For you and the approvals over its box (T1045: --rm-stack, board.css); the
+/* the thread's last message clears it, and For you over its box (T1045: --rm-stack, board.css); the
    column runs on under the composer to the page's end (the + is hidden while Chat is in view, so its room below the column
    goes: no band of the page above the composer, T558) */
 .rmb .chat-pane[data-phone] { padding-bottom: calc(var(--chat-foot-h, 7.5rem) + var(--rm-stack, 0px)); }

@@ -3,10 +3,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { appMessage, challengeOf } from "../../core/press-sign.mjs";
+import { challengeOf } from "../../core/press-sign.mjs";
 
 export const ORIGIN = "http://localhost:4777";
-/** Where an approved phone reaches the board: what its app's own key is for (T1013). */
+/** Where an approved phone reaches the board. */
 export const BOARD = "https://laptop.example-tail.ts.net";
 const sha = (v: crypto.BinaryLike) => crypto.createHash("sha256").update(v).digest();
 
@@ -24,12 +24,12 @@ export function passkey(alg: "ES256" | "EdDSA" = "ES256", origin = ORIGIN) {
   return { id, entry, sign };
 }
 
-/** A key as the app makes one, signing as iOS does: ES256 over the labelled text, DER. */
-export function appKey(board = BOARD, curve = "P-256") {
-  const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: curve }), der = publicKey.export({ format: "der", type: "spki" });
+/** The key an iPhone app built before T1087 made for itself (T1013), as a saved file still has it, signing as iOS does. */
+export function appKey(board = BOARD) {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" }), der = publicKey.export({ format: "der", type: "spki" });
   const id = crypto.createHash("sha256").update(der).digest("base64url"), sent = { id, name: "iPhone app", alg: -7, publicKey: der.toString("base64url") };
-  const over = (bytes: Buffer) => crypto.sign("sha256", bytes, privateKey).toString("base64url");
-  return { id, sent, entry: { ...sent, kind: "app", board }, privateKey, over, sign: (payload: string) => ({ payload, id, kind: "app", signature: over(appMessage(board, payload)) }) };
+  const sign = (payload: string) => ({ payload, id, kind: "app", signature: crypto.sign("sha256", Buffer.from(`ringmaster.app-press.v1\n${board}\n${payload}`), privateKey).toString("base64url") });
+  return { id, sent, entry: { ...sent, kind: "app", board }, sign };
 }
 
 export function keyFile(dir: string, value: object | string, mode = 0o644) {

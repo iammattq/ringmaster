@@ -38,9 +38,9 @@ describe("answer: the answered event (T179)", () => {
     expect(events().map(e => [e.id, e.merge, e.rec, e.tag, e.approved])).toEqual([["D2", false, null, null, true]]);
   });
 
-  it("merge approvals stay pending by kind or paired branch, Hold still logs both as merges", () => {
+  it("a merge approval stays pending by its paired branch, one with no branch clears; Hold still logs both as merges", () => {
     queue({ decide: [{ id: "D3", title: "T60 row", q: "q", kind: "feature" }, { id: "D4", title: "T61 row", q: "q" }], look: [{ id: "L4", what: "w", for: "D4", branch: "feature/t61-row" }] });
-    for (const id of ["D3", "D4"]) expect(run("answer.mjs", id, "Merge").code).toBe(1);
+    expect(run("answer.mjs", "D4", "Merge").code).toBe(1);
     expect(events()).toEqual([]);
     for (const id of ["D3", "D4"]) run("answer.mjs", id, "Hold");
     expect(events().map(e => [e.id, e.merge])).toEqual([["D3", true], ["D4", true]]);

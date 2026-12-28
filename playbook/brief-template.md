@@ -22,10 +22,12 @@
 
 Target: <the image path or URL the result is compared against; for non-visual work, the command or test that shows it working>
 
+Tier: <small (a small fix), visual (anything the designer will see), logic, or harness (the harness itself): the card starts by itself once this line is filled in>
+
 Captures: 24
 
 Touches: <the files or folders this task will change, comma-separated (board/src/ly1/Board.tsx, core/next.mjs, test/):
-`ringmaster next` holds a queued card whose Touches overlap a running card's until that one merges>
+a harness path here puts the card on the harness line; sharing files with another card holds nothing>
 
 Not this: <what a wrong result looks like: the near-miss to avoid, the scope not to touch>
 

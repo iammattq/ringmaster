@@ -24,6 +24,12 @@ struct Station: Equatable {
     /// How many; Prod's is the version that is out.
     var count: String
 
+    /// A caption on the map, broken between its parts so that a line keeps clear of the PM's stop (model.ts captionLines).
+    static func captionLines(_ caption: String, most: Int = 33) -> [String] {
+        caption.split(separator: " · ").reduce(into: []) { lines, part in
+            if let last = lines.last, last.count + 3 + part.count <= most { lines[lines.count - 1] = last + " · " + part } else { lines.append(String(part)) }
+        }
+    }
     static let names = ["Queued", "Building", "Review", "PR checks", "Landing CI", "Ready", "Release", "Deploy", "Prod"]
     /// The minutes past which a station's oldest card makes it late.
     static let limits = [80.1, 30.6, 33.4, 33.4, 8.9, 137.7, .infinity, .infinity, .infinity]
@@ -128,6 +134,7 @@ struct Station: Equatable {
                            age: age(stop == nil ? since : stop?.at), failed: stop != nil, held: hold != nil, waitsOn: waitsOn, rule: rule != nil,
                            reason: stop?.reason ?? rule?.text ?? (waitsOn.isEmpty ? nil : "Waits for " + waitsOn.joined(separator: ", ")),
                            outside: i == 2 && s?.stage == .review && outside && h?.kind != "pm" && stop == nil, outsider: outside,
+                           taken: i == 0 && fallback > 0 ? s?.nobody == true ? .nobody : .up : nil,
                            steps: i == 1 ? s?.step.flatMap { n in s?.steps.flatMap { n > 0 && $0 > 0 ? "step \(n) of \($0)" : nil } } : nil,
                            ride: ride(id, i, at: at, tier: tier), history: history,
                            wait: [hold?.reason, waiting?.text, h?.lead].compactMap(\.self).first { !$0.isEmpty } ?? reason))
@@ -174,7 +181,10 @@ struct Station: Equatable {
             switch i {
             case 0:
                 let held = cards.filter(\.held), frozen = held.count { $0.wait.localizedCaseInsensitiveContains("freeze") }
-                word = [(frozen, "frozen"), (held.count - frozen, "held"), (cards.count - held.count, "ready")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: " · ")
+                // ready is only a card no one has taken up (model.ts): each part once, and they add up to the station's number
+                let nobody = cards.count { $0.taken == .nobody }, up = cards.count { $0.taken == .up }
+                word = [(cards.count - held.count - nobody - up, "ready"), (nobody, "nobody on it"), (up, "taken up"), (held.count - frozen, "held"), (frozen, "frozen")]
+                    .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: " · ")
             case 1: word = stop ? broke : "In progress"
             case 2: word = stop ? broke : cards.contains { $0.wait.lowercased().starts(with: /waiting (on|for) you\b/) } ? "Waiting for you" : cards.allSatisfy(\.outside) ? "Reviewed" : "Waiting for PM"
             case 3: word = stop ? broke : "Checking"

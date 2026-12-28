@@ -33,7 +33,6 @@ struct RootView: View {
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
                 if !nav.stack, nav.sheet == nil {
-                    ForEach(nav.desk.approvals.said(from: board.project), id: \.project) { said in SaidLine(word: said) { nav.desk.approvals.hush(said.project) }.transition(.opacity) }
                     if let word = nav.desk.line(in: board), word.loose { SaidLine(word: word) { nav.desk.word = nil }.transition(.opacity) }
                     if !nav.adding.open {
                         ForEach(nav.adding.failures) { f in
@@ -44,7 +43,7 @@ struct RootView: View {
                 }
             }
             .padding(.horizontal, 16).padding(.bottom, 53 + 12 + 48 + 12)
-            .animation(.snappy(duration: 0.2), value: nav.desk.approvals.said(from: board.project)).animation(.snappy(duration: 0.2), value: nav.desk.word).animation(.snappy(duration: 0.2), value: nav.adding.said).animation(.snappy(duration: 0.2), value: nav.adding.failures)
+            .animation(.snappy(duration: 0.2), value: nav.desk.word).animation(.snappy(duration: 0.2), value: nav.adding.said).animation(.snappy(duration: 0.2), value: nav.adding.failures)
         }
         .overlay { if nav.adding.open { AddWindow() } }
         .task(id: nav.adding.open || nav.stack || nav.sheet != nil ? nil : nav.adding.said) { // its time starts when it can be read
@@ -53,11 +52,10 @@ struct RootView: View {
         .sheet(item: $nav.sheet) { BoardSheet(kind: $0) }
         // it didn't go: For you opens at it, whatever is open, and says why
         .onChange(of: nav.desk.failure(in: board)) { _, failed in if let failed { nav.show(item: failed.item) } }
-        .onChange(of: nav.desk.approvals.said(from: board.project)) { was, said in for word in said where !was.contains(word) { AccessibilityNotification.Announcement(word.said(in: board.project)).post() } }
         .onChange(of: board.state?.forYou.map(\.id)) { nav.desk.settle(board) }
         .task(id: nav.desk.word) {
             let desk = nav.desk
-            if let word = desk.word, word.page == nil, !word.failed, (try? await Task.sleep(for: .seconds(8))) != nil, desk.word == word, nav.sheet == nil { desk.word = nil }
+            if let word = desk.word, !word.failed, (try? await Task.sleep(for: .seconds(8))) != nil, desk.word == word, nav.sheet == nil { desk.word = nil }
         }
         // iOS stops a socket in the background; a fresh start reads the board again at once
         .onChange(of: scene) { old, new in
@@ -66,7 +64,7 @@ struct RootView: View {
         }
         .task(id: session.notices.shouldAsk) { await askAboutNotices() }
         #if DEBUG
-        .task { await ForYouCards.only(board); await Approvals.play(session.nav.desk, board) }
+        .task { await ForYouCards.only(board) }
         #endif
     }
 

@@ -95,6 +95,9 @@
 #                                                         placed on a capture without --look (core/review-gate.mjs)
 #   ringmaster next take <n|id> [--as <ID>] [--tier S|V|L|H]   take a queued item; it keeps its card number as its task ID unless
 #                                 --as renames it; --tier sets its tier once (T104: S small, V a look, L logic, H harness)
+#   ringmaster card-review <branch> [--pass "<why>"]   a finished card's review, which its member's done starts by itself: again, or passed over the reviewer's findings (the PM)
+#   ringmaster start-next [--dry]   start the queued cards that can start now (a brief with a Tier: line, no hold or its blockers done, a member free); the timer and each landing run it
+#   ringmaster overnight [on [--until HH:MM] | off]   the designer's: reviewed cards others wait on merge without their Merge until then (core/overnight.mjs)
 #   ringmaster reviewed <branch> <head> [--drop <ID>]…   the PM's reviewer passed a branch at that head: an S branch merges on it; a card sent back from the landing queue lands on its fix's head with it (core/reviewed.mjs)
 #   ringmaster suite status       the landing queue (T517): the cards waiting to land, and its last round (core/suite.mjs)
 #   ringmaster suite pause "<why>" | resume   on the designer's word: no round starts and a running one stops (its PC job
@@ -676,7 +679,6 @@ case "$cmd" in
   codex) exec node "$core/codex.mjs" "$@" ;;
   security-review) exec node "$core/security-review.mjs" "$@" ;;
   review-ask) exec node "$core/review-gate.mjs" "$@" ;;
-  press-check) exec node "$core/press-check.mjs" "$@" ;; # the doorbell's (T803): not in the usage
   frames) exec node "$core/frames.mjs" "$@" ;;
   setup) exec node "$core/setup/main.mjs" "$@" ;;
   page) exec node "$core/page.mjs" "$@" ;;
@@ -705,7 +707,7 @@ case "$cmd" in
   # the designer's escape hatch (T517): a queued card merges now, under the same lock
   land) vars="$(node "$core/env.mjs")" || die "no project here (set RINGMASTER_PROJECT)"; eval "$vars"; mkdir -p "$state"
     exec flock -w "${RINGMASTER_LOCK_WAIT:-120}" -E 75 "$state/merge.lock" node "$core/merge.mjs" _direct "$@" ;;
-  ask|reply|next|status|looks|new-task|decisions|checkin|done|reviewed|suite|withdraw|show|pr) exec node "$core/$cmd.mjs" "$@" ;;
+  ask|card-review|start-next|overnight|reply|next|status|looks|new-task|decisions|checkin|done|reviewed|suite|withdraw|show|pr) exec node "$core/$cmd.mjs" "$@" ;;
   board)
     # --config <file>: the project's config from elsewhere (a dry run before the project has one; with --project)
     # --plus-registered: that --project beside every registered project; its --config then applies to it alone

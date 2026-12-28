@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DATA, TAKEN, TASKS, PROJECT, STATE, LEDGER, QUEUE, ANSWERS, harnessEnv, memberMarked, needProject, projectPaths } from "./paths.mjs";
-import { answerOption, cardCode, isLookNote, isUnknown, readLedger } from "./ledger.mjs";
+import { REVIEWERS, answerOption, cardCode, isLookNote, isUnknown, readLedger } from "./ledger.mjs";
 import { appendState, isMain, readJson, stateFile, writeJson, writeState } from "./queue-lib.mjs";
 import { assignedCodes, takenCard } from "./tiers.mjs";
 import { bellFile } from "./board/actions.mjs";
@@ -27,9 +27,7 @@ import { limitRefusal, usageFile } from "./codex-member.mjs";
 import { pmConfigOf } from "./pm-config.mjs";
 import { baseOf, inMain } from "./notices.mjs";
 import { recOption } from "./board/rec.mjs";
-import { approves, pressHome } from "./stack.mjs";
-import { checkPress } from "./press-sign.mjs";
-import { letsThrough } from "./board/press-touch.mjs";
+import { approves } from "./stack.mjs";
 import { stampOf } from "./merge-heads.mjs";
 import { questionDigest } from "./knowledge-docs.mjs";
 
@@ -322,14 +320,6 @@ const wordsOf = text => text.replace(/^#+\s*[a-z]+(?:\s+\d+)?[\s:.–—-]*/i, "
 /** The number a report gives its finding ("Finding 2"), else its place in it, from 1. */
 const numberOf = (name, i) => Number(/\d+/.exec(name)?.[0] ?? i + 1);
 
-/** Whether an answer that lets something through has the designer's signature (T803); one that doesn't needs none. */
-function touched(want) {
-  if (!letsThrough(want.words)) return true;
-  const press = checkPress("security-review", pressHome(), want);
-  if (!press.ok) console.error(press.why);
-  return press.ok;
-}
-
 /** What the answer to the dispute question `id` rules: { id: the question answered, ruling: "dismissed" | "to be fixed" | "" }. */
 function disputeRuling(id, ledger) {
   const { id: on, answer } = answerTo(id, ledger);
@@ -363,14 +353,14 @@ function minorRuling(v, r, ledger = LEDGER) {
   const named = (d, press) => Boolean(d) && shown(press, d) && !minorRefusal(v.minor, d, Boolean(v.outside?.length));
   const queued = (q.decide ?? []).filter(d => here(stampOf(d, q)) && since(d)).map(d => {
     const press = pressOn(bells, d.id, d.asked), said = noImages(given[d.id]), kept = keptCopy(d), old = unkept(d, kept);
-    return { id: d.id, asked: d.asked, ...(old || kept?.supersedes === d.supersedes ? { supersedes: d.supersedes, replaces: kept?.replaces } : {}), old, named: named(d, press), at: press?.at ?? "~", said: answerOption(said, d.options ?? []), own: press?.designer === true && noImages(press.text) === said && touched({ id: d.id, words: said, item: d, branch: r.branch, head: r.head }), merges: approves(said, d) };
+    return { id: d.id, asked: d.asked, ...(old || kept?.supersedes === d.supersedes ? { supersedes: d.supersedes, replaces: kept?.replaces } : {}), old, named: named(d, press), at: press?.at ?? "~", said: answerOption(said, d.options ?? []), own: press?.designer === true && noImages(press.text) === said, merges: approves(said, d) };
   });
   const sections = readLedger(ledger), done = events.filter(e => e.kind === "answered");
   const cleared = done.filter(e => here(e) && since(e)).map(e => {
     const press = pressOn(bells, e.id, e.asked, e.cleared), kept = keptCopy(e), old = unkept(e, kept), pressed = noImages(press?.text);
     // sent back in words the PM filed counts too, over a press before them: only a dismissal needs the press
     const back = answerOption(filedAnswer(e, done, sections), [RECS.fix]), filed = back && !answerOption(pressed, [RECS.fix]);
-    return { id: e.id, asked: e.asked, cleared: e.cleared, supersedes: old ? sections.flatMap(s => s.entries).findLast(x => x.supersededBy === e.id)?.id : kept?.supersedes, replaces: kept?.replaces, old, named: old ? !press?.decideChanged : named(kept, press), at: filed ? e.cleared : press?.at ?? e.cleared, said: filed ? back : pressed, own: press?.designer === true && touched({ id: e.id, words: pressed, until: e.cleared, ...(kept ? { item: kept } : {}), branch: r.branch, head: r.head }), merges: e.approved === true };
+    return { id: e.id, asked: e.asked, cleared: e.cleared, supersedes: old ? sections.flatMap(s => s.entries).findLast(x => x.supersededBy === e.id)?.id : kept?.supersedes, replaces: kept?.replaces, old, named: old ? !press?.decideChanged : named(kept, press), at: filed ? e.cleared : press?.at ?? e.cleared, said: filed ? back : pressed, own: press?.designer === true, merges: e.approved === true };
   });
   const asks = [...cleared, ...queued];
   // each step is to the posting its question replaced, which its copy names (T944), else the last one under that id asked
@@ -685,11 +675,7 @@ function answerTo(id, ledger = LEDGER, own = false, others = []) {
     if (next && !seen.has(id)) { seen.add(id); id = next; continue; }
     const press = past ? pressOn(bells, id, past.asked, past.cleared) : bells.findLast(b => b.id === id);
     const said = next ? "" : open ? readJson(ANSWERS, {})[id] : entry?.answer;
-    const given = typeof said === "string" ? bare(said) : "", item = past ? keptCopy(past) : queued.find(d => d.id === id);
-    // signed as replacing every question on the way to it (T803), and the one it names, which is another of the chain's when the name was asked again (T949)
-    const named = !item && seen.size ? keptCopy(events.findLast(e => e.kind === "answered" && e.id === id) ?? {})?.supersedes : undefined;
-    const supersedes = [...new Set([...seen, ...(named && tied().ids.includes(named) ? [named] : [])])];
-    const answer = given && touched({ id, words: noImages(given), supersedes, ...(past ? { until: past.cleared } : {}), ...(item ? { item } : entry ? { title: entry.title } : {}) }) ? given : "";
+    const answer = typeof said === "string" ? bare(said) : "";
     const read = { id, open, ids: [...seen, id], past, press };
     if (!answer || !seen.size && !own) return { ...read, answer };
     // the same words, as the ledger keeps them (one line, images apart): an older press on a reused id doesn't count
@@ -744,8 +730,7 @@ function goOn(ids, from, since, ledger) {
     if (!open && entry.supersededBy || queued.some(d => d.supersedes === b.id && d.id !== b.id)) return false;
     // a merge question's own is about the merge: by its branch or its look's, or the log's word once it is cleared
     const merge = open ? open.branch || open.kind || stampOf(open, q) : !log || log.branch || log.merge;
-    return !merge && !/^merge\b/i.test(title) && /\b(?:safety|security)\b/i.test(title) && ids.some(c => cardCode(b.id) === c.toUpperCase())
-      && touched({ id: b.id, words: noImages(b.text), ...(open ? { item: open } : { title }) });
+    return !merge && !/^merge\b/i.test(title) && /\b(?:safety|security)\b/i.test(title) && ids.some(c => cardCode(b.id) === c.toUpperCase());
   })?.id ?? "";
 }
 
@@ -872,8 +857,6 @@ const BELLS = [path.join(DATA, "bell.jsonl"), path.join(STATE, "bell.jsonl")];
 const bellAnswers = files => files.flatMap(f => { try { return fs.readFileSync(f, "utf8").split("\n"); } catch { return []; } })
   .map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(b => b?.kind === "answer");
 
-/** The words that name each reviewer in the designer's answer. */
-const NAMES = { claude: /\b(claude|opus|sonnet)\b/i, codex: /\bcodex\b/i };
 const esc = c => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The designer's answered decide that names `provider` as the reviewer of one of `codes` (T763, D-T762when): its
@@ -894,15 +877,13 @@ export function designerDecide(id, { codes = [], provider, ledger = LEDGER, bell
   const names = c => cardCode(e.id) === c.toUpperCase() || new RegExp(`(^|[^A-Za-z0-9])${esc(c)}(?![A-Za-z0-9])`, "i").test(e.title);
   if (!codes.some(names)) throw new Error(`${id} isn't about ${codes.join(", ") || "this card"}: its id or title must name the card`);
   const last = bellAnswers(bells).findLast(b => b.id === id);
-  const words = noImages(last?.text); // an image's name isn't the designer's word, and isn't signed
+  const words = noImages(last?.text); // an image's name isn't the designer's word
   if (!words) throw new Error(`${id} has no answer from the designer on the board (bell.jsonl)`);
   if (last.designer !== true) throw new Error(`${id}'s answer on the board didn't come from the board page (no designer stamp on its bell line)`);
-  if (!NAMES[provider]?.test(words)) throw new Error(`the designer's answer on ${id} ("${words.slice(0, 80)}") doesn't name ${provider} as the reviewer`);
+  if (!REVIEWERS[provider]?.test(words)) throw new Error(`the designer's answer on ${id} ("${words.slice(0, 80)}") doesn't name ${provider} as the reviewer`);
   // naming, not choosing: an answer naming another reviewer too ("Claude instead of Codex") leaves the pick to the PM
-  const others = Object.keys(NAMES).filter(n => n !== provider && NAMES[n].test(words));
+  const others = Object.keys(REVIEWERS).filter(n => n !== provider && REVIEWERS[n].test(words));
   if (others.length) throw new Error(`the designer's answer on ${id} ("${words.slice(0, 80)}") is ambiguous: it names ${[provider, ...others].join(" and ")}. Ask a decide whose answer names one reviewer`);
-  const press = checkPress("security-review", pressHome(), { id, words, title: e.title }); // the title may be all that names the card
-  if (!press.ok) throw new Error(press.why);
   return { answer: e.answer, words };
 }
 
@@ -1168,6 +1149,20 @@ export function verdictSteps(branch, head, tree) {
   if (row && v.digest === row.digest && ["clear", "confirmed", "disputed"].includes(v.verdict)) return [];
   const cd = `cd ${tree ? (/^[\w@%+=:,./-]+$/.test(tree) ? tree : `'${tree.replaceAll("'", "'\\''")}'`) : `<a worktree on ${branch}>`} && ringmaster security-review ${row?.id ?? t.ids[0]}`;
   return [...(row ? [] : [cd]), `${cd} --verdict ${head} "<clear, confirmed or disputed>" "<why>"`];
+}
+
+/** A safety review of `branch` at `head` that found nothing clears itself, with no verdict from the PM: of the 140 such
+ *  reports the PM had ruled on by 2026-12-27, it cleared every one. Only a report with no finding heading and no place
+ *  read out of it, at a head with no verdict of any kind yet. Any other stays the PM's (verdictSteps). Returns whether it
+ *  wrote the verdict. */
+export function clearClean(branch, head) {
+  let t, row;
+  try { t = reviewTarget(PROJECT, branch, head); row = t && evidence(t); } catch { return false; }
+  if (!row || row.findings !== 0 || row.places?.length || findingsIn(row.text).length) return false;
+  const f = verdictFile(t);
+  if (fs.existsSync(f)) return false;
+  writeJson(f, { id: row.id, head, digest: row.digest, verdict: "clear", reason: "The review found nothing.", at: new Date().toISOString(), by: "code" });
+  return true;
 }
 
 // ---- an approved card's review, read again once its base landed (T1080) ----
@@ -1464,7 +1459,7 @@ function main(argv) {
       // a member's env marks it whatever RINGMASTER_PM says; its cwd isn't checked, since the PM runs this in the card's worktree
       if (process.env.RINGMASTER_PM !== "1" || memberMarked(process.cwd(), process.env, "")) throw new Error("only the PM runs a reviewer the designer named");
       const decide = at("--decide");
-      if (!decide || decide.startsWith("-")) throw new Error("--reviewer needs --decide <D-id>: the designer's answered decide naming it (asked with \"touch\": \"reviewer\")");
+      if (!decide || decide.startsWith("-")) throw new Error("--reviewer needs --decide <D-id>: the designer's answered decide naming it");
       if (argv.length !== 5 || !at("--reviewer")) throw new Error("use --reviewer claude|codex[:<model>] --decide <D-id>");
       named = { ...parseReviewer(at("--reviewer")), decide };
     } else if (argv.length !== 1) throw new Error("unexpected security-review arguments");

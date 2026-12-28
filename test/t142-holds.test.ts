@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-// T142 (D-review080): `next hold` and `next add --hold` link every known card their reason names by themselves (the
-// set the PM guard's check asks for: queued, taken, running, finished), and a reason naming the harness line or a
+// T142 (D-review080): `next hold` and `next add --hold` link every known card their reason names by themselves (queued,
+// taken, running, finished), and a reason naming the harness line or a
 // harness card suggests --after harness. Run as the CLI runs them, against a scratch project and its git repo.
 
 const CORE = path.resolve(__dirname, "..", "core");
@@ -66,8 +66,6 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-const guard = () => run("pm-guard", [], PM);
-
 describe("next hold links the cards its reason names", () => {
   it("queued, taken, a member's and finished cards are linked; an unknown code and the card itself are not", () => {
     mergeOnMain("T52");
@@ -80,16 +78,10 @@ describe("next hold links the cards its reason names", () => {
     const r = run("next", ["hold", "T60", "after T50 and T61", "--after", "T61"]);
     expect(r.out).toBe("Held: T60 (after T61, T50)");
   });
-  it("a reason naming a finished card holds cleanly: the PM guard's link check has nothing to say", () => {
+  it("a reason naming a finished card links it", () => {
     run("next", ["hold", "T60", "redo of T51's fix"]);
     run("next", ["hold", "T61", "waits on T50"]);
     expect(read(data("next.json"))[0].hold.after).toEqual(["T51"]);
-    expect(guard().err + guard().out).not.toContain("--after doesn't list");
-  });
-  it("negative control: the same reason written by hand with no link is what the guard flags", () => {
-    write(data("next.json"), [{ id: "T60", text: "the held one", at: "t", hold: { reason: "redo of T51's fix", at: "t" } }, { id: "T61", text: "queued too", at: "t", hold: { reason: "later", at: "t" } }]);
-    const g = guard();
-    expect(g.err + g.out).toContain("A hold's reason names cards its --after doesn't list: T60 names T51.");
   });
   it("a reason without codes holds as before, with no links", () => {
     expect(run("next", ["hold", "T60", "the designer's call first"]).out).toBe("Held: T60");

@@ -69,8 +69,8 @@
 // Both kept approvals, a change waiting for its card and rule-live.json's, are files any program can write. What stands
 // behind them is the designer's press: the board puts a digest of the document, the rule and its old and new words on its
 // bell line (T895, pressDigest), and an approval counts only for the words its press has. A press with no digest, an
-// ordinary merge's say, approves no rule change. The bell can be written by hand too, so the press must also be signed by
-// the designer's key (T803, core/press-sign.mjs): logged in the trial, refused once the project's cut-over has passed.
+// ordinary merge's say, approves no rule change. A line written into the bell by hand isn't caught here: the tool guard refuses that write
+// (core/tool-guard.mjs).
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -82,7 +82,6 @@ import { readLedger } from "./ledger.mjs";
 import { isReserved, readHeader, splitHeader } from "./okf.mjs";
 import { MACHINE, MACHINE_FILE, stateFor } from "./paths.mjs";
 import { bellLines, boardBell } from "./pm-config.mjs";
-import { checkPress } from "./press-sign.mjs";
 import { machineNames, namesRegex } from "./private-check.mjs";
 import { localIso, readJson, updateJson } from "./queue-lib.mjs";
 
@@ -470,10 +469,9 @@ function unapproved(p, b, question, words) {
   return b.ruleDigest === words ? "" : "the designer's answer was to other words, or to another rule (or to this one when it read otherwise)";
 }
 
-/** The designer's answer to question `id`, on the queue (`item`) or off it with ledger line `e`: { answer, press, unread, unsigned, why }.
+/** The designer's answer to question `id`, on the queue (`item`) or off it with ledger line `e`: { answer, press, unread, why }.
  *  `why`: what keeps it from approving, "" when it does: the newest press since `since` must be a yes to `question` and to
- *  `words` (unapproved), and the queue or the ledger must have the same. `unread`: the board's answers can't be read whole.
- *  `unsigned`: all that holds, but the press has no good signature and the project's cut-over has passed (T803). */
+ *  `words` (unapproved), and the queue or the ledger must have the same. `unread`: the board's answers can't be read whole. */
 function approval(p, id, { item, e, since = -Infinity, question, words }, { answers, pressed }) {
   const answer = String((item ? answers?.[id] : e.answer) ?? "").trim();
   let press = null, unread = "";
@@ -481,8 +479,7 @@ function approval(p, id, { item, e, since = -Infinity, question, words }, { answ
   catch (err) { unread = `the board's answers can't be read whole (${err.message})`; }
   const why = unread || unapproved(p, press, question, words) || (item && answer !== press.text ? "the answer on the queue isn't the one last pressed on the board" : "")
     || (!item && !says(answer) ? `the ledger has its answer as "${oneLine(answer).slice(0, 120)}"` : "");
-  const touch = why ? null : checkPress("knowledge-docs", { project: p.project, data: p.data, state: stateFor(p.name) }, { id, words: press.text, rule: words, ...(item ? { item } : {}) });
-  return { answer, press, unread, unsigned: touch?.ok === false, why: why || (touch?.ok === false ? touch.why : "") };
+  return { answer, press, unread, why };
 }
 
 /** Why `live`, rule-live.json's for rule `id`'s words in `doc` going from `was` to `now`, doesn't count; "" when it does: each
@@ -509,8 +506,7 @@ function liveUnproven(p, live, { doc, id, was, now }, at) {
  *  this very question was asked, when it is a stamped press of a yes (unapproved, whose reason is `why`); words the PM
  *  gives `ringmaster answer` never are. As for the security review, a line written into the bell by hand isn't caught.
  *  `no`: a plain no. `altered`: the kept change isn't the one the question was asked with, so nothing approves it.
- *  `unread`: the board's answers can't be read whole, so a later no can't be ruled out: "asked" until they can.
- *  `unsigned`: "asked" too, in the ledger or not, until the designer confirms it with a touch (T803). */
+ *  `unread`: the board's answers can't be read whole, so a later no can't be ruled out: "asked" until they can. */
 function stateOf(p, c, at) {
   const { queue, ledger, asked } = at;
   const over = { state: "", answer: "" };
@@ -523,9 +519,8 @@ function stateOf(p, c, at) {
   if (!c.asked || (item && item.asked !== c.asked)) return over;
   if (item && asked[c.decision].question !== questionDigest(item)) return altered("the question on the queue isn't as it was asked");
   if (item && !String(at.answers?.[c.decision] ?? "").trim()) return { state: "asked", answer: "" };
-  const { answer, press, unread, unsigned, why } = approval(p, c.decision, { item, e, since: Date.parse(c.asked), question: asked[c.decision].question ?? "", words: wordsDigest(c.doc, c.id, c.was, c.wording) }, at);
+  const { answer, press, unread, why } = approval(p, c.decision, { item, e, since: Date.parse(c.asked), question: asked[c.decision].question ?? "", words: wordsDigest(c.doc, c.id, c.was, c.wording) }, at);
   if (unread && (item || says(answer))) return { state: "asked", answer, unread: true, why: unread };
-  if (unsigned) return { state: "asked", answer: press.text, unsigned, why };
   if (!why) return { state: "decided", answer: press.text };
   return { state: item ? "asked" : "", answer, why, no: press?.designer === true && !!press.option && !says(press.option) };
 }
@@ -544,9 +539,7 @@ function standing(p) {
   // one replaced by a decided change to the same rule is over, whether or not the ledger says so yet
   return all.map(c => (all.some(x => x.state === "decided" && replaces(x, c)) ? { ...c, state: "", altered: false } : c));
 }
-/** The approved changes not written yet, one the cut-over refuses for want of a signature with them (core/board/press-open.mjs);
- *  `words`: the digest a touch on one signs. */
-export const approvedChanges = (p) => standing(p).filter(c => c.state === "decided" || c.unsigned).map(c => ({ ...c, words: wordsDigest(c.doc, c.id, c.was, c.wording) }));
+/** The approved changes not written yet. */
 const decidedChanges = (p) => standing(p).filter(c => c.state === "decided");
 
 /**
@@ -566,7 +559,7 @@ export function ruleChange(p, item) {
   const before = readChanges(p).find(c => c.decision === item.id);
   if (now.from.some(d => d.id === item.id) || (before && (before.doc !== r.doc || before.id !== r.id || before.wording !== wording))) throw new Error(`${item.id} was asked before with other words: give this one a new id, so an old page's answer can't approve it`);
   const open = standing(p).find(c => c.state && c.decision !== item.id && c.decision !== item.supersedes && c.doc === r.doc && c.id === r.id);
-  if (open) throw new Error(`${open.decision} already changes the rule ${r.id} (${open.state === "decided" ? "decided, not live yet" : open.unread ? open.why : open.unsigned ? "approved without a touch" : "not answered yet"}): ${open.state === "decided" ? `add "supersedes": "${open.decision}" if this replaces it, or ask once it is live` : open.unsigned ? "the designer can confirm it on the board's page /keys" : "withdraw it first, or wait for its answer"}`);
+  if (open) throw new Error(`${open.decision} already changes the rule ${r.id} (${open.state === "decided" ? "decided, not live yet" : open.unread ? open.why : "not answered yet"}): ${open.state === "decided" ? `add "supersedes": "${open.decision}" if this replaces it, or ask once it is live` : "withdraw it first, or wait for its answer"}`);
   if (![].concat(item.options ?? []).some(says)) throw new Error('only pressing an option that starts with "Merge" or "Yes" changes the rule, and the question has none: name one of them so');
   if (leaks(p, [item.id, r.id, wording, r.card, ...itemCodes(item)].join(" "))) throw new Error("the new wording (or the question's id) names a private project, and this project's documents are public: say it in other words");
   const codes = r.card ? [r.card] : itemCodes(item);
@@ -763,7 +756,6 @@ export const branchRules = (p, sha) => {
 /** What the PM is told when `c`'s question got an answer that doesn't approve it. */
 const notChanged = (c) => `rules: warning: ${c.id} in ${c.doc} isn't changed by ${c.decision}: ${c.why || "it has no answer from the board"}. ${c.unread
   ? "Once they can be, the next merge tries again"
-  : c.unsigned ? "The designer can confirm it with one touch on the board's page /keys; the next merge then writes it"
   : "Only pressing one of its options that starts with Merge or Yes changes the rule: ask again, with a new id, if it should change"}`;
 
 /** The warning for decide `id`, just cleared with an answer (core/answer.mjs); "" when it carried no change, approved it,

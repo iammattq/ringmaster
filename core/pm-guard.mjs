@@ -17,7 +17,7 @@ import path from "node:path";
 import { ANSWERS, BOARD, CONFIG, DATA, HANDOFF, INBOX, NAME, NEXT, PROJECT, QUEUE, STATE, TAKEN, WATCH, projectPaths, rel } from "./paths.mjs";
 import { pastBand, readJson, writeJson } from "./queue-lib.mjs";
 import { LOAD_ID } from "./load.mjs";
-import { READY_RUNG, blockerWords, freeMembers, outsideReason, holdDrift, holdFacts, holdKey, isCapacityHold, knownCodes, readyHolds, refreshNext, rungHold, startWords, startableHolds } from "./tiers.mjs";
+import { refreshNext } from "./tiers.mjs";
 import { namesOf, readCategories } from "./categories.mjs";
 import { clearContextWarning, setContextWarning } from "./context-warning.mjs";
 import { gateFailures, heldAnswers } from "./looks.mjs";
@@ -25,14 +25,14 @@ import { doorbellStatus } from "./doorbell-check.mjs";
 import { openAsks } from "./open-asks.mjs";
 import { entries, ours, probe } from "./sessions.mjs";
 import { lastContext, lastText, tailSince, turnCalls, turnPrompt, turnStart } from "./transcript.mjs";
-import { heardFrom, limitOf } from "./checkin.mjs";
-import { bellFile, designerHold } from "./board/actions.mjs";
+import { heardFrom } from "./checkin.mjs";
+import { bellFile } from "./board/actions.mjs";
+import { mergeOf } from "./answer.mjs";
 import { chatBacksRefusal } from "./back-count.mjs";
 import { ASK_FRAME, askPhrase, filedThisTurn, offTopic } from "./pm-asks.mjs";
 import { refreshPmLine } from "./board/pm-line.mjs";
 import { readBoardFile, writeBoardFile } from "./status.mjs";
 import { readEvents, refused } from "./metrics-events.mjs";
-import { poolNames, poolSize, poolSource } from "./pool.mjs";
 import { commitTime, pmAlarmReason, readPrs, sentBackBranches, setPr, standingPrAlarms } from "./pr.mjs";
 import { choiceReason, offered, readAskerLines, readChoices, recordAsk, settle, standing } from "./choices.mjs";
 let input = {};
@@ -153,9 +153,15 @@ for (const [rule, text] of hard) refuse(rule, text);
   const held = (id, t) => (rung[id] === t && fresh(rungAt[id])) || (pending[id]?.t === t && fresh(pending[id].at)) || !!waiting[id]?.has(t) || parkedOn(id, t);
   const left = Object.entries(given).filter(([id, t]) => !asks.has(id) && !held(id, String(t ?? "").trim()));
   const late = Object.entries(given).filter(([id, t]) => !asks.has(id) && parkedOn(id, String(t ?? "").trim()) && !parked[id].raised && !(Date.now() - Date.parse(parked[id].at) < 2 * 3600_000));
+  // what to do about each: the merge, when only that clears it (answer.mjs mergeOf), else act and clear
+  const queue = readJson(QUEUE, {}) ?? {};
+  const todo = (ids) => {
+    const merges = ids.map(id => [id, mergeOf(id, queue, given)]).filter(([, b]) => b), other = ids.filter(id => !merges.some(([m]) => m === id));
+    return [...merges.map(([id, b]) => `ringmaster merge ${b} ${id}`), ...(other.length ? [`act on ${other.join(", ")}, then ringmaster answer ${other.length > 1 ? "each" : other[0]}`] : [])].join("; ");
+  };
   if (late.length) {
     const ago = at => { const m = Math.round((Date.now() - Date.parse(at)) / 60_000); return `${Math.floor(m / 60)}h ${m % 60}m`; };
-    refuse("answer-parked-late", `Answers you parked over 2 hours ago: ${late.map(([id, t]) => `${id} "${String(t).trim()}", parked ${ago(parked[id].at)} ago for "${parked[id].why}"`).join("; ")}. Act on each now (ringmaster merge <branch> <id>), or park it again with ringmaster answer --hold <id> "<why>".`);
+    refuse("answer-parked-late", `Answers you parked over 2 hours ago: ${late.map(([id, t]) => `${id} "${String(t).trim()}", parked ${ago(parked[id].at)} ago for "${parked[id].why}"`).join("; ")}. Now: ${todo(late.map(([id]) => id))}. One that must still wait: ringmaster answer --hold <id> "<why>".`);
     for (const [id] of late) parked[id] = { ...parked[id], raised: new Date().toISOString() };
     writeJson(parkFile, parked);
   }
@@ -163,7 +169,7 @@ for (const [rule, text] of hard) refuse(rule, text);
   // a release-go answer (on a "Cut <v>" run item, R-cut-<v>) names that item's tag command and then `release tagged`,
   // which takes the item and its answer off Your work (T168: the generic line sent the PM digging in decisions.json)
   const cuts = left.filter(([id]) => /^R-cut-/.test(id)), rest = left.filter(([id]) => !/^R-cut-/.test(id));
-  if (rest.length) refuse("answer-waiting", `The designer answered on the board: ${rest.map(([id, t]) => `${id} "${cut(t)}"`).join("; ")}. Act on each, then clear it with ringmaster answer <id>.`);
+  if (rest.length) refuse("answer-waiting", `The designer answered on the board: ${rest.map(([id, t]) => `${id} "${cut(t)}"`).join("; ")}. Now: ${todo(rest.map(([id]) => id))}.`);
   for (const [id, t] of cuts) {
     const v = id.slice("R-cut-".length), command = (readJson(QUEUE, {}).run ?? []).find(r => r?.id === id)?.commands?.[0];
     refuse("release-answer", `The designer answered ${id} (Cut ${v}): "${cut(t)}". If it's a go, run its tag command${command ? `:\n${command}\nthen` : ` (${id} isn't on the queue any more to read it from), then`} ringmaster release tagged ${v}, which takes Cut ${v} and its answer off Your work.`);
@@ -241,8 +247,8 @@ function liveMember() {
 }
 // The queue (D275, no cap): a card in next.json is waiting until it's taken; one with no hold has no reason to wait.
 {
-  // the automatic holds (T104: Touches overlaps, the H line; T603: no free member) brought up to date first, so they
-  // count as held: a ready card past the free members' count waits "no free member", and queued-no-reason leaves it be
+  // the automatic holds (T104: the H line; T603: no free member) brought up to date first, so they
+  // count as held: a ready card past the free members' count waits "no free member"
   const list = refreshNext(writeJson);
   const waiting = (Array.isArray(list) ? list : []).filter(x => !x.hold);
   // a card whose own bell line hasn't reached the PM is left to the bell (T1054: named here first, the designer was
@@ -252,60 +258,9 @@ function liveMember() {
   const ringing = new Map(unrung("next").filter(b => b.id).map(b => [b.id, b]));
   const told = x => { const b = ringing.get(x.id); return !b || (!b.read && (!!x.hold || (!!x.category && x.categoryBy !== "board" && !(b.study && x.category === "research")))); };
   // every queued card gets its category for the metrics (T213): the PM classifies it, the board can't
-  const unclassed = (Array.isArray(list) ? list : []).filter(x => !x.category && told(x)), unheld = waiting.filter(told);
+  const unclassed = (Array.isArray(list) ? list : []).filter(x => !x.category && told(x));
   if (unclassed.length) refuse("no-category", `${unclassed.length} queued card${unclassed.length === 1 ? " has" : "s have"} no category: ${unclassed.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Classify each: ringmaster next category <id> <${namesOf(readCategories(DATA))}>.`);
-  if (unheld.length) refuse("queued-no-reason", `${unheld.length} queued card${unheld.length === 1 ? " is" : "s are"} waiting with no reason: ${unheld.map(x => x.id ?? JSON.stringify(x.text)).join(", ")}. Start each one that doesn't conflict with running work (ringmaster next take <id>), or hold it: ringmaster next hold <id> "<reason>".`);
-  // a hold's links match its words (T116): a known card its reason names that --after doesn't list. Not one that waits for
-  // the designer (T929: being sorted, or for their answer): every command these checks name is refused on it
-  const held = (Array.isArray(list) ? list : []).filter(x => x.hold && !x.hold.auto && !isCapacityHold(x.hold) && !designerHold(projectPaths(PROJECT), x));
-  const known = held.length ? knownCodes({ list }) : new Set();
-  const drift = held.map(x => ({ x, codes: holdDrift(x.hold, known, x.id) })).filter(d => d.codes.length);
-  if (drift.length) refuse("hold-drift", `A hold's reason names cards its --after doesn't list: ${drift.map(({ x, codes }) => `${x.id ?? JSON.stringify(x.text)} names ${codes.join(", ")}`).join("; ")}. Re-hold each with them linked, so the board shows their state: ringmaster next hold <id> "<reason>" --after <ids>.`);
-  // a hold that outlived its blocker (T435, another project's T262 fix 3): every --after card is done, and the card is neither
-  // taken nor held again with new words since. Asked once per hold (T887: it came at every stop, and again as its blocker
-  // merged), so again only once the hold changes; `ringmaster next` keeps showing it. Nothing starts it itself (D-T116).
-  // An H card waits for the harness line's room, or its take would be refused (startableHolds). An automatic hold on
-  // shared files is asked about the same way once its cards are done (T1038)
-  // quiet while no member is left to start one (T603, D-effq D): every free one goes to a card with no hold, which
-  // queued-no-reason asks for already; the ready card waits as a capacity-held one would. No more are named than there are
-  // members left, and only those count as asked: the next is asked about once one is free for it. One asked about already
-  // keeps its member, so the next is never named for the same one (T1038)
-  const left = () => Math.max(0, freeMembers().free.length - waiting.length);
-  const asked = readJson(`${STATE}/${READY_RUNG}`, {}) ?? {}, unasked = (x) => !x.id || asked[x.id] !== holdKey(x.hold);
-  const waits = [...held.filter(x => x.hold.after?.length), ...(Array.isArray(list) ? list : []).filter(x => x.hold?.auto?.base)];
-  const free = waits.some(unasked) ? left() : 0;
-  const ready = free ? startableHolds(list, holdFacts()).slice(0, free).filter(r => unasked(r.item)) : [];
-  if (ready.length) writeJson(`${STATE}/${READY_RUNG}`, Object.fromEntries([...list.filter(x => x.id && rungHold(x) && asked[x.id] === holdKey(rungHold(x))), ...ready.map(r => r.item)].filter(x => x.id).map(x => [x.id, holdKey(rungHold(x))])));
-  if (ready.length) refuse("hold-ready", `${ready.length === 1 ? "A held card is" : "Held cards are"} ready, their blockers done: ${ready.map(r => `${r.id ?? JSON.stringify(r.item.text)} (${r.blockers.map(blockerWords).join("; ")}): ${startWords(r)}`).join("; ")}. Start each now, or hold it again with a new reason if it must still wait: ${ready.some(r => r.item.hold.merged) && !ready.every(r => r.item.hold.merged) ? `ringmaster next hold <id> "<reason>" --after <ids> (add --merged on ${ready.filter(r => r.item.hold.merged).map(r => r.id).join(", ")}, as now)` : `ringmaster next hold <id> "<reason>" --after <ids>${ready.every(r => r.item.hold.merged) ? " --merged" : ""}`}.`);
-  // no idle member beside a startable card (T515): while a pool member sits idle, a hold must name the card whose code
-  // it needs (--after); "step 3 of 5" or "after the look" isn't one. A --merged hold whose blockers are all done stacks
-  // on their branches and starts instead of waiting for the merge. The automatic holds (Touches overlap, one H card) stand.
-  const idle = idleMembers();
-  if (idle.length && held.length) {
-    // a hold on the designer or a release (its reason names a decide or look, "D-T501base", or a version, "v0.38.0")
-    // waits on what no member can speed: it stands
-    // so does one the harness line has no room for, or whose file a running card touches (T905, limitOf): its take would be
-    // refused, or two members would edit one file
-    const facts = holdFacts(), limit = limitOf(facts);
-    const outside = (x) => outsideReason(x.hold.reason) || limit(x);
-    const loose = held.filter(x => !x.hold.after?.length && !outside(x));
-    // a --merged hold whose reason names a decide or version (T515 round 2): it waits on that too, so it stands as well
-    const merged = held.filter(x => x.hold.merged && x.hold.after?.length && !outside(x));
-    const stack = merged.length ? readyHolds(merged.map(x => ({ ...x, hold: { ...x.hold, merged: false } })), facts) : [];
-    const name = (x) => x.id ?? JSON.stringify(x.text);
-    const words = [...loose.map(x => `${name(x)} ("${String(x.hold.reason ?? "").slice(0, 80)}": no --after)`), ...stack.map(r => `${name(r.item)} (waits for ${r.blockers.map(blockerWords).join("; ")} to merge: stack it)`)];
-    if (words.length) refuse("idle-beside-held", `${idle.join(", ")} ${idle.length === 1 ? "is" : "are"} idle while ${words.length === 1 ? "a held card names" : "held cards name"} no code it waits for: ${words.join("; ")}. Start each now (ringmaster next take <id>; stacked on its blocker's branch with ringmaster team … --base <branch>), or, if it needs another card's code, hold it on that card: ringmaster next hold <id> "<reason>" --after <ids>.`);
-  }
   staleBoard(waiting.length > 0);
-}
-/** The pool members idle on the board (T515): a row with no now and no park. A pool name with no row isn't counted:
- *  the team hasn't opened it. */
-function idleMembers() {
-  try {
-    const names = new Set(poolNames(poolSize(poolSource(), () => {})));
-    const rows = (readJson(BOARD, {}).people ?? []).filter(p => names.has(String(p?.who ?? "").split(" ")[0]));
-    return [...new Set(rows.filter(p => !String(p?.now ?? "").trim() && !p?.park).map(p => String(p.who).split(" ")[0]))];
-  } catch { return []; }
 }
 // The look gate: no look on the board that wasn't checked against its target at its branch's head.
 // A look answered a bare Good whose card waits in the landing queue on that answer (T544) is past the gate while it only

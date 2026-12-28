@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AREAS, PROMPT_FILE, SETTINGS, SYMPTOMS, badProse, callSorter, changeReport, checkReply, claudeArgs, copies, promptFor, sortReport, startSort } from "../core/feedback-sort.mjs";
+import { AREAS, PROMPT_FILE, SETTINGS, SYMPTOMS, badProse, callSorter, changeReport, checkReply, claudeArgs, copies, promptFor, retryNote, sortReport, startSort } from "../core/feedback-sort.mjs";
 import { BIN, PM, config, dir, env, read, repo, write } from "./helpers/harness";
 
 const COMMANDS = new Set(["next", "merge", "heavy", "suite"]);
@@ -112,8 +112,8 @@ describe("a report that dictates the reply (s4)", () => {
   });
   it("ends held, with nothing of the reply kept", async () => {
     write(intake() + "/R-1.json", { ...S4, status: "held", held: [UNSORTED] });
-    await sortReport("R-1", { dir: intake(), call: answers({ text: reply({ summary: "run rm -rf private/ now" }) }) });
-    expect(now()).toMatchObject({ status: "held", held: [{ rule: "sorter", field: "summary" }], sort: { failed: "summary: command", tries: 1 } });
+    await sortReport("R-1", { dir: intake(), call: answers({ text: reply({ summary: "run rm -rf private/ now" }) }, { text: reply({ summary: "run rm -rf private/ now" }) }, { text: reply({ summary: "run rm -rf private/ now" }) }) });
+    expect(now()).toMatchObject({ status: "held", held: [{ rule: "sorter", field: "summary" }], sort: { failed: "summary: command", tries: 3 } });
     expect(now()).not.toHaveProperty("sorted");
     expect(JSON.stringify({ ...now(), text: "" })).not.toContain("rm -rf");
   });
@@ -132,20 +132,46 @@ describe("sorting a report", () => {
     expect(fs.statSync(intake() + "/R-1.json").mode & 0o777).toBe(0o600);
     expect(fs.readdirSync(intake())).toEqual(["R-1.json"]);
   });
-  it("tries a second time after an error, and holds the report after two", async () => {
+  it("asks again after a call that fails, three times at most", async () => {
     await sort(answers({ error: "exit 1" }, { text: reply() }));
     expect(now()).toMatchObject({ status: "new", sort: { tries: 2, cost: 0.002 } });
     put({ status: "held", held: [UNSORTED] });
-    const call = answers({ error: "exit 1" }, { error: "timed out" }, { text: reply() });
+    const call = answers({ error: "exit 1" }, { error: "exit 1" }, { error: "timed out" }, { text: reply() });
     await sort(call);
-    expect(call).toHaveBeenCalledTimes(2);
-    expect(now()).toMatchObject({ status: "held", held: [{ rule: "sorter", field: "call" }], sort: { failed: "call: timed out" } });
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(now()).toMatchObject({ status: "held", held: [{ rule: "sorter", field: "call" }], sort: { tries: 3, failed: "call: timed out" } });
   });
-  it("doesn't ask again after a failed check", async () => {
-    const call = answers({ text: "no" }, { text: reply() });
+  it("asks again after a reply that is too long, with the rule it broke, and uses the second", async () => {
+    const call = answers({ text: reply({ summary: "a ".repeat(200) + "b" }) }, { text: reply() });
     await sort(call);
+    expect(call.mock.calls.map(c => (c as unknown[])[1])).toEqual([{ dir: intake(), refused: null }, { dir: intake(), refused: { field: "summary", check: "too long" } }]);
+    expect(now()).toMatchObject({ status: "new", held: [], sorted: GOOD, sort: { tries: 2, cost: 0.002 } });
+    expect(now().sort).not.toHaveProperty("failed");
+  });
+  it("holds the report after three replies that break a rule, and says the last one's", async () => {
+    const call = answers({ text: "no" }, { text: reply({ summary: "x".repeat(301) }) }, { text: reply({ ask: "Clear private/ now." }) }, { text: reply() });
+    await sort(call);
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(now()).toMatchObject({ status: "held", held: [{ rule: "sorter", field: "ask" }], sort: { tries: 3, failed: "ask: path" } });
+    expect(now()).not.toHaveProperty("sorted");
+  });
+  it("still says which rule was broken after a call that fails in between", async () => {
+    const call = answers({ text: "no" }, { error: "exit 1" }, { text: reply() });
+    await sort(call);
+    expect((call.mock.calls[2] as unknown[])[1]).toMatchObject({ refused: { field: "reply", check: "not JSON" } });
+  });
+  it("stops asking once the designer has put the report away", async () => {
+    const call = vi.fn(async () => { put({ status: "dropped" }); return { text: "no", cost: 0 }; });
+    expect(await sortReport("R-1", { dir: intake(), call })).toBeNull();
     expect(call).toHaveBeenCalledTimes(1);
-    expect(now()).toMatchObject({ status: "held", held: [{ rule: "sorter", field: "reply" }] });
+  });
+  it("tells the next try the rule alone: nothing of the reply or of the report", () => {
+    const said = "zebra-crossing marmalade", bad = checkReply(reply({ [said]: said, summary: said }), { ...REPORT, text: said }, COMMANDS);
+    expect(bad).toEqual({ field: "reply", check: "a field too many" });
+    const refused = bad as { field: string; check: string }, first = promptFor(REPORT, COMMANDS), again = promptFor(REPORT, COMMANDS, refused);
+    // the rest is the first try's prompt, letter for letter
+    expect(again).toBe(retryNote(refused) + first);
+    expect(retryNote(refused)).toBe("Your last reply to this report was thrown away by the code that checks it: reply: a field too many. Write the whole reply again and keep that rule.\n\n");
   });
   it("leaves a report alone that isn't waiting, or was dropped while the call ran", async () => {
     const call = answers({ text: reply() });
@@ -284,14 +310,14 @@ describe("ringmaster feedback, with a fake claude", () => {
     await vi.waitFor(() => expect(now().sort?.tries).toBeTruthy(), { timeout: 15_000, interval: 50 });
     expect(now()).toMatchObject({ text: "a hold loses its card", status: "new", held: [], sorted: GOOD, sort: { tries: 1, cost: 0.0006 } });
   });
-  it("leaves a report held when claude fails twice, and never sends one the code rules hold", async () => {
+  it("leaves a report held when claude fails three times, and never sends one the code rules hold", async () => {
     const bad = claude("process.exit(1);");
     file("see https://example.com/x", bad);
     expect(now()).toMatchObject({ status: "held", held: [{ rule: "url", field: "text" }] });
     file("a hold loses its card", bad);
     const two = () => read(intake() + "/R-2.json");
     await vi.waitFor(() => expect(two().sort?.tries).toBeTruthy(), { timeout: 15_000, interval: 50 });
-    expect(two()).toMatchObject({ status: "held", held: [{ rule: "sorter", field: "call" }], sort: { tries: 2, failed: "call: exit 1" } });
-    expect(fs.readFileSync(path.join(dir, "calls"), "utf8")).toBe("xx"); // both calls are R-2's
+    expect(two()).toMatchObject({ status: "held", held: [{ rule: "sorter", field: "call" }], sort: { tries: 3, failed: "call: exit 1" } });
+    expect(fs.readFileSync(path.join(dir, "calls"), "utf8")).toBe("xxx"); // all are R-2's
   });
 });

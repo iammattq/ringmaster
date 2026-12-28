@@ -14,8 +14,12 @@
 // - The run is `ringmaster heavy … --on pc`: while the PC is down (heavy exits 75) or the link drops (76, times line or
 //   not) the waiter waits RETRY_MS and runs it again; never the laptop. It gives up after GIVE_UP_H hours down in a row,
 //   MISSED_MAX missed nights or LOST_MAX drops, and says so on the thread. The watchdog resumes orphaned waiters after START_MIN.
+// - Whose turn it is: one waiting bench at a time, of every project's on this machine, goes to the PC: those of cards still
+//   open first, then the oldest (`turn`). While it runs, a job waiting for the PC stops it (`YIELDS` times at most) and it
+//   waits for an empty PC again, so it never holds up a test or a landing. A bench whose card was closed, or whose branch
+//   has changed the code it was queued on, is dropped, with a line on the thread (`outdated`): looked at every LOOK_MS.
 // - Its record: <state>/benches/<id>.json { id, card, label, cmd, out, limit, cwd, cwdRel, project, commit, branch,
-//   queuedAt, code, state: "waiting" | "posted" | "failed", tries, recoverable, restarts?, closes?, pending?, benchLine?,
+//   queuedAt, code, state: "waiting" | "posted" | "failed", tries, yields?, recoverable, restarts?, closes?, pending?, benchLine?,
 //   lost?, downSince?, lastProbe?, posted?, error? }. Beside it are <id>.log, heavy's <id>.result.json (HEAVY_RESULT)
 //   and <id>.result.json.dispatch with the current try's PC name and script token.
 // - The thread's line: "Bench <label>: <its last output lines>, ran <time>, waited <n> min" (with its exit when not 0).
@@ -35,7 +39,7 @@ import { isMain, readJson, writeJson, localIso } from "./queue-lib.mjs";
 import { argvList } from "./proc.mjs";
 import { branchCodes } from "./board/origins.mjs";
 import { CARD_ID, onBoard, placeOf, say, thread } from "./card-chat.mjs";
-import { benchLaterHours, contentOf, fmt, remoteBenchStatus } from "./heavy.mjs";
+import { benchLaterHours, contentOf, fmt, line, remoteBenchStatus } from "./heavy.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const laterDir = (state = process.env.HEAVY_STATE || STATE) => path.join(state, "benches");
@@ -45,6 +49,11 @@ export const GIVE_UP_H = 24;
 const MISSED_MAX = 3;
 const RESTART_MAX = 3;
 export const LOST_MAX = 3;
+/** How many times a running bench steps aside for a waiting job; after that it runs to its end, or a busy night would
+ *  start it over for ever. */
+export const YIELDS = 2;
+/** How often a waiting or running bench looks whether it should still go (HEAVY_LATER_LOOK_MS for tests). */
+const lookMs = () => Number(process.env.HEAVY_LATER_LOOK_MS) || 60_000;
 /** The longest a thread line's output part gets. */
 const OUT_MAX = 1200;
 /** How long a finished bench's record, log and result are kept (pruneBenches). */
@@ -126,8 +135,45 @@ export function resultLine(rec, r, output) {
   return `Bench ${rec.label}${exit}: ${what}, ran ${fmt(runS)}, waited ${waited} min`;
 }
 
-/** Runs heavy once for the record, its output passed on (to the log) and kept; resolves { code, output }. */
-function runOnce(rec, resultFile, closes, notify, fd) {
+/** A file whose change leaves a bench's numbers standing: a guide or a test. */
+const noCode = (f) => /\.md$|\.test\.|(?:^|\/)tests?\//.test(f);
+/** Why a waiting bench's numbers would say nothing any more, or "": its card was closed, or its branch's own commits since
+ *  (not what a merge of main brought in) changed code it was queued on. A branch that is gone can't say, so it stands. */
+export function outdated(rec) {
+  if (!rec.project) return "";
+  const paths = projectPaths(rec.project);
+  if (placeOf(paths, rec.card)?.item.closed) return `${rec.card} was closed`;
+  const tip = rec.branch && git(rec.project, "rev-parse", "--verify", "-q", `refs/heads/${rec.branch}`);
+  if (!tip) return "";
+  const list = (...a) => git(rec.project, "-c", "core.quotePath=false", ...a).split("\n").filter(Boolean);
+  const own = new Set(list("log", "--first-parent", "--no-merges", "--name-only", "--format=", `${rec.commit}..${tip}`));
+  const data = path.relative(rec.project, paths.data) + "/";
+  const files = own.size ? list("diff", "--name-only", rec.commit, tip).filter((f) => own.has(f) && !noCode(f) && !f.startsWith(data)) : [];
+  return files.length ? `${rec.branch} has changed ${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""} since it was queued` : "";
+}
+
+/** The waiting bench of the machine that goes next, its record's file: of those with a waiter running, one whose card is
+ *  still open before one whose card has landed, then the oldest. `dir`: one project's benches; its siblings are the others'. */
+export function turn(dir = laterDir(), argvs = argvList()) {
+  const states = path.dirname(path.dirname(dir)), out = [];
+  let names = [];
+  try { names = fs.readdirSync(states); } catch {}
+  for (const d of names.map((n) => path.join(states, n, path.basename(dir)))) {
+    let files = [];
+    try { files = fs.readdirSync(d).filter((n) => n.endsWith(".json") && !n.endsWith(".result.json")); } catch { continue; }
+    for (const file of files.map((n) => path.join(d, n))) {
+      const rec = readJson(file, null);
+      if (rec?.state !== "waiting" || !runsIn(argvs, file)) continue;
+      const card = rec.project ? placeOf(projectPaths(rec.project), rec.card)?.item : null;
+      out.push({ file, landed: Boolean(card?.finished || card?.closed), at: Date.parse(rec.queuedAt) || 0 });
+    }
+  }
+  return out.sort((a, b) => Number(a.landed) - Number(b.landed) || a.at - b.at || a.file.localeCompare(b.file))[0]?.file ?? null;
+}
+
+/** Runs heavy once for the record, its output passed on (to the log) and kept; resolves { code, output }. `stop()`, asked
+ *  every LOOK_MS: whether to stop it now. */
+function runOnce(rec, resultFile, closes, notify, fd, stop) {
   const cwd = fs.existsSync(rec.cwd) ? rec.cwd : path.join(rec.project, rec.cwdRel);
   const args = [path.join(rec.code ?? HERE, "heavy.mjs"), rec.label, "--kind", "bench", "--on", "pc",
     ...(rec.out ? ["--out", rec.out] : []), ...(rec.limit != null ? ["--limit", String(rec.limit)] : []), ...rec.cmd];
@@ -137,11 +183,12 @@ function runOnce(rec, resultFile, closes, notify, fd) {
     const keep = (b) => { output = (output + b.toString("utf8")).slice(-64_000); };
     const c = spawn(process.execPath, args, { cwd, env, stdio: ["ignore", "pipe", "pipe", "ipc", fd] });
     c.on("message", notify);
+    const look = setInterval(() => { if (stop()) { clearInterval(look); c.kill("SIGTERM"); } }, lookMs());
     c.stdout.on("data", (b) => { process.stdout.write(b); keep(b); });
     c.stderr.on("data", (b) => { process.stderr.write(b); keep(b); });
-    c.on("error", (e) => resolve({ code: 127, output: output + e.message }));
+    c.on("error", (e) => { clearInterval(look); resolve({ code: 127, output: output + e.message }); });
     // A descendant can keep heavy's output pipes open after its result is final.
-    c.on("exit", (code) => resolve({ code: code ?? 1, output }));
+    c.on("exit", (code) => { clearInterval(look); resolve({ code: code ?? 1, output }); });
   });
 }
 
@@ -184,8 +231,8 @@ export function inboxLine(rec, text, at = new Date()) {
 
 /** Whether a process runs the waiter for `file` (`node …/bench-later.mjs run <file>`), read through proc.mjs; true where
  *  there are no processes to read (nothing is swept on a guess). */
-export function waiterRuns(file, root) {
-  const all = argvList(root);
+export const waiterRuns = (file, root) => runsIn(argvList(root), file);
+function runsIn(all, file) {
   if (!all) return true;
   return all.some((argv) => {
     const r = argv.indexOf("run");
@@ -335,7 +382,7 @@ export function pruneBenches({ dir = laterDir(), now = Date.now(), runs = waiter
 /** The waiter: runs the bench until it gets a result (the PC down or a dropped link: wait and again), then posts it,
  *  and removes its copy of core/ (the copy's folder beside the record, nothing else).
  *  `run(rec, resultFile)` runs it once ({ code, output }), `speak` posts (card-chat's say): tests pass their own. */
-export async function waiter(file, { run = runOnce, speak = say, probe = remoteBenchStatus } = {}) {
+export async function waiter(file, { run = runOnce, speak = say, probe = remoteBenchStatus, next = turn, busy = () => line("pc").length > 0 } = {}) {
   const fd = claim(file);
   if (fd === null) return 0;
   const rec = readJson(file, null);
@@ -343,7 +390,7 @@ export async function waiter(file, { run = runOnce, speak = say, probe = remoteB
     if (!rec) { console.error(`bench-later: no record at ${file}`); return 2; }
     if (rec.state !== "waiting") return 0;
     if (reconcile(file, rec, speak, probe)) return rec.state === "posted" ? 0 : 1;
-    return await runUntilDone(file, rec, run, speak, fd);
+    return await runUntilDone(file, rec, run, speak, fd, { next, busy });
   } finally {
     fs.closeSync(fd);
     const own = file.replace(/\.json$/, "");
@@ -362,7 +409,7 @@ function nightCloses(queuedAt, end) {
 
 const dateLabel = date => date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
-async function runUntilDone(file, rec, run, speak, fd) {
+async function runUntilDone(file, rec, run, speak, fd, { next, busy }) {
   const resultFile = file.replace(/\.json$/, ".result.json");
   const [start, end] = benchLaterHours().split("-");
   const closes = rec.closes ??= nightCloses(rec.queuedAt, end);
@@ -395,7 +442,24 @@ async function runUntilDone(file, rec, run, speak, fd) {
   const gap = retryMs() + 60_000;
   const outageMs = GIVE_UP_H * 3600_000;
   const outageReason = `the PC failed every reachability check for ${GIVE_UP_H} h`;
+  const mine = () => { const f = next(path.dirname(file)); return !f || path.resolve(f) === path.resolve(file); };
+  // why the run in hand was stopped: "outdated" and "turn" while it waits for the PC, "yield" once it runs there
+  let stopped = "";
+  const stop = () => {
+    if (!fs.existsSync(resultFile + ".dispatch")) stopped = outdated(rec) ? "outdated" : mine() ? "" : "turn";
+    else if ((rec.yields ?? 0) < YIELDS && busy()) stopped = "yield";
+    return stopped;
+  };
   for (;;) {
+    const old = outdated(rec);
+    if (old) { rec.error = old; post(file, rec, `Bench ${rec.label} dropped: ${old}. Its numbers would be for old code`, "failed", speak); return 1; }
+    if (!mine()) {
+      if (missed(Date.now(), " while other benches went first")) return 1;
+      lastProbe = Date.now();
+      await new Promise((res) => setTimeout(res, lookMs()));
+      continue;
+    }
+    stopped = "";
     const before = Date.now();
     const paused = before - (lastProbe ?? Date.parse(rec.queuedAt)) > gap;
     // When both limits fall together, confirm the outage before posting one final line.
@@ -411,7 +475,7 @@ async function runUntilDone(file, rec, run, speak, fd) {
       if (benchLine) { rec.benchLine = true; writeJson(file, rec); return; }
       if (confirm) missed(before, noAnswer);
       missed(through, paused ? pause : " while waiting for other jobs to finish");
-    }, fd);
+    }, fd, stop);
     rec.benchLine = false;
     // Count only consecutive restarts without a completed heavy attempt.
     rec.restarts = 0;
@@ -422,6 +486,11 @@ async function runUntilDone(file, rec, run, speak, fd) {
     // heavy ran it to its end (T530: the result says ran): post what it found, pass or fail; any other ending (a lost
     // link, the PC down) goes by heavy's exit below
     if (r?.ran === true) { post(file, rec, resultLine(rec, r, output), "posted", speak); return 0; }
+    if (stopped) {
+      if (stopped === "yield") { rec.yields = (rec.yields ?? 0) + 1; writeJson(file, rec); console.error(`bench-later: ${rec.label} stopped for a job waiting for the PC (${rec.yields} of ${YIELDS}); it waits for an empty PC again`); }
+      lastProbe = Date.now();
+      continue;
+    }
     // Only consecutive failed reachability probes count. A 75 can also
     // mean setup failed, or the PC went away after hours in the queue.
     const now = Date.now();

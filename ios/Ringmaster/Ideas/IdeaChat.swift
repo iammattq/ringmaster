@@ -209,7 +209,7 @@ struct IdeaChat: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Circle().fill(e.you == true ? Color.amber : .lineStrong).frame(width: 6, height: 6)
             Text(e.text).font(.inter(13)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
-            if let waits { Button("Open") { nav.show(item: waits.id, in: board.state) }.font(.inter(13, .medium)).foregroundStyle(Color.link).buttonStyle(.plain).contentShape(.rect.inset(by: -12)) }
+            if let waits { Button("Open") { nav.show(item: waits.id) }.font(.inter(13, .medium)).foregroundStyle(Color.link).buttonStyle(.plain).contentShape(.rect.inset(by: -12)) }
             // a refusal is said over the reply box, as any other move's is
             if idea.canUndo(e) { Button("Undo") { act(.unjoin(idea.id), "Undo", idea) }.font(.inter(13, .medium)).foregroundStyle(Color.link).buttonStyle(.plain).contentShape(.rect.inset(by: -15)).accessibilityLabel("Undo: \(e.text)").disabled(talk.sending.contains(key(idea))) }
         }
@@ -248,7 +248,7 @@ struct IdeaChat: View {
     @ViewBuilder private func bar(_ idea: Idea) -> some View {
         if idea.you == true, let needs = idea.needs, board.waiting.contains(where: { $0.id == needs.id }) || board.state?.queue.decide.contains(where: { $0.id == needs.id }) == true {
             let what = needs.kind == "look" ? "look" : "decide"
-            Button { nav.show(item: needs.id, in: board.state) } label: {
+            Button { nav.show(item: needs.id) } label: {
                 HStack(spacing: 10) {
                     Icon("st-stack", 18).foregroundStyle(Color.amber)
                     VStack(alignment: .leading, spacing: 2) { Text("\(what.capitalized) needs you").font(.inter(12, .medium)).foregroundStyle(Color.amber); Text(needs.title).font(.inter(14, .medium)).foregroundStyle(Color.ink).lineLimit(1) }
@@ -297,11 +297,7 @@ struct IdeaChat: View {
         talk.sending.insert(key); talk.notes[key] = nil
         Task {
             do {
-                switch try await board.press(press, item: idea.id) {
-                case .done: break
-                case .unsigned: talk.notes[key] = "“\(label)” wasn’t signed, so nothing was sent."
-                case let .key(page): talk.notes[key] = "“\(label)” needs your key. Finish it on the board’s page in Safari."; openURL(page)
-                }
+                try await board.press(press)
             } catch { talk.notes[key] = "“\(label)” didn’t go: \(Desk.why(error))" }
             talk.sending.remove(key)
         }

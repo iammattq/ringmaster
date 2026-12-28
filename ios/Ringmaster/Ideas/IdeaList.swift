@@ -74,7 +74,7 @@ struct IdeaList: View {
                             ForEach(shown(news)) { one in
                                 switch one.what {
                                 case let .idea(i): row(i, unread: one)
-                                case let .question(q): row(one.id, q.text, away: !q.answerWaits) { if q.answerWaits { session.nav.show(item: "answer-" + q.id, in: board.state) } else { openURL(board.page(q.id)) } }
+                                case let .question(q): row(one.id, q.text, away: !q.answerWaits) { if q.answerWaits { session.nav.show(item: "answer-" + q.id) } else { openURL(board.page(q.id)) } }
                                 case let .card(c): row(one.id, c.title ?? one.id, c.said ?? "", opens: "Opens the card’s chat") { session.nav.sheet = .chat(one.id) }
                                 }
                             }
@@ -85,7 +85,7 @@ struct IdeaList: View {
                                 group(place, groups[place]) { show($0, scroll) }
                             }
                         }
-                        Color.clear.frame(height: (board.waiting.isEmpty && session.nav.desk.approvals.entries(in: board.project).isEmpty) || session.nav.searching ? 16 : 76).id("end").accessibilityHidden(true) // the last row clears For you and the approvals
+                        Color.clear.frame(height: board.waiting.isEmpty || session.nav.searching ? 16 : 76).id("end").accessibilityHidden(true) // the last row clears For you
                     }
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16)).listRowSeparator(.hidden).listRowBackground(Color.clear)
                 }

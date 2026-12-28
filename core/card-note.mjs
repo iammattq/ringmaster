@@ -23,7 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLAUDE_PROJECTS, stateFor } from "./paths.mjs";
-import { readJson } from "./queue-lib.mjs";
+import { readJson, updateJson } from "./queue-lib.mjs";
 import { supersededAts } from "./stop-relay.mjs";
 import { inTree, liveSessions } from "./sessions.mjs";
 import { droppedAs } from "./previews.mjs";
@@ -414,6 +414,60 @@ export function wakeNotes(p, id, { reply = (args) => runReply(p, args), state, n
     target ? `pending-note ${id} ${target.key}` : forMember(id, notes)]);
   if (!r.ok) return `${state.member} wasn't woken: ${r.out || "ringmaster reply --wake failed"}`;
   markSent(p, id, notes.filter(n => !n.target).map(n => n.at), "wake", now);
+  return "";
+}
+
+/** The started card `id` in the project's taken.json, running: not finished or closed. */
+const takenFile = (p) => path.join(p.data, "taken.json");
+const runningCard = (p, id) => (readJson(takenFile(p), []) ?? []).find(t => t?.id === id && !t.finished && !t.closed);
+/** The designer's pause on a started card, { at, why }, or null. */
+export const pausedOn = (p, id) => runningCard(p, id)?.paused ?? null;
+const setPaused = (p, id, paused, start = null) => updateJson(takenFile(p), [], (list) => (Array.isArray(list) ? list : []).map(t => {
+  if (t?.id !== id || t.finished || t.closed) return t;
+  const { paused: _, start: __, ...rest } = t;
+  return paused ? { ...rest, paused } : start ? { ...rest, start } : rest;
+}));
+
+/**
+ * Pause: the designer stops a started card, with their words. A member working or idling on it gets them as Stop does
+ * (`reply --stop`: commit and stop); with no one on it, nothing is sent. The card then carries `paused: { at, why }` in
+ * taken.json: the board shows it paused where it stands, and nothing counts it as waiting for someone (core/board/
+ * progress.mjs, core/checkin.mjs). Returns "" or why not.
+ */
+export function pauseCard(p, id, words, { reply = (args) => runReply(p, args), state, now = new Date().toISOString() } = {}) {
+  if (!CARD_ID.test(id) || !onBoard(p, id)) return `${id || "That"} isn't a card on the board`;
+  if (typeof words !== "string" || !words.trim()) return "a pause needs your words: why it waits";
+  if (!runningCard(p, id)) return `${id} isn't started, so there is nothing to pause`;
+  const s = state ?? memberState(p, id);
+  if (s.member && s.onCard && (s.state === "working" || s.state === "idle")) {
+    const r = reply(["--stop", s.member, "--", words]);
+    if (!r.ok) return `The pause didn't reach ${s.member}, so ${id} isn't paused: ${r.out || "ringmaster reply --stop failed"}`;
+  }
+  const saved = setPaused(p, id, { at: now, why: words.trim() });
+  return saved.error ? `${id} wasn't marked paused: ${saved.error}` : "";
+}
+
+/**
+ * Resume: the pause comes off, and the card's member carries on: one working or idling on it is told; one whose Claude
+ * has ended has its conversation for the card's branch resumed (`reply --wake`). With no member to resume, the card is marked
+ * `start: { at, branch? }` in taken.json and `start` runs: core/start-next.mjs starts it on the next free member.
+ * Returns "" or why not; a member that couldn't be told leaves the card paused.
+ */
+export function resumeCard(p, id, { reply = (args) => runReply(p, args), state, start = () => {}, now = new Date().toISOString() } = {}) {
+  if (!CARD_ID.test(id) || !onBoard(p, id)) return `${id || "That"} isn't a card on the board`;
+  const was = pausedOn(p, id);
+  if (!was) return `${id} isn't paused`;
+  const s = state ?? memberState(p, id);
+  const text = `The designer resumed ${id} (paused: "${was.why}"). Carry on from where you stopped.`;
+  if (s.member && s.state !== "none" && (s.state === "exited" || s.onCard)) {
+    const r = reply(s.state === "exited" ? ["--wake", "--branch", s.branch, s.member, "--", text] : [s.member, "--", text]);
+    if (!r.ok) return `${s.member} wasn't resumed, so ${id} stays paused: ${r.out || "ringmaster reply failed"}`;
+    const saved = setPaused(p, id, null);
+    return saved.error ? `${id} is going again, but its pause wasn't taken off: ${saved.error}` : "";
+  }
+  const saved = setPaused(p, id, null, { at: now, ...(s.branch ? { branch: s.branch } : {}) });
+  if (saved.error) return `${id} stays paused: ${saved.error}`;
+  start();
   return "";
 }
 

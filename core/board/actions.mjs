@@ -8,9 +8,7 @@ import { HARNESS, MACHINE_FILE, badName, projectPaths, stateFor } from "../paths
 import { QueueBusy, appendState, copyState, localIso, readJson, runKey, stateFile, updateJson, withQueueLock, writeJson, writeState } from "../queue-lib.mjs";
 import { numberAll } from "./ids.mjs";
 import { SORTING, actionOf, pressedOption, sortedText, workerOf } from "./options.mjs";
-import { replacedBy, touchLines } from "./press-touch.mjs";
-import { confirmLines, decideCard } from "./press-open.mjs";
-import { addPress, namesOf, pressKeys, questionHash, taskFrom } from "../press-sign.mjs";
+import { addPress, letsThrough, questionHash, replacedBy } from "./press-touch.mjs";
 import { categoryNamed, guessCategory, readCategories } from "../categories.mjs";
 import { actedOn, addFollowUp, addMake, dismissKeeps, pendingMakes, addQuestion, addSummary, broughtBack, broughtLine, conclude, decidesOf, ideasFile, marksOf, removeSide, saveMark, setChatModel, sideAsk, sideTurn, startSide, questionsFor, brainstormClose, markSettled, settleOption, studyAsk, brainstormPick, byId, raiseJobLimit, saveConceptDraft, startReview, ideaRefusal, MAX_QUESTION, questionArchive, questionDismiss, questionDone, questionRead, questionUnarchive, rootId } from "./questions.mjs";
 import { contextRuns } from "../context-warning.mjs";
@@ -40,12 +38,12 @@ import { doneWord } from "./park-rule.mjs";
 import { sweepDrops } from "./idea-delete.mjs";
 import { DROP_ASKS, DROP_ON_BOARD, checkDrop, dropping, dropsOf, keepAfter, startDrop } from "./idea-drop.mjs";
 import { CARD_ID, MAX_MESSAGE, cardJob, cardRead, onBoard, send } from "../card-chat.mjs";
-import { runReply, sendNote, stopMember, wakeNotes } from "../card-note.mjs";
+import { pauseCard, resumeCard, runReply, sendNote, stopMember, wakeNotes } from "../card-note.mjs";
 import { archiveStudy, previewUrl, readArchived, readOutcomes, restoreStudy, studyDecided, studyRound } from "../previews.mjs";
 import { readState, studiesOf } from "./state.mjs";
 import { cardCode } from "./progress.mjs";
 import { act as feedbackAct, actionIn, cardPress, isHeld, refused, reportOf } from "./feedback.mjs";
-import { featureOf, lineWords, needsWork, readLedger, record, supersede, writeLedger } from "../ledger.mjs";
+import { cardCode as ledgerCode, featureOf, lineWords, needsWork, readLedger, record, supersede, writeLedger } from "../ledger.mjs";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { append, incident } from "../metrics-events.mjs";
@@ -92,6 +90,12 @@ const badNameSaid = (root, name = projectPaths(root).name) => (badName(root, nam
 /** `ringmaster reply` for the card chat: when it fails, the first line of what it says itself goes to the page: whether the
  *  notes were recorded, so they aren't sent twice. The lines under it (another command's output, how to go on by hand), a
  *  crash, and a first line with a whole path go only to the board's log (T945). */
+/** Starts what can start in the project now (core/start-next.mjs), on its own: a start outlives the press. */
+function startNextFor(p) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../start-next.mjs", import.meta.url))], { detached: true, stdio: "ignore", env: { ...harnessEnv(), RINGMASTER_PROJECT: p.project }, cwd: p.project });
+  child.on("error", () => {}); // the watchdog's next tick starts it
+  child.unref();
+}
 export const replyFor = (p, run = runReply, log = console.error) => (args) => {
   const r = run(p, args);
   if (r.ok) return r;
@@ -1069,21 +1073,18 @@ function verifyDone(p, q, given) {
 
 // Log only item identifiers and fixed reasons. Validation errors can contain
 // arbitrary input (including attachment names), so never copy them to this log.
-function press(root, p, a, designer, live, { signed, unsigned, lines } = {}) {
+function press(root, p, a, designer, live) {
   const raw = a.kind === "answer" ? [a] : Array.isArray(a.answers) ? a.answers : [];
   const ids = raw.map(x => x?.id).filter(id => typeof id === "string" && /^[a-zA-Z0-9_.-]{1,128}$/.test(id));
   const press = randomUUID();
-  const log = (status, reason, stage, more = {}) => {
+  const log = (status, reason, stage) => {
     if (!ids.length) return false;
     try {
-      addPress(p.data, { at: new Date().toISOString(), press, kind: a.kind, ids, status, reason, stage, ...more });
+      addPress(p.data, { at: new Date().toISOString(), press, kind: a.kind, ids, status, reason, stage });
       return true;
     } catch { console.error("Could not record an answer press"); return false; }
   };
-  // T803: the signature goes on the first row, so a press cut off half way still shows who made it. One that can't be
-  // kept does nothing: its one-time number would still be good, and the same press could come again
-  const kept = log("received", undefined, undefined, { ...(signed ? { signed } : {}), ...(unsigned ? { unsigned, lines } : {}) });
-  if (signed && !kept) return "The board couldn't record this approval, so nothing was done: press it again";
+  log("received");
   let result, stage, failure = "could not prepare the board";
   try {
     numberAll(p);
@@ -1093,7 +1094,7 @@ function press(root, p, a, designer, live, { signed, unsigned, lines } = {}) {
       // (theirs, from the board's page: an answer written down for them by a tool lifts nothing)
       const on = designer ? answeredIdeas(p, a) : [], at = new Date(Date.now() - 1).toISOString();
       const save = () => {
-        const saved = saveAnswers(root, p, a, designer, live, reached => { stage = reached; }, signed);
+        const saved = saveAnswers(root, p, a, designer, live, reached => { stage = reached; });
         if (!saved.error) for (const { it, item } of on) wake(p, it, at, `answered ${item} in their own words, on`);
         return saved;
       };
@@ -1112,6 +1113,13 @@ function press(root, p, a, designer, live, { signed, unsigned, lines } = {}) {
   verifyDone(p, result.q, result.given);
   answeredSort(p, result.q, result.given, designer);
   return "";
+}
+
+/** The card a decide's id names ("D-T780worker"), on the queue, open in progress or in To do; an id that is its own code
+ *  ("D42") names none. */
+function decideCard(id, { next, taken, todo }) {
+  const code = ledgerCode(id), open = (Array.isArray(taken) ? taken : []).filter(c => !c?.closed && !c?.finished);
+  return code && code !== String(id).toUpperCase() ? [...next, ...open, ...todo].find(c => c?.id === code) ?? null : null;
 }
 
 /** The decide option a designer's answer is (T782 back 3): `{ option }` when its text is one of the decide's own options,
@@ -1163,32 +1171,17 @@ function makePick(a, make, designer) {
   return pick;
 }
 
-/** What the action `a` approves (T803), as the board has its questions and cards now: { lines, changed } for touch()
- *  (press-touch.mjs). A refusal of the action itself is left to applying it. */
-export function touchOf(root, a, keys = pressKeys()) {
-  const p = projectPaths(root), none = { lines: [] };
-  if (a?.kind === "confirm") return confirmLines(root, keys, a.items);
-  if (a?.kind === "task") {
-    const pick = parsePick({ agent: a.agent, model: a.model, effort: a.effort }, { designer: true });
-    if (pick.error || !(pick.agent || pick.model)) return none;
-    const from = fromRule(p, a, String(a.text ?? "").trim());
-    return from.error ? none : { lines: [{ task: true, words: from.text, pick }] };
-  }
-  // (a study a discovery worker makes, T1042, is no build worker's: it has no pick to sign)
-  if (a?.kind === "question" && (a.makeTask !== undefined || (a.makeStudy !== undefined && !askerOn(p)))) {
-    const { error, agent, model, effort, agentBy, modelBy } = makePick(a, a.makeTask !== undefined ? "task" : "study", true);
-    const on = list(p.questions).find(x => x.id === String(a.makeTask ?? a.makeStudy));
-    if (error || !on || !(agentBy || modelBy)) return none;
-    return { lines: [{ task: true, words: taskFrom(rootId(on)), pick: { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) } }] };
-  }
+const CHANGED = "The question has changed since this page showed it: read it again, then answer";
+/** Why the answers in `a` can't be taken, "" when they can: one of them approves something (press-touch.mjs letsThrough) on a
+ *  question that isn't as it was shown (its `rev`, shownRevs), so nobody has read what it would let through. The iPhone app
+ *  always says which wording it showed; a page may be older than that. */
+export function changedSince(root, a, app = false) {
   const raw = a?.kind === "answer" ? [a] : a?.kind === "answers" && Array.isArray(a.answers) ? a.answers : [];
-  if (!raw.length) return none;
-  const q = readJson(p.queue, {});
-  const answers = raw.map(x => ({ id: String(x?.id ?? ""), words: noImagesLine(String(x?.text ?? "").trim()), rev: x?.rev })).filter(x => !isHeld(root, q, x.id));
-  const cards = { next: list(p.next), taken: list(p.taken), todo: list(p.todo) };
-  const lines = touchLines(root, q, answers, id => decideCard(id, cards)), revs = shownRevs(q, cards, p.ledger);
-  // no revision: nobody can say what was read. The tray's (T1011): all it sends, one that now approves nothing among them
-  return { lines, changed: answers.some(x => x.rev !== revs[x.id] && (a.tray || lines.some(l => l.id === x.id))) };
+  if (!raw.length) return "";
+  const p = projectPaths(root), q = readJson(p.queue, {});
+  const answers = raw.map(x => ({ id: String(x?.id ?? ""), words: noImagesLine(String(x?.text ?? "").trim()), rev: x?.rev })).filter(x => !isHeld(root, q, x.id) && letsThrough(root, q, x));
+  const revs = answers.length ? shownRevs(q, { next: list(p.next), taken: list(p.taken), todo: list(p.todo) }, p.ledger) : {};
+  return answers.some(x => (x.rev === undefined ? app : x.rev !== revs[x.id])) ? CHANGED : "";
 }
 
 /** Each decide's shown revision by its id (T782 round 6), for the board's state: the page sends it back with the answer.
@@ -1200,19 +1193,19 @@ export const cardRevs = (decides, cards) => Object.fromEntries((Array.isArray(de
 }));
 
 const SHOWS = ["screenshot", "target", "recording", "phone", "still", "link", "links", "noBefore", "reference", "relook", "concepts"];
-/** cardRevs for all that can approve something (T803), for the board's state and touchOf: a decide's with all that is signed
- *  of it after it, the commit it would merge and the questions it replaces among them, and each look's and permission
+/** cardRevs for all that can approve something (T803), for the board's state and changedSince: a decide's with all that was
+ *  read of it after it, the commit it would merge and the questions it replaces among them, and each look's and permission
  *  prompt's own. `ledger`: the project's decided.md. */
 export function shownRevs(q, cards, ledger) {
   const items = (k) => (Array.isArray(q?.[k]) ? q[k] : []).filter(x => x?.id), revs = cardRevs(q?.decide, cards);
   const shown = (v) => crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
   for (const d of items("decide")) { const at = stampOf(d, q); revs[d.id] += `.${shown([questionHash(d), at?.branch, at?.head, replacedBy(q, d, ledger)])}`; }
-  // with what a look shows: its pictures, recording and links aren't signed, as a retake after main is merged in changes them
+  // with what a look shows: its pictures, recording and links aren't in questionHash, as a retake after main is merged in changes them
   for (const x of [...items("look"), ...items("run").filter(r => r.auto === "permission")]) { const at = stampOf(x, q); revs[x.id] = shown([questionHash(x), at?.branch, at?.head, ...SHOWS.map(k => x[k] ?? null)]); }
   return revs;
 }
 
-function saveAnswers(root, p, a, designer, live, reached, signed) {
+function saveAnswers(root, p, a, designer, live, reached) {
   const refuse = (error, reason) => ({ error, reason });
   const onQueue = (q, id) => ["decide", "look", "run"].some(k => (q[k] ?? []).some(x => x.id === id));
   // a held report's item (T819) takes no answer: apply() turns its button into the action, one at a time
@@ -1244,7 +1237,7 @@ function saveAnswers(root, p, a, designer, live, reached, signed) {
       writeAnswerImages(p, answers, [[a.id, im.images]]);
       reached("images saved");
       // a member's permission prompt is answered by its own hook (core/permission.mjs), not the PM: no ring
-      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true, ...pressed(q, a.id, text, p, a.rev) } : {}), ...(signed ? { signed } : {}) });
+      if (!(q.run ?? []).some(r => r.id === a.id && r.auto === "permission")) bell(p, { kind: "answer", id: a.id, text, ...(im.images.length ? { images: im.images } : {}), ...(designer ? { designer: true, ...pressed(q, a.id, text, p, a.rev) } : {}) });
       return { q, given: [[a.id, text]] };
     }
     case "answers": {
@@ -1284,9 +1277,9 @@ function saveAnswers(root, p, a, designer, live, reached, signed) {
       reached("answer saved");
       writeAnswerImages(p, answers, given.map(x => [x.id, x.images]));
       reached("images saved");
-      // no ring for a permission prompt (T1011: one approved from the tray), as for one answered alone
+      // no ring for a permission prompt, as for one answered alone
       const rings = given.filter(({ id }) => !(q.run ?? []).some(r => r.id === id && r.auto === "permission"));
-      if (rings.length) bell(p, ...rings.map(({ id, text, images, rev }) => ({ kind: "answer", id, text, ...(images.length ? { images } : {}), ...(end?.look === id ? { withdrew: end.id } : {}), ...(designer ? { designer: true, ...pressed(q, id, text, p, rev) } : {}), ...(signed ? { signed } : {}) })));
+      if (rings.length) bell(p, ...rings.map(({ id, text, images, rev }) => ({ kind: "answer", id, text, ...(images.length ? { images } : {}), ...(end?.look === id ? { withdrew: end.id } : {}), ...(designer ? { designer: true, ...pressed(q, id, text, p, rev) } : {}) })));
       return { q, given: given.map(x => [x.id, x.text]) };
     }
   }
@@ -1602,11 +1595,13 @@ function ideaChange(p, id, reviewed, dry = false) {
   return "";
 }
 
-/** A feedback report's action. Send to Discovery's new idea (T821) is answered as any brainstorm the designer starts: by the
+/** A feedback report's action. Save as an idea's new idea (T821) is answered as any brainstorm the designer starts: by the
  *  asker, else the PM. A parked idea takes no more reports: nobody would see them there. */
 const onReport = (root, p, a, designer) => feedbackAct(root, p, a, {
   designer, open: (id) => ideaState(p, id)?.state === "active",
   began: (q) => toAnswer(p, { kind: "question", id: q.id, text: q.text, brainstorm: true }, { id: q.id, thread: q.id, text: asks(q), images: [], brainstorm: true }),
+  // only here, where the designer's live page queued one (T1083): as a report's decide rings (saveAnswers)
+  queued: (card) => bell(p, { kind: "next", text: card.text, id: card.id }),
 });
 
 /** The presses that change next.json, taken.json or todo.json: each runs whole in one hold of the queue's lock (T896), so
@@ -1799,7 +1794,7 @@ function ideaDrop(p, a, designer) {
  *  from the board page in the designer's browser (T566: the server saw its live socket's key); only then does a task
  *  carry a model, and an answer's bell line say `designer: true` (T763: the security check's named reviewer needs it). `live`: that
  *  page is open now; an answer from one just closed is stamped, but acts on no feedback report (T885). */
-function applyOne(root, a, { designer = false, live = designer, signed, unsigned, lines, dry = false } = {}) {
+function applyOne(root, a, { designer = false, live = designer, dry = false } = {}) {
   const p = projectPaths(root), going = whileDropping(p, a);
   if (going) return going;
   if (a?.kind === "answer" || a?.kind === "answers") {
@@ -1810,9 +1805,9 @@ function applyOne(root, a, { designer = false, live = designer, signed, unsigned
       if (no) return no;
       const does = actionIn(a.text), id = reportOf(q, a.id);
       if (!id) return "This item isn't its report's any more: look again";
-      return does ? onReport(root, p, { id, ...does }, live) : "Press one of the item's buttons; only In my words takes a note";
+      return does ? onReport(root, p, { id, ...does }, live) : "Press one of the item's buttons; only Make it a task takes your words";
     }
-    return press(root, p, a, designer, live, { signed, unsigned, lines });
+    return press(root, p, a, designer, live);
   }
   if (endsVerdict(p, a, designer)) return VERDICT_ON_BOARD;
   // Drop is one press, with its confirm (T1028): the ways before it are an old app's or tab's, and delete nothing
@@ -1845,7 +1840,6 @@ function applyOne(root, a, { designer = false, live = designer, signed, unsigned
       const im = imagesFrom(root, a.images), from = fromRule(p, a, text);
       if (im.error || from.error) return im.error || from.error;
       const at = new Date().toISOString();
-      if (signed || unsigned) addPress(p.data, { at, press: randomUUID(), kind: "task", ids: [], status: "received", ...(signed ? { signed } : { unsigned, lines }) });
       writeJson(p.next, [...list(p.next), withImages({ at, text: from.text, ...from.passage, ...toSort(p, from.passage, at), ...boardCategory(p, a, text), ...pick, ...(designer && pick.agent ? { agentBy: "designer" } : {}), ...(pick.model ? { modelBy: "designer" } : {}) }, im.images)]);
       const item = numberAll(p).next.findLast(x => x.at === at && x.text === from.text);
       queuedRing(p, item ?? { text: from.text, images: im.images }, pick);
@@ -2051,17 +2045,8 @@ function applyOne(root, a, { designer = false, live = designer, signed, unsigned
       }
       return "";
     }
-    // a feedback report's actions (T819, feedback.mjs): the designer's alone; no bell but a new idea's
+    // a feedback report's actions (T819, feedback.mjs): the designer's alone; no bell but a new idea's, or the card Make it a task queued
     case "feedback": return onReport(root, p, a, designer);
-    // approvals given without a touch, confirmed with one (T803): the signature becomes the newest press on each. The server
-    // checked it against the list as it is now; without one there is nothing to confirm with
-    case "confirm": {
-      if (!signed) return "Confirming needs a touch of your key. Nothing was confirmed: look at the list again";
-      const items = JSON.parse(signed.payload).items, press = randomUUID();
-      addPress(p.data, { at: new Date().toISOString(), press, kind: "confirm", ids: items.flatMap(i => i.id ?? []), status: "received", signed });
-      bell(p, { kind: "confirm", text: namesOf(items), press });
-      return "";
-    }
     // a Your work card was face up a second, or opened (T252): no bell, the PM isn't told
     case "viewed": return markViewed(p, a.ids);
     case "desktop-notify": {
@@ -2097,8 +2082,6 @@ function applyOne(root, a, { designer = false, live = designer, signed, unsigned
         // (T646) an answer's option picked to make it: the card is written from its words
         const { error, ...pick } = makePick(a, make, designer);
         if (error) return error;
-        // before the make, as for an answer: one that can't be recorded throws, with nothing made
-        if (signed || unsigned) addPress(p.data, { at: new Date().toISOString(), press: randomUUID(), kind: "task", ids: [], status: "received", ...(signed ? { signed } : { unsigned, lines }) });
         // a Make goes on with the idea (T1027): one Parked, or Active over a Park, is Active, and the card goes to Queued
         const from = String(a.makeIdea ?? a.makeTask ?? a.makeStudy), asked = byId(list(p.questions), from), was = asked && ideaState(p, rootId(asked));
         let r;
@@ -2186,6 +2169,9 @@ function applyOne(root, a, { designer = false, live = designer, signed, unsigned
       return sendNote(p, String(a.id ?? ""), text, { ...(typeof a.scope === "boolean" ? { scope: a.scope } : {}), ring: (line) => bell(p, line), reply: replyFor(p) });
     }
     case "card-wake": return wakeNotes(p, String(a.id ?? ""), { reply: replyFor(p) });
+    // Pause and Resume (core/card-note.mjs): the designer's pause is a mark on the started card, with their words
+    case "card-pause": return pauseCard(p, String(a.id ?? ""), typeof a.words === "string" ? a.words : "", { reply: replyFor(p) });
+    case "card-resume": return resumeCard(p, String(a.id ?? ""), { reply: replyFor(p), start: () => startNextFor(p) });
     case "card-stop": return stopMember(p, String(a.id ?? ""), typeof a.words === "string" ? a.words : "", { reply: replyFor(p) });
     case "question-done": return questionDone(p, String(a.id ?? ""));
     // an answer opened (T406 step 3): no longer new, and still in For you (T1048); no bell

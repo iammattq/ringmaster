@@ -113,6 +113,14 @@ struct QueuedCardTests {
             #expect(cards(b).map(\.wait) == [.init(words: "Nobody on it", said: "Not started: taken, and nobody is on it")])
         }
     }
+    /// Taken up: not ready to start either; a card in the queue still is (test/t1089-map-ready.test.ts).
+    @Test func takenUp() {
+        var b = s
+        b.next = [todo("T8", "Its own words")]; b.progress?.started = [.init(id: "T8", text: "Its own words", at: "2026-12-24T12:00:00.000Z")]
+        #expect(cards(b).map(\.label) == ["T8, Its own words. Ready"])
+        b.next = []
+        #expect(cards(b).map(\.wait) == [.init(words: "Taken up", said: "Taken up")])
+    }
     /// A card that can't be read is as if it weren't sent: the others and the rest of the state still load.
     @Test(arguments: [#"{"title":"Odd"}"#, #"{"title":"Odd","wait":null}"#, #"{"title":"Odd","wait":{}}"#, #"{"title":7,"wait":{"on":"you"}}"#, #"{"title":"Odd","wait":{"on":"cards","cards":"T3"}}"#, "null", "7"])
     func anOddCardIsNotSent(_ odd: String) throws {

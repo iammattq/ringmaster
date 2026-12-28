@@ -4,7 +4,6 @@ import SwiftUI
 /// back. The system's own box, from the chat's "…" and a row's long press. When the board has none of it, it opens again with
 /// their words and why.
 private struct Renames: ViewModifier {
-    @Environment(\.openURL) private var openURL
     @Binding var idea: Idea?
     let board: Board
     @State private var title = ""
@@ -30,11 +29,7 @@ private struct Renames: ViewModifier {
         Task {
             var refused = "The title didn’t go through."
             do {
-                switch try await board.press(.rename(i.id, title: to), item: i.id) {
-                case .done: return
-                case .unsigned: break
-                case let .key(page): return openURL(page)
-                }
+                try await board.press(.rename(i.id, title: to)); return
             } catch BoardError.refused(let words) where !words.isEmpty { refused = words } catch {}
             try? await Task.sleep(for: .milliseconds(400)) // the first one has closed: the system shows one at a time
             guard board.project == project, idea == nil else { return }

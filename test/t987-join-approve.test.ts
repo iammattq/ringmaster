@@ -12,7 +12,7 @@ import { approve, approved, itemFor, mayRun } from "../core/join/approved.mjs";
 import { loginFor } from "../core/join/computer.mjs";
 import { joinPage, systemFor } from "../core/join/page.mjs";
 import { containmentPaths } from "../core/containment-paths.mjs";
-import { FRESH_MS, joinPayload, pressKeys, pressPayload, signedJoin } from "../core/press-sign.mjs";
+import { FRESH_MS, joinPayload, pressKeys, signedJoin } from "../core/press-sign.mjs";
 import { keyFile, passkey } from "./helpers/passkey";
 
 const ROOT = path.resolve(import.meta.dirname, ".."), HOST = "studio.example-tail.ts.net";
@@ -164,6 +164,8 @@ describe("the signed approval", () => {
   const shop = () => { fs.mkdirSync(at("shop"), { recursive: true }); return [{ name: "shop", root: at("shop") }]; };
   const go = (over: object = {}) => approve({ request, projects: shop(), keys: keys(), origin: `https://${HOST}`, dir: at("c"), now, ...over } as any) as any;
   const payload = (over: object = {}, item: object = {}) => joinPayload({ nonce: "r1", item: { ...itemFor(request, shop()), ...item }, at: new Date(now).toISOString(), ...over } as any);
+  /** What the board had an approving press sign before T1085: such a signature may still be in answer-presses.jsonl. */
+  const press = (items: object[]) => JSON.stringify({ v: 1, project: at("shop"), at: new Date(now).toISOString(), nonce: "r1", items });
 
   it("asks for the key, and says all it signs", () => {
     const { sign } = go();
@@ -179,8 +181,8 @@ describe("the signed approval", () => {
     for (const [what, signed] of Object.entries({
       "a key that isn't saved": stranger.sign(payload()), "no touch": key.sign(payload(), { flags: 0 }), "another address": key.sign(payload(), { origin: "https://evil.example-tail.ts.net" }),
       "another request": key.sign(payload({ nonce: "r0" })), "an old one": key.sign(payload({ at: new Date(now - FRESH_MS - 1).toISOString() })), "one from later": key.sign(payload({ at: new Date(now + 120_000).toISOString() })), "no time": key.sign(payload({ at: "x" })),
-      "more projects": key.sign(payload({}, { projects: [...itemFor(request, shop()).projects, { name: "tally", root: "/tally" }] })), "another SSH key": key.sign(payload({}, { hostKey: OTHER_KEY })), "another code": key.sign(payload({}, { code: "AAAAAA" })),
-      "a press on a question": key.sign(pressPayload({ project: at("shop"), items: [{ kind: "computer", projects: [] }], nonce: "r1", at: new Date(now).toISOString() } as any)),
+      "more projects": key.sign(payload({}, { projects: [...itemFor(request, shop()).projects, { name: "tally", root: "/tally" }] })), "another computer": key.sign(payload({}, { node: "n2", name: "studio" })), "another SSH key": key.sign(payload({}, { hostKey: OTHER_KEY })), "another code": key.sign(payload({}, { code: "AAAAAA" })),
+      "a press on a question": key.sign(press([{ kind: "computer", projects: [] }])),
       "changed after it was signed": { ...good, payload: good.payload.replace("workshop", "elsewhere") }, "no signature in it": { payload: payload() }, "a word": "yes", "true": true,
     })) { const r = go({ signed }); expect([what, r.ok, typeof r.error]).toEqual([what, undefined, "string"]); }
     expect(go({ signed: null, unsigned: "cancelled" }).sign).toBeTruthy(); // asked again, never let through
@@ -215,8 +217,7 @@ describe("the signed approval", () => {
 
   it("is no press on a question, and one of those is no approval", () => {
     expect(signedJoin(key.sign(payload()), keys()).ok).toBe(true);
-    expect(signedJoin(key.sign(pressPayload({ project: at("shop"), items: [{ id: "D-1", words: "Yes" }] })), keys()).ok).toBe(false);
-    expect(JSON.parse(payload()).project).toBeUndefined(); // every reader of presses asks for its own project's
+    expect(signedJoin(key.sign(press([{ id: "D-1", words: "Yes" }])), keys()).ok).toBe(false);
   });
 });
 

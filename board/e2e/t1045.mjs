@@ -1,12 +1,11 @@
-// T1045: a For you item opens over the section you are in; the +, the approvals and For you are 44px; and For you is on
-// Ideas: on a phone the bar on the list, and a circle over a chat's box with the approvals standing on it (a computer's
-// Ideas has both where Build and Deploy has them since T1055: t1055.mjs, which uses this file's board). Run from board/ on the PC (t1045-pc.sh, which builds main's board and this one). The board is a sample's; the approvals are pressed in For you
-// and the script answers for the server that each needs the key (428), so they wait in the tray as real ones do.
+// T1045: a For you item opens over the section you are in; the + and For you are 44px; and For you is on
+// Ideas: on a phone the bar on the list, and a circle over a chat's box (a computer's
+// Ideas has it where Build and Deploy has them since T1055: t1055.mjs, which uses this file's board). Run from board/ on the PC (t1045-pc.sh, which builds main's board and this one). The board is a sample's.
 //   (nothing)   every check, no pictures       --shots   the pictures (with --before: main's, from FIXTURE_DIST)
 //   --clips     the two clips                  --only=a,b   the checks, pictures or clips whose name starts so
 // Pictures, <frame>-<width>-<mode>-{before,after}.png in HEAVY_OUT:
 //   open     a decide opened from For you on Build and Deploy          look     a prototype's look, the same way
-//   buttons  the three at rest on Build and Deploy, approvals waiting  chat     an idea's chat at its end, both waiting
+//   buttons  the two at rest on Build and Deploy                       chat     an idea's chat at its end
 //   list     Ideas on a phone                                          (after alone:) alone, box, amber, plus, cards
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -73,7 +72,7 @@ export const parked = state.ideas.find(i => i.state === 'parked')?.id;
 const bad = [];
 let pages = 0;
 
-export const FORYOU = '.fy-bar', FAB = '.tray-fab button', PLUS = '[data-fab-menu] [data-fab-trigger]', FOOT = '[data-chat-foot]';
+export const FORYOU = '.fy-bar', PLUS = '[data-fab-menu] [data-fab-trigger]', FOOT = '[data-chat-foot]';
 export const DIALOG = '[role=dialog]:not(.fy-floating, [data-fab-content])';
 export async function open(width, mode, { tab = 'project', idea = '', quiet = false, motion = false, nudge = false, high = 0, market = false, drop = false, docs = documents, tablet = false } = {}) {
   const phone = width < 500, ctx = await browser.newContext({ viewport: { width, height: high || (phone ? 874 : 900) }, deviceScaleFactor: 2, colorScheme: mode, reducedMotion: motion ? 'no-preference' : 'reduce', isMobile: phone || tablet, hasTouch: phone || tablet });
@@ -83,13 +82,6 @@ export async function open(width, mode, { tab = 'project', idea = '', quiet = fa
   await p.clock.setFixedTime(new Date(state.recordedAt)); // (a page that sets it is loaded once: at a second load its frames and its timers disagree, and a closed sheet stays)
   await p.route('**/api/knowledge-docs*', r => r.fulfill({ json: { ok: true, documents: docs } }));
   await p.route('**/api/feedback?*', r => r.fulfill({ json: { ok: true, reports: [] } }));
-  const touch = r => { const a = r.request().postDataJSON() ?? {}; return a.kind === 'answer' && /^D-T4[12]m$/.test(a.id) && a.text === 'Merge' ? state.queue.decide.find(d => d.id === a.id) : null; };
-  await p.route('**/api/touch**', r => r.fulfill({ json: { touch: !!touch(r) } }));
-  await p.route('**/api/action**', r => {
-    const d = touch(r);
-    if (!d) return r.continue();
-    return r.fulfill({ status: 428, json: { ok: false, sign: { payload: JSON.stringify({ project: 'sample-app', items: [{ id: d.id, title: d.title, words: 'Merge', branch: d.branch, head: d.head }] }), challenge: 'c2FtcGxl', rpId: 'localhost', allow: ['c2FtcGxl'], trial: false } } });
-  });
   let live; await p.routeWebSocket(/\/api\/live/, ws => { live = ws; ws.connectToServer(); });
   await p.goto(`${url}/?mode=${mode}&tab=${tab}${idea && `&idea=${idea}`}`, { waitUntil: 'networkidle' });
   await p.waitForSelector('#rm-startup', { state: 'detached' });
@@ -102,10 +94,8 @@ export async function open(width, mode, { tab = 'project', idea = '', quiet = fa
   s.to = n => (phone ? press(p.locator('[data-pills] button:visible').nth(n), 800) : null); // 0 the list, 1 the chat
   s.section = async name => { await press(p.getByRole('tab', { name, exact: true }).first(), 1200); };
   s.queue = async (more, also) => { live.send(JSON.stringify({ type: 'state', state: { ...state, ...also, queue: { ...state.queue, ...more } } })); await pause(700); }; // the queue says more
-  // two items come while the page is up: unread, as opening the stack for the approvals read the rest
+  // two items come while the page is up: unread
   s.arrive = async () => { live.send(JSON.stringify({ type: 'state', state: { ...state, queue: { ...state.queue, look: [...state.queue.look, ...['The header at 402', 'The reader’s dates'].map((title, i) => ({ id: `L-T${43 + i}`, title, what: 'On a phone and a computer', link: 'http://localhost:4790/', asked: state.recordedAt }))] } } })); await pause(1500); };
-  // what's in For you goes, the approvals still waiting for the key
-  s.clear = async () => { live.send(JSON.stringify({ type: 'state', state: { ...state, queue: { ...state.queue, look: [], decide: state.queue.decide.filter(d => /^D-T4[12]m$/.test(d.id)) } } })); await pause(2500); };
   s.pick = async id => { await s.to(0); await press(p.locator(`[data-ideas=active] [data-id="${id}"]`).first(), 1200); };
   return s;
 }
@@ -127,15 +117,7 @@ export const closeAll = async ({ p, phone }) => {
   if (phone && await p.locator(DIALOG).count()) { await p.locator(`${DIALOG} button[aria-label="Close"]`).first().tap(); await pause(900); }
   for (let i = 0; i < 3 && (await p.locator(DIALOG).count() || await isOpen(p)); i++) { await p.keyboard.press('Escape'); await pause(800); }
 };
-/** Presses Merge on n of the merges in For you, so they wait for the key. */
-export async function approve(s, n = 2) {
-  for (const t of ['Merge T41', 'Merge T42'].slice(0, n)) { await toFront(s, t); await s.press(front(s.p).locator('button.fy-more-opt[data-letter="a"]'), 700); }
-  await s.p.locator(FAB).waitFor();
-  await closeAll(s);
-  await s.p.locator('.fy-bar [data-stack-note]').waitFor({ state: 'detached', timeout: 20000 });
-  await rest(s);
-}
-export const rest = async ({ p, phone }) => { await p.evaluate(() => document.activeElement?.blur()); if (!phone) await p.mouse.move(700, 200); for (let i = 0, was = ''; i < 12; i++) { await pause(250); const now = JSON.stringify([await box(p, FORYOU), await box(p, FAB)]); if (now === was) break; was = now; } };
+export const rest = async ({ p, phone }) => { await p.evaluate(() => document.activeElement?.blur()); if (!phone) await p.mouse.move(700, 200); for (let i = 0, was = ''; i < 12; i++) { await pause(250); const now = JSON.stringify(await box(p, FORYOU)); if (now === was) break; was = now; } };
 export const box = (p, sel) => p.evaluate(x => { const e = [...document.querySelectorAll(x)].find(e => getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; }, sel);
 export const near = (a, b, what, by = 1) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a.toFixed(1)} and ${b.toFixed(1)}`);
 export const apart = (a, c) => Math.max(a.x - c.r, c.x - a.r, a.y - c.b, c.y - a.b);
@@ -147,25 +129,22 @@ export async function toEnd({ p, phone }) {
   await p.evaluate(ph => { dispatchEvent(new Event('wheel')); const e = document.querySelector('.chat-scroll'); if (ph) scrollTo(0, document.documentElement.scrollHeight); else e.scrollTop = e.scrollHeight; }, phone);
   await pause(600);
 }
-/** Over a phone's chat: the circle just over the foot at the right, the approvals on it, nothing touching the box, a message or an arrow. */
-async function column(s, what, { fab = false, forYou = true, end = true } = {}) {
-  const { p } = s, c = await box(p, FORYOU), a = await box(p, FAB), f = await box(p, FOOT), all = [c, a].filter(Boolean);
-  assert.equal(!!c, forYou, `${what}: For you ${forYou ? 'is' : 'isn’t'} there`); assert.equal(!!a, fab, `${what}: approvals ${fab ? 'are' : 'aren’t'} there`);
-  const list = forYou ? (fab ? [c, a] : [c]) : [a];
-  let floor = f.y;
-  for (const [i, r] of list.entries()) { near(r.w, 44, `${what}: wide`); near(r.h, 44, `${what}: high`); near(floor - r.b, 12, `${what}: ${i ? 'the gap between them' : 'over the box'}`); near(r.r, list[0].r, `${what}: one column`); floor = r.y; }
-  near(s.width - list[0].r, 16, `${what}: from the right edge`, 1.5);
-  if (forYou) assert.ok(await onTop(p, FORYOU), `${what}: nothing is over For you`);
-  if (fab) assert.ok(await onTop(p, FAB), `${what}: nothing is over the approvals`);
+/** Over a phone's chat: the circle just over the foot at the right, not touching the box, a message or an arrow. */
+async function column(s, what, { end = true } = {}) {
+  const { p } = s, c = await box(p, FORYOU), f = await box(p, FOOT);
+  assert.ok(c, `${what}: For you is there`);
+  near(c.w, 44, `${what}: wide`); near(c.h, 44, `${what}: high`); near(f.y - c.b, 12, `${what}: over the box`);
+  near(s.width - c.r, 16, `${what}: from the right edge`, 1.5);
+  assert.ok(await onTop(p, FORYOU), `${what}: nothing is over For you`);
   const jumps = await p.evaluate(() => [...document.querySelectorAll('.chat-jumps button')].filter(e => getComputedStyle(e).visibility !== 'hidden' && +getComputedStyle(e).opacity).map(e => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom }; }));
-  for (const j of jumps) for (const r of all) assert.ok(apart(j, r) >= 4, `${what}: an arrow is clear of it (${JSON.stringify([j, r])})`);
+  for (const j of jumps) assert.ok(apart(j, c) >= 4, `${what}: an arrow is clear of it (${JSON.stringify([j, c])})`);
   let last = null;
   if (end) {
     last = await p.evaluate(() => Math.max(...[...document.querySelectorAll('.chat-scroll > *')].filter(e => e.getBoundingClientRect().height && getComputedStyle(e).position !== 'absolute' && getComputedStyle(e).position !== 'fixed').map(e => e.getBoundingClientRect().bottom)));
-    assert.ok(last <= Math.min(...all.map(r => r.y)), `${what}: the last message clears it (${last.toFixed(0)}, ${Math.min(...all.map(r => r.y)).toFixed(0)})`);
+    assert.ok(last <= c.y, `${what}: the last message clears it (${last.toFixed(0)}, ${c.y.toFixed(0)})`);
   }
   assert.ok(await wide(p) <= 0, `${what}: nothing off the side`);
-  return `${what}: circle ${c ? `${c.x.toFixed(0)},${c.y.toFixed(0)}` : 'not there'}, approvals ${a ? `${a.x.toFixed(0)},${a.y.toFixed(0)}` : 'not there'}, foot ${f.y.toFixed(0)}${last === null ? '' : `, last message ends ${last.toFixed(0)}`}`;
+  return `${what}: circle ${c.x.toFixed(0)},${c.y.toFixed(0)}, foot ${f.y.toFixed(0)}${last === null ? '' : `, last message ends ${last.toFixed(0)}`}`;
 }
 
 const checks = {};
@@ -206,18 +185,17 @@ for (const w of [1440, 402]) {
   checks[`sizes-${w}`] = async say => {
     const s = await open(w, 'light', { motion: true }), { p } = s;
     try {
-      await approve(s);
       for (const name of ['Build and Deploy', 'Ideas']) {
         await s.section(name); if (name === 'Ideas') await s.to(0); await rest(s);
-        const [plus, fab, bar] = await Promise.all([PLUS, FAB, FORYOU].map(x => box(p, x)));
-        const round = [plus, fab, bar].filter(Boolean);
+        const [plus, bar] = await Promise.all([PLUS, FORYOU].map(x => box(p, x)));
+        const round = [plus, bar];
         for (const r of round) near(r.h, 44, `${name}: high`);
-        for (const r of [plus, fab]) near(r.w, 44, `${name}: wide`);
+        near(plus.w, 44, `${name}: wide`);
         const glyph = await box(p, `${PLUS} svg`); near(glyph.cx, plus.cx, 'the plus is in the middle'); near(glyph.cy, plus.cy, 'the plus is in the middle');
-        for (const [i, a] of round.entries()) for (const b of round.slice(i + 1)) assert.ok(apart(a, b) >= 4, `${name}: clear of each other ${JSON.stringify(round)}`);
+        assert.ok(apart(plus, bar) >= 4, `${name}: clear of each other ${JSON.stringify(round)}`);
         const v = p.viewportSize(); near(v.width - plus.r, 24, `${name}: the + in from the right`); near(v.height - plus.b, 24, `${name}: the + up from the bottom`);
         assert.equal(await wide(p) <= 0, true);
-        say(`${name}: + ${plus.w}×${plus.h}, approvals ${fab.w}×${fab.h}, For you ${bar.w.toFixed(0)}×${bar.h}, gaps ${[apart(plus, fab), apart(bar, fab)].map(g => g.toFixed(0))}`);
+        say(`${name}: + ${plus.w}×${plus.h}, For you ${bar.w.toFixed(0)}×${bar.h}, ${apart(plus, bar).toFixed(0)} apart`);
       }
       await s.section('Build and Deploy');
       await s.press(p.locator(PLUS), 900);
@@ -232,47 +210,43 @@ for (const w of [1440, 402]) {
     const s = await open(w, 'light', { tab: 'idea', idea: LOOKED }), { p } = s;
     try {
       await s.pick(LOOKED); await toEnd(s); await rest(s);
-      say(await column(s, 'For you alone'));
-      await approve(s); await toEnd(s); await rest(s);
-      say(await column(s, 'both', { fab: true }));
+      say(await column(s, 'at its end'));
       const v = await p.locator('[data-prototype-card] [data-verdict]').evaluateAll(l => l.map(e => { e.style.pointerEvents = 'auto'; const r = e.getBoundingClientRect(), t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!t && e.contains(t); }));
       assert.ok(v.length && v.every(Boolean), `the prototype's buttons are in the clear (${v})`);
       // a taller box, line by line, is followed; then the keyboard's room on a phone
       const t = p.locator(`${FOOT} textarea`).first(), was = (await box(p, FOOT)).y;
       await t.fill('One\nTwo\nThree\nFour\nFive\nSix'); await pause(700);
       assert.ok((await box(p, FOOT)).y < was - 40, 'the box grew');
-      say(await column(s, 'a tall box', { fab: true, end: false }));
-      await toEnd(s); say(await column(s, 'a tall box, at the end', { fab: true }));
+      say(await column(s, 'a tall box', { end: false }));
+      await toEnd(s); say(await column(s, 'a tall box, at the end'));
       await p.evaluate(() => document.documentElement.style.setProperty('--rm-keyboard', '300px')); await pause(500);
-      say(await column(s, 'the keyboard', { fab: true, end: false }));
+      say(await column(s, 'the keyboard', { end: false }));
       await p.evaluate(() => document.documentElement.style.removeProperty('--rm-keyboard')); await pause(300);
       await t.fill(''); await pause(500);
-      // reading back: the arrows are there, and clear of both
+      // reading back: the arrows are there, and clear of it
       await p.evaluate(() => { dispatchEvent(new Event('wheel')); scrollTo(0, 0); }); await pause(700);
-      say(await column(s, `reading back, ${await p.locator('.chat-jumps button').count()} arrows`, { fab: true, end: false }));
+      say(await column(s, `reading back, ${await p.locator('.chat-jumps button').count()} arrows`, { end: false }));
       await s.pick(ASKED); await toEnd(s); await rest(s);
       assert.ok(await p.locator('[data-needs-you]').count(), 'the amber line is there');
-      say(await column(s, 'the amber line', { fab: true }));
+      say(await column(s, 'the amber line'));
       await s.pick('Q910').catch(() => null);
       await s.to(0); await s.press(p.locator('[data-new-chat]').first().or(p.locator('[data-new-idea]').first()).first(), 1200).catch(() => null);
-      if (await p.locator('[data-pane="chat"][data-chat="new"]').count()) { await s.to(1); await rest(s); say(await column(s, 'a new chat', { fab: true, end: false })); } else assert.fail('no new chat reached');
+      if (await p.locator('[data-pane="chat"][data-chat="new"]').count()) { await s.to(1); await rest(s); say(await column(s, 'a new chat', { end: false })); } else assert.fail('no new chat reached');
     } finally { await s.close(); }
   };
-  // the thread keeps its end, or the reader's place, as the approvals come to stand over it
+  // the thread keeps its end, or the reader's place, as For you comes to stand over it
   if (w < 500) checks[`follows-${w}`] = async say => {
     const at = p => p.evaluate(() => Math.round(scrollY));
-    for (const how of ['in the chat', 'on the list']) for (const end of ['at its end', 'at its end, untouched', '']) {
-      const s = await open(w, 'light', { tab: 'idea', idea: LOOKED }), { p } = s;
+    for (const end of ['at its end', 'at its end, untouched', '']) {
+      const s = await open(w, 'light', { tab: 'idea', idea: LOOKED, quiet: true }), { p } = s;
       try {
         if (end !== 'at its end, untouched') { await s.to(1); await toEnd(s); } // (untouched: where the page landed by itself)
         if (!end) { await p.evaluate(() => scrollTo(0, scrollY - 150)); await pause(500); }
         const was = await at(p);
-        if (how === 'on the list') await s.to(0);
-        await approve(s);
-        if (how === 'on the list') await s.to(1);
+        await s.queue({}); // what waits comes
         await rest(s);
-        const now = await at(p), what = `approvals came ${how}, ${end || 'read up'}`;
-        if (end) { assert.ok(now > was + 40, `${what}: it follows (${was} to ${now})`); say(`${await column(s, what, { fab: true })}, ${was} to ${now}`); }
+        const now = await at(p), what = `For you came, ${end || 'read up'}`;
+        if (end) { assert.ok(now > was + 40, `${what}: it follows (${was} to ${now})`); say(`${await column(s, what)}, ${was} to ${now}`); }
         else { near(now, was, `${what}: it stays`, 2); say(`${what}: stays at ${now}`); }
       } finally { await s.close(); }
     }
@@ -281,7 +255,6 @@ for (const w of [1440, 402]) {
   if (w < 500) checks[`back-${w}`] = async say => {
     const s = await open(w, 'dark', { tab: 'idea', idea: LOOKED, motion: true }), { p } = s;
     try {
-      await approve(s);
       for (const from of ['where it landed', 'its end']) {
         await s.to(1); if (from === 'its end') await toEnd(s); await pause(500);
         const seen = p.evaluate(() => new Promise(done => { const at = [], t = performance.now(); const f = () => { const r = document.querySelector('[data-ideas=active] [data-id]').getBoundingClientRect(); if (r.right > 40 && r.left < innerWidth) at.push(Math.round(r.top)); if (performance.now() - t < 2200) requestAnimationFrame(f); else done(at); }; f(); }));
@@ -308,17 +281,13 @@ for (const w of [1440, 402]) {
       await p.locator(FORYOU).focus(); await pause(500); near((await box(p, FORYOU)).w, 44, 'with the keyboard');
       assert.match(await p.locator(FORYOU).getAttribute('aria-label'), /^For you, \d+ item/);
       const n = await box(p, '.fy-bar-n'); assert.ok(n && n.w >= 18, 'the count'); assert.ok(await p.evaluate(() => getComputedStyle(document.querySelector('.fy-bar')).overflow === 'visible'), 'the count isn’t clipped');
-      await toFront(s, 'Merge T41'); await s.press(front(p).locator('button.fy-more-opt[data-letter="a"]'), 700); await closeAll(s); await pause(500);
+      await toFront(s, 'Merge T41'); await s.press(front(p).locator('button.fy-more-opt[data-letter="a"]'), 700); await s.queue({ decide: state.queue.decide.filter(d => !d.title.startsWith('Merge T41')) }); await closeAll(s); await pause(500); // (its card went before the press did, so the press is dropped, and the bar says so)
       const note = await box(p, FORYOU), foot = await box(p, FOOT);
       assert.ok(await p.locator('.fy-bar [data-stack-note]').count(), 'a note is showing');
       assert.ok(note.w > 80, `the note is unfolded (${note.w})`); near(note.r, c.r, 'to its left'); near(note.h, 44, 'one line'); assert.ok(note.b <= foot.y && note.x >= 0, 'not over the box');
       say(`a note: ${note.w.toFixed(0)} wide, at the same right edge`);
       await p.locator('.fy-bar [data-stack-note]').waitFor({ state: 'detached', timeout: 20000 }); await rest(s); near((await box(p, FORYOU)).w, 44, 'folded back');
     } finally { await s.close(); }
-  };
-  if (w < 500) checks[`approvals-${w}`] = async say => {
-    const s = await open(w, 'light', { tab: 'idea', idea: LOOKED });
-    try { await s.pick(LOOKED); await approve(s); await s.clear(); await toEnd(s); await rest(s); say(await column(s, 'approvals alone', { fab: true, forYou: false })); } finally { await s.close(); }
   };
   // an answer's Drop asks first in its idea's chat (T1028): the stack is gone from over the question
   checks[`drop-${w}`] = async say => {
@@ -343,13 +312,9 @@ for (const w of [1440, 402]) {
 checks['also-402'] = async say => {
   const s = await open(402, 'light', { tab: 'idea', idea: ASKED }), { p } = s, see = async n => { if (flag('--see')) await p.screenshot({ path: `${out}/also-${n}-402.png` }); };
   try {
-    await s.to(1); await approve(s); await toEnd(s); await rest(s);
-    // the approvals' panel opens over the stack, inside the window
-    await s.press(p.locator(FAB), 900); await see('tray');
-    const t = await box(p, '[data-tray], .tray-panel, .tray'); if (t) { assert.ok(t.x >= 0 && t.r <= 402 && t.y >= 0, `the approvals' panel is inside ${JSON.stringify(t)}`); say(`the approvals' panel ${t.w.toFixed(0)}×${t.h.toFixed(0)} at ${t.x.toFixed(0)},${t.y.toFixed(0)}`); } else assert.fail('no approvals panel found');
-    await p.keyboard.press('Escape'); await pause(700);
+    await s.to(1); await toEnd(s); await rest(s);
     // an item comes while you're at the thread's end: still at its end, nothing covered
-    await toEnd(s); await s.arrive(); await rest(s); say(await column(s, 'two items came', { fab: true })); await see('arrived');
+    await toEnd(s); await s.arrive(); await rest(s); say(await column(s, 'two items came')); await see('arrived');
     const panel = p.getByRole('button', { name: /This idea/ }).first();
     // (read up to it first: Playwright's own way there swings the strip to the list and back, and a chat left at its end goes back to its end)
     await p.evaluate(() => { dispatchEvent(new Event('wheel')); scrollTo(0, 0); }); await pause(500);
@@ -384,19 +349,19 @@ checks['list-402'] = async say => {
     near(bar.h, 44, 'the bar'); assert.ok(bar.w > 100); assert.ok(last <= bar.y, `the last row clears the bar (${last}, ${bar.y})`);
     say(`the bar ${bar.w.toFixed(0)}×${bar.h}, the last row ends ${last.toFixed(0)}, the bar starts ${bar.y.toFixed(0)}`);
     // a slow swipe to the chat and back: never seen while it changes place, and never both
-    await p.evaluate(() => scrollTo(0, 0)); await approve(s);
-    // a finger drags slowly from one to the other: on every frame, how strong each is and where
+    await p.evaluate(() => scrollTo(0, 0));
+    // a finger drags slowly from one to the other: on every frame, how strong it is and where
     const cdp = await p.context().newCDPSession(p), touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === null ? [] : [{ x, y: 420 }] });
     for (const [way, from, to] of [['to the chat', 380, 14], ['to the list', 22, 388]]) {
       await p.evaluate(() => { window.seen = []; const of = (e, o) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), o: +(+getComputedStyle(o).opacity).toFixed(2) }; };
-        const read = () => { const strip = document.querySelector('[data-strip]'), bar = document.querySelector('.fy-bar'), fab = document.querySelector('.tray-fab'); window.seen.push({ at: +(strip.scrollLeft / (strip.scrollWidth - strip.clientWidth)).toFixed(3), forYou: of(bar, bar), fab: of(fab, fab.querySelector('button')) }); window.reading = requestAnimationFrame(read); }; read(); });
+        const read = () => { const strip = document.querySelector('[data-strip]'), bar = document.querySelector('.fy-bar'); window.seen.push({ at: +(strip.scrollLeft / (strip.scrollWidth - strip.clientWidth)).toFixed(3), forYou: of(bar, bar) }); window.reading = requestAnimationFrame(read); }; read(); });
       await touch('touchStart', from);
       for (let i = 1; i <= 40; i++) { await touch('touchMove', from + (to - from) * i / 40); await pause(16); }
       await touch('touchEnd', null); await pause(1200);
       const seen = await p.evaluate(() => { cancelAnimationFrame(window.reading); return window.seen; }), part = seen.filter(f => f.at > 0.03 && f.at < 0.97);
       say(`dragged ${way}: ${seen.length} frames, ${part.length} of them part way, ends at ${seen.at(-1).at}`);
       assert.ok(part.length > 8, 'there is a way between'); assert.equal(Math.round(seen.at(-1).at), way === 'to the chat' ? 1 : 0);
-      for (const who of ['forYou', 'fab']) {
+      for (const who of ['forYou']) {
         const off = part.filter(f => Math.abs(f[who].o - Math.abs(1 - 2 * f.at)) > 0.15), moves = seen.flatMap((f, i) => { const a = seen[i - 1]; return a && Math.hypot(a[who].x - f[who].x, a[who].y - f[who].y) > 3 ? [{ at: f.at, o: Math.max(a[who].o, f[who].o) }] : []; });
         say(`  ${who} changes place at ${moves.map(m => `${m.at} (${m.o})`)}`);
         assert.equal(moves.length, 1, `${who}: once ${JSON.stringify(moves)}`); assert.ok(moves[0].o <= 0.2, `${who}: unseen as it does ${JSON.stringify(moves)}`);
@@ -408,18 +373,18 @@ checks['list-402'] = async say => {
 };
 
 export const shoot = async (s, name) => { if (!s.phone) await s.p.mouse.move(2, 2); await pause(300); await s.p.screenshot({ path: `${out}/${name}-${s.width}-${s.mode}-${side}.png`, animations: 'disabled', caret: 'hide' }); };
-export const inChat = async (w, m, id, n) => { const s = await open(w, m); if (n) { await approve(s, n); await s.arrive(); } await s.section('Ideas'); await s.pick(id); await toEnd(s); await rest(s); return s; };
+export const inChat = async (w, m, id, more) => { const s = await open(w, m); if (more) await s.arrive(); await s.section('Ideas'); await s.pick(id); await toEnd(s); await rest(s); return s; };
 const frames = {
   open: async (w, m) => { const s = await open(w, m); await openItem(s, DECIDE); return s; },
   look: async (w, m) => { const s = await open(w, m); await openItem(s, CARD).catch(e => { if (!before) throw e; }); return s; },
-  buttons: async (w, m) => { const s = await open(w, m); await approve(s); await s.arrive(); await rest(s); return s; },
-  chat: (w, m) => inChat(w, m, LOOKED, 2),
+  buttons: async (w, m) => { const s = await open(w, m); await s.arrive(); await rest(s); return s; },
+  chat: (w, m) => inChat(w, m, LOOKED, true),
   list: async (w, m) => { const s = await open(w, m, { tab: 'idea', idea: LOOKED }); await s.to(0); return s; },
-  alone: (w, m) => inChat(w, m, LOOKED, 0),
-  box: async (w, m) => { const s = await inChat(w, m, LOOKED, 2); await s.p.locator(`${FOOT} textarea`).first().fill('The low one is easy to miss with the music on.\n\nCan the long wires come up a little, and the short ones stay where they are?\n\nThen I’d keep all three.'); await s.p.evaluate(() => document.documentElement.style.setProperty('--rm-keyboard', '300px')); await pause(600); return s; },
-  amber: (w, m) => inChat(w, m, ASKED, 2),
+  alone: (w, m) => inChat(w, m, LOOKED),
+  box: async (w, m) => { const s = await inChat(w, m, LOOKED, true); await s.p.locator(`${FOOT} textarea`).first().fill('The low one is easy to miss with the music on.\n\nCan the long wires come up a little, and the short ones stay where they are?\n\nThen I’d keep all three.'); await s.p.evaluate(() => document.documentElement.style.setProperty('--rm-keyboard', '300px')); await pause(600); return s; },
+  amber: (w, m) => inChat(w, m, ASKED, true),
   plus: async (w, m) => { const s = await open(w, m); await s.press(s.p.locator(PLUS), 900); return s; },
-  cards: async (w, m) => { const s = await inChat(w, m, LOOKED, 2); await deck(s); await pause(500); return s; },
+  cards: async (w, m) => { const s = await inChat(w, m, LOOKED, true); await deck(s); await pause(500); return s; },
 };
 // (under the set clock a card's morph can stop where it began, main's too, never with the real clock: that page is opened again)
 const still = async make => { for (let i = 0; i < 8; i++) { const s = await make(); if (await s.p.evaluate(() => [...document.querySelectorAll('.chat-scroll [data-prototype-card] > *')].every(c => Math.abs(c.getBoundingClientRect().width - c.offsetWidth) < 1))) return s; await s.close(); } throw new Error('the prototype card never came to rest'); };
@@ -438,7 +403,7 @@ export async function clip(s, name, act) {
 }
 const clips = {
   'stays-1440-dark': async () => { const s = await open(1440, 'dark', { motion: true, nudge: true }); try { await s.p.evaluate(() => scrollTo(0, 220)); await pause(400); await clip(s, 'stays-1440-dark', async () => { await openItem(s, DECIDE); await pause(1300); await s.p.keyboard.press('Escape'); await pause(1100); await closeAll(s); }); } finally { await s.close(); } },
-  'swipe-402-dark': async () => { const s = await open(402, 'dark', { tab: 'idea', idea: LOOKED, motion: true, nudge: true }); try { await approve(s); await s.to(0); await clip(s, 'swipe-402-dark', async () => { await s.to(1); await pause(1000); await s.to(0); await pause(1000); await s.to(1); await pause(700); await deck(s); await pause(1200); await closeAll(s); }); } finally { await s.close(); } },
+  'swipe-402-dark': async () => { const s = await open(402, 'dark', { tab: 'idea', idea: LOOKED, motion: true, nudge: true }); try { await s.to(0); await clip(s, 'swipe-402-dark', async () => { await s.to(1); await pause(1000); await s.to(0); await pause(1000); await s.to(1); await pause(700); await deck(s); await pause(1200); await closeAll(s); }); } finally { await s.close(); } },
 };
 
 const each = async (list, n, f) => { const left = [...list]; await Promise.all(Array.from({ length: n }, async () => { for (let x; (x = left.shift());) try { await f(x); } catch (e) { bad.push(`${Array.isArray(x) ? x.slice(0, 3).filter(y => typeof y !== 'function').join('-') : x}: ${e.message.split('\n').slice(0, 16).join(' | ').slice(0, 2500)}`); } })); };

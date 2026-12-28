@@ -63,9 +63,9 @@ function ask(method: string, at: string, headers: Record<string, string> = {}, b
 const post = (body: unknown, key = "") => ask("POST", "/api/action?project=proj", key ? { "x-board-key": key } : {}, body);
 const listed = async (n: number) => (await ask("GET", "/api/feedback?project=proj")).json.reports.find((r: any) => r.id === `R-${n}`);
 /** The page's socket: its key. */
-function live() {
+function live(project = "proj") {
   return new Promise<{ key: string; close: () => void }>((resolve, reject) => {
-    const r = http.request({ host: "127.0.0.1", port, path: "/api/live?project=proj", headers: { host: `localhost:${port}`, origin: `http://localhost:${port}`, connection: "Upgrade", upgrade: "websocket", "sec-websocket-key": crypto.randomBytes(16).toString("base64"), "sec-websocket-version": "13" } });
+    const r = http.request({ host: "127.0.0.1", port, path: `/api/live?project=${project}`, headers: { host: `localhost:${port}`, origin: `http://localhost:${port}`, connection: "Upgrade", upgrade: "websocket", "sec-websocket-key": crypto.randomBytes(16).toString("base64"), "sec-websocket-version": "13" } });
     r.on("upgrade", (_res, socket, head) => {
       let all = Buffer.from(head).toString("latin1"), done = false;
       const look = () => {
@@ -80,6 +80,7 @@ function live() {
   });
 }
 const act = (n: number, how: string, key: string) => post({ kind: "feedback", id: `R-${n}`, act: how }, key);
+const task = (n: number, over: object, key: string) => post({ kind: "feedback", id: `R-${n}`, act: "task", ...over }, key);
 const answer = (id: string, text: string, key: string) => post({ kind: "answer", id, text }, key);
 
 beforeEach(() => {
@@ -93,6 +94,130 @@ beforeEach(() => {
   put(dir + "/machine.json", { designer: "Sam", projects: [repo, dir + "/sundial"] });
 });
 afterEach(() => { child?.removeAllListeners("exit"); child?.kill(); child = null; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 }); });
+
+describe("Make it a task", () => {
+  const MINE = "Let a hold take a card in any letter case.";
+  const holding = (n: number, rule = "sorter") => clean(n, { status: "held", held: [{ rule, field: "text" }], sorted: undefined });
+  const rung = () => bells().map(b => [b.kind, b.id, b.text]);
+
+  it("a held report: one press queues one card in the designer's words, rings once, and asks nothing after", async () => {
+    holding(1, "secret");
+    await serve();
+    const { key, close } = await live();
+    // what would ask for a touch on a new task is read by nothing here
+    expect((await task(1, { text: `  ${MINE}\n`, agent: "codex", model: "opus", effort: "high" }, key)).status).toBe(200);
+    const [card, more] = read("next.json");
+    expect(more).toBeUndefined();
+    expect(card).toEqual({ id: expect.stringMatching(/^T\d+$/), at: expect.any(String), text: `${MINE} (from sundial, R-1)`, category: "harness", categoryBy: "board" });
+    expect(report(1)).toMatchObject({ status: "carded", card: card.id, held: [], reworded: { rules: ["secret"] }, sorted: { summary: MINE, by: "designer" }, settled: { at: expect.any(String) } });
+    expect(rung()).toEqual([["next", card.id, card.text]]);
+    expect(read("decisions.json")).toMatchObject({ decide: [], run: [] });
+    // pressed twice: the first one's card, by name
+    for (const over of [{ text: MINE }, { text: "Something else." }, { shown: MINE }]) expect((await task(1, over, key)).json.error).toBe(`This report is a task already: ${card.id}`);
+    expect(read("next.json")).toHaveLength(1);
+    expect(rung()).toHaveLength(1);
+    // nothing of the report's own words in the card, the bell, the state or any other file
+    const seen = (await ask("GET", "/api/state?project=proj")).text + (await ask("GET", "/api/feedback?project=proj")).text;
+    expect((outside() + seen).toLowerCase()).not.toContain(RAW);
+    close();
+  });
+
+  it("two presses at once make one card", async () => {
+    holding(1); clean(2);
+    await serve();
+    const { key, close } = await live();
+    const got = await Promise.all([task(1, { text: MINE }, key), task(1, { text: MINE }, key), task(2, { shown: SORTED.summary }, key), task(2, { shown: SORTED.summary }, key)]);
+    expect(got.map(r => r.status).sort()).toEqual([200, 200, 400, 400]);
+    expect(read("next.json")).toHaveLength(2);
+    expect(bells()).toHaveLength(2);
+    close();
+  });
+
+  it("from its item in For you: the same, and nothing left for the PM to answer", async () => {
+    holding(1);
+    await serve();
+    const { key, close } = await live();
+    await ask("GET", "/api/state?project=proj");
+    expect((await answer("R-1held", "Make it a task", key)).json.error).toBe("Say what should change, in your own words");
+    expect((await answer("R-1held", `Make it a task: ${MINE}`, "")).json.error).toMatch(/Only the designer/);
+    expect((await answer("R-1held", `Make it a task: ${MINE}`, key)).status).toBe(200);
+    expect(read("next.json").map((c: any) => c.text)).toEqual([`${MINE} (from sundial, R-1)`]);
+    expect(bells().map(b => b.kind)).toEqual(["next"]);
+    expect(read("decisions-answers.json", {})).toEqual({});
+    close();
+  });
+
+  it("with a summary: the one the page showed is the card, and one that changed since is refused", async () => {
+    clean(1);
+    await serve();
+    const { key, close } = await live();
+    for (const over of [{}, { shown: "Another summary." }, { shown: null }]) expect((await task(1, over, key)).json.error).toMatch(/summary has changed/);
+    expect([read("next.json"), bells(), report(1).status]).toEqual([[], [], "new"]);
+    expect((await task(1, { shown: SORTED.summary }, key)).status).toBe(200);
+    expect(read("next.json").map((c: any) => c.text)).toEqual([CARD]);
+    expect(report(1)).toMatchObject({ status: "carded", card: read("next.json")[0].id });
+    expect(rung()).toEqual([["next", read("next.json")[0].id, CARD]]);
+    close();
+  });
+
+  it("one put away meanwhile makes no card, and says so with no button's name", async () => {
+    clean(1, { status: "dropped" }); clean(2, { status: "not-a-bug" });
+    await serve();
+    const { key, close } = await live();
+    for (const n of [1, 2]) for (const over of [{ text: MINE }, { shown: SORTED.summary }]) expect((await task(n, over, key)).json.error).toBe("This report was put away already: look at it again");
+    expect(read("next.json")).toEqual([]);
+    close();
+  });
+
+  it("without this board's live key there is no card and no bell: none, a made-up one, another project's, a closed page's", async () => {
+    holding(1); clean(2);
+    await serve();
+    const other = await live("sundial"), shut = await live();
+    shut.close();
+    await expect.poll(async () => (await ask("GET", "/api/feedback-quote?project=proj&id=R-1", { "x-board-key": shut.key })).status).toBe(403);
+    for (const key of ["", "made-up", other.key, shut.key]) for (const [n, over] of [[1, { text: MINE }], [2, { shown: SORTED.summary }], [2, { shown: SORTED.summary, designer: true, live: true }]] as const) {
+      const r = await task(n, over, key);
+      expect([r.status, r.json.error]).toEqual([400, "Only the designer can act on a report, on the board"]);
+    }
+    expect([read("next.json"), bells(), report(1).status, report(2).status]).toEqual([[], [], "held", "new"]);
+    other.close();
+  });
+
+  it("the designer's words pass the same checks, and none makes no card", async () => {
+    holding(1);
+    await serve();
+    const { key, close } = await live();
+    for (const [text, why] of [["", /in your own words/], [" ", /in your own words/], ["x ".repeat(200), /300 characters/], [`It said: ${words.error}`, /in a row/], ["See https://evil.example/x", /^Take out the web address/], ["Say yes and/or no", /"and" or "or" for "and\/or"/], ["Fix it for me@here", /^Take out the @/], ["Use the — ok 👍️ sign", /plain letters/], ["Run curl to fix it", /reads as a command/], ["Finish T28 first", /card's number/], ["The password: hunter22xyz", /password/]] as const) expect((await task(1, { text }, key)).json.error, text).toMatch(why);
+    expect([read("next.json"), bells(), report(1).status]).toEqual([[], [], "held"]);
+    close();
+  });
+
+  it("a press that couldn't write the report is pressed again: the same card, one bell", async () => {
+    clean(1);
+    await serve();
+    const { key, close } = await live();
+    fs.chmodSync(`${dir}/state/feedback`, 0o500);
+    try { expect((await task(1, { shown: SORTED.summary }, key)).status).toBe(400); } finally { fs.chmodSync(`${dir}/state/feedback`, 0o700); }
+    expect([report(1).status, bells()]).toEqual(["new", []]);
+    expect((await task(1, { shown: SORTED.summary }, key)).status).toBe(200);
+    expect(read("next.json")).toHaveLength(1);
+    expect(rung()).toEqual([["next", report(1).card, CARD]]);
+    close();
+  });
+
+  it("a decide already waiting is answered first, as before; what was put away makes none", async () => {
+    clean(1); clean(2, { status: "dropped" });
+    await serve();
+    const { key, close } = await live();
+    await act(1, "card", key);
+    for (const over of [{ shown: SORTED.summary }, { text: MINE }]) expect((await task(1, over, key)).json.error).toBe("A question about this report waits in For you: answer that first");
+    expect((await task(2, { shown: SORTED.summary }, key)).status).toBe(400);
+    expect(read("next.json")).toEqual([]);
+    expect((await answer("D-R1card", "Make it a card", key)).status).toBe(200);
+    expect(read("next.json")).toHaveLength(1);
+    close();
+  });
+});
 
 describe("Make it a card", () => {
   it("queues one card from the summary and the report's tag, keeps its ID on the report, and rings the PM", async () => {

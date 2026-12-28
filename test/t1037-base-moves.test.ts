@@ -311,11 +311,10 @@ describe("a base notice is no send-back", () => {
   const reads = () => JSON.parse(node(`import fs from "node:fs";
     const box = t.readInboxes(), h = p.handoffs(box.eng2 ?? []).branches.get(${JSON.stringify(B)});
     const { sendBacks } = await import(${JSON.stringify(CORE + "/metrics-events.mjs")});
-    const block = t.harnessBlock("T200", { touches: ["core/other.mjs"] });
-    console.log(JSON.stringify({ finished: !!p.handoffs(box.eng2 ?? []).finished, built: t.isBuilt({ id: "T119" }, box), ready: !!h?.ready, sentBack: !!h?.sentBack, backs: sendBacks(${JSON.stringify(data("."))}, ${JSON.stringify(B)}).length, building: block?.building.map(c => c.id) ?? [], cards: block?.cards.map(c => c.id) ?? [] }))`).out);
-  it("its card reads as built, as sent back and as placed on the harness line as before each line", () => {
+    console.log(JSON.stringify({ finished: !!p.handoffs(box.eng2 ?? []).finished, built: t.isBuilt({ id: "T119" }, box), ready: !!h?.ready, sentBack: !!h?.sentBack, backs: sendBacks(${JSON.stringify(data("."))}, ${JSON.stringify(B)}).length }))`).out);
+  it("its card reads as built and as sent back as before each line", () => {
     const building = reads();
-    expect(building).toMatchObject({ built: false, backs: 0, building: ["T119"], cards: ["T118", "T119"] });
+    expect(building).toMatchObject({ built: false, backs: 0 });
     commit(treeA, "a.txt", "a2\n", "T118 more"); doneA();
     expect(watch()).toEqual(["eng2 done"]);
     expect(reads()).toEqual(building);

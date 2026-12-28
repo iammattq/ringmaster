@@ -69,9 +69,15 @@ if [ "$kind" = blocked ] || [ "$kind" = question ]; then
     fs.appendFileSync(f, JSON.stringify({ v: BELL_VERSION, at: new Date().toISOString(), kind: "member", who, said, text }) + "\n");
   ' "$here" "$project" "$name" "$kind" "$text"
 fi
+# done: the card's review starts by itself (core/card-review.mjs); one that can't from here (a sandbox) is the watchdog's
+reviewing=""
+if [ "$kind" = done ] && [ -n "$br" ]; then
+  r="$(cd "$project" && RINGMASTER_PROJECT="$project" node "$here/card-review.mjs" _start "$br" 2>&1)" || true
+  echo "$r"; case "$r" in *"started by itself"*) reviewing=" (its review has started by itself: nothing to do for it until you are rung)" ;; *"didn't start: "*) reviewing=" (${r##*$'\n'})" ;; esac
+fi
 if [ "$kind" = progress ]; then echo "Noted in $name's inbox. Don't message the PM for progress."
 elif [ "$kind" = rebased ]; then echo "Noted in $name's inbox. Don't message the PM: its check-in shows the merge of main."
-else echo "Noted. Now send the PM one line with SendMessage: ${hash:+$hash }$(git -C "$top" branch --show-current 2>/dev/null): $text$queued"; fi
+else echo "Noted. Now send the PM one line with SendMessage: ${hash:+$hash }$(git -C "$top" branch --show-current 2>/dev/null): $text$reviewing$queued"; fi
 # Codex can't send that follow-up. After a successful done (including a correction), ask for
 # the same idle check-in as the PR watcher. The inbox holds every finish even if kicks coalesce
 # or the write fails and the periodic check-in has to pick it up.

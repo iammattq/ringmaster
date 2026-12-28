@@ -100,8 +100,9 @@ export function startNow(name, file, text, t = new Date().toISOString()) {
   try { board = JSON.parse(fs.readFileSync(BOARD, "utf8")); } catch { return null; }
   board.people ??= [];
   const first = (x) => String(x?.who ?? "").split(" ")[0];
-  // a pool member's missing row is added (status.mjs); never another member's card that only starts with the name
-  const p = board.people.find(x => first(x) === name) ?? personOrPoolRow(board, name);
+  // a pool member's missing row is added (status.mjs); a worker with a name of its own gets none, whose card the board
+  // reads from its open session (progress.mjs withNamed, T1089); never another member's card that only starts with the name
+  const p = board.people.find(x => first(x) === name) ?? personOrPoolRow(board, name, { open: [] });
   if (!p || first(p) !== name) return null;
   if (String(p.now ?? "").startsWith(`${brief.id}:`)) return null;
   p.now = `${brief.id}: ${brief.title || "started"}`;

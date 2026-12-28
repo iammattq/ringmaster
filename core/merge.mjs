@@ -56,6 +56,10 @@
 // --look-expect, for the paired look) refuse the merge unless the designer's answer is still exactly that (the doorbell's
 // routine merges, T85). `ringmaster merge` and `ringmaster answer` run one at a time (bin/ringmaster's flock).
 //
+// --overnight (the overnight switch's timer, core/overnight.mjs): a decide with no answer yet merges on the designer's
+// switch in place of their answer, when every condition there holds, asked again as the queue lands it. An answer they
+// give meanwhile is the one that counts. The record says the switch merged it, never that they answered.
+//
 // Each step prints one line; the first that fails stops the command, says where, and exits 1:
 //   1. guard      a branch stacked on another (T125, `team --base`) is refused until its base is in main, naming it (a
 //                 base no longer a branch counts as not stacked when it merged before it was deleted, and the step says
@@ -131,9 +135,9 @@ import { personOf, readBoardFile, setNow, writeBoardFile } from "./status.mjs";
 import { logPm } from "./pm-log.mjs";
 import { KINDS, addDone, finishTaken, takeKind, withKind } from "./done.mjs";
 import { inMain, mainMergedIn, memberBranches, rebaseNotices, redoMerge } from "./notices.mjs";
-import { approves, lookApproves, pressHome, stackOf } from "./stack.mjs";
-import { checkPress, onlyMainMerged } from "./press-sign.mjs";
+import { approves, lookApproves, stackOf } from "./stack.mjs";
 import { releaseKept } from "./kept-asks.mjs";
+import { noteLanded, overnightWords, refusal as overnightRefusal } from "./overnight.mjs";
 import { gate, landed, namesAt, readPrs } from "./pr.mjs";
 import { branchTier, briefOf, commentOnlyAt, diffOf, fixCodes, notSmall, refreshNext } from "./tiers.mjs";
 import { inferArea } from "./fix-area.mjs";
@@ -496,7 +500,8 @@ export function merge(argv, say = console.log, carriedHead = null) {
   const li = args.indexOf("--look-expect");
   const lookExpect = li >= 0 ? args.splice(li, 2)[1] : undefined;
   const flag = (f) => { const i = args.indexOf(f); return i >= 0 && !!args.splice(i, 1); };
-  const direct = flag("--direct"), checkOnly = flag("--check");
+  const direct = flag("--direct"), checkOnly = flag("--check"), overnight = flag("--overnight");
+  if (overnight && direct) throw new Stop(`usage: --overnight goes through the landing queue, never --direct\n${USAGE}`);
   const ldi = args.indexOf("--landed");
   const landedAt = ldi >= 0 ? args.splice(ldi, 2)[1] : undefined;
   if (ldi >= 0 && !/^[0-9a-f]{7,40}$/.test(landedAt ?? "")) throw new Stop(`usage: --landed needs the commit main holds the card at\n${USAGE}`);
@@ -515,13 +520,20 @@ export function merge(argv, say = console.log, carriedHead = null) {
   catch (e) { throw new Stop(`guard: ${e.message}. Nothing was merged`); }
   // the designer's answer: on the queue, answered, still what --expect says, and approving
   const answered = () => {
-    const { q, given, snapshot, others, waiting } = mergeAnswers(id, branch);
+    const { q, given: board, snapshot, others, waiting } = mergeAnswers(id, branch);
+    let given = board;
     // a look alone is its own merge approval (D-T84merge, T85): "Good" on it merges its branch
     const item = (q.decide ?? []).find(d => d.id === id) ?? (q.look ?? []).find(l => l.id === id && !l.for);
     if (!item && (mode === "check" || mode === "landed")) return { ...goneItem(q, given), snapshot, others, waiting };
     if (!item) throw new Stop(`guard: ${id} isn't a decide (or a look without "for") on the queue`);
     const isLook = !(q.decide ?? []).includes(item);
-    if (!String(given[id] ?? "").trim()) throw new Stop(`guard: the designer hasn't answered ${id} on the board`);
+    const unanswered = !String(given[id] ?? "").trim(), bySwitch = overnight && unanswered;
+    if (bySwitch) {
+      // not once main holds the card: the check it repeats for a carried one, or its landing
+      const why = mode === "landed" || carriedHead ? "" : overnightRefusal(branch, item, { queued: mode === "check", q, given });
+      if (why) throw new Stop(`guard: ${id} waits for the designer: ${why}`);
+      given = { ...given, [id]: overnightWords() };
+    } else if (unanswered) throw new Stop(`guard: the designer hasn't answered ${id} on the board`);
     const changed = (x, want) => { if (want !== undefined && String(given[x] ?? "").trim() !== want) throw new Stop(`guard: the designer's answer to ${x} is now "${String(given[x] ?? "").trim()}", not "${want}"`); };
     changed(id, expect);
     const pair = isLook ? undefined : (q.look ?? []).find(l => l.for === id);
@@ -529,7 +541,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
     if (!(isLook ? lookApproves(given[id]) : approves(given[id], item))) throw new Stop(`guard: the designer's answer to ${id} doesn't approve the merge: "${String(given[id]).trim()}"`);
     // "Merge as is, gaps listed" there puts the branch up for its own merge question (review-gate.mjs)
     if (item.sendBack === true || pair?.sendBack === true) throw new Stop(`guard: ${id} is a review's send-back question, so its answer merges nothing. Ask the merge on its own decide`);
-    return { q, given, item, snapshot, others, waiting, pair: lookExpect !== undefined && !pair && !isLook ? goneLook() : pair };
+    return { q, given, item, snapshot, others, waiting, bySwitch, pair: lookExpect !== undefined && !pair && !isLook ? goneLook() : pair };
   };
   // a queued card's own decide (or look alone) gone from the queue before it lands (T684, D-queueclear: `ringmaster answer`
   // cleared it, before answer refused a queued card's items): as goneLook, it lands on the answer its landing entry
@@ -579,7 +591,7 @@ export function merge(argv, say = console.log, carriedHead = null) {
   const heldArgs = (ok) => {
     const look = ok?.pair && String(ok.given[ok.pair.id] ?? "").trim();
     const args = [branch, ...(id ? [id] : []), ...(flagKind ? [`--${flagKind}`] : []), ...tagArgs(tags), ...(memberArg ? ["--member", memberArg] : []), ...(words ? ["--done", words] : []),
-      ...(id ? ["--expect", String(ok.given[id]).trim(), ...(look ? ["--look-expect", look] : [])] : [])];
+      ...(ok?.bySwitch ? ["--overnight"] : id ? ["--expect", String(ok.given[id]).trim(), ...(look ? ["--look-expect", look] : [])] : [])];
     const keep = ok && heldItem(ok.item, ok.pair);
     return { branch, id: id ?? null, args, answers: id ? { [id]: String(ok.given[id]).trim(), ...(look ? { [ok.pair.id]: look } : {}) } : {}, ...(keep ? { item: keep } : {}) };
   };
@@ -651,7 +663,8 @@ export function merge(argv, say = console.log, carriedHead = null) {
   if (!id && CONCEPT_BRANCH.test(branch)) return concept(branch, { say, flagKind, memberArg, words });
   if (!id && NOTES_BRANCH.test(branch)) return releaseNotes(branch, { say, flagKind, memberArg, words });
   if (!id) return small(branch, { memberArg, words, say, flagKind, tags, mode, landedAt, carried, carriedHead, settle });
-  const { q, given, item, pair, snapshot, others, waiting } = answered();
+  const { q, given, item, pair, snapshot, others, waiting, bySwitch } = answered();
+  const went = bySwitch ? `${id}: ${given[id]}` : `${id} answered "${String(given[id]).trim().slice(0, 60)}"`;
   // a gone item (goneItem) is read as a decide: a look paired to it, if still queued, is answered with it
   const isLook = !item.gone && !(q.decide ?? []).includes(item);
   // a gone item's head is only the one its clear logged (T624): never a queued look's, which may be a newer re-post
@@ -700,12 +713,6 @@ export function merge(argv, say = console.log, carriedHead = null) {
   // head the reviewer passed (ringmaster reviewed): a look posted before the review passes can't merge unreviewed code.
   if (CONFIG.devRemote && mode !== "landed" && !fixed && !passedTo())
     throw new Stop(`guard: ${branch} has no reviewer pass at its head ${head}${passed ? ` (the review recorded is at ${passed.slice(0, 10)})` : ""}: review it, ringmaster reviewed ${branch} ${head}, then merge`);
-  // the designer's touch (T803): their signature is on this answer, this branch and this head, or one that only merges of
-  // main followed. One the queue already merged isn't asked again: it was asked as it went in
-  if (mode !== "landed") {
-    const press = checkPress("merge", pressHome(), { id, words: given[id], ...(item.gone ? {} : { item }), branch, head: full, carries: (a, b) => onlyMainMerged(PROJECT, a, b) });
-    if (!press.ok) throw new Stop(`guard: ${press.why}. Withdraw ${id} and post it again at ${head}, for the designer to press with their key. Nothing was merged`);
-  }
   if (mode === "direct") {
     const on = tryGit("symbolic-ref", "--short", "HEAD");
     if (on !== "main") throw new Stop(`guard: the main checkout is on ${on || "a detached head"}, not main`);
@@ -731,13 +738,13 @@ export function merge(argv, say = console.log, carriedHead = null) {
     say(`${e.message}: it waits in the landing queue until they pass`);
   }
   const how = atRecorded ? "its recorded head" : fixed ? `the fix the reviewer passed ${queued ? "after its send-back" : "on its approved head"}` : kept ? "its recorded head with main merged in," : "the commit the queue tested";
-  say(`guard: ${branch} is at ${how} ${head}; ${id} answered "${String(given[id]).trim().slice(0, 60)}"${ignored}`);
+  say(`guard: ${branch} is at ${how} ${head}; ${went}${ignored}`);
 
   // 2. merge
   const title = String(item.title ?? item.q ?? item.what ?? "").replace(/\s+/g, " ").trim();
   const codes = [...new Set([...branchCodes(branch), ...leadingCodes(title), ...finalCodes(title)])];
   const msg = `Merge ${branch.split("/").pop()}: ${plainTitle(title) || title.replace(/[\s?]+$/, "")} (${codes.concat(id).join(", ")})\n\n${CONFIG.commitTrailer ?? TRAILER}`;
-  const settled = settle(full, msg, codes.filter(c => c !== id), `${id} answered "${String(given[id]).trim().slice(0, 60)}"`, pair?.id);
+  const settled = settle(full, msg, codes.filter(c => c !== id), went, pair?.id);
   if (settled) return settled;
   let merged;
   if (mode === "landed") { merged = git("rev-parse", "--short=10", landedAt); say(`merge: ${branch} landed on main at ${merged}, tested with the cards beside it (the landing queue)`); }
@@ -747,13 +754,16 @@ export function merge(argv, say = console.log, carriedHead = null) {
   sayRules({ id, codes, at: landedAt }, say);
   merged = amended(merged, mode, say);
   dropHeld(branch);
-  if (pr) for (const l of landed(branch, `Approved by the designer on the board (${id}: "${String(given[id]).trim()}"); ${mode === "landed" ? "landed on main through the landing queue, the whole suite passing," : "merged into main"} at ${merged}`)) say(l);
+  if (pr) for (const l of landed(branch, `${bySwitch ? `Merged by the overnight switch the designer turned on (${id}, not answered yet)` : `Approved by the designer on the board (${id}: "${String(given[id]).trim()}")`}; ${mode === "landed" ? "landed on main through the landing queue, the whole suite passing," : "merged into main"} at ${merged}`)) say(l);
 
   // 3. answer (the paired look first: it shares the designer's answer batch)
   const look = isLook ? undefined : (q.look ?? []).find(l => l.for === id);
   const lookCleared = look && String(given[look.id] ?? "").trim();
   const clears = [lookCleared && look.id, !item.gone && id].filter(Boolean);
-  const extras = clearAnswers({ id, snapshot, clears, others, merged });
+  const extras = clearAnswers({ id, snapshot, clears, others, merged, words: bySwitch ? { [id]: given[id] } : {} });
+  // on the board for the morning; never in the way of a card that has landed
+  if (bySwitch) try { say(`overnight: ${noteLanded({ codes: codes.filter(c => c !== id), title: plainTitle(title) || title, merged })} asks the designer to keep or undo it`); }
+  catch (e) { say(`overnight: the morning question wasn't written (${e.message}): tell the designer ${branch} landed at ${merged}`); }
   say(item.gone ? `answer: ${lookCleared ? `${look.id} recorded and cleared; ` : ""}${id} was recorded and cleared already (before the landing)` : `answer: ${lookCleared ? `${look.id} and ` : ""}${id} recorded and cleared`);
   sayOthers(branch, { ...extras, waiting, given }, say);
 
@@ -783,9 +793,9 @@ export function merge(argv, say = console.log, carriedHead = null) {
 
 /** Step 3's clear: the approving pair (none for an S merge) and the branch's other answered items (T773). Returns which of
  *  those others it cleared and which it left (clearMerged). */
-function clearAnswers({ id, snapshot, clears, others, merged }) {
+function clearAnswers({ id, snapshot, clears, others, merged, words }) {
   if (!clears.length && !others.length) { releaseKept(); return { cleared: [], left: [] }; } // clearMerged does it for the rest (T936)
-  try { return clearMerged(id, snapshot, clears, others); }
+  try { return clearMerged(id, snapshot, clears, others, words); }
   catch (e) {
     const recovery = e instanceof ChangedDuringMerge
       ? ` Review the newer answer and images on ${e.id}. Its code has landed, so don't merge it again: the PM finishes this step and the ones after it`

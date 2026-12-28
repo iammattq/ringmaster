@@ -58,11 +58,6 @@ async function open(width, state, query, { motion = false, mode = 'dark' } = {})
   p.on('pageerror', e => bad.push(`page error ${width}: ${e.message}`));
   await p.clock.setFixedTime(new Date(state.recordedAt));
   await p.route('**/api/knowledge-docs*', r => r.fulfill({ json: { ok: true, documents } }));
-  await p.route('**/api/touch**', r => r.fulfill({ json: { touch: /-T4[12]m/.test(r.request().postData() ?? '') } }));
-  await p.route('**/api/action**', r => {
-    const a = r.request().postDataJSON() ?? {}, d = a.kind === 'answer' && a.text === 'Merge' && state.queue.decide.find(d => d.id === a.id);
-    return d ? r.fulfill({ status: 428, json: { ok: false, sign: { payload: JSON.stringify({ project: 'sample-app', items: [{ id: d.id, title: d.title, words: 'Merge', branch: d.branch, head: d.head }] }), challenge: 'c2FtcGxl', rpId: 'localhost', allow: [], trial: true } } }) : r.continue();
-  });
   await p.route(/notes\.md/, r => r.fulfill({ contentType: 'text/plain', body: 'Shortcuts people asked for\n\nSlash opens the search box; Escape leaves it.' }));
   let live; await p.routeWebSocket(/\/api\/live/, ws => { live = ws; ws.connectToServer(); });
   await p.goto(`${url}/?mode=${mode}${query}`, { waitUntil: 'networkidle' });
@@ -117,11 +112,6 @@ const WINDOWS = {
   deploy: ['responds', stock, '', async s => { await release(s); s.say(tagged({ next: { version: 'v0.4.0', command: 'deploy --prod' }, versions: {} })); await pause(1200); }],
   restart: ['responds', stock, '', async s => { await pmPanel(s.p, s.press); await s.press(s.p.getByRole('button', { name: /^Restart PM/ }), 900); }],
   add: ['responds', read('ideas-many'), '&tab=idea', async s => { await s.pill('Ideas'); await s.press(s.p.locator('[data-fab-trigger]'), 900); }, { is: '[data-fab-trigger][aria-expanded=true]', box: '[data-fab-content]', swipe: true }],
-  approvals: ['responds', ideas, idea('Q925'), async s => {
-    for (const t of ['Merge T41', 'Merge T42']) { await forYou(s); for (let i = 0; i < 4 && !(await front(s.p).innerText()).includes(t); i++) { await s.p.keyboard.press('ArrowDown'); await pause(400); } await s.press(front(s.p).locator('button.fy-more-opt[data-letter="a"]')); }
-    for (let i = 0; i < 3 && await s.p.locator('.fy-floating').getAttribute('data-open') === 'true'; i++) { await s.p.keyboard.press('Escape'); await pause(700); }
-    await s.press(s.p.locator('.tray-fab button'), 900);
-  }, { is: '.tray[data-open=true]' }],
   note: ['box', stock, '', then(item('How should the settings page grow'), inside('.ref-button'))], ticket: ['box', stock, '', card(0, 'Keyboard shortcuts for the search box'), { tab: true }],
   member: ['box', stock, '', card(1, 'The settings page, grouped'), { tab: true }],
   done: ['box', stock, '', card(6, 'Empty states for search'), { tab: true }],

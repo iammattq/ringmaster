@@ -14,7 +14,7 @@ final class Desk {
     }
     /// What became of the last press, when there's something to say.
     struct Word: Equatable {
-        var item: String; var text: String; /** The board's page that finishes it. */ var page: URL?; var project = ""
+        var item: String; var text: String; var project = ""
         /// It didn't go, and its item still waits: For you opens there.
         var failed = false
         /// It is about an item that waits: once that is answered, there is nothing left to say.
@@ -25,12 +25,10 @@ final class Desk {
         func said(in here: String) -> String { (here == project ? "" : "In \(project): ") + text + (failed ? here == project ? " Answer again here." : " Answer again there." : "") }
     }
 
-    /// What waits for Face ID instead of going.
-    let approvals = Approvals()
     private(set) var held: Held?
     /// Pressed and on their way: their cards are out of the stack until the board answers. A slow one can still be going when the next goes.
     private(set) var going: [Held] = []
-    /// Asking the board whether a press needs the key.
+    /// On its way without the wait: its item's buttons are off meanwhile.
     private(set) var asking: String?
     var word: Word?
     /// The wording each open item was first shown in: an edit under an open card doesn't count as read.
@@ -75,7 +73,7 @@ final class Desk {
     /// the decide that goes with it.
     func press(for choice: ForYouItem.Choice, of item: ForYouItem, on board: Board) -> Press? {
         guard let box = AnswerBox(item, self, board), !choice.needsWords || !box.draft.words.isEmpty else { return nil }
-        return press(for: Options.with(notes: box.draft.words, choice.sends), in: box, of: item, on: board)
+        return press(for: choice.words == .never ? choice.sends : Options.with(notes: box.draft.words, choice.sends), in: box, of: item, on: board)
     }
     func press(for text: String, in box: AnswerBox, of item: ForYouItem, on board: Board) -> Press? {
         guard box.draft.isReady, box.draft.words.utf16.count <= 4000 else { return nil }
@@ -100,14 +98,14 @@ final class Desk {
     func cards(_ board: Board) -> [ForYouItem] { waiting(board, but: going) }
     /// The items still to answer: not the one just pressed.
     func left(_ board: Board) -> [ForYouItem] { waiting(board, but: going + [held].compactMap { $0 }) }
-    /// How many For you says wait: an approval that waits for Face ID has left it, until it is taken out or can't go.
-    func count(_ board: Board) -> Int { board.state.map { s in s.waiting.count { !approvals.holds($0.id, in: s) } } ?? 0 }
+    /// How many For you says wait.
+    func count(_ board: Board) -> Int { board.state?.waiting.count ?? 0 }
     /// Nothing waits, nothing is on its way and nothing is left to say here: the stack closes.
-    func isDone(_ board: Board) -> Bool { board.state != nil && cards(board).isEmpty && held == nil && asking == nil && going.isEmpty && word?.project != board.project && approvals.said(in: board.project) == nil }
+    func isDone(_ board: Board) -> Bool { board.state != nil && cards(board).isEmpty && held == nil && asking == nil && going.isEmpty && word?.project != board.project }
     private func waiting(_ board: Board, but away: [Held]) -> [ForYouItem] {
         let away = away.filter { $0.project == board.project }.map(\.item)
         guard let s = board.state else { return [] }
-        return s.forYou.filter { !away.contains($0.id) && !approvals.holds($0.id, in: s) }
+        return s.forYou.filter { !away.contains($0.id) }
     }
 
     /// Answers opened in the sheet (a question's id, and that of the message answered): no longer new, and still in the stack
@@ -117,7 +115,7 @@ final class Desk {
         for (id, on) in answers {
             guard let q = board.state?.questions?.first(where: { $0.id == id }), q.isNew, q.last.on == on else { continue }
             let item = "answer-" + id
-            guard held?.item != item, checking?.item != item else { continue } // a press on it settles it
+            guard held?.item != item else { continue } // a press on it settles it
             Task { _ = try? await board.press(.mark(.read, id), project: project) }
         }
     }
@@ -128,49 +126,23 @@ final class Desk {
     func line(in board: Board) -> Word? { word.flatMap { $0.project == board.project || $0.loose ? $0 : nil } }
     /// For you closes: its line was there to read. One about another project stays until it is put away.
     func seen(in project: String) { if word?.project == project { word?.loose = false } }
-    /// The board was read again: a line about an item that no longer waits goes, as when it was finished in Safari.
+    /// The board was read again: a line about an item that no longer waits goes, as when it was answered on the web.
     func settle(_ board: Board) {
         guard let word, word.waits, word.project == board.project, let items = board.state?.forYou else { return }
         if !items.contains(where: { $0.id == word.item || $0.answers.contains(word.item) }) { self.word = nil }
     }
-    private func needsKey(_ label: String, _ item: String, _ page: URL, _ project: String) -> Word {
-        Word(item: item, text: "“\(label)” on \(ForYouItem.code(item)) needs your key. Finish it on the board’s page in Safari.", page: page, project: project, loose: true)
-    }
-    private func unsigned(_ label: String, _ item: String, _ project: String) -> Word {
-        Word(item: item, text: "“\(label)” on \(ForYouItem.code(item)) wasn’t signed, so nothing was sent.", project: project)
-    }
+    /// What a line calls an item: its number, but a report's says nothing to the designer (T1083).
+    static func name(_ item: String) -> String { item.wholeMatch(of: /R-\d+held\d*/) == nil ? ForYouItem.code(item) : "that report" }
     private func didNotGo(_ label: String, _ item: String, _ error: Error, _ project: String) -> Word {
-        Word(item: item, text: "“\(label)” on \(ForYouItem.code(item)) didn’t go: \(Self.why(error))", project: project, failed: true, loose: true)
+        Word(item: item, text: "“\(label)” on \(Self.name(item)) didn’t go: \(Self.why(error))", project: project, failed: true, loose: true)
     }
 
-    /// A press on an item. The board is asked first whether it needs the designer's key. If it doesn't, it goes in five
-    /// seconds unless undone. If it does, it waits with the other approvals for one Face ID (Product/Approvals.swift); with no
-    /// key of this phone's own that the board has saved, nothing is sent and the page that takes it is given back, to be opened in Safari.
-    func press(_ press: Press, item: String, label: String, on board: Board) async -> URL? {
-        guard asking == nil else { return nil }
-        let project = board.project
-        asking = item; word = nil; checking = Checking(item: item, label: label)
-        defer { asking = nil; checking = nil }
-        let turn = approvals.turn, runs = commands(press, board) // another project may be open once the board has answered
-        do {
-            let need = try await board.need(press, item: item, project: project)
-            if checking?.then == .drop { return nil }
-            switch need {
-            case .none: break
-            case let .page(page): word = needsKey(label, item, page, project); return page
-            case let .sign(signing): wait(.init(item: item, answers: press.answers, lines: signing.lines, folder: signing.project, commands: runs), label, board, project, turn); return nil
-            }
-        } catch {
-            if checking?.then == .drop { return nil }
-            reread(press, item, project, after: error)
-            word = didNotGo(label, item, error, project)
-            return nil
-        }
-        await sendNow(board) // one at a time: the last one goes before this one waits
-        if checking?.then == .drop { return nil }
-        let from = Date.now, mine = Held(item: item, label: label, press: press, project: project, from: from, at: from + hold / .seconds(1))
-        held = mine
-        if checking?.then == .send { await sendNow(board); return nil }
+    /// A press on an item: it goes in five seconds unless undone. One at a time can be undone, so the one before it goes now.
+    /// `taken` is called as its seconds start, before the wait for the one before; never when it isn't taken.
+    func press(_ press: Press, item: String, label: String, on board: Board, taken: () -> Void = {}) async {
+        guard asking == nil else { return }
+        let last = held, from = Date.now, mine = Held(item: item, label: label, press: press, project: board.project, from: from, at: from + hold / .seconds(1))
+        timer?.cancel(); word = nil; held = mine
         timer = Task { [weak self] in
             guard let hold = self?.hold else { return }
             try? await Task.sleep(for: hold)
@@ -178,64 +150,29 @@ final class Desk {
             self.timer = nil // sendNow stops a timer that is still waiting; this one is what sends, and stopping it would stop the request
             await self.sendNow(board)
         }
-        return nil
+        taken()
+        if let last { await send(last, board) }
     }
 
-    /// An approval goes in with the others that wait for Face ID, or it is said why it can't. Its words stay in its box, for
-    /// when it is taken out; a look's answer kept for its merge doesn't, as the look may be another by then.
-    private func wait(_ e: Approvals.Entry, _ label: String, _ board: Board, _ project: String, _ turn: Int) {
-        guard turn == approvals.turn else { // another board was opened meanwhile: said there too, whatever its projects are called
-            word = unsigned(label, e.item, project); word?.loose = true; word?.waits = false
-            return
-        }
-        guard approvals.add(e, on: board, in: project) else { return }
-        draft(e.item, in: project).first = nil
-        let here = board.project == project
-        AccessibilityNotification.Announcement("“\(label)” waits for Face ID\(here ? ". \(approvals.places(in: board)) of \(Approvals.most)" : " in \(project)").").post()
-    }
-    /// What the permission prompts among them ask to run.
-    private func commands(_ press: Press, _ board: Board) -> [String: [String]] {
-        let asked = (board.state?.queue.run ?? []).filter { r in r.auto == "permission" && !r.commands.isEmpty && press.answers.contains { $0.id == r.id } }
-        return Dictionary(asked.map { ($0.id, $0.commands) }) { $1 }
-    }
-    /// One Face ID for all that waits. What went has no half-written answer left to keep.
-    func approve(_ board: Board) async {
-        let project = board.project
-        let went = await approvals.send(board)
-        for e in went { for id in Set(e.answers.map(\.id) + [e.item]) { drafts[project + "\n" + id] = nil } }
-        if !went.isEmpty { let n = went.flatMap(\.lines).count; AccessibilityNotification.Announcement(n == 1 ? "The approval was sent" : "\(n) approvals were sent").post() }
-    }
-
-    /// A press that isn't held: an answer's buttons, a release after its own question, an alarm put away.
-    func now(_ press: Press, item: String, label: String, on board: Board) async -> (sent: Bool, page: URL?) {
-        guard asking == nil else { return (false, nil) }
+    /// A press that isn't held: an answer's buttons, a release after its own question, an alarm put away. Whether it went.
+    func now(_ press: Press, item: String, label: String, on board: Board) async -> Bool {
+        guard asking == nil else { return false }
         let project = board.project
         asking = item; word = nil
         let waits = board.state?.forYou.contains { $0.id == item } == true
         defer { asking = nil }
-        do {
-            switch try await board.press(press, item: item, project: project) {
-            case .done: return (true, nil)
-            case .unsigned: word = unsigned(label, item, project); word?.waits = waits; return (false, nil)
-            case let .key(page): word = needsKey(label, item, page, project); word?.waits = waits; word?.loose = false; return (false, page)
-            }
-        } catch {
+        do { try await board.press(press, project: project); return true } catch {
             word = Word(item: item, text: "“\(label)” didn’t go: \(Self.why(error))", project: project, waits: waits)
-            return (false, nil)
+            return false
         }
     }
 
     func undo() { timer?.cancel(); held = nil }
 
-    /// A press the board is still being asked about: closing For you sends it as soon as it can go, and opening its card drops it.
-    private struct Checking { enum Then { case hold, send, drop }; var item: String, label: String, then = Then.hold }
-    @ObservationIgnored private var checking: Checking?
-    /// Takes an item's press back, held or still being asked about. Its label, when there was one.
+    /// Takes an item's press back while it is held. Its label, when there was one.
     func takeBack(_ item: String, in project: String) -> String? {
-        if let held, held.item == item, held.project == project { undo(); return held.label }
-        guard let mine = checking, mine.item == item else { return nil }
-        checking?.then = .drop
-        return mine.label
+        guard let held, held.item == item, held.project == project else { return nil }
+        undo(); return held.label
     }
     /// An item is opened to be answered in full: its press goes no further, and it says so. Whether there was one.
     @discardableResult func open(_ asked: String?, on board: Board) -> Bool {
@@ -267,7 +204,7 @@ final class Desk {
             guard let now = fresh.forYou.first(where: { $0.id == mine.item }) else {
                 let paired = fresh.queue.look.contains { $0.for == mine.item && fresh.answers[$0.id] == nil } && fresh.answers[mine.item] == nil
                 board.take(fresh, mine.project)
-                word = Word(item: mine.item, text: "“\(mine.label)” not sent: \(mine.item.replacing(/^(answer|alarm)-/, with: "")) \(mine.item.hasPrefix("alarm-") ? "has cleared" : paired ? "now has a look with it" : "was answered elsewhere").", project: mine.project, waits: false, loose: true)
+                word = Word(item: mine.item, text: "“\(mine.label)” not sent: \(Self.name(mine.item)) \(mine.item.hasPrefix("alarm-") ? "has cleared" : paired ? "now has a look with it" : "was answered elsewhere").", project: mine.project, waits: false, loose: true)
                 return
             }
             // the look still waits, but the decide answered with it may not: that answer isn't replaced
@@ -277,12 +214,7 @@ final class Desk {
                 word = Word(item: mine.item, text: "“\(mine.label)” not sent: \(gone) \(fresh.answers[gone] == nil ? "changed on the board" : "was answered elsewhere"). Look again before you answer \(now.code).", project: mine.project, loose: true)
                 return
             }
-            // nobody may be looking any more, so one that has come to need the key since is only said, not shown to be signed
-            if case let .key(page) = try await board.send(mine.press, signed: nil, item: now.id, project: mine.project) {
-                word = needsKey(mine.label, mine.item, page, mine.project)
-                return
-            }
-            approvals.answered(mine.press.answered, in: mine.project)
+            try await board.press(mine.press, project: mine.project)
             for id in Set(mine.press.answered + [mine.item]) { drafts[mine.project + "\n" + id] = nil }
         } catch {
             reread(mine.press, mine.item, mine.project, after: error)
@@ -293,12 +225,11 @@ final class Desk {
     /// Sends what is held now that For you or the app is closing, and sees what is on its way to its end, with the time iOS
     /// gives an app that is leaving. None when nothing is.
     @discardableResult func finish(_ board: Board) -> Task<Void, Never>? {
-        guard held != nil || checking != nil || !going.isEmpty else { return nil }
-        if checking?.then == .hold { checking?.then = .send }
+        guard held != nil || !going.isEmpty else { return nil }
         let time = LeavingTime()
         return Task {
             await sendNow(board)
-            while checking != nil || !going.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
+            while !going.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
             time.end()
         }
     }

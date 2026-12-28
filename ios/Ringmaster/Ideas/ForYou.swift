@@ -16,10 +16,13 @@ struct ForYouItem: Identifiable, Equatable {
     }
     /// One button. `sends` is the answer's text, before any words from the box.
     struct Choice: Equatable, Identifiable {
+        enum Words { case may, must, never }
         var label: String; var sends: String; var recommended = false
+        /// Whether what is written goes with it: a report's Make it a task is those words, and its Dismiss takes none.
+        var words = Words.may
         var id: String { label }
         /// "Needs work" alone says nothing anyone can act on.
-        var needsWords: Bool { sends.lowercased() == "needs work" }
+        var needsWords: Bool { words == .must || sends.lowercased() == "needs work" }
         static let needsWork = Choice(label: "Needs work", sends: "Needs work")
     }
 
@@ -30,7 +33,7 @@ struct ForYouItem: Identifiable, Equatable {
         switch ask {
         case .decide: "Decide"
         case .look, .prototype: "Look"
-        case .run: "Run"
+        case .run: isReport ? "Report" : "Run"
         case .release: "Release"
         case .answer: "Answer"
         case let .alarm(r): r.id.hasPrefix("W-") ? "Warning" : "Alarm"
@@ -38,6 +41,8 @@ struct ForYouItem: Identifiable, Equatable {
     }
     /// The board's own number for it: D-12, L-T39, Q12.
     var code: String { Self.code(id) }
+    /// The number it shows. A report's says nothing to the designer: it is under the report's own Details.
+    var number: String { isReport ? "" : code }
     static func code(_ id: String) -> String { String(id.replacing(/^(answer|alarm)-/, with: "")) }
     /// The items an answer to this one may answer: itself, and the decide shown with a look.
     var answers: [String] { if case let .look(_, decide?) = ask { [id, decide.id] } else { [id] } }
@@ -78,7 +83,10 @@ struct ForYouItem: Identifiable, Equatable {
         // the option the PM recommends answers Good, unless it is the one that sends the work back; the web sends the others in their own words
         return own.map { Choice(label: $0, sends: $0 == l.rec && !Desk.endsPair($0) ? "Good" : $0, recommended: $0 == rec) }
     }
-    static func choices(_ r: Run) -> [Choice] { choices(r.options, nil, or: ["Done"]) }
+    static func choices(_ r: Run) -> [Choice] {
+        let all = choices(r.options, nil, or: ["Done"])
+        return r.auto == "feedback" ? all.map { var c = $0; c.words = c.sends == Run.task ? .must : .never; return c } : all
+    }
     private static func choices(_ options: [String]?, _ rec: String?, or none: [String]) -> [Choice] {
         let all = options.flatMap { $0.isEmpty ? nil : $0 } ?? none, named = Options.recommended(rec, of: all)
         return all.map { Choice(label: $0, sends: $0, recommended: $0 == named) }
@@ -91,8 +99,15 @@ struct ForYouItem: Identifiable, Equatable {
 }
 
 extension ForYouItem {
-    /// Whether it can be answered in words. A held report can't: its buttons act on the report itself.
-    var takesWords: Bool { if case let .run(r) = ask { r.auto != "feedback" } else { true } }
+    /// A report on Ringmaster that waits for the designer's own sentence.
+    var isReport: Bool { if case let .run(r) = ask { r.auto == "feedback" } else { false } }
+    /// Whether it has the box. A report's sentence is its Make it a task: a board from before that has no use for one.
+    var takesWords: Bool { !isReport || choices.contains { $0.words == .must } }
+}
+
+extension Run {
+    /// The button of a report that takes the designer's words (core/board/feedback.mjs ACTIONS).
+    static let task = "Make it a task"
 }
 
 extension BoardState {

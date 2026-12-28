@@ -136,10 +136,17 @@ body {
 .rm-market-row:focus-visible { outline:2px solid var(--color-border-focus); outline-offset:2px }
 @media (hover:hover) { .rm-market-row:hover { background-image:linear-gradient(var(--color-state-hover),var(--color-state-hover)) } }
 .rm-market-row[data-settled] .rm-market-title { color:var(--color-text-muted) }
-.rm-market-n { display:flex; flex:none; flex-direction:column; align-items:center; width:40px }
 .rm-market-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; font-weight:500 }
 .rm-market-detail { position:sticky; top:calc(var(--rm-guide, 0px) + var(--rm-bar) + var(--spacing-md)); max-height:calc(100dvh - var(--rm-guide, 0px) - var(--rm-bar) - 2*var(--spacing-md)); overflow-y:auto; overscroll-behavior:contain; padding:16px; border:1px solid var(--color-border-subtle); border-radius:var(--radius-lg); background:var(--color-surface-card) }
 .rm-market-quote { outline:none; display:grid; gap:8px; margin:0; padding:2px 0 2px 12px; border-left:3px solid var(--color-border-emphasis) }
+/* a report's buttons, at a finger's size on the phone */
+.rm-market-choices[data-phone] button { min-height:44px }
+/* More's lines: each choice's name and what it does; and the closed Details, whose summary is a full target */
+.rm-market-more { width:19rem; max-width:calc(100vw - 2rem) }
+.rm-market-does { display:flex; min-height:44px; flex-direction:column; justify-content:center; padding-block:var(--spacing-3xs); white-space:normal }
+.rm-market-does > .type-caption { color:var(--color-text-muted) }
+.rm-market-facts > summary { display:list-item; width:fit-content; min-height:44px; align-content:center; cursor:pointer }
+.rm-market-facts > summary:focus-visible { outline:2px solid var(--color-border-focus); outline-offset:2px }
 /* its count on the switch is amber while a report is held, as a column head's and a pill's are */
 .rm-market-tab .count.you { color:var(--rm-amber) }
 
@@ -192,7 +199,7 @@ html .rm-domain[data-empty] { background:none }
 .rm-doc-sent { display:flex; flex-direction:column; gap:var(--spacing-3xs); padding-block:var(--spacing-3xs) var(--spacing-2xs) }
 .rm-doc-foot { flex:none; padding:var(--spacing-xs) var(--spacing-lg); border-top:1px solid var(--color-border-subtle) }
 .rm-doc-foot[data-phone] { position:fixed; right:0; bottom:var(--rm-keyboard,0px); left:0; z-index:32; padding:var(--spacing-xs) var(--spacing-sm) calc(var(--spacing-xs) + max(0px, env(safe-area-inset-bottom,0px) - var(--rm-keyboard,0px))); background:var(--color-surface-canvas) }
-.rmb:has(.rm-doc-foot[data-phone]) :is([data-fab-menu], .fy-floating[data-open='false'], .tray-fab) { visibility:hidden; pointer-events:none }
+.rmb:has(.rm-doc-foot[data-phone]) :is([data-fab-menu], .fy-floating[data-open='false']) { visibility:hidden; pointer-events:none }
 .rm-doc-quote { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; margin:0; padding-left:var(--spacing-2xs); border-left:2px solid var(--color-border-default); color:var(--color-text-muted) }
 /* the rule something was sent from, in its card and its chat */
 .rm-from-rule { display:flex; flex-direction:column; align-items:flex-start; gap:var(--spacing-3xs); padding-left:var(--spacing-2xs); border-left:2px solid var(--color-border-default); color:var(--color-text-muted); overflow-wrap:anywhere }

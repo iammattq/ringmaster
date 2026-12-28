@@ -110,6 +110,7 @@ import { running } from "./tool-guard.mjs";
 import { PM_LAPSED, asks, callText, cut, pendingCall, pendingUse, pruneDead } from "./permission.mjs";
 import { watchMain } from "./notices.mjs";
 import { watchBases } from "./stack.mjs";
+import { switchOn } from "./overnight.mjs";
 import { bell } from "./board/actions.mjs";
 import { briefCodes, leadingCodes } from "./board/progress.mjs";
 import { parkGone, parkedSilence } from "./status.mjs";
@@ -132,6 +133,7 @@ needProject();
 // macOS (T272): the board runs as a launchd agent; RINGMASTER_OS stands in (tests)
 const MAC = (process.env.RINGMASTER_OS || process.platform) === "darwin";
 const BOARD_AGENT = { name: agentLabel("board"), count: "runs" };
+const CORE = path.dirname(new URL(import.meta.url).pathname);
 const SILENT_MIN = 15;
 // a running heavy job with no past runs of its label covers its member this long; past it, the job may be hung
 const JOB_MAX_MIN = 60;
@@ -537,15 +539,18 @@ function unrungHeal(left) {
   if (alarm) runs.push(alarm);
   return plan.left;
 }
-/** Starts `node core/pm-restart.mjs heal <o>` detached (core/detach.mjs), in a scope of its own under a systemd service.
- *  "" once started, else why not. */
+/** Starts `node core/pm-restart.mjs heal <o>` detached. "" once started, else why not. */
 function launchHeal(o) {
   // tests: the heal's arguments written to this file, nothing started
   if (process.env.RINGMASTER_HEAL_STUB) { writeJson(process.env.RINGMASTER_HEAL_STUB, o); return ""; }
-  const core = path.dirname(new URL(import.meta.url).pathname);
-  const cmd = [process.execPath, `${core}/pm-restart.mjs`, "heal", JSON.stringify(o)];
+  return detached([`${CORE}/pm-restart.mjs`, "heal", JSON.stringify(o)]);
+}
+/** Starts `node <args>` detached (core/detach.mjs), in a scope of its own under a systemd service, whose end would stop
+ *  it. "" once started, else why not. */
+function detached(args) {
+  const cmd = [process.execPath, ...args];
   const scope = process.env.INVOCATION_ID && spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "true"], { encoding: "utf8", timeout: 10_000 }).status === 0;
-  const r = spawnSync(process.execPath, [`${core}/detach.mjs`, ...(scope ? ["systemd-run", "--user", "--scope", "--quiet", "--collect"] : []), ...cmd], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "ignore", "pipe"] });
+  const r = spawnSync(process.execPath, [`${CORE}/detach.mjs`, ...(scope ? ["systemd-run", "--user", "--scope", "--quiet", "--collect"] : []), ...cmd], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "ignore", "pipe"] });
   return r.status === 0 ? "" : (String(r.stderr ?? "").trim().split("\n")[0] || r.error?.message || `exit ${r.status}`);
 }
 
@@ -661,6 +666,14 @@ if (!dry) try {
 const watch = { at: localIso(new Date(now)), people, runs: notDismissed(all, still), ...(pmRuns.length ? { pm: pmRuns } : {}), agents, builds, slots: SEES ? heldSlots(heavyJobs, memberOf) : Array.isArray(last.slots) ? last.slots : [], ...(codex && (Object.keys(codex.cards).length || codex.limit) ? { codex } : {}), ...(blindSince ? { blindSince } : {}) };
 if (dry) console.log(JSON.stringify(watch, null, 2));
 else writeJson(WATCH, watch);
+
+// A finished card whose review didn't start or failed (core/card-review.mjs): on its own, as the review outlives this tick.
+if (!dry) { const why = detached([`${CORE}/card-review.mjs`, "_sweep"]); if (why) console.error(`watchdog: the finished cards' reviews weren't checked: ${why}`); }
+// The queued cards that can start now (core/start-next.mjs): a blocker's done, a landing or a member come free.
+if (!dry) { const why = detached([`${CORE}/start-next.mjs`]); if (why) console.error(`watchdog: the queued cards weren't checked for a start: ${why}`); }
+// The overnight switch (core/overnight.mjs), while the designer has it on: finished cards that others wait on go to the
+// landing queue. On its own, as the queue's runner it starts outlives this tick.
+if (!dry && switchOn(now)) { const why = detached([`${CORE}/overnight.mjs`, "_tick"]); if (why) console.error(`watchdog: the overnight pass didn't start: ${why}`); }
 
 // A merge into main made some other way than `ringmaster merge` (which tells members itself): each member whose branch
 // now conflicts gets its rebase notice (core/notices.mjs), once per main head and branch head. After watch.json, so an

@@ -10,7 +10,7 @@ import type { BoardQuestion, BoardState, Category, Live, Person, Run, Study, Tod
 import { askOf } from '../../../core/board/asks.mjs';
 import { statusLine } from '../../../core/board/status-line.mjs';
 import { ended, LIMIT, limitHit, UNKNOWN } from '../../../core/board/holder.mjs';
-import { choicesOf, imagesOf, isCut, isSample, ItemIdea, RunVerify, type Item, type Slot } from '../items';
+import { choicesOf, imagesOf, isCut, isSample, ItemIdea, kindOf, numberOf, RunVerify, type Item, type Slot } from '../items';
 import { ownClick, PendingLine, useStackPress } from './stackPress';
 import { letterOf, recOf } from '../options';
 import { ShapeContext } from './shape/context';
@@ -347,7 +347,6 @@ export const itemStatus = (it: Item): Status => (it.kind === 'decide' && it.d.bl
 export function ItemFace({ it, slot = it.id, alone = true }: { it: Item; /** its card in For you (a pair's) */ slot?: string; /** false: in a pair, where a press opens the pair */ alone?: boolean }) {
   const sample = isSample(it.kind === 'decide' ? it.d : it.kind === 'look' ? it.l : it.r);
   const blocks = it.kind === 'decide' && it.d.blocks ? <span>Blocks <span className="ref n">{it.d.blocks.replace(/ build$/, '')}</span></span> : null;
-  const kind = it.kind === 'decide' ? 'Decide' : it.kind === 'look' ? 'Look' : 'Run';
   // plain words here, cut short; the dialog draws the Markdown (T832)
   const text = plainText((it.kind === 'decide' ? it.d.q : it.kind === 'look' ? it.l.what : it.r.what) ?? '');
   const n = it.kind === 'decide' ? (it.d.options?.length || 2) : it.kind === 'look' ? imagesOf(it).length : it.r.commands.length;
@@ -371,7 +370,7 @@ export function ItemFace({ it, slot = it.id, alone = true }: { it: Item; /** its
   const lettered = choices.filter(c => c.letter), plain = choices.filter(c => !c.letter);
   return (
     <>
-      <Meta left={<><StatusIcon status={itemStatus(it)} /><Lead>{kind}</Lead> · {it.id}{sample ? ' · sample' : ''}</>} right={mark || chip ? <>{mark}{chip}</> : null} />
+      <Meta left={<><StatusIcon status={itemStatus(it)} /><Lead>{kindOf(it)}</Lead>{numberOf(it) && ` · ${it.id}`}{sample ? ' · sample' : ''}</>} right={mark || chip ? <>{mark}{chip}</> : null} />
       <h3 className="title" data-card-title>{it.title}</h3>
       <p className="line">{line || '\u00a0'}</p>
       {live ? <div className="fy-more" onClick={ownClick} data-stack-answers={slot}>

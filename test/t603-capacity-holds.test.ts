@@ -1,7 +1,7 @@
 // T603 (D-effq D): holds for a full pool, written by the harness. A queued card the Touches and H holds leave ready
 // gets a free pool member in queue order; with none left it is held "no free member", automatically, by `ringmaster
-// next` and the PM's stop check, and the run after a member frees lifts it. hold-ready and queued-no-reason stay quiet
-// while no member can start the card; idle-beside-held is unchanged. Each change of a card's state goes on the metrics
+// next` and the PM's stop check, and the run after a member frees lifts it. a ready hold isn't started while no member
+// can start the card. Each change of a card's state goes on the metrics
 // log. Run as the CLI and the hook run them, against a scratch project.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -17,7 +17,6 @@ function next(args: string[] = []) {
 }
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const events = () => { try { return fs.readFileSync(data("metrics/events.jsonl"), "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
-const refusedRules = () => events().filter(e => e.kind === "refused").map(e => e.rule);
 const states = (code: string) => events().filter(e => e.kind === "queue-state" && e.code === code).map(e => e.state);
 function board(people: Record<string, unknown>[]) {
   const b = read(data("team-status.json"));
@@ -31,27 +30,25 @@ const held = (id: string) => read(data("next.json")).find((x: { id: string }) =>
 const BUSY = [{ who: "PM" }, { who: "eng1", now: "T50: one" }, { who: "eng2", now: "T51: two" }];
 
 describe("the capacity hold (T603)", () => {
-  it("every pool member busy: the ready card is held 'no free member', and queued-no-reason says nothing", () => {
+  it("every pool member busy: the ready card is held 'no free member'", () => {
     pool(2);
     board(BUSY);
     queue(card("T60"));
-    const why = guard({});
-    expect(why).not.toContain("waiting with no reason");
-    expect(refusedRules()).not.toContain("queued-no-reason");
+    guard({});
     expect(held("T60")).toMatchObject({ reason: "no free member (pool of 2, all busy)", pool: true, auto: { why: "pool" } });
     expect(states("T60")).toEqual(["startable"]);
     // next lists it as the harness's
     expect(next().out).toContain("held: no free member (pool of 2, all busy) (automatic)");
   });
 
-  it("a member frees: the next run lifts the hold, and queued-no-reason asks for the card again", () => {
+  it("a member frees: the next run lifts the hold", () => {
     pool(2);
     board(BUSY);
     queue(card("T60"));
     guard({});
     const at = held("T60").at;
     board([{ who: "PM" }, { who: "eng1", now: "T50: one" }, { who: "eng2" }]);
-    expect(guard({})).toContain("1 queued card is waiting with no reason: T60");
+    guard({});
     expect(held("T60")).toBeUndefined();
     expect(states("T60")).toEqual(["startable", "free"]);
     expect(at).toBeTruthy();
@@ -61,8 +58,7 @@ describe("the capacity hold (T603)", () => {
     pool(2);
     board([{ who: "PM" }, { who: "eng1", now: "T50: one" }, { who: "eng2" }]);
     queue(card("T60"), card("T61"));
-    const why = guard({});
-    expect(why).toContain("1 queued card is waiting with no reason: T60.");
+    guard({});
     expect(held("T60")).toBeUndefined();
     expect(held("T61")).toMatchObject({ reason: "no free member (pool of 2: the free one goes to T60, ahead of it)", auto: { why: "pool" } });
     expect(states("T60")).toEqual(["free"]);
@@ -86,7 +82,7 @@ describe("the capacity hold (T603)", () => {
     board(BUSY);
     write(data("inbox/eng2.jsonl"), JSON.stringify({ at: ago(5), kind: "done", text: "T51 landed", hash: "abc12345", branch: "t51-x" }) + "\n");
     queue(card("T60"));
-    expect(guard({})).toContain("waiting with no reason: T60");
+    guard({});
     expect(held("T60")).toBeUndefined();
   });
 
@@ -104,23 +100,13 @@ describe("the capacity hold (T603)", () => {
     pool(2);
     board([{ who: "PM" }, { who: "eng1", now: "T50: one" }, { who: "eng2" }]);
     queue(card("T60", { hold: { reason: "no free member to start it (pool of 2): eng1: busy; eng2: busy", at: ago(10), pool: true } }));
-    expect(guard({})).toContain("waiting with no reason: T60");
+    guard({});
     expect(held("T60")).toBeUndefined();
-    // and while the pool is full, its words stand: not refused as the PM's own loose hold beside an idle member
+    // and while the pool is full, its words stand
     board(BUSY);
     queue(card("T60", { hold: { reason: "no free member to start it (pool of 2): eng1: busy; eng2: busy", at: ago(10), pool: true } }));
-    const why = guard({});
-    expect(why).not.toContain("waiting with no reason");
-    expect(why).not.toContain("names no code it waits for");
+    guard({});
     expect(held("T60")?.reason).toBe("no free member to start it (pool of 2): eng1: busy; eng2: busy");
-  });
-
-  it("idle-beside-held is unchanged: an idle member beside the PM's loose hold is still refused", () => {
-    pool(2);
-    board([{ who: "PM" }, { who: "eng1", now: "T50: one" }, { who: "eng2" }]);
-    queue(card("T60", { hold: { reason: "step 3 of 5", at: ago(10) } }));
-    expect(guard({})).toContain("eng2 is idle while a held card names no code it waits for");
-    expect(refusedRules()).toContain("idle-beside-held");
   });
 
   it("an unqueued card logs its state gone", () => {
@@ -144,14 +130,12 @@ describe("the capacity hold (T603)", () => {
     fs.writeFileSync(`${tree}/left.txt`, "x");
     const words = "no free member to start it (pool of 2): eng1: busy; eng2: 1 uncommitted file";
     queue(card("T60", { hold: { reason: words, at: ago(10), pool: true } }));
-    const why = guard({});
-    expect(why).not.toContain("waiting with no reason");
-    expect(refusedRules()).not.toContain("queued-no-reason");
+    guard({});
     expect(held("T60")?.reason).toBe(words);
     expect(states("T60")).toEqual(["startable"]);
     // committed: free, and the hold lifts
     fs.rmSync(`${tree}/left.txt`);
-    expect(guard({})).toContain("waiting with no reason: T60");
+    guard({});
     expect(held("T60")).toBeUndefined();
   });
 
@@ -192,35 +176,36 @@ describe("the capacity hold (T603)", () => {
   });
 });
 
-describe("hold-ready beside a full pool (T603)", () => {
+describe("a ready hold beside a full pool (T603)", () => {
   function setup() {
     write(data("taken.json"), [{ id: "T50", text: "the blocker", at: ago(120), category: "feature" }]);
     write(data("inbox/eng5.jsonl"), JSON.stringify({ at: ago(30), kind: "done", text: "T50 round 1 landed", hash: "abc12345", branch: "t50-board" }) + "\n");
+    write(data("tasks/T60-x.md"), "# T60: x\n\nTier: L\n");
     queue(card("T60", { hold: { reason: "after T50: stacks on its board", at: ago(60), after: ["T50"] } }));
   }
-  it("quiet while no member is free to start it", () => {
+  /** What start-next would do now (core/start-next.mjs --dry). */
+  const starts = () => spawnSync("node", [`${CORE}/start-next.mjs`, "--dry"], { env: env(), encoding: "utf8" }).stdout;
+  it("isn't started while no member is free for it", () => {
     pool(2);
     board(BUSY);
     setup();
-    expect(guard({})).not.toMatch(/ready, their blockers done|is ready, its blockers done|A held card is ready/);
-    expect(refusedRules()).not.toContain("hold-ready");
+    expect(starts()).toBe("");
   });
-  it("quiet while the one free member goes to a ready card ahead of it", () => {
+  it("isn't started while the one free member goes to a card with no hold ahead of it", () => {
     pool(2);
     board([{ who: "PM" }, { who: "eng1", now: "T50: one" }, { who: "eng2" }]);
     setup();
     const list = read(data("next.json"));
     queue(card("T58"), ...list);
     guard({});
-    expect(refusedRules()).toContain("queued-no-reason");
-    expect(refusedRules()).not.toContain("hold-ready");
+    expect(held("T58")).toBeUndefined();
+    expect(starts()).not.toContain("T60");
   });
-  it("refused as before with a member free for it", () => {
+  it("is started with a member free for it", () => {
     pool(2);
     board([{ who: "PM" }, { who: "eng1", now: "T50: one" }, { who: "eng2" }]);
     setup();
-    expect(guard({})).toContain("A held card is ready");
-    expect(refusedRules()).toContain("hold-ready");
+    expect(starts()).toContain("T60: would start: ringmaster next take T60 --tier L");
   });
 });
 

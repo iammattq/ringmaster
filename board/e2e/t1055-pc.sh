@@ -1,5 +1,5 @@
 #!/bin/sh
-# T1055: on a computer's Ideas, For you and the approvals are where Build and Deploy has them (t1055.mjs).
+# T1055: on a computer's Ideas, For you is where Build and Deploy has it (t1055.mjs).
 #   ringmaster heavy t1055-check --kind capture --on pc --out <dir> sh board/e2e/t1055-pc.sh [--only=<name,…>]
 #   … sh board/e2e/t1055-pc.sh --shots|--clips [--only=<name,…>]
 #   … sh board/e2e/t1055-pc.sh --before <commit> --shots   the board as it was, from this branch's script: the before pictures

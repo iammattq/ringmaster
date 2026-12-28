@@ -62,7 +62,7 @@ struct JoinTests {
     @Test func twoAreJoinedAndTakenBack() async throws {
         let board = board(), desk = Desk(), was = try #require(board.state)
         desk.draft("idea-Q9", in: board.project).text = "Half written"
-        #expect(try await board.press(.join("Q9", into: "Q14"), item: "Q9") == .done)
+        try await board.press(.join("Q9", into: "Q14"))
         await desk.joined([try #require(was.idea("Q9")), try #require(was.idea("Q14"))], on: board)
         let now = try #require(board.state), one = try #require(now.idea("Q9"))
         #expect(one.id == "Q14"); #expect(now.ideas?.count == (was.ideas?.count ?? 0) - 1)
@@ -70,7 +70,7 @@ struct JoinTests {
         let line = try #require(one.events?.last)
         #expect(line.text == "You joined “Trail conditions from other hikers” (Q9) to this"); #expect(one.canUndo(line))
         #expect(IdeaChat.find("Q9", in: now)?.chat?.thread?.contains { $0.id == "Q9" } == true, "its words are in the one that is left")
-        #expect(try await board.press(.unjoin("Q14"), item: "Q14") == .done)
+        try await board.press(.unjoin("Q14"))
         #expect(Set(board.state?.ideas?.map(\.id) ?? []) == Set(was.ideas?.map(\.id) ?? [])); #expect(board.state?.idea("Q9")?.id == "Q9")
         #expect(IdeaChat.find("Q14", in: board.state)?.chat == IdeaChat.find("Q14", in: was)?.chat)
     }

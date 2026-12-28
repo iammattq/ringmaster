@@ -177,8 +177,6 @@ export type Bell = { /** The format's version (1); fields are only added, a remo
   /** pressed Start on a to-do (taken off todo.json; this line carries it) */
   | { kind: 'start'; text: string; id?: string; images?: string[]; question?: string }
   /** took a queued line off someone's queue and back onto the to-do list */
-  /** Approvals given without a touch, confirmed with one (T803): `text` names them, `press` is its row in the press record */
-  | { kind: 'confirm'; text: string; press?: string }
   | { kind: 'cancel'; text: string; whose: string; id?: string; /** the project the card came off (T782 round 4): a pick matches a cancel by project and card */ project?: string }
   /** changed a To do line's text (`text` is the new one) */
   | { kind: 'edit'; id: string; text: string; list: 'todo'; images?: string[]; question?: string }
@@ -578,7 +576,7 @@ export type Progress = {
    *  done, when that made it Building again; `checks` at Checks: its PR's checks (T494); `outside`: a session
    *  outside the pool builds it, `who` its name (T852); `nobody`: taken over 30 min ago and no one is on it, so it
    *  reads Not started (T784; its stage stays queued or briefed). */
-  stages: Record<string, { stage: Stage; who?: string; outside?: true; nobody?: true; step?: number; steps?: number; since?: string; checks?: StageChecks }>
+  stages: Record<string, { stage: Stage; who?: string; outside?: true; nobody?: true; /** The designer paused it (Pause on its card), with their words: it stays at its stage. */ paused?: { at: string; why: string }; step?: number; steps?: number; since?: string; checks?: StageChecks }>
   /** Cards taken from the queue (taken.json) and not finished yet (merged, named in a `done` line's final parenthetical,
    *  or closed with `ringmaster next close`): drawn in In progress, as their member's card or their own (T127). */
   started: { id: string; text: string; at: string; tier?: string }[]
@@ -795,17 +793,20 @@ export type DoneGroup = { version: string | null; status: 'planned' | 'shipped' 
 /** Display fields of the actual run on a card. */
 export type WorkerActivity = { who: string; agent: 'Codex'; model: string; effort: string; action: string; launchedAt?: number }
 
-export type FeedbackAct = 'release' | 'drop' | 'words' | 'card' | 'discovery' | 'not-a-bug'
+export type FeedbackAct = 'task' | 'release' | 'drop' | 'words' | 'card' | 'discovery' | 'not-a-bug'
 /** A feedback report as GET /api/feedback gives it (T819): checked fields only, none of the reporter's words. */
 export type FeedbackReport = {
   id: string; kind: 'bug' | 'request'; at: string; project: string; release: string | null; commit: string | null
-  status: 'sorting' | 'held' | 'new' | 'dropped' | 'not-a-bug' | 'discovery'
+  status: 'sorting' | 'held' | 'new' | 'dropped' | 'not-a-bug' | 'discovery' | 'carded'
+  /** Who wants what kind of thing: "Sundial's PM reported a problem with Ringmaster" (T1083). */ who: string
+  /** Where it stands and why, in plain words, "" when there is nothing to add. Only with x-board-key. */ says?: string
   /** Why it is held; `words` says the rule plainly. Only with x-board-key, as `failed` is. */ held?: { rule: string; field: string; words: string }[]
   /** The categoriser's result, absent while held; `by` 'designer' when the summary is their own. */
   sorted?: { kind: string; area: string; symptom?: string; command: string; clusterKey?: string; summary: string; ask?: string; causeGuess?: string; by?: 'designer' }
   /** Which check the categoriser's reply failed, in fixed words. */ failed?: string
   /** What it names that was found, and how many names weren't. */ evidence: { kind: 'card' | 'command' | 'file' | 'commit'; value: string; where?: string }[]; unchecked: number
   /** The decide waiting on it. */ decide?: string
+  /** The card or the idea it became. */ card?: string; idea?: string
   /** What the designer can do with it now. */ actions: FeedbackAct[]
 }
 export type FeedbackReply = { ok: true; reports: FeedbackReport[] }
@@ -816,8 +817,6 @@ export type FeedbackQuote = { ok: true; id: string; quote: true; from: string; w
 export type BoardState = {
   /** The feedback intake's counts (T819), on Ringmaster's own project only. */
   feedback?: { held: number; new: number }
-  /** Approvals still open that no key signed, once the project's cut-over refuses them (T803); absent at none. */
-  unsignedOpen?: number
   workers?: Record<string, WorkerActivity>
   project: Project
   projects: Project[]
@@ -1066,7 +1065,7 @@ export type CardNoteStatus = 'sent' | 'held' | 'cancelled' | 'card' | 'pm'
 export type CardChatBrief = { n: number; lastAt: string; waiting: boolean; /** the host has asked the PM and waits on the reply (T444) */ asking?: true; member?: string | null; state?: 'working' | 'idle' | 'exited' | 'none'; onCard?: boolean; price?: number | null; held?: number; reviewing?: true
   /** an answer in it the designer hasn't opened (T1031), with the card's first line and the answer's for its row */ unread?: true; title?: string; said?: string }
 /** GET /api/card-chat?project=&id= */
-/** Who has a card now (T570, core/board/holder.mjs holderOf): `lead` its words ("eng2 building", "PM reviewing"), `at`
+/** Who has a card now (T570, core/board/holder.mjs holderOf): `lead` its words ("eng2 building", "PM · judging the review"), `at`
  *  since when; `of` its usual minutes (landing, checks), `late` the minutes past which it turns red, `red` red at once. */
 export type Holder = { kind: 'member' | 'pm' | 'checks' | 'you' | 'landing' | 'held'; who: string; lead: string; at?: string; of?: number; late?: number; red?: true }
 /** One line of a card's story (T570, GET /api/story): newest first; `by` who said or did it. */
@@ -1119,8 +1118,7 @@ export type BoardAction =
   /** `images` (T396, after T382): paths UploadReply gave, up to 4, images only, on any answer but a permission prompt's;
    *  the server keeps them in decisions-answer-images.json, beside the words (never in them), and rings them */
   | { kind: 'answer'; id: string; text: string; images?: string[]; /** Needs work on a paired look (T325): the decide it was `for`, withdrawn with this answer, not answered */ withdrew?: string; /** A decide's revision as the page showed it (T782, BoardState.cardRevs) */ rev?: string }
-  /** `tray`: the approvals tray's (T1011): a question that changed refuses it whole, signed or not, so none goes unread */
-  | { kind: 'answers'; answers: { id: string; text: string; images?: string[]; rev?: string }[]; tray?: true }
+  | { kind: 'answers'; answers: { id: string; text: string; images?: string[]; rev?: string }[] }
   /** `images`: paths UploadReply gave, up to 4 */
   | { kind: 'todo'; text: string; images?: string[] }
   /** A message in a card's chat (T451): up to 4,000 characters; its host answers on the card's thread. No bell */
@@ -1132,6 +1130,9 @@ export type BoardAction =
   | { kind: 'card-wake'; id: string }
   /** Stop on a card (T452): `reply --stop` with `words` exactly as typed, while its member works or idles on it. No bell */
   | { kind: 'card-stop'; id: string; words: string }
+  /** Pause a started card, with the designer's words, and take the pause off again (core/card-note.mjs pauseCard, resumeCard). */
+  | { kind: 'card-pause'; id: string; words: string }
+  | { kind: 'card-resume'; id: string }
   | { kind: 'drop'; id: string }
   | { kind: 'start'; id: string }
   | { kind: 'queue'; id: string }
@@ -1155,17 +1156,16 @@ export type BoardAction =
   | { kind: 'release-hold'; version: string }
   /** Deploy on the newest released version (T170); `command`: the one its confirm showed, refused if the config's differs */
   | { kind: 'deploy-go'; version: string; command: string }
-  /** A feedback report's action (T819), with the page's key only: `text` is In my words' summary. A held report's item takes
-   *  the same by its buttons, as an `answer`. No bell */
-  | { kind: 'feedback'; id: string; act: FeedbackAct; text?: string }
+  /** A feedback report's action (T819), with the page's key only. `text`: the designer's own sentence, for Make it a task and In my
+   *  words. `shown`: the summary the page showed, for Make it a task without a sentence: refused if it has changed. A held
+   *  report's item takes the same by its buttons, as an `answer`. Only the card Make it a task queues rings (T1083) */
+  | { kind: 'feedback'; id: string; act: FeedbackAct; text?: string; shown?: string }
   /** the worker count, 1–10: `pool` in <data>/settings.json (MP1); no bell */
   | { kind: 'pool'; size: number }
   /** the default worker harness (`pm` | `claude` | `agy`): `workerHarness` in <data>/settings.json (T414); no bell */
   | { kind: 'worker-harness'; harness: WorkerHarness }
   /** the laptop's Notifications switch (T108): `desktopNotify` in <data>/settings.json; no bell */
   | { kind: 'desktop-notify'; on: boolean }
-  /** Confirm on /keys (T803): `items` are OpenApproval keys, signed with one touch. Bell: confirm */
-  | { kind: 'confirm'; items: string[] }
   /** Your work items the designer has viewed (T252): face up a second, or opened; the switcher's blue mark skips them */
   | { kind: 'viewed'; ids: string[] }
   /** a question for the PM (T49), answered without acting */
@@ -1266,18 +1266,14 @@ export type BoardAction =
   /** Switch the PM's harness/model/effort (`pm` in <data>/settings.json); when `restart` is true and a PM runs, hands off / restarts onto it. */
   | { kind: 'pm-harness'; harness: PmHarness; model?: string; effort?: Effort; restart?: boolean }
 export type UploadReply = { ok: true; image: string } | { ok: false; error: string }
-export type ActionReply = { ok: true; state: BoardState } | { ok: false; error: string; state: BoardState; /** with a 428 (T803) */ sign?: Sign }
-/** What a press that approves something has the designer's passkey sign (core/board/press-touch.mjs): `payload` the text, `challenge` its hash, `allow` the keys registered for this address; `trial`: a press without it is still taken. */
+export type ActionReply = { ok: true; state: BoardState } | { ok: false; error: string; state: BoardState }
+/** What the designer's passkey signs to let a computer join (POST /api/computers/approve, a 428): `payload` the text, `challenge` its hash, `allow` the keys registered for this address; `trial`: always false there. */
 export type Sign = { payload: string; challenge: string; rpId: string; allow: string[]; trial: boolean }
-/** A press's signature, base64url: what the browser gave for it, or the iPhone app's own key (T1013). Which of the two a key is, its saved record says. */
-export type Signed =
-  | { payload: string; id: string; authenticatorData: string; clientDataJSON: string; signature: string }
-  | { payload: string; id: string; kind: 'app'; signature: string }
+/** Its signature, base64url, as the browser gave it. */
+export type Signed = { payload: string; id: string; authenticatorData: string; clientDataJSON: string; signature: string }
 /** GET /api/press-keys: the keys root has saved, those made here and not saved yet, and the command that saves them. */
-export type KeysShown = { state: 'none' | 'bad' | 'ok'; why?: string; keys: ShownKey[]; waiting: ShownKey[]; command?: string; /** approvals still open that no key signed, this project's */ open: OpenApproval[]; /** why they can't be read */ openError?: string }
-/** One of them (core/board/press-open.mjs): `key` names it in a confirm; `pressed`: the record has the designer's unsigned press for these words */
-export type OpenApproval = { key: string; id: string; title: string; words: string; why: string; pressed: boolean; /** the question's own text */ q?: string; /** what it merges, with its commit */ branch?: string; /** what a permission prompt runs */ commands?: string[] }
-export type ShownKey = { id: string; name: string; origin: string; code: string; /** the iPhone app's own (T1013); `origin` is then the board's address */ app?: boolean }
+export type KeysShown = { state: 'none' | 'bad' | 'ok'; why?: string; keys: ShownKey[]; waiting: ShownKey[]; command?: string }
+export type ShownKey = { id: string; name: string; origin: string; code: string }
 
 /** One reply in stats/replies.jsonl (T475): a message.id of a transcript, once (key: message.id alone; a resumed or forked session copies earlier messages). */
 export type Reply = {

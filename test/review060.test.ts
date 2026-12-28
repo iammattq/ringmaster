@@ -2,7 +2,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CORE, config, data, dir, env, guard, repo, write } from "./helpers/harness";
+import { CORE, config, data, dir, env, repo, write } from "./helpers/harness";
 // @ts-ignore
 import { autoPlan, placeByMerge, releaseState } from "../core/release.mjs";
 import { pmPcSetup, pc, page, pm, sync, sj } from "./helpers/pm-pc";
@@ -49,22 +49,6 @@ describe("(3) new-task warns only about a code that is no card's", () => {
     const r = run("QC9", "slug", "A title");
     expect(r.status).toBe(0);
     expect(r.stderr).toContain("warning: QC9 isn't a queue code");
-  });
-});
-
-describe("(2) the Stop guard's hold check skips a code joined by a dash", () => {
-  const drift = (reason: string) => {
-    write(data("taken.json"), [{ id: "T130", text: "a card", at: "t" }, { id: "T112", text: "b card", at: "t" }]);
-    write(data("next.json"), [{ id: "T140", text: "held", at: "t", hold: { reason, at: "t" } }]);
-    return guard({});
-  };
-
-  it("D-T130 and L-T112 in a reason aren't cards T130 and T112", () => {
-    expect(drift("waits on the designer (D-T130, L-T112)")).not.toContain("names cards its --after doesn't list");
-  });
-
-  it("a bare T130 in a reason still has to be linked", () => {
-    expect(drift("after T130 (D-T130)")).toContain("T140 names T130.");
   });
 });
 
@@ -203,14 +187,6 @@ describe("(7) the harness line's hold follows whichever H cards run", () => {
     expect(next("take", "T22", "--tier", "H").status).toBe(0);
   });
 
-  it("with room for one but an overlap, it stays, naming the overlap", () => {
-    setup();
-    expect(next("take", "T24", "--tier", "H").status).toBe(1);
-    close("T20");
-    expect(next().status).toBe(0);
-    expect(holdOf("T24")).toMatchObject({ reason: "after T21, same bin/ringmaster", auto: { after: "T21", why: "H" } });
-  });
-
   it("`next hold <id> --after harness` writes that hold; refused when the line has room; a hand hold is never lifted", () => {
     setup();
     let r = next("hold", "T22", "--after", "harness");
@@ -225,22 +201,10 @@ describe("(7) the harness line's hold follows whichever H cards run", () => {
     // the hand hold stays as the PM wrote it (D-T116)
     expect(holdOf("T23")).toMatchObject({ reason: "two harness cards running (T20, T21)", after: ["T20", "T21"] });
     r = next("hold", "T24", "--after", "harness");
-    expect(r.status).toBe(0); // T24 overlaps T21 (bin/)
-    close("T21");
-    r = next("hold", "T23", "--after", "harness");
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("the harness line has room for T23 now");
+    expect(r.status).toBe(1); // on T21's file (bin/), which holds nothing
+    expect(r.stderr).toContain("the harness line has room for T24 now");
   });
 
-  it("the card it names, still running with no tier recorded, keeps it as before", () => {
-    write(data("taken.json"), [{ id: "T87", text: "running", at: "t" }]);
-    write(data("next.json"), [{ at: "t", text: "c", id: "T33", hold: { reason: "after T87, one harness card at a time", at: "t", auto: { after: "T87", why: "H" } } }]);
-    expect(next().status).toBe(0);
-    expect(holdOf("T33")).toMatchObject({ reason: "after T87, one harness card at a time", auto: { after: "T87" } });
-    close("T87");
-    expect(next().status).toBe(0);
-    expect(holdOf("T33")).toBeUndefined();
-  });
 });
 
 describe("(T422) a new brief's Settled block: no General dump, no Merge: lines unless cited, a cap", () => {

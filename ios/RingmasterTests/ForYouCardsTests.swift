@@ -5,7 +5,7 @@ import Testing
 /// The board behind the stack's cards. Nothing leaves the test: every request ends here.
 private final class CardWire: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var sent: [(path: String, body: Data)] = []
-    nonisolated(unsafe) static var state = "", needsKey = false, slow = 0.0, slowAction = 0.0, broken = false, silence = ""
+    nonisolated(unsafe) static var state = "", slowAction = 0.0, broken = false, silence = ""
     static var paths: [String] { sent.map(\.path) }
     static func board(_ answers: String = "{}") -> String {
         #"{"project":{"name":"Trailhead"},"projects":[],"queue":{"decide":[{"id":"D-14","q":"Merge?","options":["Merge","Not yet"]},{"id":"D-15","q":"Which map?"}],"look":[]},"questions":[{"id":"Q16","at":"2026-12-24T14:10:00.000Z","text":"Can two people edit one hike?","answer":{"at":"2026-12-24T14:12:00.000Z","text":"Not today.\n\nOptions:\na. Task: Warn first"}}],"watch":{"at":"2026-12-24T14:40:00.000Z","people":{},"runs":[{"id":"W-1","what":"The tests stopped","commands":[]}],"builds":0},"silences":{},"answers":\#(answers),"work":{"people":[]},"todo":[],"next":[],"at":"2026-12-24T14:40:00.000Z"}"#
@@ -22,13 +22,12 @@ private final class CardWire: URLProtocol, @unchecked Sendable {
         let path = request.url!.path()
         Self.sent.append((path, body))
         let reply = switch path {
-        case "/api/touch": #"{"ok":true,"touch":\#(Self.needsKey)}"#
         case "/api/action" where Self.broken: #"{"ok":false,"error":"The board is restarting"}"#
         case "/api/action": #"{"ok":true,"state":\#(Self.state)}"#
         case "/api/silence": Self.silence
         default: Self.state
         }
-        let status = path == "/api/action" && Self.broken ? 500 : path == "/api/silence" && Self.silence.contains("error") ? 400 : 200, late = path == "/api/touch" ? Self.slow : path == "/api/action" ? Self.slowAction : 0
+        let status = path == "/api/action" && Self.broken ? 500 : path == "/api/silence" && Self.silence.contains("error") ? 400 : 200, late = path == "/api/action" ? Self.slowAction : 0
         if late > 0 { DispatchQueue.global().asyncAfter(deadline: .now() + late) { self.answer(status, reply) } } else { answer(status, reply) }
     }
     private func answer(_ status: Int, _ reply: String) {
@@ -56,8 +55,8 @@ struct ForYouCardsTests {
         return b
     }
     private func item(_ code: String, _ board: Board) throws -> ForYouItem { try #require(board.state?.forYou.first { $0.code == code }) }
-    private func live(needsKey: Bool = false) async throws -> Board {
-        CardWire.sent = []; CardWire.state = CardWire.board(); CardWire.needsKey = needsKey; CardWire.slow = 0; CardWire.slowAction = 0; CardWire.broken = false
+    private func live() async throws -> Board {
+        CardWire.sent = []; CardWire.state = CardWire.board(); CardWire.slowAction = 0; CardWire.broken = false
         let c = URLSessionConfiguration.ephemeral, address = BoardAddress("studio.example.ts.net")!
         c.protocolClasses = [CardWire.self]
         let source = LiveSource(address: address, signIn: Known(), session: URLSession(configuration: c))
@@ -103,18 +102,35 @@ struct ForYouCardsTests {
 
     // MARK: the press on its way
 
-    @Test func aPressThatNeedsTheKeyIsNeverSentFromACard() async throws {
-        let board = try await live(needsKey: true), desk = Desk(), merge = try item("D-14", board)
-        let press = try #require(desk.press(onCard: merge.choices[0], of: merge, on: board))
-        let page = await desk.press(press, item: merge.id, label: "Merge", on: board)
-        #expect(page?.absoluteString == "https://studio.example.ts.net/?project=Trailhead&open=D-14")
-        desk.finish(board); try await Task.sleep(for: .milliseconds(200))
-        #expect(CardWire.paths == ["/api/touch"]); #expect(desk.held == nil)
+    private func until(_ done: () -> Bool) async { for _ in 0..<60 where !done() { try? await Task.sleep(for: .milliseconds(50)) } }
+
+    /// Merge, a look's Good and a worker's pick go as Needs work does: one press, one request, no page (T1087).
+    @Test(arguments: ["Merge", "Not yet"]) func aCardsPressIsSentOnce(_ label: String) async throws {
+        let board = try await live(), desk = Desk(), merge = try item("D-14", board), choice = try #require(merge.choices.first { $0.label == label })
+        await desk.press(try #require(desk.press(onCard: choice, of: merge, on: board)), item: merge.id, label: label, on: board)
+        #expect(desk.held?.item == "D-14"); #expect(CardWire.paths.isEmpty, "it can still be undone")
+        await desk.finish(board)?.value
+        #expect(CardWire.paths == ["/api/state", "/api/action"]); #expect(desk.held == nil && desk.word == nil)
+    }
+    /// VoiceOver hears of Undo as the seconds start, however slow the press before is to go, and not of a press that isn't taken.
+    @Test func aSecondPressIsSaidBeforeTheFirstHasGone() async throws {
+        let board = try await live(), desk = Desk(); var said: [String] = []
+        func press(_ id: String) async { await desk.press(.answer(.init(id: id, text: "Yes")), item: id, label: "Yes", on: board) { said.append(id); #expect(desk.held?.item == id) } }
+        CardWire.slowAction = 1
+        await press("D-14"); #expect(said == ["D-14"])
+        let second = Task { await press("D-15") }
+        await until { CardWire.paths.contains("/api/action") }
+        #expect(said == ["D-14", "D-15"]); #expect(desk.held?.item == "D-15"); #expect(desk.going.map(\.item) == ["D-14"], "the first is still on its way")
+        await second.value; desk.undo()
+        let asked = Task { await desk.now(.answer(.init(id: "D-14", text: "Yes")), item: "D-14", label: "Yes", on: board) }
+        await until { desk.asking != nil }
+        await press("D-15"); #expect(said.count == 2); #expect(desk.held == nil)
+        _ = await asked.value
     }
     @Test func undoSendsNothingAndTheCardStays() async throws {
         let board = try await live(), desk = Desk(), merge = try item("D-14", board)
         desk.hold = .milliseconds(150)
-        _ = await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
+        await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
         #expect(desk.held?.item == "D-14")
         #expect(desk.cards(board).map(\.code) .prefix(2) == ["D-14", "D-15"], "the card keeps its place while it can be undone")
         desk.undo(); try await Task.sleep(for: .milliseconds(400))
@@ -122,7 +138,7 @@ struct ForYouCardsTests {
     }
     @Test(arguments: [false, true]) func aCardAnsweredElsewhereDropsItsPress(_ answered: Bool) async throws {
         let board = try await live(), desk = Desk(), merge = try item("D-14", board)
-        _ = await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
+        await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
         if answered { CardWire.state = CardWire.board(#"{"D-14":"Not yet"}"#) }
         await desk.sendNow(board)
         #expect(CardWire.paths.contains("/api/action") != answered); #expect(desk.held == nil)
@@ -134,10 +150,10 @@ struct ForYouCardsTests {
         ("Q16", .make(.task, from: "Q16", option: "Task: Warn first")), ("Q16", .mark(.archive, "Q16")), ("Q16", .mark(.putAway, "Q16")), ("W-1", .mark(.dismiss, "W-1")),
     ]) func aHeldButtonSendsWhatTheSheetSendsAtOnce(_ code: String, _ press: Press) async throws {
         let board = try await live(), item = try item(code, board), sheet = Desk(), card = Desk()
-        #expect(await sheet.now(press, item: item.id, label: "x", on: board).sent)
+        #expect(await sheet.now(press, item: item.id, label: "x", on: board))
         let now = try #require(CardWire.sent.last { $0.path == "/api/action" }?.body)
         CardWire.sent = []
-        _ = await card.press(press, item: item.id, label: "x", on: board)
+        await card.press(press, item: item.id, label: "x", on: board)
         #expect(!CardWire.paths.contains("/api/action"))
         await card.sendNow(board)
         #expect(CardWire.sent.last { $0.path == "/api/action" }?.body.isEmpty == false)
@@ -190,33 +206,25 @@ struct ForYouCardsTests {
         #expect(board.state?.silences == [:])
     }
 
-    // MARK: closing or opening while the board is still being asked about the key
+    // MARK: closing or opening while a press is held
 
-    private func asking(_ desk: Desk, _ board: Board) async throws -> Task<URL?, Never> {
-        let merge = try item("D-14", board), press = try #require(desk.press(onCard: merge.choices[0], of: merge, on: board))
-        CardWire.slow = 0.3
-        let going = Task { await desk.press(press, item: merge.id, label: "Merge", on: board) }
-        while desk.asking == nil { await Task.yield() }
-        return going
-    }
-    @Test func closingThenSendsItAsSoonAsItCanGo() async throws {
-        let board = try await live(), desk = Desk(), going = try await asking(desk, board)
-        let sent = try #require(desk.finish(board), "there is something to wait for")
-        await sent.value
+    @Test func closingSendsItAtOnce() async throws {
+        let board = try await live(), desk = Desk(), merge = try item("D-14", board)
+        await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
+        try await #require(desk.finish(board), "there is something to wait for").value
         #expect(CardWire.paths.count { $0 == "/api/action" } == 1); #expect(desk.held == nil); #expect(desk.word == nil)
-        #expect(await going.value == nil)
     }
-    @Test func openingItsCardThenDropsIt() async throws {
-        let board = try await live(), desk = Desk(), going = try await asking(desk, board)
+    @Test func openingItsCardDropsIt() async throws {
+        let board = try await live(), desk = Desk(), merge = try item("D-14", board)
+        await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
         #expect(desk.takeBack("D-15", in: board.project) == nil)
         #expect(desk.takeBack("D-14", in: board.project) == "Merge")
-        #expect(await going.value == nil)
         #expect(!CardWire.paths.contains("/api/action")); #expect(desk.held == nil); #expect(desk.word == nil)
     }
     /// The stack waits for this before it opens the sheet with the reason.
     @Test func closingSaysWhenItDidNotGo() async throws {
         let board = try await live(), desk = Desk(), merge = try item("D-14", board)
-        _ = await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
+        await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
         CardWire.broken = true
         await desk.finish(board)?.value
         #expect(desk.word?.item == "D-14"); #expect(desk.word?.text.contains("didn’t go") == true)
@@ -229,7 +237,7 @@ struct ForYouCardsTests {
     private func inFlight(_ desk: Desk, _ board: Board) async throws {
         let merge = try item("D-14", board)
         desk.hold = .milliseconds(20); CardWire.slowAction = 0.3; CardWire.broken = true
-        _ = await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
+        await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
         while !CardWire.paths.contains("/api/action") { try await Task.sleep(for: .milliseconds(5)) }
         #expect(desk.held == nil); #expect(desk.going.count == 1)
     }
@@ -256,10 +264,11 @@ struct ForYouCardsTests {
 
     // MARK: what is said, and when it goes
 
-    @Test func theKeyLineGoesOnceItsItemIsAnswered() async throws {
-        let board = try await live(needsKey: true), desk = Desk(), merge = try item("D-14", board)
-        _ = await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
-        #expect(desk.line(in: board)?.text == "“Merge” on D-14 needs your key. Finish it on the board’s page in Safari.")
+    @Test func aLineGoesOnceItsItemIsAnswered() async throws {
+        let board = try await live(), desk = Desk(), merge = try item("D-14", board)
+        await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
+        CardWire.broken = true; await desk.finish(board)?.value
+        #expect(desk.line(in: board)?.text == "“Merge” on D-14 didn’t go: The board is restarting.")
         desk.settle(board)
         #expect(desk.word != nil, "it still waits")
         var fresh = try #require(board.state)
@@ -299,7 +308,7 @@ struct ForYouCardsTests {
     }
     @Test func aPressedAnswerIsNotMarkedReadUnderneath() async throws {
         let board = try await live(), desk = Desk(), q = try item("Q16", board), on = try #require(board.state?.questions?.first { $0.id == "Q16" }).last.on
-        _ = await desk.press(.mark(.archive, "Q16"), item: q.id, label: "Archive", on: board)
+        await desk.press(.mark(.archive, "Q16"), item: q.id, label: "Archive", on: board)
         CardWire.sent = []; desk.read(["Q16": on], on: board); try await Task.sleep(for: .milliseconds(50))
         #expect(CardWire.sent.isEmpty); #expect(desk.held?.item == q.id)
     }
@@ -309,7 +318,7 @@ struct ForYouCardsTests {
     /// The notification's item is the one with a press waiting: the press is taken back, and the sheet opens there.
     @Test func openingTheItemWhosePressIsHeldTakesItBack() async throws {
         let board = try await live(), desk = Desk(), merge = try item("D-14", board)
-        _ = await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
+        await desk.press(try #require(desk.press(onCard: merge.choices[0], of: merge, on: board)), item: merge.id, label: "Merge", on: board)
         #expect(!desk.open("D-15", on: board)); #expect(desk.held != nil, "another item's press is left alone")
         #expect(desk.open("D-14", on: board))
         #expect(desk.held == nil); #expect(desk.left(board).first?.code == "D-14")

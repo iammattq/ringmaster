@@ -1,5 +1,5 @@
 #!/bin/sh
-# T983: /keys with a phone as the only key: the pictures, and the designer's test steps on stand-ins (t983.mjs).
+# T983: /keys with a phone as the only key: the pictures, and what that key is asked for and what it isn't, on stand-ins (t983.mjs).
 #   ringmaster heavy t983-keys --kind capture --on pc --out <dir> sh board/e2e/t983-pc.sh [<main's commit>, for the befores too]
 #   … sh board/e2e/t983-pc.sh steps     the steps alone
 set -eu

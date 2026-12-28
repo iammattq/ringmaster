@@ -59,7 +59,7 @@ import SwiftUI
         for i in scene.stops.indices {
             let l = MapLayout.label(i)
             if camera.detail < 1 {
-                for (text, y) in [(name(scene.stops[i].name), l.y), (caption(i), l.y + 18)] {
+                for (text, y) in [(name(scene.stops[i].name), l.y)] + caption(i).enumerated().map({ ($1, l.y + 18 + CGFloat($0) * leading) }) {
                     let s = g.resolve(text).measure(in: CGSize(width: 400, height: 40)); gaps.addRect(CGRect(x: l.x - 4, y: y - s.height * 0.8 - 1, width: s.width + 8, height: s.height + 2))
                 }
             }
@@ -87,7 +87,9 @@ import SwiftUI
         let s = scene.stops[i]
         return i == 4 && s.caption.hasPrefix("Running") ? Station.landingCaption(landing, queued: s.cards.count, now: now) : scene.caption(i)
     }
-    private func caption(_ i: Int) -> Text { small(words(i), scene.stops[i].tone) }
+    /// Its lines: Queued's alone can have two, beside the PM's stop.
+    private func caption(_ i: Int) -> [Text] { (i == 0 ? Station.captionLines(words(i)) : [words(i)]).map { small($0, scene.stops[i].tone) } }
+    private var leading: CGFloat { 10.5 * 1.25 * camera.type }
     private func small(_ s: String, _ tone: Tone) -> Text { Text(s).font(type(10.5 * camera.type)).foregroundStyle(tone == .idle ? .muted : tone.color) }
 
     /// Its ground, so no line runs into it, and its ring.
@@ -97,11 +99,11 @@ import SwiftUI
         if filled { g.fill(Path(ellipseIn: box), with: .color(color)) }
         g.stroke(Path(ellipseIn: box), with: .color(color), lineWidth: 4)
     }
-    private func label(_ g: GraphicsContext, _ title: String, _ words: Text, at l: CGPoint, compact c: CGPoint, middle: Bool = false) {
+    private func label(_ g: GraphicsContext, _ title: String, _ words: [Text], at l: CGPoint, compact c: CGPoint, middle: Bool = false) {
         if camera.detail < 1 {
             var g = g; g.opacity = 1 - camera.detail
             g.draw(name(title), at: l, anchor: middle ? .baselineCentre : .baselineLeading)
-            g.draw(words, at: CGPoint(x: l.x, y: l.y + 18), anchor: middle ? .baselineCentre : .baselineLeading)
+            for (j, words) in words.enumerated() { g.draw(words, at: CGPoint(x: l.x, y: l.y + 18 + CGFloat(j) * leading), anchor: middle ? .baselineCentre : .baselineLeading) }
         }
         if camera.detail > 0 {
             var g = g; g.opacity = camera.detail
@@ -133,7 +135,7 @@ import SwiftUI
     private func pm(_ g: GraphicsContext) {
         let tone = Tone(pm: pm), c = MapLayout.pm
         node(g, c, tone.color)
-        label(g, "PM", small(PmVitals.caption(pm, now), tone), at: MapLayout.pmName, compact: CGPoint(x: c.x, y: c.y + 29), middle: true)
+        label(g, "PM", [small(PmVitals.caption(pm, now), tone)], at: MapLayout.pmName, compact: CGPoint(x: c.x, y: c.y + 29), middle: true)
     }
     private func returns(_ g: GraphicsContext) {
         guard !scene.returns.isEmpty, camera.items < 1 else { return }

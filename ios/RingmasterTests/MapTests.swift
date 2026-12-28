@@ -108,18 +108,41 @@ struct MapStateTests {
         let s = Station.all(state, now: When.date(state.at)!)
         #expect(s.map(\.name) == ["Queued", "Building", "Review", "PR checks", "Landing CI", "Ready", "Release", "Deploy", "Prod"])
         #expect(s.map(\.count) == ["4", "3", "2", "1", "0", "0", "0", "0", "?"])
-        #expect(s.map(\.caption) == ["1 held · 3 ready", "In progress · 8m", "Waiting for PM · 19m", "Checking · 14m", "Ready · 0 queued", "Idle", "Idle", "Idle", "Not recorded"])
+        #expect(s.map(\.caption) == ["3 ready · 1 held", "In progress · 8m", "Waiting for PM · 19m", "Checking · 14m", "Ready · 0 queued", "Idle", "Idle", "Idle", "Not recorded"])
         #expect(s.map(\.tone) == [.late, .good, .good, .good, .idle, .idle, .idle, .idle, .idle])
     }
     @Test func aBusyOne() throws {
         let s = try stops("busy")
         #expect(s.map(\.count) == ["4", "3", "2", "1", "2", "1", "2", "1", "v1.3.0"])
-        #expect(s.map(\.caption) == ["2 held · 2 ready", "In progress · 38m", "Waiting for PM · 11m", "Checking · 20m", "Running · about 2 min left · 2 queued", "Landed · 1h 20m", "v1.5.0 · next", "v1.4.0 · to deploy", "Deployed Dec 20"])
+        #expect(s.map(\.caption) == ["2 ready · 2 held", "In progress · 38m", "Waiting for PM · 11m", "Checking · 20m", "Running · about 2 min left · 2 queued", "Landed · 1h 20m", "v1.5.0 · next", "v1.4.0 · to deploy", "Deployed Dec 20"])
         #expect(s.map(\.tone) == [.late, .late, .good, .good, .good, .good, .good, .good, .good])
         #expect(s[0].cards.map(\.waitsOn) == [[], ["T42"], ["T44"], []])
         #expect(s[0].cards.map(\.rule) == [false, false, true, false])
         #expect(s[0].cards[2].reason == "Waits for T44: both change map/; stack on its branch")
         #expect(Station.chips(s[0].cards, at: 0).map(\.id) == ["T47", "T48", "T46", "T49"])
+    }
+    /// The real case's shape (test/t1089-map-ready.test.ts has it for the web), with made-up cards.
+    @Test func takenIsNotReady() throws {
+        let s = try stops("taken")
+        #expect(s[0].caption == "4 nobody on it · 1 taken up" && s[0].count == "5")
+        #expect(s[1].cards.map(\.id) == ["T57"] && s[1].cards.first?.member == "trail-signs")
+        #expect(!s.prefix(2).contains { $0.caption.localizedCaseInsensitiveContains("ready") })
+    }
+    @Test func queuedsPartsAddUp() throws {
+        var s = try #require(MapSample.state("taken"))
+        let now = When.date(s.at)!, all = s.progress?.started
+        func queued() -> Station { Station.all(s, now: now)[0] }
+        s.next = [Todo(at: s.at, text: "a", id: "T60"), Todo(at: s.at, text: "b", id: "T61", hold: .init(reason: "waits for T60")), Todo(at: s.at, text: "c", id: "T62", hold: .init(reason: "Freeze week"))]
+        #expect(queued().caption == "1 ready · 4 nobody on it · 1 taken up · 1 held · 1 frozen" && queued().count == "8")
+        #expect(Station.captionLines(queued().caption) == ["1 ready · 4 nobody on it", "1 taken up · 1 held · 1 frozen"])
+        s.progress?.started = []
+        #expect(queued().caption == "1 ready · 1 held · 1 frozen")
+        s.next = [s.next[0]]
+        #expect(queued().caption == "1 ready")
+        s.next = []; s.progress?.started = all?.filter { $0.id == "T55" }
+        #expect(queued().caption == "1 taken up")
+        s.progress?.started = []
+        #expect(queued().caption == "Idle" && Station.captionLines("Idle") == ["Idle"])
     }
     @Test func stopped() throws {
         let s = try stops("stopped")

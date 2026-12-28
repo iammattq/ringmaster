@@ -2,7 +2,7 @@
 // and shows its stage, each read from a harness fact, never from how the PM words a line:
 //   Queued       the card is in next.json, or taken with nothing further yet
 //   Briefed      its brief is in the data folder: tasks/<code>-*.md
-//   Building     a member carries the code (below); n/m: its inbox's "<code> step n" progress lines over the brief's
+//   Building     a member carries the code (below; one with a name of its own while its session is open, T1089); n/m: its inbox's "<code> step n" progress lines over the brief's
 //                `## Steps` count
 //   Review       a `done` line in an inbox, led by the code; a later send-back in its member's inbox (`ringmaster reply
 //                --back`: an `answer` line with `back: true`; a plain answer, an ack or a ping, isn't one) makes it
@@ -258,12 +258,62 @@ export function checksOf(r) {
   return { state, failed, pending: state === "passed" ? [] : pending };
 }
 
+const POOL_NAME = /^eng\d+$/;
+/** Whether a registry entry is a slot of a worker with its own name whose Claude has ended: it's as closed as a window
+ *  the registry dropped, though the slot's entry stays (T1089). */
+const endedSlot = (r) => Boolean(r?.slot && r.exited) && !POOL_NAME.test(r.name);
+/** Whether project `name`'s registry ever had a session by a worker's name: its `session-open` and `slot-open` lines in agents.jsonl
+ *  (core/sessions.mjs), read once and only when asked, which is for a row with a `now` and no open session. A window
+ *  opened untracked (team.sh: another terminal, with systemd) has none, so nothing says whether it's closed (T1089). */
+export function openedIn(name) {
+  let names;
+  return (who) => (names ??= new Set(openings(name))).has(who);
+}
+function openings(name) {
+  let text = "";
+  try { if (name) text = fs.readFileSync(stateFor(name) + "/agents.jsonl", "utf8"); } catch {}
+  return text.split("\n").filter(l => /"(session|slot)-open"/.test(l)).flatMap(l => { try { return [JSON.parse(l).name]; } catch { return []; } });
+}
+/**
+ * The board's people with the workers whose name is their own, not a pool name (T1089). `ringmaster team` gives those no
+ * row, so each is read from the session registry: an open one with a brief and no `now` carries that brief's codes, in the
+ * words of `say`, with its latest commit's subject; none once it has reported done since it started (`inbox`: its lines).
+ * Closing its session takes it out of the registry (or marks a slot's `exited`), so nothing is left to clear; a `now` on the
+ * row of one whose session is closed (`had`: whether the registry ever had one by that name, openedIn) says nothing any
+ * more. Pool members' rows, and a name the registry never had, are left as they are. New rows; `people` isn't changed.
+ * @param {{who: string, now?: string, since?: string, tree?: string}[]} people
+ * @param {{name: string, task?: string, tree?: string, started?: number, slot?: boolean, exited?: number}[]} registry
+ * @param {{had?: (name: string) => boolean, inbox?: (name: string) => any[] | undefined, say?: (codes: string[], commit?: string) => string}} [o]
+ */
+export function withNamed(people, registry, { had = () => false, inbox = () => [], say = (codes) => `${codes.join(" · ")}: started` } = {}) {
+  const tag = (p) => String(p.who).split(" ")[0], open = new Map();
+  for (const r of registry ?? []) if (r?.name && !endedSlot(r) && !POOL_NAME.test(r.name)) open.set(r.name, r);
+  const nowOf = (r) => {
+    const codes = r.task ? briefCodes(r.task, "") : [];
+    if (!codes.length) return null;
+    const lines = inbox(r.name) ?? [], fresh = (at) => Date.parse(at ?? "") >= (r.started ?? 0);
+    if (fresh(handoffs(lines).finished?.at)) return {};
+    return { now: say(codes, lines.findLast(l => l?.commit && fresh(l.at))?.text), ...(r.started ? { since: new Date(r.started).toISOString() } : {}) };
+  };
+  const rows = (people ?? []).map(p => {
+    const who = tag(p), r = open.get(who);
+    open.delete(who);
+    if (who === "PM" || POOL_NAME.test(who)) return p;
+    if (r) return p.now ? p : { ...p, ...nowOf(r) };
+    if (!p.now || !had(who)) return p;
+    const { now: _now, since: _since, ...rest } = p;
+    return rest;
+  });
+  for (const [who, r] of open) { const n = nowOf(r); if (n) rows.push({ who, ...(r.tree ? { tree: r.tree } : {}), ...n }); }
+  return rows;
+}
+
 /**
  * The stages, the started cards and each member's codes, from the facts (all plain data, so the tests give their own):
  * @param {{
  *   next: {id?: string}[], taken: {id: string, text: string, at: string, closed?: {why: string, at: string}}[],
  *   people: {who: string, now?: string}[],
- *   registry: {name: string, task?: string, started?: number, branch?: string}[],
+ *   registry: {name: string, task?: string, started?: number, branch?: string, slot?: boolean}[], had?: (name: string) => boolean,
  *   inbox: Record<string, {kind: string, text: string, at?: string, back?: boolean}[]>,
  *   queue: {decide?: object[], look?: object[]}, answers?: Record<string, unknown> (answered items drop out, T522),
  *   briefs: Record<string, string> | ((code: string) => string | null),
@@ -280,6 +330,7 @@ export function checksOf(r) {
  *        subjects; `prs`: STATE/prs.json by branch; `heads`: a branch's head commit now (null when it's gone); `ahead`:
  *        a branch's newest commit of its own not on main (null for none), `branches`: every branch, `reviewed`:
  *        STATE/reviewed.json by branch, `past`: earlier members' branches (T852); `reviews`: each card's review files (round, written at);
+ *        `had`: whether the registry ever had a session by a name (openedIn, T1089);
  *        `now`: the time in ms, for the cards nobody is on (T784; without it none is marked).
  *        `titleOf` reads a brief's title (core/pr.mjs briefTitle, handed in: that file imports this one); given, the
  *        answer has `titles` by code, from the briefs already read here (T1051).
@@ -287,7 +338,7 @@ export function checksOf(r) {
  */
 export function progression(f) {
   // a card's stage key is its real code (T575): never a sentence a card was taken under, nor a decide's title
-  f = { ...f, next: byCode(f.next), taken: byCode(f.taken) };
+  f = { ...f, next: byCode(f.next), taken: byCode(f.taken), registry: (f.registry ?? []).filter(r => !endedSlot(r)), people: withNamed(f.people, f.registry, { had: f.had, inbox: (who) => f.inbox?.[who] }) };
   const briefOf = typeof f.briefs === "function" ? f.briefs : (c) => f.briefs?.[c] ?? null;
   const tag = (who) => String(who).split(" ")[0];
   // each member on the board's codes: its brief's, then its now's run. `members` (carrying, so Building) are those with a
@@ -392,9 +443,12 @@ export function progression(f) {
     if (open.some(it => namesCode(it, code))) stage = "you";
     if (merged) stage = "merged";
     const s = { stage };
+    // the designer's pause (core/card-note.mjs pauseCard): it stays at its stage, and isn't waiting for anyone
+    const paused = stage !== "merged" && (f.taken ?? []).find(t => t.id === code)?.paused;
+    if (paused) s.paused = paused;
     if (by) s.who = by;
     // not a stage of its own: the Flow map and Ideas place a card by its stage, and this one is still at Queued
-    else if ((stage === "queued" || stage === "briefed") && waited.has(code) && !begun(code, brief)) s.nobody = true;
+    else if (!paused && (stage === "queued" || stage === "briefed") && waited.has(code) && !begun(code, brief)) s.nobody = true;
     if (outside) Object.assign(s, { who: outsideName(brief, (f.taken ?? []).find(t => t.id === code)?.text), outside: true });
     if (stage === "checks") s.checks = { ...checksOf(pr), ...(pr.number ? { pr: pr.number } : {}) };
     if (stage === "building") {
@@ -487,7 +541,7 @@ function inboxAll(dir) {
 }
 
 /** A brief's text by its code, from the tasks folder (tasks/<code>-*.md), read only when asked; null for none. */
-function briefsIn(dir) {
+export function briefsIn(dir) {
   let files = [];
   try { files = fs.readdirSync(dir).filter(f => f.endsWith(".md")); } catch {}
   return (code) => {
@@ -538,7 +592,7 @@ export function progressFor(p, { held, landing, work, queue, answers = {}, next,
   return progression({
     now, titleOf, held, landing, next, taken, people: work.people, registry, queue, answers,
     inbox, briefs: briefsIn(p.tasks), merges: git.merges?.() ?? [],
-    prs, heads: git.head ?? headIn(p.project), reviewed, past: [...Object.values(sessions.history ?? {}).flat(), ...Object.values(sessions.last ?? {})].map(r => r?.branch), ahead: aheadIn(p.project), branches: branchesIn(p.project),
+    prs, heads: git.head ?? headIn(p.project), reviewed, past: [...Object.values(sessions.history ?? {}).flat(), ...Object.values(sessions.last ?? {})].map(r => r?.branch), had: openedIn(p.name), ahead: aheadIn(p.project), branches: branchesIn(p.project),
     reviews: reviewsIn(path.join(p.tasks, "reports")),
   });
 }

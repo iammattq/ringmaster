@@ -60,7 +60,7 @@ export const HolderWords = ({ w }: { w: NonNullable<ReturnType<typeof useHolder>
   <><span className="status-lead">{w.lead}{w.age && JOIN}</span>{w.age && <span className="status-age">{w.sep.trimStart() + w.age}</span>}</>
 );
 
-/** The card's second line (T570): who has it now and for how long ("eng2 building · 12 min", "PM reviewing · 5 min"),
+/** The card's second line (T570): who has it now and for how long ("eng2 building · 12 min", "Reviewer reading · 5 min"),
  *  red past its usual time. Nothing for a card no one holds. */
 export function HolderLine({ code }: { code: string }) {
   const { state } = useShapeContext();

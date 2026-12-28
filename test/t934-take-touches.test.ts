@@ -3,7 +3,6 @@
 // with no brief is held with a reason naming the command that writes one.
 import { spawnSync } from "node:child_process";
 import { beforeEach, describe, expect, it } from "vitest";
-import { ruleHold } from "../core/board/status-line.mjs";
 // @ts-expect-error: plain ES module
 import { limitOf } from "../core/checkin.mjs";
 // @ts-expect-error: plain ES module
@@ -23,19 +22,6 @@ describe("a harness take of a card with no brief", () => {
     brief("T1", "Touches: core/other.mjs");
   });
 
-  it("is refused and held, its reason naming new-task; with the brief written it is taken", () => {
-    const r = take("T2", "--tier", "H");
-    expect(r.code).toBe(1);
-    expect(r.err).toContain("no brief yet");
-    expect(r.err).toContain('ringmaster new-task T2 <slug> "<title>" --body <file>, then take it again');
-    const { hold } = queued()[0];
-    expect(hold).toMatchObject({ reason: expect.stringContaining("ringmaster new-task T2"), auto: { after: "T1", why: "H" } });
-    // the board still says it in plain words, with no command
-    expect(ruleHold(hold)?.text).toBe("Waits for T1: this card doesn't say which files it changes");
-    brief("T2", "Touches: core/next.mjs");
-    expect(take("T2", "--tier", "H").code).toBe(0);
-  });
-
   it("names the code it is taken under", () => {
     expect(take("T2", "--as", "T5", "--tier", "H").err).toContain("ringmaster new-task T5 ");
   });
@@ -47,12 +33,6 @@ describe("a harness take of a card with no brief", () => {
     expect(err).toContain("four harness cards being built");
   });
 
-  it("a brief with no Touches line keeps its own words", () => {
-    brief("T2", "");
-    const { err } = take("T2", "--tier", "H");
-    expect(err).toContain("Held: after T1, no Touches line to show it's separate");
-    expect(err).not.toContain("new-task");
-  });
 });
 
 describe("a card of another tier whose Touches name a harness path", () => {
@@ -89,12 +69,6 @@ describe("a card of another tier whose Touches name a harness path", () => {
     expect([take("T2", "--tier", "S").code, tierOf("T2")]).toEqual([0, "S"]);
   });
 
-  it("one that overlaps an unmerged H card is held after it, naming the file", () => {
-    running(card("T11", { tier: "H" }));
-    brief("T11", "Touches: core/ask.mjs"); brief("T2", "Touches: core/ask.mjs");
-    expect(take("T2", "--tier", "V").err).toContain("Held: after T11, same core/ask.mjs");
-  });
-
   it("with Touches only under board/src it is taken as V, with no word of the line", () => {
     brief("T2", "Touches: board/src/a.tsx, test/a.test.ts");
     const r = take("T2", "--tier", "V");
@@ -102,14 +76,11 @@ describe("a card of another tier whose Touches name a harness path", () => {
     expect(r.err).not.toContain("harness line");
   });
 
-  it("running as V it takes a place on the line and holds an H card on its file; running with no harness path, neither", () => {
+  it("running as V it takes a place on the line; running with no harness path it takes none", () => {
     running(...four.slice(1).map(id => card(id, { tier: "H" })), card("T3", { tier: "V", at: ago(200) }));
     brief("T2", "Touches: core/next.mjs");
     brief("T3", "Touches: core/ask.mjs");
     expect(take("T2", "--tier", "H").err).toContain("Held: after T3, four harness cards being built");
-    running(card("T3", { tier: "V" }));
-    brief("T2", "Touches: core/ask.mjs"); queue();
-    expect(take("T2", "--tier", "H").err).toContain("Held: after T3, same core/ask.mjs");
     running(...four.slice(1).map(id => card(id, { tier: "H" })), card("T3", { tier: "V" }));
     brief("T3", "Touches: board/src/a.tsx"); queue();
     expect(take("T2", "--tier", "H").code).toBe(0);
@@ -136,28 +107,11 @@ describe("a card of another tier whose Touches name a harness path", () => {
     expect(read(data("taken.json"))[0]).toMatchObject({ id: "T5", was: "T2", touches: ["core/ask.mjs"] });
   });
 
-  it("a running H card with no brief still holds every other, whatever touches it carries", () => {
-    running(card("T3", { tier: "H", touches: ["core/a.mjs"] })); brief("T2", "Touches: core/b.mjs");
-    expect(take("T2", "--tier", "H").err).toContain("T3 has no Touches line to show it's separate");
-  });
-
-  it("the touches on the card itself are kept when it is taken, and count", () => {
+  it("the touches on the card itself are kept when it is taken", () => {
     running(); queue({ touches: ["core/ask.mjs"] });
     brief("T2", "Touches: board/src/a.tsx");
     expect(take("T2", "--tier", "V").code).toBe(0);
     expect(read(data("taken.json"))[0].touches).toEqual(["core/ask.mjs"]);
-    write(data("next.json"), [card("T3")]);
-    brief("T3", "Touches: core/ask.mjs");
-    expect(take("T3", "--tier", "H").err).toContain("Held: after T2, same core/ask.mjs");
-  });
-
-  it("a queued small fix ahead is read by its own tier, not as one with no Touches", () => {
-    write(data("tasks/T2-x.md"), "The rim is grey. Touches: core/ask.mjs\n");
-    // in a process of its own, which reads this test's briefs
-    const js = `import(${JSON.stringify(CORE + "/tiers.mjs")}).then(m => console.log(m.harnessBlock("T3", { touches: [process.argv[1]], ahead: [{ id: "T2", tier: "S" }], taken: [], board: { people: [] }, inbox: {} })?.reason ?? ""))`;
-    const at = (f: string) => { const r = spawnSync("node", ["-e", js, f], { env: env(PM), cwd: repo, encoding: "utf8" }); return r.stdout.trim() + r.stderr; };
-    expect(at("core/next.mjs")).toBe("");
-    expect(at("core/ask.mjs")).toBe("after T2, same core/ask.mjs");
   });
 
   it("next hold --after harness keeps its tier, and names it when there is room", () => {

@@ -1,21 +1,7 @@
 import UIKit
 
-/// The made-up board's side of answering. Everything stays in memory; `-touch yes` makes every approval want the key (“Not yet” is none), and with
-/// `-key saved` this phone's own can sign it.
+/// The made-up board's side of answering. Everything stays in memory.
 extension SampleSource: AnswerSource {
-    func touch(_ press: Press, project: String) -> Touch {
-        guard Launch.on("touch") else { return Touch(touch: false) }
-        let said: [Press.Answered] = switch press { case let .answer(a): [a]; case let .answers(all), let .tray(all): all; default: [] }
-        if !said.isEmpty, said.allSatisfy({ $0.text == "Not yet" }) { return Touch(touch: false) }
-        guard Launch.text("key") == "saved", !said.isEmpty else { return Touch(touch: true) }
-        let items = said.filter { $0.text != "Not yet" }.map { a in
-            let decide = board.queue.decide.first { $0.id == a.id }
-            return ["id": a.id, "title": decide?.title ?? board.queue.look.first { $0.id == a.id }?.title ?? a.id, "words": a.text, "question": "0"].merging(decide?.branch.map { ["branch": $0, "head": "3f9c2ab71d"] } ?? [:]) { $1 }
-        }
-        let text = try? JSONSerialization.data(withJSONObject: ["v": 1, "project": project, "at": board.at, "nonce": "sample", "items": items])
-        return Touch(touch: true, sign: text.map { .init(payload: String(decoding: $0, as: UTF8.self), allow: [SampleKeys.key.id]) })
-    }
-
     /// The board's words (core/board/drop-words.mjs), and a key that is another once its chat or its studies are.
     func dropAsk(_ id: String, study: String?, project: String) throws -> DropAsk {
         guard project == board.project.name, let idea = board.ideas?.first(where: { $0.id == id }) else { throw BoardError.refused("no idea \(id) on this board") }
@@ -27,7 +13,7 @@ extension SampleSource: AnswerSource {
         return DropAsk(key: "\(id) \(study ?? "") \(chat?.thread?.count ?? 0) \(studies.map(\.name))", title: study == nil ? "Drop this idea?" : "Discard this study?",
                        lines: ["This deletes \(goes).", "Decisions you answered stay on record, and so do the team’s notes on the work: briefs, reports and what members wrote. This can’t be undone."])
     }
-    func press(_ press: Press, signed _: Signed?, project: String) async throws -> BoardState {
+    func press(_ press: Press, project: String) async throws -> BoardState {
         guard project == board.project.name else {
             var other = state(project: project)
             if case let .answer(a) = press { other.answers[a.id] = a.text }
@@ -36,7 +22,7 @@ extension SampleSource: AnswerSource {
         let now = board.at
         switch press {
         case let .answer(a): board.answers[a.id] = a.text
-        case let .answers(all), let .tray(all): for a in all { board.answers[a.id] = a.text }
+        case let .answers(all): for a in all { board.answers[a.id] = a.text }
         case let .idea(text, images):
             let id = next()
             board.questions?.append(Question(id: id, at: now, text: text, brainstorm: true, images: images))
@@ -156,7 +142,7 @@ extension SampleSource: AnswerSource {
             let b = board.cardChats?[id], goes = b?.reviewing == true ? "pm" : ["idle", "exited"].contains(b?.state) ? "held" : b?.state == "working" ? "sent" : "card"
             say(id, .init(from: "note", text: text, scope: scope ? true : nil, status: goes, member: b?.member), waiting: b?.waiting == true)
             if goes == "held" { board.cardChats?[id]?.held = (b?.held ?? 0) + 1 }
-        case let .report(id, act, text): board.feedback = await SampleReports.shared.did(id, act, text)
+        case let .report(id, act, text, _): board.feedback = await SampleReports.shared.did(id, act, text)
         case .release: board.releases?.cut = nil
         case .keepAdding: board.releases?.cut = nil
         }
@@ -217,8 +203,8 @@ extension SampleSource: AnswerSource {
         return "attachments/sample-\(UUID().uuidString.lowercased()).\(type.hasSuffix("png") ? "png" : type.hasPrefix("text") ? "txt" : "jpg")"
     }
     func reports(project: String) async -> [FeedbackReport] { project == board.project.name ? await SampleReports.shared.all : [] }
-    func quote(_ report: String, project: String) -> FeedbackQuote {
-        FeedbackQuote(id: report, from: "Ledger", words: ["text": "Turned the phone sideways on the ridge and the map went white. Had to close the app.", "repro": "Open a hike, rotate, rotate back."])
+    func quote(_ report: String, project: String) async -> FeedbackQuote {
+        FeedbackQuote(id: report, from: await SampleReports.shared.all.first { $0.id == report }?.project ?? "Ledger", words: ["text": "Turned the phone sideways on the ridge and the map went white. Had to close the app.", "repro": "Open a hike, rotate, rotate back."])
     }
     /// A map drawn here, in the old colours or the new ones: the app ships no picture of anything real.
     func file(_ file: BoardFile, project: String) -> Data {
@@ -248,11 +234,12 @@ actor SampleReports {
     static let shared = SampleReports()
     private(set) var all: [FeedbackReport] = {
         func one(_ id: String, _ kind: String, _ from: String, _ at: String, _ area: String, _ key: String, _ summary: String, ask: String? = nil, cause: String? = nil, evidence: [FeedbackReport.Evidence] = [], unchecked: Int = 0) -> FeedbackReport {
-            FeedbackReport(id: id, kind: kind, at: at, project: from, release: "v1.4.0", status: "new", sorted: .init(kind: kind, area: area, clusterKey: key, summary: summary, ask: ask, causeGuess: cause), evidence: evidence, unchecked: unchecked, actions: ["card", "discovery", "not-a-bug", "drop"])
+            FeedbackReport(id: id, kind: kind, at: at, project: from, release: "v1.4.0", status: "new", sorted: .init(kind: kind, area: area, clusterKey: key, summary: summary, ask: ask, causeGuess: cause), evidence: evidence, unchecked: unchecked, actions: ["task", "discovery", "drop", "not-a-bug"], who: who(from, kind), says: "")
         }
+        func who(_ from: String, _ kind: String) -> String { "\(from)'s PM \(kind == "request" ? "asked for a change to" : "reported a problem with") Ringmaster" }
         let rotate = "The map goes blank after rotating the phone"
         return [
-            FeedbackReport(id: "F-21", kind: "bug", at: "2026-12-24T11:00:00.000Z", project: "Fieldnotes", release: "v1.4.0", status: "held", held: [.init(rule: "link", field: "text", words: "a link")], evidence: [], unchecked: 0, actions: ["words", "release", "drop"]),
+            FeedbackReport(id: "F-21", kind: "bug", at: "2026-12-24T11:00:00.000Z", project: "Fieldnotes", release: "v1.4.0", status: "held", held: [.init(rule: "url", field: "text", words: "a web address")], evidence: [], unchecked: 0, actions: ["task", "release", "drop", "not-a-bug"], who: who("Fieldnotes", "bug"), says: "Your workers can't see it yet, because it has a web address in it, which could lead them somewhere unsafe."),
             one("F-20", "bug", "Ledger", "2026-12-24T09:00:00.000Z", "map", "map-rotate", rotate, ask: "The map stays where it was when the phone turns.", cause: "The map is drawn before the page has its new size.", evidence: [.init(kind: "file", value: "map/view.ts", where_: "v1.4.0")], unchecked: 1),
             one("F-19", "bug", "Fieldnotes", "2026-12-23T18:00:00.000Z", "map", "map-rotate", rotate),
             one("F-16", "bug", "Fieldnotes", "2026-12-23T15:00:00.000Z", "map", "map-rotate", rotate),
@@ -263,10 +250,11 @@ actor SampleReports {
     func did(_ id: String, _ act: String, _ text: String?) -> FeedbackCounts {
         if let i = all.firstIndex(where: { $0.id == id }) {
             switch act {
-            case "card": all[i].decide = "D-13"; all[i].actions = []
-            case "words": all[i].status = "new"; all[i].sorted = .init(kind: "bug", area: "", summary: text ?? "", by: "designer"); all[i].actions = ["card", "discovery", "not-a-bug", "drop"]
-            case "release": all[i].status = "sorting"; all[i].actions = []
-            default: all[i].status = ["discovery", "not-a-bug"].contains(act) ? act : "dropped"; all[i].actions = []
+            case "task": all[i].status = "carded"; all[i].card = "T48"; all[i].says = "It's a task now: T48."; all[i].actions = []
+            case "release": all[i].status = "sorting"; all[i].says = "Its short summary is being written. You can wait for it, or say what should change now."; all[i].actions = ["task", "drop", "not-a-bug"]
+            case "discovery": all[i].status = act; all[i].says = "You saved it as an idea."; all[i].actions = []
+            case "not-a-bug": all[i].status = act; all[i].says = "You marked it not a bug. Nothing more happens with it."; all[i].actions = []
+            default: all[i].status = "dropped"; all[i].says = "You dismissed it. Nothing more happens with it."; all[i].actions = []
             }
         }
         return FeedbackCounts(held: all.count { $0.status == "held" }, new: all.count { $0.status == "new" })

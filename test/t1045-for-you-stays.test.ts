@@ -170,8 +170,7 @@ describe("the round buttons and For you's bar are 44px", () => {
   it("by one length, which everything measured from them follows", () => {
     expect(css).toContain(":root { --rm-round: 44px; }");
     expect(css.match(/--fy-barh: [^;]+;/g)).toEqual(["--fy-barh: var(--rm-round);"]);
-    expect(css).toMatch(/\.tray-fab \{[^}]*width: var\(--rm-round\); height: var\(--rm-round\)/);
-    for (const [line] of css.matchAll(/^.*(?:fab|fy-|tray|pm-panel).*$/gm)) expect(line).not.toMatch(/\b(?:56|64|76)px/);
+    for (const [line] of css.matchAll(/^.*(?:fab|fy-|pm-panel).*$/gm)) expect(line).not.toMatch(/\b(?:56|64|76)px/);
   });
   it("the closed + by levain's own lengths, its open window left as it is", () => {
     const rules = [...css.matchAll(/^(\.rmb \[data-fab-menu\][^{]*)\{([^}]*)\}/gm)].filter(m => /--fab-[whr]:|width/.test(m[2]));
@@ -189,7 +188,7 @@ describe("For you on Ideas", () => {
   });
   // jsdom lays nothing out: the pane's end, the screen and the column's place are set by hand, and its observer fires as a
   // browser's does: for the room under the last message only when the pane is watched with its padding
-  it.each([["with the chat in view", false], ["with the phone's list in view", true]])("a chat left at its end is at its end again when the approvals come %s; one read up stays", async (_, away) => {
+  it.each([["with the chat in view", false], ["with the phone's list in view", true]])("a chat left at its end is at its end again when the room under it grows %s; one read up stays", async (_, away) => {
     const was = globalThis.ResizeObserver, watched: { cb: () => void; el: Element; padding: boolean }[] = [], went: number[] = [];
     globalThis.ResizeObserver = class { constructor(private cb: () => void) {} observe(el: Element, o?: ResizeObserverOptions) { watched.push({ cb: this.cb, el, padding: o?.box === "border-box" }); } unobserve() {} disconnect() {} } as never;
     let end = innerHeight + 200, left = 0, most = Infinity; // (`most`: as far as the page goes until the strip has grown too)
@@ -241,12 +240,11 @@ describe("For you on Ideas", () => {
   });
   describe("its look", () => {
     const css = readFileSync("board/src/ly1/board.css", "utf8"), chat = readFileSync("board/src/ly1/shape/chat.css", "utf8");
-    it("is the lower of one column with the approvals, over the box however high it reaches, and the keyboard", () => {
+    it("is over the box however high it reaches, and the keyboard", () => {
       expect(css).toContain("--rm-over: calc(var(--rm-chat-height, 7.5rem) + 12px + var(--rm-keyboard, 0px)); }");
       expect(css).toContain("& .fy-bar { right: var(--rm-by); bottom: var(--rm-over); min-width: var(--rm-round); padding: 0 12px; }");
-      expect(css).toContain("--tray-fab-bottom: calc(var(--rm-over) + var(--rm-step)); --tray-up: var(--rm-step); }");
       // the room is on the root in view or not: taken away halfway through a swipe it moved the list coming in
-      expect(css).toContain(":root {\n  --rm-step: calc(var(--rm-round) + 12px);\n  &:has(.tray-fab)");
+      expect(css).toContain(":root {\n  &:has(.fy-floating:not([data-gone])) { --rm-stack: calc(var(--rm-round) + 20px); }");
     });
     it("is the circle's alone: open, the bar is the one Build and Deploy has, and its word is clipped only as it folds", () => {
       const shut = css.slice(css.indexOf('& .fy-floating[data-open="false"] {'));

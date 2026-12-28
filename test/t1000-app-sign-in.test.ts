@@ -1,5 +1,5 @@
 // T1000: the iPhone app reaches the board as an approved phone, by a token in a header of its own, at the tailnet name alone.
-// It can answer, but never approve what needs a key without its own saved one (T1013); and no browser's request gets in that way.
+// It can answer, approvals too (t1085-one-press.test.ts); and no browser's request gets in that way.
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -7,7 +7,6 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { APP_NAME, deviceOf, devices, newCode, redeem } from "../core/board/devices.mjs";
-import { passkey } from "./helpers/passkey";
 
 const TS = "laptop.example-tail.ts.net", UA = "Ringmaster/1 CFNetwork/3860.100.1 Darwin/25.0.0", HEAD = "0123456789abcdef0123456789abcdef01234567";
 const QUEUE = {
@@ -205,27 +204,5 @@ describe("pairing the app", () => {
     const { token } = redeem(dir, newCode(dir), { name: APP_NAME, app: true })!;
     expect(deviceOf(dir, token)).toBeNull();
     expect(deviceOf(dir, token, true)).toMatchObject({ app: true });
-  });
-});
-
-describe("an approval that needs a key, from the app", () => {
-  const register = (cutover: object) => { put(keyed, { keys: [passkey("ES256", `https://${TS}`).entry], cutover }); fs.chmodSync(keyed, 0o644); };
-  it.each([["in the trial", false], ["after the cut-over", true]])("is refused %s, and sent to Safari", async (_n, past) => {
-    register(past ? { [repo]: "2020-01-01T00:00:00Z" } : {});
-    const token = await pairApp(), rev = (await ask("GET", STATE, app(token))).json.cardRevs["D-T1m"], merge = { kind: "answer", id: "D-T1m", text: "Merge", rev };
-    expect((await ask("POST", "/api/touch?project=proj", app(token), merge)).json).toEqual({ ok: true, touch: true });
-    for (const more of [{}, { unsigned: "cancelled" }, { signed: { payload: "{}" } }]) {
-      const r = await ask("POST", ACTION, app(token), { ...merge, ...more });
-      expect([r.status, r.json]).toEqual([428, { ok: false, error: "This approval needs your key. Nothing was done: finish it on the board’s page in Safari" }]);
-    }
-    // one that needs it holds back all it was sent with
-    expect((await ask("POST", ACTION, app(token), { kind: "answers", answers: [{ id: "D-T2q", text: "Blue" }, merge] })).status).toBe(428);
-    expect(answers()).toEqual({});
-    expect((await ask("POST", ACTION, app(token), { kind: "answer", id: "D-T2q", text: "Blue" })).status).toBe(200);
-  });
-
-  it("is taken where the web asks for none: no key is registered", async () => {
-    const token = await pairApp();
-    expect((await ask("POST", ACTION, app(token), { kind: "answer", id: "D-T1m", text: "Merge" })).status).toBe(200);
   });
 });

@@ -33,7 +33,7 @@ const USAGE = "usage: ringmaster reviewed <branch> <head> [--drop <ID>]…";
 export const reviewOf = (branch) => readJson(REVIEWED(), {})[branch];
 
 /** The worktree that has `branch` checked out, or "". */
-function treeOf(branch) {
+export function treeOf(branch) {
   const out = execFileSync("git", ["-C", PROJECT, "worktree", "list", "--porcelain"], { encoding: "utf8" });
   for (const block of out.split("\n\n")) {
     const tree = /^worktree (.*)$/m.exec(block)?.[1], b = /^branch refs\/heads\/(.*)$/m.exec(block)?.[1];

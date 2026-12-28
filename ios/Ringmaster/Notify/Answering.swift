@@ -1,7 +1,7 @@
 import Foundation
 
 /// A notification's button, done without opening the app. A decide's or a look's is sent only for the wording the
-/// notification showed (a run has no revision, here or on the web), and none that needs the designer's key; whatever stops it is said in a sentence.
+/// notification showed (a run has no revision, here or on the web); whatever stops it is said in a sentence.
 enum Answering {
     /// iOS gives a button about half a minute.
     static let most = Duration.seconds(24)
@@ -35,12 +35,10 @@ enum Answering {
                 let socket = Task { for await _ in source.live(project: notice.project) {} }
                 defer { socket.cancel() }
                 if let why = stale(answer, try await source.state(project: notice.project)) { return why }
-                let press = Press.answer(answer)
-                if try await source.touch(press, project: notice.project).touch { throw NeedsKey() } // it is signed in the app, where it can be read
-                _ = try await source.press(press, signed: nil, project: notice.project)
+                _ = try await source.press(.answer(answer), project: notice.project)
             }
             return nil
-        } catch is NeedsKey { return "It needs your key. Open it to finish." } catch { return sentence(Desk.why(error)) }
+        } catch { return sentence(Desk.why(error)) }
     }
 
     /// Why an answer isn't for what the board shows now.

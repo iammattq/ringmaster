@@ -4,6 +4,7 @@
 //
 //   node core/agents.mjs playbook/reviewer.md [more.md…]
 import fs from "node:fs";
+import { isMain } from "./queue-lib.mjs";
 
 /** One agent file as [name, { description, prompt, tools?, model? }]. */
 export function parseAgent(text) {
@@ -17,5 +18,5 @@ export function parseAgent(text) {
   return [head.name, def];
 }
 
-const files = process.argv.slice(2);
+const files = isMain(import.meta.url) ? process.argv.slice(2) : [];
 if (files.length) console.log(JSON.stringify(Object.fromEntries(files.map(f => parseAgent(fs.readFileSync(f, "utf8"))))));

@@ -11,7 +11,7 @@ private final class Wire: URLProtocol, @unchecked Sendable {
     /// What each path answers; a path that isn't here times out.
     nonisolated(unsafe) static var replies: [String: (Int, String)] = [:]
     static let state = #"{"project":{"name":"Trailhead"},"projects":[],"queue":{"decide":[],"look":[]},"answers":{},"work":{"people":[]},"todo":[],"next":[],"at":"2026-12-24T14:40:00.000Z"}"#
-    static func start(touch: (Int, String)?, action: (Int, String) = (200, #"{"ok":true,"state":\#(state)}"#)) { sent = []; slow = 0; picture = nil; replies = ["/api/touch": touch, "/api/action": action, "/api/state": (200, state)].compactMapValues { $0 } }
+    static func start(action: (Int, String) = (200, #"{"ok":true,"state":\#(state)}"#)) { sent = []; slow = 0; picture = nil; replies = ["/api/action": action, "/api/state": (200, state)] }
     static var paths: [String] { sent.map(\.path) }
     /// How long `/api/action` takes, so that two can be on their way at once.
     nonisolated(unsafe) static var slow = 0.0
@@ -63,7 +63,6 @@ private let bodies: [(Press, String)] = [
     (.answer(.init(id: "L-T39", text: "Good")), #"{"kind":"answer","id":"L-T39","text":"Good"}"#),
     (.answer(.init(id: "R-7", text: "Done")), #"{"kind":"answer","id":"R-7","text":"Done"}"#),
     (.answers([.init(id: "L-1", text: "Good", rev: "a"), .init(id: "D-1", text: "Merge", rev: "b")]), #"{"kind":"answers","answers":[{"id":"L-1","text":"Good","rev":"a"},{"id":"D-1","text":"Merge","rev":"b"}]}"#),
-    (.tray([.init(id: "D-1", text: "Merge", rev: "b")]), #"{"kind":"answers","answers":[{"id":"D-1","text":"Merge","rev":"b"}],"tray":true}"#),
     (.idea(text: "Badges", images: []), #"{"kind":"question","text":"Badges","brainstorm":true}"#),
     (.idea(text: "Badges", images: ["a.png"]), #"{"kind":"question","text":"Badges","images":["a.png"],"brainstorm":true}"#),
     (.task(text: "Fix the map", images: []), #"{"kind":"task","text":"Fix the map"}"#),
@@ -99,8 +98,9 @@ private let bodies: [(Press, String)] = [
     (.rename("Q9", title: "Trail reports"), #"{"kind":"idea-rename","id":"Q9","title":"Trail reports"}"#),
     (.rename("Q9", title: ""), #"{"kind":"idea-rename","id":"Q9","title":""}"#),
     (.keep("Q9"), #"{"kind":"idea-drop","id":"Q9","keep":true}"#),
-    (.report("F-20", act: "card", text: nil), #"{"kind":"feedback","id":"F-20","act":"card"}"#),
-    (.report("F-21", act: "words", text: "The map is slow"), #"{"kind":"feedback","id":"F-21","act":"words","text":"The map is slow"}"#),
+    (.report("F-20", act: "drop", text: nil, shown: nil), #"{"kind":"feedback","id":"F-20","act":"drop"}"#),
+    (.report("F-20", act: "task", text: nil, shown: "The map goes blank"), #"{"kind":"feedback","id":"F-20","act":"task","shown":"The map goes blank"}"#),
+    (.report("F-21", act: "task", text: "The map is slow", shown: nil), #"{"kind":"feedback","id":"F-21","act":"task","text":"The map is slow"}"#),
     (.release(version: "v1.5.0", lines: ["One", "Two"]), #"{"kind":"release-go","version":"v1.5.0","lines":["One","Two"]}"#),
     (.keepAdding(version: "v1.5.0"), #"{"kind":"release-hold","version":"v1.5.0"}"#),
 ]
@@ -124,19 +124,32 @@ struct AnswerTests {
 
     // MARK: what is sent
 
-    @Test(arguments: bodies.indices) func eachPressIsTheBodyTheWebSends(_ i: Int) async throws {
+    /// Every one of them, a merge as much as a note: one press is one request, with nothing asked first (T1087).
+    @Test(arguments: bodies.indices) func eachPressIsTheBodyTheWebSendsOnce(_ i: Int) async throws {
         let (press, json) = bodies[i]
         #expect(try same(JSONEncoder().encode(press), json))
-        Wire.start(touch: (200, #"{"ok":true,"touch":false}"#))
-        #expect(try await live().press(press) == .done)
-        #expect(Wire.paths == (press.mayNeedKey ? ["/api/touch", "/api/action"] : ["/api/action"]))
+        Wire.start()
+        try await live().press(press)
+        #expect(Wire.paths == ["/api/action"])
         for sent in Wire.sent { #expect(try same(sent.body, json)); #expect(sent.query == "project=Trailhead"); #expect(sent.headers["Origin"] == nil) }
         #expect(Wire.sent.last?.headers["x-board-key"] == "k1")
     }
 
+    /// The approving ones by name, which each asked for a key once (T803).
+    @Test(arguments: [
+        .answer(.init(id: "D-12", text: "Merge")), .answers([.init(id: "L-1", text: "Good"), .init(id: "D-12", text: "Merge")]), .answer(.init(id: "L-1", text: "Good")),
+        .answer(.init(id: "D-12", text: "Codex")), .answer(.init(id: "D-12", text: "Allow")), .answer(.init(id: "R-7", text: "Done")),
+        .verdict(idea: "Q206", on: .study("reef"), .approve, text: "", images: []), .guide(.queue, idea: "Q206", on: "Q207", digest: "d"),
+        .make(.task, from: "Q16", option: "Task: Warn first"), .task(text: "Fix the map", images: []), .rename("Q9", title: "Offline"),
+    ] as [Press]) func anApprovingPressIsSentOnce(_ press: Press) async throws {
+        Wire.start()
+        try await live().press(press)
+        #expect(Wire.paths == ["/api/action"])
+    }
+
     /// What a Drop would delete is only read: nothing is pressed by asking.
     @Test func aDropAsksTheBoardWhatGoes() async throws {
-        Wire.start(touch: nil); Wire.replies["/api/idea-drop"] = (200, #"{"ok":true,"id":"Q9","whole":false,"key":"k9","title":"Drop this study?","lines":["This deletes it."],"button":"Drop"}"#)
+        Wire.start(); Wire.replies["/api/idea-drop"] = (200, #"{"ok":true,"id":"Q9","whole":false,"key":"k9","title":"Drop this study?","lines":["This deletes it."],"button":"Drop"}"#)
         let answers = try #require(try await live().answers)
         #expect(try await answers.dropAsk("Q9", study: "report-fade", project: "Trailhead") == DropAsk(key: "k9", title: "Drop this study?", lines: ["This deletes it."], button: "Drop"))
         #expect(Wire.paths == ["/api/idea-drop"] && Wire.sent[0].body.isEmpty)
@@ -145,55 +158,35 @@ struct AnswerTests {
         await #expect(throws: BoardError.refused("Q9 has a task in the works (T1)")) { try await answers.dropAsk("Q9", study: nil, project: "Trailhead") }
     }
 
-    // MARK: a press that needs the key
+    // MARK: a press the board doesn't take
 
-    @Test(arguments: [Press.answer(.init(id: "D-12", text: "30 days")), .answers([.init(id: "D-12", text: "30 days")]), .make(.task, from: "D-12", option: "Task: x")])
-    func aPressThatNeedsTheKeyIsNeverSent(_ press: Press) async throws {
-        Wire.start(touch: (200, #"{"ok":true,"touch":true}"#))
-        let out = try await live().press(press, item: "D-12")
-        #expect(out == .key(URL(string: "https://studio.example.ts.net/?project=Trailhead&open=D-12")!))
-        #expect(Wire.paths == ["/api/touch"], "only the question went")
-    }
-    @Test(arguments: [(200, "{}"), (200, #"{"ok":true}"#), (500, "no"), (404, #"{"ok":false,"error":"not found"}"#), nil] as [(Int, String)?])
-    func aCheckThatDoesNotAnswerSendsNothing(_ touch: (Int, String)?) async {
-        Wire.start(touch: touch)
-        await #expect(throws: (any Error).self) { try await live().press(.answer(.init(id: "D-12", text: "30 days"))) }
-        #expect(!Wire.paths.contains("/api/action"))
-    }
-    @Test func aPressTheBoardWantsSignedAfterAllIsFinishedOnItsPage() async throws {
-        Wire.start(touch: (200, #"{"ok":true,"touch":false}"#), action: (428, #"{"ok":false,"error":"This needs your key.","touch":true}"#))
-        let out = try await live().press(.answer(.init(id: "D-12", text: "30 days")), item: "D-12")
-        #expect(out == .key(URL(string: "https://studio.example.ts.net/?project=Trailhead&open=D-12")!))
-        #expect(Wire.paths.count { $0 == "/api/action" } == 1)
+    /// A board from before T1085 still asks for a key: the press stops there, and says what to do (T1087).
+    @Test(arguments: [Press.answer(.init(id: "D-12", text: "Merge")), .answers([.init(id: "L-1", text: "Good"), .init(id: "D-12", text: "Merge")]), .make(.task, from: "D-12", option: "Task: x"), .rename("Q9", title: "Offline")])
+    func aBoardThatStillWantsAKeyNeedsAnUpdate(_ press: Press) async {
+        Wire.start(action: (428, #"{"ok":false,"error":"This needs your key.","touch":true,"sign":{"payload":"{}","allow":[]}}"#))
+        await #expect(throws: BoardError.refused("Ringmaster on studio needs an update first, so nothing was sent")) { try await live().press(press) }
+        #expect(Wire.paths == ["/api/action"], "and it isn't tried again")
     }
     @Test(arguments: [Press.answer(.init(id: "D-12", text: "30 days")), .done("Q11"), .park("Q9"), .mark(.start, "T-1")])
     func aPressWithoutTheSocketsKeyIsNotSent(_ press: Press) async {
-        Wire.start(touch: (200, #"{"ok":true,"touch":false}"#))
+        Wire.start()
         await #expect(throws: BoardError.refused("The board is reconnecting. Nothing was sent.")) { try await live(key: nil).press(press) }
         #expect(!Wire.paths.contains("/api/action"))
     }
     @Test func wordsGoWithoutTheSocketsKey() async throws {
-        Wire.start(touch: nil)
-        #expect(try await live(key: nil).press(.idea(text: "Badges", images: [])) == .done)
+        Wire.start()
+        try await live(key: nil).press(.idea(text: "Badges", images: []))
+        #expect(Wire.paths == ["/api/action"])
     }
     /// The board opens an item by its own number, never by the name the stack gives an answer or an alarm.
     @Test(arguments: [("answer-Q16", "Q16"), ("alarm-W-3", "W-3"), ("D-12", "D-12"), ("Q9", "Q9"), ("study:map-colours", "study:map-colours")]) func thePageOpensTheBoardsOwnNumber(_ item: String, _ open: String) {
         #expect(sample().page(item, project: "Trailhead").absoluteString.hasSuffix("/?project=Trailhead&open=\(open)"))
     }
-    /// The desk is what For you presses: with the key wanted, nothing is held to be sent later either.
-    @Test func theDeskGivesThePageAndHoldsNothing() async throws {
-        Wire.start(touch: (200, #"{"ok":true,"touch":true}"#))
-        let desk = Desk(), page = await desk.press(.answer(.init(id: "D-12", text: "30 days")), item: "D-12", label: "30 days", on: live())
-        #expect(page?.absoluteString == "https://studio.example.ts.net/?project=Trailhead&open=D-12")
-        #expect(desk.held == nil); #expect(desk.word?.page == page)
-        #expect(Wire.paths == ["/api/touch"])
-    }
-
     // MARK: the five seconds
 
     private func until(_ done: () -> Bool) async { for _ in 0..<60 where !done() { try? await Task.sleep(for: .milliseconds(50)) } }
     private func waiting() async throws -> Board {
-        Wire.start(touch: (200, #"{"ok":true,"touch":false}"#)); Wire.replies["/api/state"] = (200, Wire.waiting)
+        Wire.start(); Wire.replies["/api/state"] = (200, Wire.waiting)
         let board = await live(), state = try await board.answers?.state(project: "Trailhead")
         board.take(try #require(state), "Trailhead"); Wire.sent = []
         return board
@@ -201,30 +194,30 @@ struct AnswerTests {
     @Test func theTimeRunningOutSendsTheAnswer() async throws {
         let board = try await waiting(), desk = Desk()
         desk.hold = .milliseconds(100)
-        #expect(await desk.press(.answer(.init(id: "D-12", text: "30 days")), item: "D-12", label: "30 days", on: board) == nil)
+        await desk.press(.answer(.init(id: "D-12", text: "30 days")), item: "D-12", label: "30 days", on: board)
         #expect(desk.held?.item == "D-12"); #expect(!Wire.paths.contains("/api/action"))
         await until { desk.held == nil && desk.going.isEmpty }
-        #expect(Wire.paths == ["/api/touch", "/api/state", "/api/action"]); #expect(desk.word == nil)
+        #expect(Wire.paths == ["/api/state", "/api/action"]); #expect(desk.word == nil)
     }
-    /// The board's own check says so when the answer goes; nobody may be looking then, so it isn't shown to be signed.
-    @Test func anAnswerThatComesToNeedTheKeyMeanwhileIsNotDone() async throws {
+    /// The same from For you: the line says the computer needs an update, and the item still waits.
+    @Test func anAnswerABoardWantsAKeyForSaysTheUpdate() async throws {
         let board = try await waiting(), desk = Desk()
-        board.asks = { _, _ in Issue.record("nothing was to be shown"); return .no }
-        Wire.replies["/api/action"] = (428, #"{"ok":false,"error":"This needs your key.","touch":true,"sign":{"payload":"{}","app":true,"allow":[]}}"#)
-        _ = await desk.press(.answer(.init(id: "D-12", text: "30 days")), item: "D-12", label: "30 days", on: board)
+        Wire.replies["/api/action"] = (428, #"{"ok":false,"error":"This needs your key.","touch":true}"#)
+        await desk.press(.answer(.init(id: "D-12", text: "Merge")), item: "D-12", label: "Merge", on: board)
         await desk.sendNow(board)
-        #expect(Wire.paths == ["/api/touch", "/api/state", "/api/action"])
-        #expect(desk.word?.page?.absoluteString == "https://studio.example.ts.net/?project=Trailhead&open=D-12")
+        #expect(Wire.paths == ["/api/state", "/api/action"])
+        #expect(desk.word?.said(in: "Trailhead") == "“Merge” on D-12 didn’t go: Ringmaster on studio needs an update first, so nothing was sent. Answer again here.")
+        #expect(desk.left(board).contains { $0.id == "D-12" })
     }
     /// The decide was answered on the web in the five seconds: the pair would write over it, so none of it goes.
     @Test(arguments: [false, true]) func aPairDoesNotReplaceAnAnswerGivenElsewhere(_ answered: Bool) async throws {
         let look = #"{"id":"L-1","what":"See it","for":"D-1"}"#, up = Wire.state.replacing(#""decide":[],"look":[]"#, with: #""decide":[{"id":"D-1","q":"Merge?"}],"look":[\#(look)]"#)
-        Wire.start(touch: (200, #"{"ok":true,"touch":false}"#)); Wire.replies["/api/state"] = (200, up)
+        Wire.start(); Wire.replies["/api/state"] = (200, up)
         let board = await live(), desk = Desk()
         board.take(try #require(try await board.answers?.state(project: "Trailhead")), "Trailhead"); Wire.sent = []
         let press = Press.answers([.init(id: "L-1", text: "Good"), .init(id: "D-1", text: "Yes")])
         desk.draft("L-1", in: "Trailhead").first = .init(id: "L-1", text: "Good")
-        #expect(await desk.press(press, item: "L-1", label: "Yes", on: board) == nil)
+        await desk.press(press, item: "L-1", label: "Yes", on: board)
         if answered { Wire.replies["/api/state"] = (200, up.replacing(#""answers":{}"#, with: #""answers":{"D-1":"No"}"#)) }
         await desk.sendNow(board)
         #expect(Wire.paths.contains("/api/action") != answered)
@@ -234,7 +227,7 @@ struct AnswerTests {
     /// A picture taken again keeps its path, so each showing reads it.
     @Test func aPictureIsReadEachTimeItIsShown() async throws {
         func square(_ side: CGFloat) -> Data { UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }()).pngData { $0.fill(CGRect(x: 0, y: 0, width: side, height: side)) } }
-        Wire.start(touch: nil)
+        Wire.start()
         let board = await live(), file = BoardFile(path: "shots/after.png", from: .item)
         for side in [8.0, 16] { Wire.picture = square(side); #expect(try await picture(file, board).size.width == side) }
     }
@@ -243,7 +236,7 @@ struct AnswerTests {
         #expect(desk.left(board).map(\.id) == ["D-12", "D-13"])
         Wire.slow = 0.8; desk.hold = .milliseconds(50)
         for id in ["D-12", "D-13"] {
-            _ = await desk.press(.answer(.init(id: id, text: "Yes")), item: id, label: "Yes", on: board)
+            await desk.press(.answer(.init(id: id, text: "Yes")), item: id, label: "Yes", on: board)
             await until { desk.going.contains { $0.item == id } }
         }
         #expect(desk.going.map(\.item) == ["D-12", "D-13"]); #expect(desk.left(board).isEmpty)
@@ -255,9 +248,9 @@ struct AnswerTests {
     func aStudyOrAGuidePressedTwiceIsSentOnce(_ press: Press) async throws {
         let board = try await waiting(), desk = StudyDesk(), key = StudyDesk.key("Q206", "reef", in: board.project)
         Wire.slow = 0.5
-        async let first = desk.press(press, at: key, "", idea: "Q206", on: board) { _ in }
+        async let first = desk.press(press, at: key, "", on: board)
         await until { desk.sending.contains(key) }
-        #expect(await desk.press(press, at: key, "", idea: "Q206", on: board) { _ in } == false)
+        #expect(await desk.press(press, at: key, "", on: board) == false)
         #expect(await first)
         #expect(Wire.paths.count { $0 == "/api/action" } == 1); #expect(desk.sending.isEmpty && desk.refusal(at: key, "") == nil)
     }
@@ -271,7 +264,7 @@ struct AnswerTests {
     // MARK: files
 
     @Test func aPictureIsUploadedAsTheWebDoes() async throws {
-        Wire.start(touch: nil); Wire.replies["/api/upload"] = (200, #"{"ok":true,"image":".ringmaster/uploads/a.png"}"#)
+        Wire.start(); Wire.replies["/api/upload"] = (200, #"{"ok":true,"image":".ringmaster/uploads/a.png"}"#)
         let png = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }
         let draft = Draft(project: "Trailhead")
         await draft.add(png, name: "Picture 1", to: live().answers)
@@ -279,7 +272,7 @@ struct AnswerTests {
         #expect(Wire.sent.first?.path == "/api/upload"); #expect(Wire.sent.first?.headers["Content-Type"] == "image/png"); #expect(Wire.sent.first?.body == png)
     }
     @Test func aFileThatDidNotGetThereHoldsTheAnswer() async {
-        Wire.start(touch: nil); Wire.replies["/api/upload"] = (400, #"{"ok":false,"error":"Too big"}"#)
+        Wire.start(); Wire.replies["/api/upload"] = (400, #"{"ok":false,"error":"Too big"}"#)
         let draft = Draft(project: "Trailhead")
         draft.text = "Look at this"
         await draft.add(Data("words".utf8), name: "notes.txt", to: live().answers)
@@ -312,9 +305,49 @@ struct AnswerTests {
         #expect(draft.text == "and then grow"); #expect(draft.attached.map(\.name) == ["b.txt"])
         draft.sent(draft.words, draft.images); #expect(draft.isEmpty)
     }
-    @Test func aHeldReportTakesNoWords() {
-        #expect(!ForYouItem(id: "R-1held", ask: .run(Run(id: "R-1held", what: "A held report", commands: [], auto: "feedback"))).takesWords)
+    /// Make it a task is the designer's own sentence, from its button or the box's Send; Dismiss takes nothing with it.
+    @Test func aReportsItemTakesASentenceOrGoes() throws {
+        let board = sample(), desk = Desk(), it = ForYouItem(id: "R-21held", ask: .run(Run(id: "R-21held", what: "A report", commands: [], options: ["Make it a task", "Dismiss"], auto: "feedback")))
+        let box = try #require(AnswerBox(it, desk, board)), task = it.choices[0], dismiss = it.choices[1]
+        #expect(Desk.name("R-21held2") == "that report"); #expect(Desk.name("R-21") == "R-21"); #expect(Desk.name("answer-Q4") == "Q4")
+        #expect(box.prompt == "What should change? In your words"); #expect(!box.files); #expect(it.number == "")
+        #expect(task.needsWords); #expect(desk.press(for: task, of: it, on: board) == nil, "an empty box sends nothing")
+        #expect(desk.press(onCard: task, of: it, on: board) == nil, "it opens in full to be written")
+        box.draft.text = "Say why a build stopped"
+        #expect(AnswerBox(it, desk, board)?.draft.text == "Say why a build stopped", "half written, it is still there on opening again")
+        #expect(desk.press(for: task, of: it, on: board) == .answer(.init(id: "R-21held", text: "Make it a task: Say why a build stopped")))
+        #expect(desk.press(for: dismiss, of: it, on: board) == .answer(.init(id: "R-21held", text: "Dismiss")))
+    }
+    /// A board from before Make it a task offers a report's other buttons, and takes a sentence with none of them: no box.
+    @Test func openingAReportLeavesAnIdeasChat() {
+        let nav = Nav()
+        nav.open(idea: "Q14")
+        nav.open(report: "R-1")
+        #expect(nav.chat == false && nav.page == .market && nav.report == "R-1")
+    }
+
+    @Test func anOldBoardsReportHasNoBox() {
+        let board = sample(), desk = Desk(), names = ["Release", "Drop", "In my words", "Not a bug"]
+        func report(_ options: [String]?) -> ForYouItem { ForYouItem(id: "R-21held", ask: .run(Run(id: "R-21held", what: "A held report", commands: [], options: options, auto: "feedback", feedback: "R-21"))) }
+        let old = report(names)
+        #expect(!old.takesWords); #expect(!report(nil).takesWords); #expect(report(["Make it a task", "Dismiss"]).takesWords); #expect(old.kind == "Report")
+        for (i, name) in names.enumerated() { #expect(desk.press(for: old.choices[i], of: old, on: board) == .answer(.init(id: "R-21held", text: name))) }
         #expect(ForYouItem(id: "R-7", ask: .run(Run(id: "R-7", what: "Sign in", commands: []))).takesWords)
+    }
+    /// The same button names on any other item are that item's own, with its box, its files and its words as they were.
+    @Test func otherItemsKeepTheirBoxes() throws {
+        let board = sample(), desk = Desk()
+        func box(_ auto: String?) throws -> (ForYouItem, AnswerBox) {
+            let it = ForYouItem(id: "R-\(auto ?? "7")", ask: .run(Run(id: "R-\(auto ?? "7")", what: "Sign in", commands: [], options: ["Make it a task", "Dismiss"], auto: auto)))
+            return (it, try #require(AnswerBox(it, desk, board)))
+        }
+        let (run, mine) = try box(nil), (ask, other) = try box("permission")
+        #expect(run.number == "R-7"); #expect(mine.prompt == "Or say what happened"); #expect(mine.files); #expect(other.prompt == "Notes, or deny in your own words"); #expect(!other.files)
+        #expect((run.choices + ask.choices).allSatisfy { !$0.needsWords })
+        mine.draft.text = "later"
+        #expect(desk.press(for: run.choices[1], of: run, on: board) == .answer(.init(id: run.id, text: "Dismiss: later")))
+        for (code, prompt) in [("D-12", "Or answer in your own words"), ("L-T39", "Or say what you see")] { let it = try item(code, board), b = try #require(AnswerBox(it, desk, board)); #expect(b.prompt == prompt); #expect(b.files) }
+        #expect(ForYouItem.Choice.needsWork.needsWords)
     }
     @Test func whatTheBoardTakes() throws {
         #expect(Upload(Data("# Hi".utf8), name: "a.md")?.type == "text/markdown")
@@ -341,7 +374,7 @@ struct AnswerTests {
             let board = sample(), desk = Desk(), d = try item("D-12", board)
             let press = try #require(desk.answer(Options.with(notes: "Tell people first", d.choices[i].sends), to: d.id, of: d, images: [], on: board))
             #expect(press.answered == ["D-12"])
-            #expect(await desk.press(press, item: d.id, label: d.choices[i].label, on: board) == nil)
+            await desk.press(press, item: d.id, label: d.choices[i].label, on: board)
             #expect(board.state?.answers["D-12"] == nil, "it can still be undone"); #expect(!desk.left(board).contains { $0.id == d.id })
             await desk.sendNow(board)
             #expect(board.state?.answers["D-12"] == words)
@@ -350,7 +383,7 @@ struct AnswerTests {
     }
     @Test func undoSendsNothing() async throws {
         let board = sample(), desk = Desk(), d = try item("D-12", board)
-        _ = await desk.press(.answer(.init(id: d.id, text: "30 days")), item: d.id, label: "30 days", on: board)
+        await desk.press(.answer(.init(id: d.id, text: "30 days")), item: d.id, label: "30 days", on: board)
         desk.undo(); await desk.sendNow(board)
         #expect(board.state?.answers["D-12"] == nil); #expect(desk.left(board).contains { $0.id == d.id })
     }
@@ -359,9 +392,9 @@ struct AnswerTests {
         #expect(look.choices.map(\.sends) == ["Good", "Needs work"]); #expect(run.choices.map(\.sends) == ["Done"])
         let work = try #require(desk.answer(Options.with(notes: "Too pale", "Needs work"), to: look.id, of: look, images: ["a.png"], on: board))
         #expect(work == .answer(.init(id: "L-T39", text: "Needs work: Too pale", rev: board.state?.cardRevs?["L-T39"], images: ["a.png"])))
-        _ = await desk.press(work, item: look.id, label: "Needs work", on: board)
+        await desk.press(work, item: look.id, label: "Needs work", on: board)
         // the next press sends the one before it
-        _ = await desk.press(.answer(.init(id: run.id, text: "Done")), item: run.id, label: "Done", on: board)
+        await desk.press(.answer(.init(id: run.id, text: "Done")), item: run.id, label: "Done", on: board)
         #expect(board.state?.answers["L-T39"] == "Needs work: Too pale"); #expect(board.state?.answers["R-7"] == nil)
         await desk.sendNow(board)
         #expect(board.state?.answers["R-7"] == "Done")
@@ -393,7 +426,7 @@ struct AnswerTests {
         for (press, _) in bodies where press.answered.isEmpty {
             if case .drop = press { continue } // it wants the key of the list as it is: DropTests
             switch press { case .verdict, .guide: continue; default: break } // what they answer isn't on this one: ArtifactTests
-            #expect(try await board.press(press) == .done)
+            try await board.press(press)
         }
         #expect(board.state?.ideas?.contains { $0.title == "Badges" } == true)
     }
@@ -420,9 +453,26 @@ struct AnswerTests {
         func one(_ id: String, _ status: String, _ release: String?) -> FeedbackReport { FeedbackReport(id: id, kind: "bug", at: "2026-12-24T09:00:00.000Z", project: "Ledger", release: release, status: status, evidence: [], unchecked: 0, actions: []) }
         let m = Market(all + [one("F-3", "new", nil), one("F-4", "dropped", "v1.10.0"), one("F-5", "new", "v1.10.0"), one("F-30", "sorting", nil)])
         #expect(m.held.map(\.id) == ["F-30", "F-21"])
-        #expect(m.releases.map(\.name) == ["v1.10.0", "v1.4.0", "No release named"])
+        #expect(m.releases.map(\.name) == ["v1.10.0", "v1.4.0", "No version named"])
         #expect(m.releases[0].clusters.map { $0.map(\.id) } == [["F-5"], ["F-4"]], "what is still new comes first")
         #expect(m.releases[1].clusters.map { $0.map(\.id) } == [["F-20", "F-19", "F-16"], ["F-18"], ["F-17"]])
         #expect(m.same(as: all.first { $0.id == "F-19" }!).count == 3)
+    }
+    @Test func aReportInPlainWords() async throws {
+        let all = await SampleReports().all, held = try #require(all.first { $0.id == "F-21" }), wish = try #require(all.first { $0.id == "F-18" })
+        #expect(held.first == "Fieldnotes's PM reported a problem with Ringmaster"); #expect(held.title == "Fieldnotes's PM reported a problem"); #expect(held.stateLine == "")
+        #expect(wish.title == "Show sunset time beside the weather"); #expect(wish.stateLine == "New")
+        #expect(held.more.map(\.name) == ["Write its summary anyway", "Not a bug"], "a rule kept its words back: the press says it sends them")
+        #expect(wish.more.map(\.name) == ["Save as an idea", "Not a bug"])
+        func one(_ change: (inout FeedbackReport) -> Void) -> FeedbackReport { var r = held; change(&r); return r }
+        #expect(one { $0.held = [.init(rule: "sorter", field: "", words: "")] }.more.first?.name == "Try the summary again")
+        #expect(one { $0.status = "carded"; $0.card = "T48" }.stateLine == "Task T48"); #expect(one { $0.decide = "D-13" }.stateLine == "A question about it waits in For you")
+        #expect(one { $0.who = nil; $0.kind = "request" }.first == "Fieldnotes’s PM asked for a change to Ringmaster", "an older board doesn't say it")
+        let old = try JSONDecoder().decode(FeedbackReport.self, from: Data(#"{"id":"R-1","kind":"bug","at":"","project":"Ledger","status":"held","evidence":[],"unchecked":0,"actions":["words","drop"]}"#.utf8))
+        #expect(old.says == nil); #expect(old.more.isEmpty)
+        // one press: the card is queued and nothing is left to press
+        let reports = SampleReports(); _ = await reports.did("F-21", "task", "Say why")
+        let done = await reports.all.first { $0.id == "F-21" }
+        #expect(done?.says == "It's a task now: T48."); #expect(done?.actions == [])
     }
 }

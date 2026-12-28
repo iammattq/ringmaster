@@ -41,7 +41,7 @@ describe("(1) the Stop guard on an /ask turn", () => {
     // the next plain turn: each comes up (the /ask turn left every latch as it was); the old board the harness
     // refreshes itself (T363)
     const why = guard({ transcript_path: turn("go on"), last_assistant_message: said, session_id: "s1" });
-    for (const s of ['answered on the board: D9 "no"', "1 queued card is waiting with no reason: T30", "fail the gate", "eng1 silent 20 min", 'You wrote "From now on"'])
+    for (const s of ['answered on the board: D9 "no"', "1 queued card has no category: T30", "fail the gate", "eng1 silent 20 min", 'You wrote "From now on"'])
       expect(why, s).toContain(s);
     expect(age()).toBeLessThan(60_000);
   });

@@ -24,7 +24,7 @@ struct TabSwitch: View {
                     .background { if page == p { RoundedRectangle(cornerRadius: 7).fill(Color.main).matchedGeometryEffect(id: "lit", in: lit) } }
                     .contentShape(.rect.inset(by: -6))
                 }
-                .buttonStyle(.plain).accessibilityLabel(p.rawValue).accessibilityValue(p == .market && count > 0 ? "\(count)" + (held > 0 ? ", \(held) held" : "") : "")
+                .buttonStyle(.plain).accessibilityLabel(p.rawValue).accessibilityValue(p == .market && count > 0 ? "\(count) \(count == 1 ? "report" : "reports") to look at" : "")
                 .accessibilityAddTraits(page == p ? .isSelected : [])
             }
         }

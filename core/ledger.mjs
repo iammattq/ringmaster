@@ -59,6 +59,13 @@ export function answerOption(answer, options) {
 /** An option that stands for the designer's own words ("Different: I will say", "Other"). */
 export const ownWords = o => /^(different|other|something else)\b/i.test(String(o).trim());
 
+/** What an answer is read for by what acts on it, and by the check that its question is still the one the page showed
+ *  (board/press-touch.mjs letsThrough). A decide asks for a start past a worker's allowance (agy-member.mjs answeredDecide)
+ *  when its title or its answer names the floor or the allowance; ASKED_NO is an answer that turns that go down. */
+export const ASKS_GO = /\b(floor|allowance)\b/i, ASKED_NO = /^\s*(no|not now)\b/i;
+/** The words that name each reviewer of a card's safety in an answer (security-review.mjs designerDecide). */
+export const REVIEWERS = { claude: /\b(claude|opus|sonnet)\b/i, codex: /\bcodex\b/i };
+
 /** How an answer stood to the PM's recommendation: "with" (the option the rec names), "against" (another listed option)
  *  or "own" (anything else: typed words, an option standing for them, and whenever the rec names no option); null when there was no rec. Options left out are the
  *  board's Yes and No. */

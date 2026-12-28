@@ -60,7 +60,7 @@ private struct JoinSheet: View {
         let project = board.project
         Task {
             do {
-                guard case .done = try await board.press(.join(idea.id, into: into.id), item: idea.id) else { throw BoardError.refused("The join didn’t go through.") }
+                try await board.press(.join(idea.id, into: into.id))
                 dismiss()
                 if board.project == project { await session.nav.desk.joined([idea, into], on: board) }
             } catch { why = DropAsking.sentence(Desk.why(error)); AccessibilityNotification.Announcement(why).post() }

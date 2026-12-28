@@ -510,7 +510,7 @@ function Frame({ kind, id, head, under, foot, messages = NONE, swap = '', asked 
       here.current = Math.abs(r.left) <= 1 && !body?.style.transform;
       if (was && !here.current) ended.current = stick.current && !follow.held() ? thread.current : '';
       root.toggleAttribute('data-chat-in-view', inView.current);
-      // T1045: For you and the approvals change places halfway between the list and the chat, where they've faded to nothing
+      // T1045: For you changes place halfway between the list and the chat, where it has faded to nothing
       const way = r.width ? Math.min(1, Math.abs(r.left) / r.width) : 0, between = way > 0.01 && way < 0.99;
       root.toggleAttribute('data-chat-moving', between);
       if (between) root.style.setProperty('--rm-chat-moving', Math.abs(1 - 2 * way).toFixed(3)); else root.style.removeProperty('--rm-chat-moving');
@@ -538,7 +538,7 @@ function Frame({ kind, id, head, under, foot, messages = NONE, swap = '', asked 
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
     if (footBox.current) ro?.observe(footBox.current);
     // the pinned pills too (T599): a pill that wraps changes their height, and with it the column's room
-    // (the pane with its padding: the room it keeps for For you and the approvals comes and goes, T1045)
+    // (the pane with its padding: the room it keeps for For you comes and goes, T1045)
     ro?.observe(strip); ro?.observe(el, { box: 'border-box' }); if (pills) ro?.observe(pills);
     const mo = body && typeof MutationObserver !== 'undefined' ? new MutationObserver(place) : null;
     if (body) mo?.observe(body, { attributes: true, attributeFilter: ['style'] });

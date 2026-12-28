@@ -4,8 +4,8 @@
 # (core/board/apns.mjs) and handed over by simctl, as nothing here has Apple's key. Each kind's buttons are pressed on the
 # Lock Screen (press/), and the stand-in board is read for the answer:
 #   ios/tools/mac.sh <label> <out> ios/tools/push.sh
-# With "drop", "sign" or "studies" after it, what drop.sh, sign.sh or studies.sh does instead, on the same signed-in app and against the real server:
-# Drop (T1029), approvals signed with this phone's own key (T1013), or a study and a build guide answered (T1043).
+# With "drop", "approve" or "studies" after it, what drop.sh, approve.sh or studies.sh does instead, on the same signed-in app and against the real server:
+# Drop (T1029), approvals sent with one press (T1087), or a study and a build guide answered (T1043).
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
@@ -34,10 +34,10 @@ press() {
 push() {
   RINGMASTER_CONFIG="$at/machine.json" RINGMASTER_STATE="$at/state" RINGMASTER_STATE_ROOT="$at/state" node --input-type=module -e '
     const [at, kind, id] = process.argv.slice(1), at_ = process.cwd() + "/core/", repo = at + "/Trailhead";
-    const { projectPaths } = await import(at_ + "paths.mjs"), { workItems, blockedItems, message } = await import(at_ + "board/notify.mjs"), { buttons, appPayload } = await import(at_ + "board/apns.mjs"), { pressKeys } = await import(at_ + "press-sign.mjs");
+    const { projectPaths } = await import(at_ + "paths.mjs"), { workItems, blockedItems, message } = await import(at_ + "board/notify.mjs"), { buttons, appPayload } = await import(at_ + "board/apns.mjs");
     const p = projectPaths(repo), item = (kind === "Alarm" ? blockedItems(p) : workItems(p)).find(i => i.kind === kind && i.id === id);
     const it = { project: "Trailhead", kind, id, ...(kind === "Alarm" ? { key: item.key } : {}), ...message(item, "Trailhead", false) };
-    const payload = appPayload(it, buttons(repo, it, pressKeys({ file: at + "/etc/press-keys.json", owner: process.getuid() })));
+    const payload = appPayload(it, buttons(repo, it));
     console.error(`${id}: ${payload.aps.category ?? "none"}`); console.log(JSON.stringify(payload));
   ' "$at" "$1" "$2" > "$at/payload.json" 2> "$at/said" || { cat "$at/said"; ok=0; return 1; }
   cat "$at/said"; sleep 1; sim push "$IOS_UDID" "$IOS_BUNDLE_ID" "$at/payload.json" > /dev/null || { echo "FAILED: push $2"; ok=0; }
@@ -99,31 +99,29 @@ in_ light; sim launch "$IOS_UDID" "$IOS_BUNDLE_ID" -notices.asked NO -notices.on
 echo '{}' > "$at/Trailhead/.ringmaster/decisions-answers.json"; lock # asked again
 push Decide D-12; press open ios "D-12, Answer 1"; sleep 1.5; shot lock-decide-light; press tree ios lock.txt; press tap ios "Answer 1"; answered D-12 "$kept"
 push Decide D-15; press open ios "D-15, Yes"; press tap ios "Yes"; answered D-15 Yes
-# with a key registered, Good on a branch needs it, so it is a button only while none is
-mv "$at/etc/press-keys.json" "$at/etc/aside"
 push Look L-7; press open ios "L-7, Good"; sleep 1; shot lock-look-light; press tap ios "Good"; answered L-7 Good
-mv "$at/etc/aside" "$at/etc/press-keys.json"
-# with Needs work alone iOS opens it straight to the field for the words
+# a look with a question of its own has Needs work alone, and iOS opens that straight to the field for the words
 push Look L-8; grep -q good "$at/payload.json" && { echo "FAILED: L-8 offers Good"; ok=0; }; press open ios "L-8, Send"; shot lock-words; press type ios "Longest first"; press tap ios "Send"; answered L-8 "Needs work: Longest first"
 push Run R-3; press open ios "R-3, Done"; press tap ios "Done"; answered R-3 Done
 push Alarm W-1; press open ios "W-1, Silence 1 hour"; press tap ios "Silence 1 hour"; until_ "W-1: the board has the silence" 60 'asked "^200 POST /api/silence by=app"'
 
-# an answer that needs the key isn't a button: the notification opens the item in the app
-push Decide D-T41; press open ios "D-T41, Answer 2"; sleep 1.5; shot lock-needs-key; press see ios "Answer 2"; press none ios "Answer 1"
+# tapped, a notification opens its item in the app and answers nothing; its button approves a merge from the Lock Screen (T1087)
+push Decide D-T41; press open ios "D-T41, Answer 1"; sleep 1.5; shot lock-merge
 n0=$(grep -c "POST /api/action" "$at/requests.log")
 press tap ios "D-T41"; press see app "Merge the snow line on the map?"; sleep 1.5; shot opened
 [ "$(grep -c "POST /api/action" "$at/requests.log")" = "$n0" ] && ! grep -q T41 "$at/Trailhead/.ringmaster/decisions-answers.json" && echo "ok: opening it answered nothing" || { echo "FAILED: something was answered"; ok=0; }
+press home ios; lock
+push Decide D-T41; press open ios "D-T41, Answer 1"; press tap ios "Answer 1"; answered D-T41 Merge
 
 # an answer to a question asked on opens its thread, not the first item that waits
 press home ios; lock
 push Answer Q9; press enter ios "Answer · Q9"; press see app "The lake loop. It is flat"; sleep 1.5; shot opened-answer
 
 # what it showed isn't what waits there any more: not sent, and said. Last here, as the notice that says so stays
-press home ios; lock; mv "$at/etc/press-keys.json" "$at/etc/aside"
+press home ios; lock
 push Look L-9; node -e 'const f=process.argv[1],fs=require("fs"),q=JSON.parse(fs.readFileSync(f));q.look.find(l=>l.id==="L-9").what="Four signs.";fs.writeFileSync(f,JSON.stringify(q))' "$at/Trailhead/.ringmaster/decisions.json"
 sleep 1; press open ios "L-9, Good"; press tap ios "Good"; press see ios "It changed since"; sleep 1; shot lock-not-sent
 grep -q "L-9" "$at/Trailhead/.ringmaster/decisions-answers.json" && { echo "FAILED: L-9 was answered"; ok=0; }
-mv "$at/etc/aside" "$at/etc/press-keys.json"
 
 # Apple gives a simulator its address in its own time, and the app hands it on by itself; then the app's Settings
 if for _ in $(seq 120); do asked "^200 POST /api/app-push by=app" && break; sleep 0.25; done; asked "^200 POST /api/app-push by=app"; then echo "ok: the app gives the board its address"; else echo "not seen here: Apple gave the simulator no address, so the app had none to hand on (address.log)"; sim spawn "$IOS_UDID" log show --last 12m --style compact --predicate 'process == "apsd" AND (eventMessage CONTAINS "cert/nonce/sig" OR eventMessage CONTAINS "Disconnect token")' > "$at/address.log" 2>&1; fi

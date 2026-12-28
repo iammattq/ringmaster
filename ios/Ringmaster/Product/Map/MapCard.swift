@@ -24,6 +24,9 @@ struct MapCard: Equatable, Identifiable, Sendable {
     var outside = false
     /// Built outside the pool, at any stage: late only past half again its usual time.
     var outsider = false
+    /// Taken from the queue and still at Queued, so not ready to start: no one is on it, or it is taken up.
+    var taken: Taken?
+    enum Taken: Sendable { case nobody, up }
     /// "step 2 of 5", once its member has reported one.
     var steps: String?
     var ride: Ride?

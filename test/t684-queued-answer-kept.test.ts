@@ -103,6 +103,7 @@ describe("(A) ringmaster answer refuses a queued card's items", () => {
     write(data("decisions.json"), { decide: [{ ...DECIDE, head: head() }], look: [], run: [] });
     write(data("decisions-answers.json"), { [id]: "Merge" });
     write(data("attachments/new.png"), "fixture");
+    write(data("taken.json"), [{ id: "T50", text: "the dock", at: "2026-12-23T10:00:00.000Z", tier: "L" }]);
     hold(id, args, { [id]: "Merge" });
     git("merge", "-q", "--no-ff", "-m", "Merge t50-dock", BRANCH);
     const at = head("main"), original = [...args, "--landed", at];

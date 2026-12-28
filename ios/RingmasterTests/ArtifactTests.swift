@@ -115,7 +115,7 @@ private func line(_ i: Idea.Item) -> String { i.line.map { "\(i.text) · \($0)" 
         b.take(c.state, c.state.project.name)
         let idea = c.ideas[0].id, row = try #require(c.state.studyRows(c.ideas[0]).first), key = StudyDesk.key(idea, row.name, in: b.project)
         for n in 1...2 {
-            #expect(await desk.press(.verdict(idea: idea, on: row.shown, .refine, text: "Bigger", images: []), at: key, row.state, idea: idea, on: b, page: { _ in }) == false, "its box keeps the words until this is true")
+            #expect(await desk.press(.verdict(idea: idea, on: row.shown, .refine, text: "Bigger", images: []), at: key, row.state, on: b) == false, "its box keeps the words until this is true")
             #expect(desk.refusal(at: key, row.state) == "The queue is busy, try again. Nothing changed." && desk.sending.isEmpty)
             #expect(await source.pressed.count == n)
         }

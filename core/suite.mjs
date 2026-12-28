@@ -453,10 +453,12 @@ function ring(id, text) {
 }
 /**
  * The queued cards that can start now (T664), by the PM guard's own tests on next.json (core/pm-guard.mjs): its
- * automatic holds (Touches overlaps, the harness line, the free members: tiers.mjs refreshHolds) brought up to date on a
+ * automatic holds (the harness line, the free members: tiers.mjs refreshHolds) brought up to date on a
  * copy, nothing written or logged; a card they leave with no hold has a free member of its own. Then the held cards that
- * are ready (startableHolds: hold-ready's list), as many as members are left. A harness card is named only if the line
- * has room for it beside the harness cards named before it (T897), so the PM can take every card named, in order. [{ id, how }]: `how` the command to take it. `free` the free members' names.
+ * are ready (startableHolds), as many as members are left. A harness card is named only if the line
+ * has room for it beside the harness cards named before it (T897), so every card named can be taken, in order.
+ * [{ id, item, bases, how }]: `item` the queued card, `bases` the branches of its blockers that are done and not merged,
+ * `how` the command to take it. `free` the free members' names.
  */
 export function startable({ list = readJson(NEXT, []), members = () => freeMembers(), facts = () => holdFacts(), refresh = refreshHolds } = {}) {
   if (!Array.isArray(list) || !list.length) return { cards: [], free: [] };
@@ -466,20 +468,18 @@ export function startable({ list = readJson(NEXT, []), members = () => freeMembe
   refresh(copy, { members: () => m, log: () => {}, saveStates: () => {} });
   const name = (x) => x.id ?? JSON.stringify(x.text);
   const free = copy.filter(x => !x.hold);
-  const open = free.map(x => ({ id: name(x), how: `start it: ringmaster next take ${x.id ?? "<n>"}, then ringmaster team …` }));
+  const open = free.map(x => ({ id: name(x), item: x, bases: [], how: `start it: ringmaster next take ${x.id ?? "<n>"}, then ringmaster team …` }));
   const left = m.free.length - open.length;
-  const waits = copy.some(x => (x.hold?.auto ? x.hold.auto.base : x.hold?.after?.length));
+  const waits = copy.some(x => !x.hold?.auto && x.hold?.after?.length);
   const ready = left > 0 && waits ? startableHolds(copy, facts(), harnessRoom, { ahead: free, line: queuedHarness }).slice(0, left) : [];
-  return { cards: [...open, ...ready.map(r => ({ id: name(r.item), how: `its blockers done (${r.blockers.map(blockerWords).join("; ")}): ${startWords(r)}` }))], free: m.free };
+  return { cards: [...open, ...ready.map(r => ({ id: name(r.item), item: r.item, bases: [...new Set(r.blockers.filter(b => b.state === "done" && b.branch).map(b => b.branch))], how: `its blockers done (${r.blockers.map(blockerWords).join("; ")}): ${startWords(r)}` }))], free: m.free };
 }
-/** Rings the PM once for a landing of `landed` that leaves queued cards startable with a member free (T664,
- *  D-landwake): one held-merge line per landing round, naming the landed cards, each startable card and its command.
- *  Starts nothing (D-T116). Returns whether it rang. */
-export function wakePm(landed, deps = {}) {
-  const { cards, free } = startable(deps);
-  if (!cards.length) return false;
-  const one = cards.length === 1;
-  ring("landing-wake", `Landed ${landed.join(", ")} on main, and ${one ? "a queued card can" : `${cards.length} queued cards can`} start now, with ${free.slice(0, cards.length).join(", ")} free: ${cards.map(c => `${c.id} (${c.how})`).join("; ")}. Start ${one ? "it" : "each"} now, or hold ${one ? "it" : "one"} with a reason if it must still wait.`);
+/** After a landing: the queued cards it leaves startable are started (core/start-next.mjs), on their own, as a start
+ *  outlives the round. Returns whether the pass began. */
+export function startCards() {
+  const child = spawn(process.execPath, [fileURLToPath(new URL("./start-next.mjs", import.meta.url))], { detached: true, stdio: "ignore", env: { ...harnessEnv(), RINGMASTER_PROJECT: PROJECT }, cwd: PROJECT });
+  child.on("error", () => {}); // the watchdog's next tick starts them
+  child.unref();
   return true;
 }
 /** Appends a phrase to the doorbell's digest (doorbell/hooks/routine.ts): the PM reads it on its next turn. */
@@ -884,7 +884,10 @@ function fixWait(h, c, head) {
   // The review and PR can catch up separately. Both steps share one reminder per new head.
   if (h.reminded !== sha) {
     const short = sha.slice(0, 10);
-    ring(h.id ?? codesOf(h)[0], `${heldName(h)} stays queued at ${short}. ${reviewer ? "Review the new head" : "Its PR is at another head. Verify the review of the new head"}, then run ringmaster reviewed ${h.branch} ${short} and ringmaster pr open ${h.branch}.`);
+    // the review of a new head starts by itself (core/card-review.mjs); the PM hears only when it can't
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const own = reviewer && /started by itself|review is running/.test(spawnSync(process.execPath, [path.join(here, "card-review.mjs"), "_start", h.branch], { cwd: PROJECT, encoding: "utf8", timeout: 60_000, env: { ...harnessEnv(), RINGMASTER_PROJECT: PROJECT } }).stdout ?? "");
+    if (!own) ring(h.id ?? codesOf(h)[0], `${heldName(h)} stays queued at ${short}. ${reviewer ? "Review the new head" : "Its PR is at another head. Verify the review of the new head"}, then run ringmaster reviewed ${h.branch} ${short} and ringmaster pr open ${h.branch}.`);
     patchHeld(h.branch, x => ({ ...x, reminded: sha }));
   }
   setWait(h, reviewer ? "reviewer" : "guard", { rung: true });
@@ -962,7 +965,7 @@ export async function round(say = console.log, deps = {}) {
 }
 async function roundOf(say, deps, ctx) {
   const { began, runs } = ctx;
-  const { checkOf = check, run: pcRunOf = heavy, ff: ffOf = fastForward, cmd = wholeCmd(), wake = wakePm } = deps;
+  const { checkOf = check, run: pcRunOf = heavy, ff: ffOf = fastForward, cmd = wholeCmd(), wake = startCards } = deps;
   // paused (T762): before each PC run and the fast-forward, and after each run (a pause stops the run it finds)
   const pcRun = (...a) => { stopIfPaused(); const x = pcRunOf(...a); stopIfPaused(); return x; };
   const ff = (...a) => { stopIfPaused(); return ffOf(...a); };
@@ -1247,9 +1250,8 @@ async function roundOf(say, deps, ctx) {
 function announceLanding(landed, say, wake, flake) {
   digest(`landed ${landed.join(", ")} on main${flake ? ` (a flake on the way: ${flake.join(", ")})` : ""}`);
   say(`landing: landed ${landed.join(", ")}`);
-  // T664 (D-landwake): a landing that leaves a queued card startable, with a member free, rings the PM once, so the
-  // card starts without waiting for its next turn. A failure here never undoes the landing
-  try { if (wake(landed)) say("landing: rang the PM: a queued card can start"); }
+  // a landing that leaves a queued card startable, with a member free, starts it. A failure here never undoes the landing
+  try { if (wake(landed)) say("landing: the queued cards that can start now are being started"); }
   catch (e) { say(`landing: couldn't check the queue for a card to start: ${e?.message ?? e}`); }
 }
 
@@ -1373,7 +1375,7 @@ export function releaseMins(lines, key, from, to) {
 /** The go-to-main median limit, in minutes: the config's `landingGoToMainMins` (the spec's per-project target), else
  *  none. */
 export const goToMainMins = (config = CONFIG) => { const v = Number(config?.landingGoToMainMins); return Number.isFinite(v) && v > 0 ? v : null; };
-/** Above this many conflicts told per 100 landings, two cards on one file cost more than the wait did (T1038, D-T1035hold). */
+/** Above this many conflicts told per 100 landings, letting two cards change one file costs more than waiting did (T1038, D-T1035hold). */
 const CONFLICTS_MAX = 30;
 /** The conflicts members were told of from `from` to `now` (ms), from the metrics `events`, against `landed` cards: main's
  *  (notices.mjs: main moved under a card) and a base's (stack.mjs: the card it is stacked on moved, T1037). */
@@ -1460,7 +1462,7 @@ export function logText(s) {
   out.push("Limits (the spec's, private/specs/testing-landing-queue.md):");
   for (const l of s.limits) out.push(`  ${l.over ? "OVER " : ""}${l.what}: ${l.measured} (limit ${l.limit})`);
   const c = s.conflicts;
-  if (c) out.push(`Conflicts told per 100 landings: ${c.per100 ?? "no cards landed"} (main moved ${c.main}, a card's base moved ${c.base}; ${c.landed} landed)${c.over ? `: above ${CONFLICTS_MAX}: put the holds back` : ""}`);
+  if (c) out.push(`Conflicts told per 100 landings: ${c.per100 ?? "no cards landed"} (main moved ${c.main}, a card's base moved ${c.base}; ${c.landed} landed)${c.over ? `: above ${CONFLICTS_MAX}: cards on the same files clash too often to run side by side` : ""}`);
   return out.join("\n");
 }
 

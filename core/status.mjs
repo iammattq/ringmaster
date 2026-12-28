@@ -5,7 +5,8 @@
 // Every write tidies the board's people: no empty `now`, and `next` only as a non-empty list (never `next: ""`, T65),
 // and each `tree` relative to the project root (T311: no home path in a data folder that is pushed).
 // A pool member (eng<n>, n within the pool's size) with no row gets one when its now is set or it is parked (T165):
-// { who, tree } in pool order. Any other name no row matches is refused.
+// { who, tree } in pool order; so does a worker with a name of its own while its session is open (T1089). Any other name
+// no row matches is refused.
 //        ringmaster status --park <name> "<why>"   park a member on purpose (held, waiting on something): the watchdog raises
 //        no silence alarm for it and its card says "Parked: <why>" (T101); "" unparks it. A new or cleared `now` unparks it too.
 //        ringmaster status --park <name> "<why>" --on <project>   parked waiting on another project (T187, e.g. levain): kept as
@@ -14,9 +15,9 @@
 // now naming merged work is more often one left standing after the merge.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { BOARD, PROJECT, TEAM, needProject, treeRow } from "./paths.mjs";
+import { BOARD, PROJECT, STATE, TEAM, needProject, treeRow } from "./paths.mjs";
 import { isPoolName, poolSize, poolSource } from "./pool.mjs";
-import { isMain } from "./queue-lib.mjs";
+import { isMain, readJson } from "./queue-lib.mjs";
 import { finalCodes, leadingCodes } from "./board/progress.mjs";
 import { logPm } from "./pm-log.mjs";
 
@@ -28,14 +29,17 @@ export function personOf(board, key) {
   return p.length === 1 ? p[0] : null;
 }
 
+/** The names with an open session in the registry (core/sessions.mjs). */
+const openNames = () => (readJson(`${STATE}/sessions.json`, {})?.members ?? []).map(e => e?.name).filter(Boolean);
 const engN = (who) => { const m = /^eng(\d+)$/.exec(String(who ?? "").split(" ")[0]); return m ? Number(m[1]) : null; };
 /**
  * The person `key` names, adding a pool member's missing row first (T165): when no row matches `key` at all and it is
  * a pool name within `size`, a row { who, tree } goes in pool order (after the highest lower eng row, else before the
- * lowest higher one, else last). A pool member's existing row with no `tree` gets one when <team>/<name> exists (T207).
+ * lowest higher one, else last). So does a worker with a name of its own while its session is open (`open`, the
+ * registry's names, T1089), last: only `ringmaster team` makes such a name known. A pool member's existing row with no `tree` gets one when <team>/<name> exists (T207).
  * null when `key` names no one person and isn't such a name.
  */
-export function personOrPoolRow(board, key, { size = poolSize(poolSource(), () => {}), team = TEAM } = {}) {
+export function personOrPoolRow(board, key, { size = poolSize(poolSource(), () => {}), team = TEAM, open = openNames() } = {}) {
   const found = personOf(board, key);
   if (found) {
     // a pool member's row older than T165 has no `tree` (T207): fill it in when its worktree is in the team folder
@@ -44,7 +48,14 @@ export function personOrPoolRow(board, key, { size = poolSize(poolSource(), () =
     return found;
   }
   const k = key.toLowerCase();
-  if (board.people.some(p => p.who.toLowerCase().startsWith(k)) || !isPoolName(k, size)) return null;
+  if (board.people.some(p => p.who.toLowerCase().startsWith(k))) return null;
+  if (!isPoolName(k, size)) {
+    const who = open.find(o => o.toLowerCase() === k && engN(o) === null);
+    if (!who) return null;
+    const own = { who, ...(team ? { tree: `${team}/${who}` } : {}) };
+    board.people.push(own);
+    return own;
+  }
   const n = engN(k), row = { who: k, ...(team ? { tree: `${team}/${k}` } : {}) };
   const ix = board.people.map(p => engN(p.who));
   const below = ix.reduce((at, m, i) => (m !== null && m < n ? i : at), -1);

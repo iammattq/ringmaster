@@ -212,10 +212,10 @@ describe("report.sh", () => {
     git("worktree", "add", "-q", dir + "/team/eng1", "-b", "feature/x");
     const run = (...a: string[]) => execFileSync("bash", [CORE + "/report.sh", ...a], { cwd: dir + "/team/eng1", env: env({ RINGMASTER_PROJECT: "" }), encoding: "utf8" });
     expect(run("progress", "step one")).toContain("Don't message the PM");
-    expect(run("done", "it landed")).toMatch(/send the PM one line.*: it landed\n$/);
+    expect(run("done", "it landed")).toMatch(/send the PM one line.*: it landed \(Its review didn't start: .+\)\n$/);
     // done names the queued cards nobody has held, so the PM triages as it hears
     write(data("next.json"), [{ category: "feature", at: "t", text: "a", id: "T30" }, { category: "feature", at: "t", text: "b", id: "T31", hold: { reason: "x", at: "t" } }, { category: "feature", at: "t", text: "c", id: "T32" }]);
-    expect(run("done", "again")).toMatch(/: again · 2 cards queued: T30, T32\n$/);
+    expect(run("done", "again")).toMatch(/: again \(.+\) · 2 cards queued: T30, T32\n$/);
     expect(run("blocked", "stuck")).toMatch(/: stuck\n$/);
     const lines = fs.readFileSync(data("inbox/eng1.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
     expect(lines.map(l => l.kind + ":" + l.text)).toEqual(["progress:step one", "done:it landed", "done:again", "blocked:stuck"]);

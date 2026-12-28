@@ -1,5 +1,5 @@
 #!/bin/sh
-# T803: a key registered and an approval signed, on the real server with Chromium's virtual authenticator (t803.mjs).
+# T803: keys registered, ticked by their codes and saved, on the real server with Chromium's virtual authenticator (t803.mjs).
 #   ringmaster heavy t803-live --kind capture --on pc --out <dir> sh board/e2e/t803-pc.sh
 set -eu
 log=$(mktemp); trap 'rm -f "$log"' EXIT

@@ -68,7 +68,7 @@ function givenBody() {
       console.error(`new-task: ${id} is a harness card, and its body's Touches: line ${/^(\*\*)?Touches:/m.test(ownWords(text)) ? "names no path" : "is missing"}: name the files or folders it will change (Touches: core/next.mjs, test/), or the harness line can't tell it from another card. Nothing written.`);
       process.exit(1);
     }
-    if (/^(\*\*)?Touches:/m.test(ownWords(text))) console.error(`warning: ${id}'s Touches: line names no path, so no overlap with a running card is seen: name the files or folders it will change (Touches: board/src/x.ts, test/)`);
+    if (/^(\*\*)?Touches:/m.test(ownWords(text))) console.error(`warning: ${id}'s Touches: line names no path, so the harness line can't tell whether it is on it: name the files or folders it will change (Touches: board/src/x.ts, test/)`);
   }
   return /^# /.test(text) ? text : `# ${id}: ${title}\n\n${text}`;
 }

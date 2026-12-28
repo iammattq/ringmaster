@@ -5,7 +5,6 @@ import SwiftUI
 struct ForYouCards: View {
     @Environment(Board.self) private var board
     @Environment(Session.self) private var session
-    @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scene
     @Environment(\.accessibilityReduceMotion) private var still
     /// The cards are out. They come from the button and go back to it.
@@ -28,11 +27,11 @@ struct ForYouCards: View {
     private var nav: Nav { session.nav }
 
     var body: some View {
-        let items = desk.cards(board), word = desk.line(in: board), unsent = desk.approvals.said(from: board.project), approvals = !desk.approvals.entries(in: board.project).isEmpty
+        let items = desk.cards(board), word = desk.line(in: board)
         // the safe area is read outside: inside a view that ignores it, it is 0
         GeometryReader { safe in GeometryReader { g in
             let bar = nav.button ?? CGRect(x: 16, y: g.size.height - 12 - 48 - 53 - max(4, min(safe.safeAreaInsets.bottom, 40) - 12.5), width: 142, height: 48)
-            let width = g.size.width - 32, room = bar.minY - 12 - safe.safeAreaInsets.top - 8 - (word == nil && unsent.isEmpty ? 0 : said + 12), backs = CGFloat(min(Self.behind, max(0, items.count - 1)))
+            let width = g.size.width - 32, room = bar.minY - 12 - safe.safeAreaInsets.top - 8 - (word == nil ? 0 : said + 12), backs = CGFloat(min(Self.behind, max(0, items.count - 1)))
             // the cards behind show less of themselves before the front one has to scroll
             let lift = backs == 0 ? 0 : min(36, max(12, (room - need) / backs)), most = room - lift * backs
             let height = max(0, min(most, max(g.size.height * 0.46, need)))
@@ -42,31 +41,23 @@ struct ForYouCards: View {
                     Spacer(minLength: 0)
                     deck(items, height, lift, fits: need <= most).frame(width: width, height: height)
                         .scaleEffect(out || still ? 1 : 0.88, anchor: UnitPoint(x: 24 / max(width, 1), y: 1 + 36 / max(height, 1))).offset(y: out || still ? 0 : 8)
-                    if word != nil || !unsent.isEmpty {
-                        VStack(spacing: 8) {
-                            ForEach(unsent, id: \.project) { line in SaidLine(word: line) { desk.approvals.hush(line.project) } }
-                            if let word { SaidLine(word: word) { desk.word = nil } }
-                        }
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { said = $0 }.transition(.opacity)
+                    if let word {
+                        SaidLine(word: word) { desk.word = nil }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { said = $0 }.transition(.opacity)
                     }
                 }
                 .frame(width: width).padding(.leading, 16).padding(.bottom, g.size.height - bar.minY + 12)
                 .compositingGroup().opacity(out ? 1 : 0)
-                ForYouButton(count: desk.count(board), open: out || still ? width - (approvals ? 60 : 0) : bar.width, out: out) { close() }
+                ForYouButton(count: desk.count(board), open: out || still ? width : bar.width, out: out) { close() }
                     .opacity(out || !still && desk.count(board) > 0 ? 1 : 0).offset(x: 16, y: bar.minY)
-                if approvals { // gone at once when they start back: New stands there again
-                    ApprovalsButton().opacity(out ? 1 : 0).animation(out ? move : nil, value: out).offset(x: 16 + width - 48, y: bar.minY).transition(.opacity)
-                }
             }
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
-            .animation(move, value: items.map(\.id)).animation(move, value: desk.held).animation(move, value: word).animation(move, value: unsent).animation(move, value: approvals).animation(move, value: need)
+            .animation(move, value: items.map(\.id)).animation(move, value: desk.held).animation(move, value: word).animation(move, value: need)
         }
         .ignoresSafeArea() }
         .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal).accessibilityAction(.escape) { close() }
         .confirmsDrop(nav.drop, on: board, here: nav.stack && nav.sheet == nil) // a study's Discard
         .onAppear { if Launch.text("play").isEmpty { fan() } }
-        .onDisappear { nav.fanned = false; desk.finish(board) }
-        .onChange(of: out) { nav.fanned = out }
+        .onDisappear { desk.finish(board) }
         .onChange(of: board.project) { was, _ in desk.seen(in: was); nav.stack = false }
         .onChange(of: pulling) { if !pulling, drag != 0 { withAnimation(move) { drag = 0 } } }
         .onChange(of: front) { if let i = items.firstIndex(where: { $0.id == front }) { place = i }; hear() }
@@ -77,7 +68,7 @@ struct ForYouCards: View {
             if front.map({ !ids.contains($0) }) ?? true { withAnimation(move) { front = ids.isEmpty ? nil : ids[place % ids.count] } }
         }
         .onChange(of: scene) { if scene == .background { desk.finish(board) } }
-        .onChange(of: nav.sheet) { was, now in if was == .approvals, now == nil { hear() }; if was == .foryou, now == nil { if let word = desk.word, word.page == nil, word.project == board.project { desk.word = nil }; hear() } }
+        .onChange(of: nav.sheet) { was, now in if was == .foryou, now == nil { if let word = desk.word, word.project == board.project { desk.word = nil }; hear() } }
         .onChange(of: desk.isDone(board) && nav.sheet == nil, initial: true) { _, done in if done { close() } }
         #if DEBUG
         .task { await play() }
@@ -119,7 +110,7 @@ struct ForYouCards: View {
     }
     /// The cards behind, for VoiceOver: each says what it is after the front one's buttons, and comes forward when pressed.
     private func rest(_ items: [ForYouItem], _ first: Int) -> some View {
-        VStack { ForEach(items[first...].dropFirst() + items[..<first]) { item in Button("\(item.kind), \(item.code). \(item.title)") { bring(item.id) } } }
+        VStack { ForEach(items[first...].dropFirst() + items[..<first]) { item in Button("\(item.kind)\(item.number.isEmpty ? "" : ", " + item.number). \(item.title)") { bring(item.id) } } }
     }
     private func hear() { let id = front; Task { try? await Task.sleep(for: .milliseconds(450)); if nav.sheet == nil { heard = id } } }
 
@@ -159,8 +150,7 @@ struct ForYouCards: View {
         guard out, drag == 0 else { return }
         guard desk.draft(item.id, in: board.project).isEmpty else { return open(item) }
         Task {
-            if let page = await desk.press(press, item: item.id, label: label, on: board) { return openURL(page) }
-            if held(item) != nil { AccessibilityNotification.Announcement("“\(label)” goes in 5 seconds. Undo is on the card.").post() }
+            await desk.press(press, item: item.id, label: label, on: board) { AccessibilityNotification.Announcement("“\(label)” goes in 5 seconds. Undo is on the card.").post() }
         }
     }
     /// A press that waits on this card isn't sent: it is answered in full. One on another card goes now.
@@ -215,7 +205,7 @@ private struct ForYouCard: View {
 
     private var head: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) { Text(item.kind).font(.inter(12, .semibold)).foregroundStyle(Color.amber); Text(item.code).font(.inter(12)).foregroundStyle(Color.muted) }
+            HStack(spacing: 8) { Text(item.kind).font(.inter(12, .semibold)).foregroundStyle(Color.amber); Text(item.number).font(.inter(12)).foregroundStyle(Color.muted) }
             Text(item.title).font(.inter(18, .medium)).foregroundStyle(Color.ink).lineSpacing(2).lineLimit(4).fixedSize(horizontal: false, vertical: true)
             if !item.line.isEmpty { Text(MarkdownText.inline(item.line, 14)).foregroundStyle(Color.muted).lineSpacing(3).lineLimit(4).fixedSize(horizontal: false, vertical: true) }
         }
@@ -284,8 +274,8 @@ private struct ForYouCard: View {
 
 #if DEBUG
 /// What the pictures and the clip press, since nothing can press the Mac's simulator: `-only <codes>` leaves those waiting,
-/// `-front <code>` brings a card forward, `-tap <n>` presses its nth choice (`-tap refine`: a study’s Refine) (`-after <s>` seconds later; with `-touch yes` its
-/// line shows and Safari stays closed; with `-fail yes` the stack closes and the press doesn't go), `-play stack` plays the clip,
+/// `-front <code>` brings a card forward, `-tap <n>` presses its nth choice (`-tap refine`: a study’s Refine) (`-after <s>` seconds later;
+/// with `-fail yes` the stack closes and the press doesn't go), `-play stack` plays the clip, `-play merge` that of one Merge,
 /// `-play stays` opens the card at the front, closes it and leaves the stack as that leaves it.
 extension ForYouCards {
     static func only(_ board: Board) async {
@@ -294,8 +284,8 @@ extension ForYouCards {
         guard !codes.isEmpty, board.isSample, let source = board.answers, let all = board.state?.forYou else { return }
         // answered in the sample itself, so they stay away when it gives the whole board back after a press
         let others = all.filter { !codes.contains($0.code) }.map { Press.Answered(id: $0.id, text: "-") }
-        guard var state = try? await source.press(.answers(others), signed: nil, project: board.project) else { return }
-        for q in state.questions ?? [] where q.answerWaits && !codes.contains(q.id) { state = (try? await source.press(.mark(.putAway, q.id), signed: nil, project: board.project)) ?? state }
+        guard var state = try? await source.press(.answers(others), project: board.project) else { return }
+        for q in state.questions ?? [] where q.answerWaits && !codes.contains(q.id) { state = (try? await source.press(.mark(.putAway, q.id), project: board.project)) ?? state }
         board.take(state, board.project)
     }
     private func play() async {
@@ -303,13 +293,19 @@ extension ForYouCards {
         if !Launch.text("front").isEmpty { front = card(Launch.text("front"))?.id }
         if let n = Int(Launch.text("tap")), let item = desk.cards(board).first(where: { $0.id == front }) {
             await Self.wait(0.3 + (Double(Launch.text("after")) ?? 0)); mark("tap")
-            if Launch.on("touch"), let press = desk.press(onCard: item.choices[n], of: item, on: board) { _ = await desk.press(press, item: item.id, label: item.choices[n].label, on: board); return }
             press(item.choices[n], item)
             if Launch.on("fail") { desk.fails = .noAnswer; await Self.wait(0.3); close() }
         }
         // as its Refine does
         if Launch.text("tap") == "refine", let item = desk.cards(board).first(where: { $0.id == front }), case let .prototype(look, _) = item.ask { await Self.wait(0.5); nav.answers.refine = board.state?.study(shownBy: look.id)?.row.name; open(item) }
         if Launch.text("play") == "stays", let item = desk.cards(board).first(where: { $0.id == front }) { fan(); await Self.wait(0.8); open(item); await Self.wait(1.5); nav.sheet = nil; return }
+        if Launch.text("play") == "merge" { // pressed once, and nothing after it
+            guard let merge = card("D-14") else { return }
+            await Self.wait(2.6); mark("start"); await Self.wait(0.5)
+            fan(); await Self.wait(1.6)
+            press(merge.choices[0], merge); await Self.wait(7)
+            close(); await Self.wait(1.5); mark("end"); return
+        }
         guard Launch.text("play") == "stack" else { return }
         await Self.wait(2.6); mark("start"); await Self.wait(0.5)
         fan(); await Self.wait(1.2)
